@@ -16,6 +16,11 @@ def text(maximum=512):
     return {"type": "string", "minLength": 1, "maxLength": maximum}
 
 
+def patterned_text(pattern, maximum):
+    """Bound text whose pattern already specifies its minimum content."""
+    return {"type": "string", "maxLength": maximum, "pattern": pattern}
+
+
 def enum(*values):
     return {"type": "string", "enum": list(values)}
 
@@ -50,8 +55,8 @@ def schemas():
     definitions["TestProfileRef"] = obj({
         key: ref("Id") for key in ("tenant_id", "project_id", "source_connection_id")
     } | {"record_type": {"const": "test_profile"},
-         "record_id": {**text(128), "pattern": "^[a-zA-Z0-9_.-]+$"},
-         "record_revision": {**text(10), "pattern": "^[1-9][0-9]*$"}})
+         "record_id": patterned_text("^[a-zA-Z0-9_.-]+$", 128),
+         "record_revision": patterned_text("^[1-9][0-9]*$", 10)})
     definitions["Scope"] = obj({key: ref("Id") for key in ("tenant_id", "product_id", "project_id", "relationship_revision", "owner_id")} | {"visibility": ref("Visibility")})
     definitions["ArtifactRef"] = obj({"artifact_id": ref("Id"), "version": ref("Revision"), "sha256": ref("Hash"), "media_type": text(128), "bytes": {"type": "integer", "minimum": 0}})
     definitions["Limits"] = obj({"deadline_seconds": {"type": "integer", "minimum": 60, "maximum": 86400}, "max_provider_attempts": {"type": "integer", "minimum": 1, "maximum": 10}, "max_polls": {"type": "integer", "minimum": 1, "maximum": 2880}, "concurrency": {"type": "integer", "minimum": 1, "maximum": 10}, "max_cost": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"}, "currency": enum("USD"), "policy_ref": ref("RecordRef")})
@@ -96,6 +101,13 @@ def schemas():
     definitions["DevopsIncidentSource"] = obj({"source_id": ref("Id"), "secret_ref": text(2048),
                                                "source_ref": ref("RecordRef"), "environment_ref": ref("RecordRef"),
                                                "trigger_id": ref("Id")})
+    definitions["DevopsSignedIncidentSource"] = definitions["DevopsIncidentSource"]
+    definitions["DevopsCloudWatchSource"] = obj({
+        "kind": {"const": "cloudwatch_alarm"}, "source_id": ref("Id"), "trigger_id": ref("Id"),
+        "source_ref": ref("RecordRef"), "environment_ref": ref("RecordRef"),
+        "alarm_arn": text(2048), "alarm_revision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "enabled_at": ref("Instant"), "investigation_guidance": text(2000)}, optional=("investigation_guidance",))
+    definitions["DevopsIncidentSource"] = {"oneOf": [ref("DevopsSignedIncidentSource"), ref("DevopsCloudWatchSource")]}
     definitions["DevopsTriggerPolicy"] = obj({"trigger_id": ref("Id"), "binding_id": ref("Id"),
                                                "capability": ref("DevopsCapability"),
                                                "kind": enum("manual", "native_event", "schedule"),
@@ -104,12 +116,13 @@ def schemas():
                                                "resource_refs": array(ref("RecordRef")),
                                                "telemetry_refs": array(ref("RecordRef")),
                                                "test_profile_ref": ref("TestProfileRef"),
+                                               "environment_ref": ref("RecordRef"),
                                                "severities": {**array(text(32), 20), "minItems": 1},
                                                "environment_refs": {**array(ref("RecordRef")), "minItems": 1},
                                                "maintenance_windows": array(ref("DevopsMaintenanceWindow"))},
                                               optional=("trigger_id", "binding_id", "paused", "source_refs",
                                                         "resource_refs", "telemetry_refs", "severities",
-                                                        "environment_refs", "maintenance_windows", "test_profile_ref"))
+                                                        "environment_refs", "maintenance_windows", "test_profile_ref", "environment_ref"))
     definitions["DevopsTriggerPolicy"]["allOf"] = [
         {"if": {"properties": {"kind": {"const": "native_event"}}},
          "then": {"required": ["trigger_id", "binding_id", "resource_refs", "telemetry_refs", "severities", "environment_refs"]}},
@@ -435,7 +448,7 @@ def schemas():
     definitions["Manifest"] = obj({"schema_version": {"const": "1.0"}, "scope": ref("Scope"), "run_id": ref("Id"), "configuration_revision": ref("Version"), "configuration_hash": ref("Hash"), "binding_generation": ref("Version"), "profile_ref": ref("RecordRef"), "sources": array(ref("RecordRef")), "files": array(ref("FileEntry"), 100000), "archive": ref("ArtifactRef"), "coverage_mode": enum("documents", "full_snapshot", "selected_files"), "exclusions": array(text(1024), 512), "materializer_revision": ref("Revision"), "adapter_revision": ref("Revision"), "sealed_at": ref("Instant")})
     definitions["Run"] = obj({"run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "input": ref("RunInput"), "state": enum("admitted", "materializing", "queued", "submitting", "running", "collecting", "succeeded", "partial", "failed", "cancel_requested", "cancelled", "outcome_unknown", "expired", "blocked"), "provider_state": enum("not_started", "running", "stopped", "completed", "failed", "unknown"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "deadline_at": ref("Instant"), "publication_id": ref("Id"), "retry_of": ref("Id")}, optional=("manifest_ref", "native_job_ref", "publication_id", "retry_of"))
     definitions["WellArchitectedSourceManifest"] = obj({
-        "archive": ref("ArtifactRef"), "provider_source_uri": {**text(2048), "pattern": "^s3://"},
+        "archive": ref("ArtifactRef"), "provider_source_uri": patterned_text("^s3://", 2048),
         "provider_coverage": enum("verified", "provider_coverage_unverified"),
         "architecture": obj({"schema_version": {"const": "1.0"},
             "sources": array(obj({"source_ref": ref("WellArchitectedSourceRef"), "snapshot_id": ref("Id"),
@@ -660,12 +673,12 @@ def schemas():
                                          "expires_at": ref("Instant")})
     definitions["Error"] = obj({"code": text(128), "message": text(1000), "retryable": {"type": "boolean"}, "request_id": ref("Id"), "operation_ref": ref("Id")}, optional=("operation_ref",))
     definitions["McpError"] = obj({"http_status": {"type": "integer", "minimum": 400, "maximum": 599}, "error": ref("Error")})
-    definitions["ArtifactAccess"] = obj({"artifact": ref("ArtifactRef"), "download_path": {**text(1024), "pattern": "^/v1/"}, "expires_at": ref("Instant")})
-    definitions["ProviderIdentity"] = obj({"account_id": {"type": "string", "pattern": "^[0-9]{12}$"}, "role_arn": {**text(2048), "pattern": "^arn:aws:iam::[0-9]{12}:role/"}, "region": text(64), "verified_at": ref("Instant")})
+    definitions["ArtifactAccess"] = obj({"artifact": ref("ArtifactRef"), "download_path": patterned_text("^/v1/", 1024), "expires_at": ref("Instant")})
+    definitions["ProviderIdentity"] = obj({"account_id": {"type": "string", "pattern": "^[0-9]{12}$"}, "role_arn": patterned_text("^arn:aws:iam::[0-9]{12}:role/", 2048), "region": text(64), "verified_at": ref("Instant")})
     definitions["FinopsProviderIdentity"] = obj({
         "account_id": {"type": "string", "pattern": "^[0-9]{12}$"},
-        "role_arn": {**text(2048), "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"},
-        "region": {**text(64), "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"},
+        "role_arn": patterned_text("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", 2048),
+        "region": patterned_text("^[a-z]{2}-[a-z]+-[0-9]+$", 64),
     })
     definitions["Binding"]["properties"].update({
         "provider_identity": {"anyOf": [ref("ProviderIdentity"), ref("FinopsProviderIdentity")]},
@@ -747,8 +760,12 @@ def schemas():
     definitions["LegacyAdmission"] = definitions.pop("Admission")
     definitions["LegacyAdmission"]["allOf"].append(
         {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "finops"}}}})
-    definitions["DevopsLimits"] = obj(dict(definitions["Limits"]["properties"]), optional=("policy_ref",))
-    definitions["DevopsLimits"]["description"] = "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+    # Both variants enforce the same values. Share those constraints instead of
+    # repeating the entire object in every self-contained MCP descriptor.
+    definitions["LimitValues"] = obj(dict(definitions["Limits"]["properties"]), optional=("policy_ref",))
+    definitions["Limits"] = {**ref("LimitValues"), "required": ["policy_ref"]}
+    definitions["DevopsLimits"] = {**ref("LimitValues"),
+                                  "description": "Manual costs are estimates; automatic work requires a budget policy at admission."}
     for name in ("LegacyConfigurationInput", "LegacyAdmission"):
         definitions[name]["properties"]["limits"] = ref("DevopsLimits")
         definitions[name]["allOf"].append({
@@ -792,7 +809,7 @@ def schemas():
         "source_bucket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"},
     })
     definitions["ContinuumBranchSelector"] = obj({**definitions["RecordRef"]["properties"],
-        "record_type": {"const": "repository_branch"}, "record_revision": {**text(255), "pattern": r"^[!-~]+$",
+        "record_type": {"const": "repository_branch"}, "record_revision": {**patterned_text(r"^[!-~]+$", 255),
             "not": {"anyOf": [{"pattern": r"^(?:[Hh][Ee][Aa][Dd]|[Ll][Aa][Tt][Ee][Ss][Tt]|[Nn][Uu][Ll][Ll]|@)$"},
                 {"pattern": r"[~^:?*\[\\]|\.\.|@\{|//|^[/\.]|[/\.]$|\.lock$|/\.|\.lock/"}]}}})
     definitions["ContinuumTarget"] = obj({"target_id": {"type": "string", "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"}, "target_sha256": ref("Hash")})
@@ -832,10 +849,16 @@ def schemas():
     definitions["Run"]["properties"]["continuum_target_detail"] = ref("ContinuumTargetDetail")
     definitions["LegacyConfigurationInput"]["properties"]["continuum"] = ref("ContinuumSettings")
     definitions["LegacyConfigurationInput"]["properties"]["continuum_auto_rescan"] = {"type": "boolean", "default": False}
+    definitions["LegacyConfigurationInput"]["properties"]["continuum_auto_remediate"] = {"type": "boolean", "default": False}
+    definitions["ContinuumAutomationStatus"] = obj({
+        "state": enum("not_requested", "queued", "running", "waiting", "blocked", "complete", "skipped"),
+        "stage": text(), "operation_id": text(), "updated_at": text(), "reason_code": text(),
+        "artifact_id": text(), "task_id": text(),
+    }, optional=("stage", "operation_id", "updated_at", "reason_code", "artifact_id", "task_id"))
     definitions["LegacyConfigurationInput"]["properties"]["continuum_delivery_mode"] = {**enum("pull_request", "auto_merge"), "default": "pull_request"}
     definitions["LegacyConfigurationInput"]["allOf"].append({
         "if": {"required": ["service_id"], "properties": {"service_id": {"not": {"const": "security"}}}},
-        "then": {"not": {"anyOf": [{"required": ["continuum"]}, {"required": ["continuum_auto_rescan"]}, {"required": ["continuum_delivery_mode"]}]}},
+        "then": {"not": {"anyOf": [{"required": ["continuum"]}, {"required": ["continuum_auto_rescan"]}, {"required": ["continuum_auto_remediate"]}, {"required": ["continuum_delivery_mode"]}]}},
     })
     definitions["LegacyAdmission"]["properties"]["continuum"] = ref("ContinuumSettings")
     definitions["LegacyRunInput"]["allOf"].append({
@@ -862,8 +885,8 @@ def schemas():
     definitions["LegacyResult"]["properties"]["continuum"] = ref("ContinuumResult")
     definitions["ContinuumRemediationDefaults"] = obj({
         "target_branch": text(255),
-        "acceptance_criteria": {**array({**text(1000), "pattern": r"\S"}, 10), "minItems": 1},
-        "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
+        "acceptance_criteria": {**array(patterned_text(r"\S", 1000), 10), "minItems": 1},
+        "review_constraints": array(patterned_text(r"\S", 2000), 20),
     }, optional=("target_branch",))
     definitions["ContinuumRemediationContext"] = obj({
         **definitions["ContinuumRemediationDefaults"]["properties"],
@@ -878,7 +901,7 @@ def schemas():
     definitions["ContinuumRemediationContext"]["properties"]["continuum_target_detail"] = ref("ContinuumTargetDetail")
     definitions["ContinuumRemediationPublication"] = obj({
         "provider": {"const": "github"},
-        "url": {**text(2048), "pattern": r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"},
+        "url": patterned_text(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$", 2048),
         "number": {"type": "integer", "minimum": 1}, "branch": text(255),
         "head_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
         "validation_status": {"const": "passed"},
@@ -933,7 +956,7 @@ def schemas():
         "acceptance_criteria": {**array(text(1000), 10), "minItems": 1},
         "artifact_ids": {**array(text(255), 4), "minItems": 1, "uniqueItems": True},
         "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
-        "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
+        "review_constraints": array(patterned_text(r"\S", 2000), 20),
         "auto_rescan": {"type": "boolean"}, "delivery_mode": enum("pull_request", "auto_merge"),
         "task_board": {"type": "boolean"}, "board_artifact_id": text(255),
     }, optional=("artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan", "delivery_mode", "task_board", "board_artifact_id"))
@@ -952,18 +975,18 @@ def schemas():
                                                        optional=("task_id", "candidate_result_id", "candidate_run_id"))
     definitions["ContinuumRemediationRetryInput"] = obj({
         "expected_predecessor_task_id": {"type": "string", "pattern": r"^tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-        "reason": {**text(1000), "pattern": r"\S"},
+        "reason": patterned_text(r"\S", 1000),
     })
     definitions["ContinuumPreparedIntentInput"] = obj({
         "expected_receipt_sha256": ref("Hash"), "expected_task_request_sha256": ref("Hash"),
-        "reason": {**text(1000), "pattern": r"\S"}, "auto_rescan": {"type": "boolean"},
+        "reason": patterned_text(r"\S", 1000), "auto_rescan": {"type": "boolean"},
         "delivery_mode": enum("pull_request", "auto_merge"),
         "review_constraints": definitions["ContinuumRemediationInput"]["properties"]["review_constraints"],
     })
     correction_key = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"}
     definitions["ContinuumPreparedIntentRevision"] = obj({
         "revision": {"const": 2}, "operation_key": correction_key, "request_digest": ref("Hash"),
-        "reason": {**text(1000), "pattern": r"\S"}, "original_receipt_sha256": ref("Hash"),
+        "reason": patterned_text(r"\S", 1000), "original_receipt_sha256": ref("Hash"),
         "original_task_request_sha256": ref("Hash"), "supersession_guard_sha256": ref("Hash"),
     })
     definitions["ContinuumPreparedIntentCorrection"] = obj({
@@ -977,13 +1000,13 @@ def schemas():
         "revision": {"type": "integer", "enum": [1, 2]},
         "correction_state": {"oneOf": [enum("pending", "refused", "complete"), {"type": "null"}]},
     })
-    replan_path = {**text(512), "pattern": r"^(?!.*(?:^|/)(?:\.{1,2}|\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"}
+    replan_path = patterned_text(r"^(?!.*(?:^|/)(?:\.{1,2}|\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$", 512)
     definitions["ContinuumRemediationReplanInput"] = obj({
         **definitions["ContinuumRemediationRetryInput"]["properties"],
         "repository_alias": definitions["ContinuumRemediationInput"]["properties"]["repository_alias"],
         "supplemental_paths": {**array(replan_path, 1000), "minItems": 1, "uniqueItems": True},
-        "additional_acceptance_criteria": {**array({**text(1000), "pattern": r"\S"}, 10), "uniqueItems": True},
-        "additional_review_constraints": {**array({**text(2000), "pattern": r"\S"}, 20), "uniqueItems": True},
+        "additional_acceptance_criteria": {**array(patterned_text(r"\S", 1000), 10), "uniqueItems": True},
+        "additional_review_constraints": {**array(patterned_text(r"\S", 2000), 20), "uniqueItems": True},
         "rescan_exclusions": {**array(replan_path, 512), "uniqueItems": True},
     })
     definitions["ContinuumRetryBlocker"] = obj({"code": text(128), "message": text(1000)})
@@ -1034,7 +1057,7 @@ def schemas():
         "verified_revision": {"oneOf": [ref("Revision"), {"type": "null"}]}, "rescan_native_ref": ref("RecordRef"),
         "deployment_verified": {"const": False}, "merge_verified": {"type": "boolean"},
         "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
-        "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
+        "review_constraints": array(patterned_text(r"\S", 2000), 20),
         "auto_rescan": {"type": "boolean"}, "publication": ref("ContinuumRemediationPublication"),
         "delivery_mode": enum("pull_request", "auto_merge"), "merge": ref("ContinuumMergeReceipt"),
         "candidate_run_id": ref("Id"), "candidate_run_state": text(64),
@@ -1100,6 +1123,7 @@ OPERATIONS = [
     ("retryRun", "post", "/runs/{run_id}/retry", "Reason", "Run", "mutate", "retry", "Security-only retry after definitive no-effect proof; DevOps run retry is unavailable"),
     ("listResults", "get", "/results", None, "ResultList", "read", "results", "Results"),
     ("getResult", "get", "/results/{result_id}", None, "Result", "read", "result show", "Result detail and coverage"),
+    ("getAutomaticContinuumRemediation", "get", "/results/{result_id}/automatic-remediation", None, "ContinuumAutomationStatus", "read", "result automatic-remediation", "Read automatic remediation start status; never starts or retries a Task"),
     ("getResultPublicationStatus", "get", "/results/{result_id}/publication-status", None, "ResultPublicationStatus", "read", "result publication", "Publication debt and acknowledged consumer receipts for one result revision"),
     ("listFindings", "get", "/results/{result_id}/findings", None, "FindingList", "read", "findings", "Findings"),
     ("reconcileDevopsFindings", "post", "/results/{result_id}/findings/reconcile", "FindingsReconcileInput", "FindingsReconcileReceipt", "receipt", "result reconcile-findings", "Repair retained DevOps finding index without native execution"),
@@ -1477,7 +1501,7 @@ def artifacts():
         parameters = [{"name": field, "in": "path", "required": True, "schema": text(255)} for field in re.findall(r"{([^}]+)}", path)]
         if name == "listContinuumBranches":
             parameters += [{"name": "source_connection_id", "in": "query", "required": True, "schema": text(255)},
-                {"name": "repository_id", "in": "query", "required": True, "schema": {**text(32), "pattern": "^[0-9]+$"}},
+                {"name": "repository_id", "in": "query", "required": True, "schema": patterned_text("^[0-9]+$", 32)},
                 {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 1}},
                 {"name": "branch", "in": "query", "schema": text(255)}]
         if name == "listResults":

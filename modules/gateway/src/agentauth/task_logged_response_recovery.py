@@ -18,7 +18,7 @@ from src.agentauth.task_model_pre_send_recovery import _targets
 from src.agentauth.task_recovery_eligibility import stopped_source_preparations
 from src.agentauth.task_responses_contract import token_limit_result
 from src.tasks.artifact_retention import validate_retention_marker
-from src.tasks.records import base_item, payload_digest, task_ops_partition
+from src.tasks.records import base_item, payload_digest, task_ops_partition, task_partition
 from src.tasks.store import _serialize
 
 CONTRACT = "task-logged-token-limit-recovery/v1"
@@ -141,6 +141,30 @@ def _stopped(context, turn_id, audit_key):
             raise ValueError("Another unresolved operation or a tool from the unknown turn is present")
         if key.startswith("MODEL#") and (row.get("reservation_status") != "settled" or row.get("usage_logged") is not True):
             raise ValueError("Another model accounting operation is unresolved")
+    if not validation:
+        from src.agentauth.task_model_binding import TASK_REQUEST_SHAPE
+
+        # Text-only Tasks and the two intrinsic L5 setup capabilities have no
+        # detached validation executor or native close marker. Recognize only
+        # those frozen authorities; never infer safety for arbitrary tools.
+        # The apply transaction also guards absence of the validation marker.
+        tools = task.get("tool_grants")
+        setup_only = (
+            task.get("persona") == "agent-task-l5-setup"
+            and grant.get("persona") == task["persona"]
+            and isinstance(tools, list)
+            and bool(tools)
+            and all(isinstance(tool, str) and tool in {"l5_setup.inspect", "l5_setup.execute"} for tool in tools)
+        )
+        if (
+            not (tools == [] or setup_only)
+            or grant.get("tool_grants") != tools
+            or grant["model_binding"].get("transport") != "anthropic_messages"
+            or grant["model_binding"].get("request_shape_version") != TASK_REQUEST_SHAPE
+            or any(not row["arrived_at"].startswith("MODEL#") and row["arrived_at"] != audit_key for row in operations)
+        ):
+            raise ValueError("Absent validation inventory requires a frozen text-only or L5 setup Task without validation authority")
+        return operation
     meta = [row for row in validation if row["arrived_at"] == "META"]
     if (
         len(meta) != 1
@@ -163,6 +187,11 @@ def _stopped(context, turn_id, audit_key):
 
 
 def _confirmed(operation, proof, decision):
+    from src.agentauth.task_logged_messages_recovery import CONTRACT as MESSAGES_CONTRACT
+    from src.agentauth.task_logged_messages_recovery import confirmed_messages
+
+    if proof.get("contract") == MESSAGES_CONTRACT:
+        return confirmed_messages(operation, proof, decision)
     result = proof["response"]
     if (
         proof.get("contract") != CONTRACT
@@ -201,6 +230,21 @@ def _confirmed(operation, proof, decision):
     }, amount
 
 
+def _recovery_checks(repository, context, validation_table, *, exclude=()):
+    checks = _checks(repository, context, validation_table, exclude=exclude)
+    if not context[3]:
+        checks.append(
+            {
+                "ConditionCheck": {
+                    "TableName": validation_table,
+                    "Key": _serialize({"event_id": task_partition(context[0]["task_id"]), "arrived_at": "META"}),
+                    "ConditionExpression": "attribute_not_exists(event_id)",
+                }
+            }
+        )
+    return checks
+
+
 def _finish_commands(repository, context, validation_table, operation, confirmed, audit):
     task = context[0]
     changed = {**confirmed, "reservation_status": "settled", "usage_logged": True, "logged_response_recovery": audit["snapshot"]}
@@ -210,7 +254,7 @@ def _finish_commands(repository, context, validation_table, operation, confirmed
         for old, new in replacements
     ]
     commands.extend(
-        _checks(repository, context, validation_table, exclude=tuple((repository.table_name, row["arrived_at"]) for row, _ in replacements))
+        _recovery_checks(repository, context, validation_table, exclude=tuple((repository.table_name, row["arrived_at"]) for row, _ in replacements))
     )
     return _bounded_transaction(commands), changed
 
@@ -293,7 +337,7 @@ async def reconcile_logged_response(
                         "ConditionExpression": "attribute_not_exists(event_id)",
                     }
                 },
-                *_checks(repository, context, validation_table),
+                *_recovery_checks(repository, context, validation_table),
             ]
         )
         if not audit

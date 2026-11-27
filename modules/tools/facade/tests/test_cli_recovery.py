@@ -462,3 +462,46 @@ def test_cli_rejects_unsupported_start_lifetime_before_saving(shim_client, lifet
             "arguments": {"url": "https://example.org", "ttl_seconds": lifetime}}})
     assert provider.calls == 0 and transport.requests == []
     assert shim.recent_operations() == []
+
+
+@pytest.mark.parametrize("foreign,lost_reply", [(False, False), (True, False), (False, True)])
+def test_explicit_rejected_retry_requires_original_binding_and_uses_same_admission_id(
+        shim_client, monkeypatch, foreign, lost_reply):
+    shim, identity, provider, transport, _ = shim_client
+    original = shim.gateway_request
+    def reject(*args, **kwargs):
+        raise shim.GatewayHTTPError(403)
+    monkeypatch.setattr(shim, "gateway_request", reject)
+    _, receipt = call(shim)
+    assert receipt["status"] == "rejected"
+    monkeypatch.setattr(shim, "gateway_request", original)
+    transport.drop = lost_reply
+    params = {"operation_ref": CALL["request_id"], "tool": CALL["tool"], "arguments": CALL["arguments"]}
+    if foreign:
+        identity["sub"] = "another-owner"
+    result = shim.handle({"method": "tools/call", "params": {"name": "adp___operation_retry", "arguments": params}})
+    retained = shim.load_operation(CALL["request_id"])
+    if foreign:
+        assert json.loads(result["content"][0]["text"])["status"] == "rejected"
+        assert provider.calls == 0 and not transport.requests
+        assert retained["status"] == "rejected" and "rejected_retry_count" not in retained
+        return
+    assert result["isError"] is lost_reply and provider.calls == 1
+    assert transport.requests[0].full_url.endswith("/agent/tools/call")
+    assert json.loads(transport.requests[0].data)["request_id"] == CALL["request_id"]
+    assert transport.saved[0]["status"] == "unknown"
+    assert retained["rejected_retry_count"] == 1
+    assert retained["status"] == ("unknown" if lost_reply else "confirmed")
+    again = shim.handle({"method": "tools/call", "params": {"name": "adp___operation_retry", "arguments": params}})
+    assert again["isError"] is False and provider.calls == 1
+
+
+def test_explicit_retry_of_unknown_operation_only_recovers(shim_client):
+    shim, _, provider, transport, _ = shim_client
+    _, receipt = call(shim)
+    assert receipt["status"] == "unknown" and provider.calls == 1
+    result = shim.handle({"method": "tools/call", "params": {"name": "adp___operation_retry", "arguments": {
+        "operation_ref": CALL["request_id"], "tool": CALL["tool"], "arguments": CALL["arguments"]}}})
+    assert result["isError"] is False and provider.calls == 1
+    assert transport.requests[-1].full_url.endswith("/agent/tools/operations/recover")
+    assert "rejected_retry_count" not in shim.load_operation(CALL["request_id"])

@@ -24,6 +24,13 @@ full manual/engine deployment requires a reviewed immutable source revision.
 Existing target authorization and protected deployment environments still apply.
 Providing a source revision does not itself prove compatibility of every image.
 
+Pinned GitHub Knowledge sources keep the Product binding's exact commit, as
+GitLab sources do. Deploy the Gateway bootstrap protocol before promoting the
+ingestion image that advertises `revision_pins`. Older workers are refused for
+pinned sources unless they already carry a native indexing plan for that exact
+commit. Repository and installation checks still apply; a missing or different
+commit never falls back to the default branch.
+
 For a full dispatch while the hold is active, provide the reviewed source and
 `release_receipt_sha256` (the SHA-256 of the exact private release JSON bytes).
 The selected protected deployment environment supplies
@@ -74,8 +81,9 @@ the protected Gateway deployment role reads the same approved receipt from its
 own `ADP_CONTEXT_RELEASE_RECEIPT_URI`, verifies the Gateway image and live
 Gateway schema head, then applies the `adp-product-context-engines` ConfigMap.
 The Gateway environment supplies `ADP_CONTEXT_AVAILABLE_ENGINES` with only
-installed `search-v1` and/or `markdown-v1`; `scip-v1` remains unavailable without
-independent graph proof. The job rolls the main Gateway once, and uses a
+installed `search-v1`, `markdown-v1` and/or `scip-v1`. Structural declaration
+requires a fresh digest-bound [runtime qualification receipt](../../modules/agent-context/docs/parser-isolation-acceptance.md#structural-engine-declaration)
+and live isolation readback; a configuration flag alone is refused. The job rolls the main Gateway once, and uses a
 UID-guarded container-only patch to add the reference to an installed optional
 Chat listener or explicitly registered auxiliary Gateway writer. It does not
 create an absent listener or change TLS, sidecars, or registration. The image
@@ -120,3 +128,27 @@ sidecars and unsuccessful closes remain failed cleanup, not successful qualifica
 No deployment, migration or AWS change is performed by these preparation tests.
 Use the canonical [agent deployment guide](../adp-platform-deployment/deploy-with-agent.md)
 for the applicable operational authorization and verification procedures.
+
+## Recovering a queued Product source that never started
+
+A queue delivery can fail before the worker creates its index run. The source
+then remains queued, and a new native indexing request waits for it. The latest
+completed run displayed on a source card may belong to an earlier attempt.
+
+The contributor or Product owner can inspect the exact current attempt with
+`GET /agent-context/assets/{asset_id}/indexing-recovery`. If
+`can_cancel_unstarted` is true, explicitly cancel that attempt with
+`POST /agent-context/assets/{asset_id}/cancel-unstarted`, supplying a stable UUID
+`request_id`, the returned `attempt_id` as `expected_attempt_id`, and a `reason`
+between 10 and 500 characters. These paths use the normal authenticated Gateway
+API prefix. Keep the same request and arguments after an uncertain response.
+
+The server locks the asset using the ingestion authority lock, rechecks Product
+access and refuses if any index run exists for this attempt or it belongs to a
+current native indexing operation. Native operations retain their own recovery
+gates; this path only fences a legacy queue delivery. A successful
+cancellation invalidates its callback grant and retains a signed audit receipt
+alongside the previous source data. It does not replay a message, change costs,
+claim worker cleanup, or cancel a started run. Inspect any old worker cleanup
+separately. The source becomes failed and can then receive an explicit native
+indexing request under the current configuration and admission gates.

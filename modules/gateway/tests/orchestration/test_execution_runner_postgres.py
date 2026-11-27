@@ -36,6 +36,7 @@ from src.orchestration.models import (
     OrchestrationNode,
     OrchestrationWorkClaim,
 )
+from src.orchestration.supervisor_models import FlowSupervisor, SupervisorCheck, SupervisorGuidance
 from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -99,6 +100,9 @@ async def pg_engine(pg_url):  # noqa: F811
         await connection.run_sync(OrchestrationWorkClaim.__table__.create)
         await connection.run_sync(OrchestrationExecution.__table__.create)
         await connection.run_sync(OrchestrationAction.__table__.create)
+        await connection.run_sync(FlowSupervisor.__table__.create)
+        await connection.run_sync(SupervisorCheck.__table__.create)
+        await connection.run_sync(SupervisorGuidance.__table__.create)
     yield engine
     await engine.dispose()
 

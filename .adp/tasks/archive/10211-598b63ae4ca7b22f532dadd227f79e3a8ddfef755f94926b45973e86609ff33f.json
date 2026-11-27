@@ -1,0 +1,375 @@
+{
+  "version": 2,
+  "issue": 10211,
+  "updated_at": "2026-11-20T15:13:21.421Z",
+  "node_address": "adp-insights-unified-7295/epic-10182/w1/capture",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "scope_hash": "3ad3f8508876c39d29a3621e5ef2a4473fbe5766a1f1b8ddf2826f1c63b1a5c4",
+  "plan": [
+    {
+      "id": "capture",
+      "title": "Preserve source revisions and actual test outcomes in admitted evidence",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "F1",
+        "F5"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "isolation",
+      "title": "Prevent misleading joins and cross-Project publication",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "F2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "recovery",
+      "title": "Make producer retries safe without rewriting evidence history",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "F3",
+        "F4"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10211",
+      "title": "Map immutable requirement revisions and CI case results without synthesizing acceptance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/adapters/requirements.py",
+        "modules/insights/adapters/ci_evidence.py",
+        "modules/insights/schemas/source-evidence-v1.json"
+      ],
+      "note": "Prior completion retained. Controlled mapping fixtures pass in the final Insights suite; frozen requirements remain labelled, not claimed as a live export.",
+      "planStep": {
+        "id": "capture",
+        "title": "Preserve source revisions and actual test outcomes in admitted evidence"
+      },
+      "commits": [
+        "c427a0a"
+      ],
+      "started_at": "2026-11-20T13:56:58.392Z",
+      "finished_at": "2026-11-20T14:01:14.391Z",
+      "run_id": "orch:14f10867-8144-5d0a-bcb9-dea545395a36",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Controlled mapping fixtures pass in the final Insights suite; frozen requirements remain labelled, not claimed as a live export."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10211",
+      "title": "Wire actual CI result publication through controlled admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/insights-ci.yml",
+        "modules/insights/scripts/publish_ci_evidence.py"
+      ],
+      "note": "Prior completion retained; F5 corrects expected-failure reporting. Local runner and mounted admission checks pass. Authorized remote publication was not performed.",
+      "planStep": {
+        "id": "capture",
+        "title": "Preserve source revisions and actual test outcomes in admitted evidence"
+      },
+      "started_at": "2026-11-20T14:01:14.391Z",
+      "finished_at": "2026-11-20T14:01:14.391Z",
+      "run_id": "orch:14f10867-8144-5d0a-bcb9-dea545395a36",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; F5 corrects expected-failure reporting. Local runner and mounted admission checks pass. Authorized remote publication was not performed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10211",
+      "title": "Run deterministic integration fixture for revisions, retries, unrun cases and coverage",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_capture_contract.py",
+        "modules/insights/tests/test_ci_contract.py"
+      ],
+      "note": "Reverified: all 14 capture tests and the complete 198-test Insights runner pass.",
+      "planStep": {
+        "id": "capture",
+        "title": "Preserve source revisions and actual test outcomes in admitted evidence"
+      },
+      "commits": [
+        "f078e17"
+      ],
+      "started_at": "2026-11-20T14:01:14.391Z",
+      "finished_at": "2026-11-20T14:01:14.391Z",
+      "run_id": "orch:14f10867-8144-5d0a-bcb9-dea545395a36",
+      "attempt": 1,
+      "checkpoint_note": "Reverified: all 14 capture tests and the complete 198-test Insights runner pass."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10211",
+      "title": "Separate subject and source identities and expose missing evidence as gaps",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/adapters/ci_evidence.py"
+      ],
+      "note": "Prior completion retained; source isolation regressions pass in the final suite.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent misleading joins and cross-Project publication"
+      },
+      "commits": [
+        "202e614"
+      ],
+      "started_at": "2026-11-20T14:01:14.391Z",
+      "finished_at": "2026-11-20T14:02:02.547Z",
+      "run_id": "orch:14f10867-8144-5d0a-bcb9-dea545395a36",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; source isolation regressions pass in the final suite."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10211",
+      "title": "Run integration fixture for mismatched SHA and incomplete sources",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_capture_contract.py"
+      ],
+      "note": "Reverified mismatched SHA, missing evidence, development deployment and two-source collision assertions.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent misleading joins and cross-Project publication"
+      },
+      "started_at": "2026-11-20T14:02:02.547Z",
+      "finished_at": "2026-11-20T14:02:02.547Z",
+      "run_id": "orch:14f10867-8144-5d0a-bcb9-dea545395a36",
+      "attempt": 1,
+      "checkpoint_note": "Reverified mismatched SHA, missing evidence, development deployment and two-source collision assertions."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10211",
+      "title": "Run negative admission fixture for forged Project and nested foreign reference",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_capture_contract.py"
+      ],
+      "note": "Mounted admission denial and independent absence-of-publication assertions pass.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent misleading joins and cross-Project publication"
+      },
+      "started_at": "2026-11-20T14:02:02.547Z",
+      "finished_at": "2026-11-20T14:02:02.547Z",
+      "run_id": "orch:14f10867-8144-5d0a-bcb9-dea545395a36",
+      "attempt": 1,
+      "checkpoint_note": "Mounted admission denial and independent absence-of-publication assertions pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10211",
+      "title": "Reuse stable producer admission keys and retain revision and attempt history",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/scripts/publish_ci_evidence.py",
+        "modules/insights/adapters/requirements.py"
+      ],
+      "note": "Prior completion retained; retry and history fixtures remain passing.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Make producer retries safe without rewriting evidence history"
+      },
+      "started_at": "2026-11-20T14:02:02.547Z",
+      "finished_at": "2026-11-20T14:08:48.989Z",
+      "run_id": "orch:14f10867-8144-5d0a-bcb9-dea545395a36",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; retry and history fixtures remain passing."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10211",
+      "title": "Run restart/replay integration fixture and compare committed manifest readback",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_capture_contract.py"
+      ],
+      "note": "Lost-response replay, stable keys/digests, retained history and independent manifest readback pass.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Make producer retries safe without rewriting evidence history"
+      },
+      "commits": [
+        "865865e"
+      ],
+      "started_at": "2026-11-20T14:08:48.989Z",
+      "finished_at": "2026-11-20T14:08:48.989Z",
+      "run_id": "orch:14f10867-8144-5d0a-bcb9-dea545395a36",
+      "attempt": 1,
+      "checkpoint_note": "Lost-response replay, stable keys/digests, retained history and independent manifest readback pass."
+    },
+    {
+      "id": "F1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10211:AC-01",
+      "title": "Preserve fixture failures and aggregate subtests without invalid result identities",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "files": [
+        "modules/insights/scripts/publish_ci_evidence.py",
+        "modules/insights/schemas/source-evidence-v1.json",
+        "modules/insights/tests/test_capture_contract.py"
+      ],
+      "note": "Prior repair retained. Fixture and subtest regressions pass; its expected-failure regression is addressed by F5.",
+      "planStep": {
+        "id": "capture",
+        "title": "Preserve source revisions and actual test outcomes in admitted evidence"
+      },
+      "started_at": "2026-11-20T15:06:36.328Z",
+      "finished_at": "2026-11-20T15:06:36.328Z",
+      "run_id": "c1361ab7-0aae-5858-bc49-1c7c7f49b026",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Fixture and subtest regressions pass; its expected-failure regression is addressed by F5."
+    },
+    {
+      "id": "F2",
+      "kind": "code",
+      "criterion": "aws-e/adp#10211:AC-02",
+      "title": "Match planned tests and results using complete qualified references",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "files": [
+        "modules/insights/adapters/ci_evidence.py",
+        "modules/insights/tests/test_capture_contract.py"
+      ],
+      "note": "Prior repair retained; collision regression preserves the second source's unrun test and missing-result gap.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent misleading joins and cross-Project publication"
+      },
+      "started_at": "2026-11-20T15:06:36.328Z",
+      "finished_at": "2026-11-20T15:06:36.328Z",
+      "run_id": "c1361ab7-0aae-5858-bc49-1c7c7f49b026",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; collision regression preserves the second source's unrun test and missing-result gap."
+    },
+    {
+      "id": "F3",
+      "kind": "code",
+      "criterion": "aws-e/adp#10211:AC-03",
+      "title": "Keep test-definition payloads immutable across repeated runs",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "files": [
+        "modules/insights/adapters/ci_evidence.py",
+        "modules/insights/scripts/publish_ci_evidence.py",
+        "modules/insights/schemas/source-evidence-v1.json",
+        "modules/insights/tests/test_capture_contract.py",
+        "modules/insights/README.md"
+      ],
+      "note": "Prior repair retained; immutable-definition, source-metadata and SHA-mismatch regressions pass.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Make producer retries safe without rewriting evidence history"
+      },
+      "started_at": "2026-11-20T15:06:36.328Z",
+      "finished_at": "2026-11-20T15:06:36.328Z",
+      "run_id": "c1361ab7-0aae-5858-bc49-1c7c7f49b026",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; immutable-definition, source-metadata and SHA-mismatch regressions pass."
+    },
+    {
+      "id": "F4",
+      "kind": "code",
+      "criterion": "aws-e/adp#10211:AC-03",
+      "title": "Give each workflow attempt a distinct logical execution identity",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "files": [
+        "modules/insights/adapters/ci_evidence.py",
+        "modules/insights/tests/test_capture_contract.py"
+      ],
+      "note": "Prior repair retained; logical grouping preserves distinct executions and failed/passed history.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Make producer retries safe without rewriting evidence history"
+      },
+      "started_at": "2026-11-20T15:06:36.328Z",
+      "finished_at": "2026-11-20T15:06:36.328Z",
+      "run_id": "c1361ab7-0aae-5858-bc49-1c7c7f49b026",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; logical grouping preserves distinct executions and failed/passed history."
+    },
+    {
+      "id": "F5",
+      "kind": "code",
+      "criterion": "aws-e/adp#10211:AC-01",
+      "title": "Preserve measured expected failures after passing subtests",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "files": [
+        "modules/insights/scripts/publish_ci_evidence.py",
+        "modules/insights/tests/test_capture_contract.py"
+      ],
+      "note": "Reproduced false passes before repair. The new callback records failed assertions and runtime errors without changing unittest policy. Runner-through-admission regression passes within 14 capture tests and the full 198-test suite.",
+      "planStep": {
+        "id": "capture",
+        "title": "Preserve source revisions and actual test outcomes in admitted evidence"
+      },
+      "started_at": "2026-11-20T15:13:21.421Z",
+      "finished_at": "2026-11-20T15:13:21.421Z",
+      "run_id": "c1361ab7-0aae-5858-bc49-1c7c7f49b026",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced false passes before repair. The new callback records failed assertions and runtime errors without changing unittest policy. Runner-through-admission regression passes within 14 capture tests and the full 198-test suite."
+    }
+  ]
+}

@@ -102,7 +102,7 @@ The authenticated caller must still be its original human requester with current
 workspace provisioning authority. The only supported admitted phases are
 `apply-infrastructure`, `bootstrap-workspace` and `prepare-partial-apply`, each with
 its original lifecycle runtime digest and single matching execution descriptor.
-Controller operations and other phases are refused.
+Other phases are refused. Cancelled registered controllers use the limited case below.
 
 Full apply and bootstrap operations must retain the workspace's current native
 registration. A noncurrent `prepare-partial-apply` operation must instead pass
@@ -170,3 +170,19 @@ workspace current operation, source receipt, original reservation, provider
 history and outbox. An `unknown` preparation is not evidence that infrastructure
 was deleted or that a workspace is ready. Ordinary native recovery decisions and
 all paused worker, dispatch and budget boundaries remain in force.
+
+
+## Observe a cancelled registered controller operation
+
+The original human requester can use
+`POST /workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe`
+with the exact `expected_version` and `expected_fence` while dispatch is paused.
+This uses the same bounded observer and Gateway recovery checks above. It accepts
+only a cancelled registered controller admission with an expired held lease,
+unchanged current cluster binding and budget, and no provider call intents or
+allocation resources. It grants no launch or provider execution authority.
+The receipt selects `cancelled-registered-controller`; the installer requires the
+installed worker's `native-controller` mode and no lifecycle state mount for this
+case. Image, entrypoint, identity and other mounts remain unchanged. Inspect the
+native recovery result and normal settlement independently before activation;
+the observation response alone does not establish operation closure.

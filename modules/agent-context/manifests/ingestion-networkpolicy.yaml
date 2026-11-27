@@ -21,6 +21,10 @@ spec:
           podSelector:
             matchLabels:
               k8s-app: kube-dns
+        # EKS Auto Mode DNS has no kube-dns pods. Resolve this host-only CIDR
+        # from the active target cluster before rendering; never open its subnet.
+        - ipBlock:
+            cidr: ${INGESTION_CLUSTER_DNS_CIDR}
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}

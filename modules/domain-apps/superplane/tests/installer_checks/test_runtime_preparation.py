@@ -142,6 +142,7 @@ def contract_input(native):
             "queue_arn",
             "workspace_credentials_secret",
             "provider_secret",
+            "provider_role_arn",
         }
     }
     worker.update(
@@ -215,7 +216,8 @@ def test_contract_reuses_actual_worker_validator_and_fixed_gateway_binding(
         result["terraform_variables"]["installation_id"] == reviewed["installation_id"]
     )
     assert result["registry_proposals"][0]["credential_scopes"] == [
-        "domain:operation-producer"
+        "domain:operation-producer",
+        "credential:assume-role",
     ]
     assert result["registry_proposals"][1]["credential_scopes"] == [
         "domain:operation-executor",

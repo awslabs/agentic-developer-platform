@@ -88,8 +88,29 @@ RUN --network=none python -m pip install --no-index --no-deps /tmp/skypilot-0.14
     && python -m pip check \
     && python -c "import sky, ssl, OpenSSL, cryptography, anyio; assert sky.__version__ == '0.14.3'"
 
+# The pinned upstream adapter uses the SDK's explicit Spot pricing model.
+ADD --checksum=sha256:954c86cc7420781280053e6885261f7de5ef65a2782e43116f76ecfb22919cac \
+    https://files.pythonhosted.org/packages/f5/72/3ffe22c5eaffa277c4d6f832608c51400d0394f70267226cd24301d168b9/nebius-0.6.12-py3-none-any.whl /tmp/nebius-0.6.12-py3-none-any.whl
+RUN --network=none python3 -m pip install --no-index --no-deps /tmp/nebius-0.6.12-py3-none-any.whl \
+    && rm /tmp/nebius-0.6.12-py3-none-any.whl && python3 -m pip check
+
 COPY protect_request_state.py /opt/adp-skypilot/protect_request_state.py
 RUN --network=none python /opt/adp-skypilot/protect_request_state.py
 
 COPY high-maintenance/distrust_system_root.py /opt/adp-system-ca-security/distrust_system_root.py
 RUN --network=none python /opt/adp-system-ca-security/distrust_system_root.py
+
+# Bounded native SkyPilot plugin: provider metadata and reviewed hybrid steps.
+COPY nebius_backend.py /opt/adp-skypilot/nebius_backend.py
+COPY aws_hybrid_backend.py /opt/adp-skypilot/aws_hybrid_backend.py
+COPY aws_native_placement.py /opt/adp-skypilot/aws_native_placement.py
+COPY hybrid/ /opt/adp-skypilot/hybrid/
+COPY plugins.yaml /opt/adp-skypilot/plugins.yaml
+RUN --network=none python - <<'PYTHON'
+import hashlib, json, pathlib, site
+root = pathlib.Path('/opt/adp-skypilot')
+for name, expected in json.loads((root/'hybrid/manifest.json').read_text()).items():
+    assert hashlib.sha256((root/'hybrid'/(name+'.py')).read_bytes()).hexdigest() == expected
+pathlib.Path(site.getsitepackages()[0], 'adp-skypilot-plugin.pth').write_text(str(root)+'\n')
+PYTHON
+ENV SKYPILOT_SERVER_PLUGINS_CONFIG=/opt/adp-skypilot/plugins.yaml

@@ -17,6 +17,8 @@ import time
 import pyarrow as arrow
 import pyarrow.parquet as parquet
 
+from insights.pipelines.publisher import MAX_MANIFEST_BYTES, utc_timestamp, validate_source_bindings
+
 
 MAX_SCAN_BYTES = 256 * 1024 * 1024
 MAX_WORKER_BYTES = 512 * 1024 * 1024
@@ -146,7 +148,7 @@ class PipelineReader:
                 for value in (tenant_id, viewer_id, product_id, project_id)
             )
             or not isinstance(sources, (list, tuple))
-            or not sources
+            or not 1 <= len(sources) <= 20
             or any(not isinstance(source, str) for source in sources)
             or len(sources) != len(set(sources))
             or type(limit) is not int
@@ -210,7 +212,7 @@ class PipelineReader:
             self.storage,
             self.bucket,
             prefix + f"datasets/{version}/manifest.json",
-            8192,
+            MAX_MANIFEST_BYTES,
         )
         try:
             manifest = json.loads(manifest_bytes)
@@ -227,6 +229,8 @@ class PipelineReader:
                 or objects[0]["size"] < 1
             ):
                 raise ValueError
+            if "source_bindings" in manifest:
+                validate_source_bindings(manifest["source_bindings"], sources)
         except (ValueError, KeyError, TypeError):
             raise ReadError(409, "snapshot_incomplete") from None
         if objects[0]["size"] > self.limits["scan"]:
@@ -250,9 +254,13 @@ class PipelineReader:
             ):
                 raise ValueError
             rows = table.to_pylist()
+            selected_sources = {
+                (source["Tool"], source["ConnectionID"], source["Scope"])
+                for source in map(json.loads, sources)
+            }
             if any(
                 (row["tenant_id"], row["project_id"]) != (tenant_id, project_id)
-                or row["provider"] not in ("gitlab", "jenkins")
+                or (row["provider"], row["connection_id"], row["scope"]) not in selected_sources
                 for row in rows
             ):
                 raise ValueError
@@ -290,6 +298,21 @@ class PipelineReader:
                         },
                     }
                 )
+                if row["provider"] == "github":
+                    _, run_id, run_attempt = row["native_id"].rsplit(":", 2)
+                    if not run_id.isdecimal() or not run_attempt.isdecimal() or int(run_attempt) not in range(1, 6):
+                        raise ValueError("invalid GitHub attempt identity")
+                    entries[-1]["source_ref"].update(run_id=run_id, run_attempt=int(run_attempt))
+                    api_url = entries[-1]["url"]
+                    if api_url is not None:
+                        match = re.fullmatch(
+                            rf"https://api\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/{run_id}(?:/attempts/{run_attempt})?", api_url
+                        )
+                        if not match:
+                            raise ValueError("GitHub run URL does not match attempt provenance")
+                        entries[-1]["url"] = (
+                            f"https://github.com/{match.group(1)}/actions/runs/{run_id}/attempts/{run_attempt}"
+                        )
             entries.sort(
                 key=lambda item: (
                     item["provider"],
@@ -310,7 +333,7 @@ class PipelineReader:
             if not isinstance(coverage_window, dict) or set(coverage_window) != {"start", "end"}:
                 raise ValueError
             try:
-                covered = _instant(coverage_window["start"]) <= lower and upper <= _instant(coverage_window["end"])
+                covered = _instant(utc_timestamp(coverage_window["start"])) <= lower and upper <= _instant(utc_timestamp(coverage_window["end"]))
             except ReadError as error:
                 raise ValueError("invalid published window") from error
             reasons = [] if covered else ["window_not_covered"]
@@ -334,6 +357,12 @@ class PipelineReader:
                 if position + limit < len(entries)
                 else None,
             }
+            if "source_bindings" in manifest:
+                response["coverage"]["source_bindings"] = manifest["source_bindings"]
+                response["coverage"]["input_receipts"] = [
+                    {"batch_id": batch["batch_id"], "content_digest": batch["manifest_sha256"]}
+                    for batch in manifest["batches"]
+                ]
             if (
                 len(json.dumps(response, separators=(",", ":")).encode())
                 > MAX_RESPONSE_BYTES

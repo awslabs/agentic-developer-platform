@@ -35,7 +35,18 @@ def _digest(value):
     ).hexdigest()
 
 
+def registered_handoff_digest(handoff):
+    try:
+        return _digest(handoff)
+    except (TypeError, ValueError):
+        raise RegisteredDispatchRefused(
+            "registered planning handoff is invalid"
+        ) from None
+
+
 def _regions(plan):
+    if "aws_native_placement" in plan:
+        return []
     regions = plan.get("regions")
     if regions is None:
         return [plan["region"]]
@@ -57,11 +68,22 @@ def approved_request(
     profile_path,
     adp_org_id,
     now=None,
+    execution_mode=None,
+    model_options=None,
 ):
     """Build the exact reviewable request; the facade still authorizes and stores it."""
     try:
         now = now or datetime.now(UTC)
-        plan = profile["plan"]
+        from superplane_contracts.serving import resolve_serving_profile
+
+        plan = (
+            resolve_serving_profile(profile, handoff, model_options)["plan"]
+            if model_options is not None
+            else profile["plan"]
+        )
+        native_aws = "aws_native_placement" in plan
+        nebius = plan.get("provider") == "nebius"
+        hybrid = plan.get("bootstrap_mode") == "skypilot-hybrid"
         intended = handoff["operation"]
         task = handoff["task"]
         resources = task["resources"]
@@ -91,18 +113,20 @@ def approved_request(
             or intended["workspace"] != principal.workspace_id
             or intended["target"] != binding["cluster_arn"].rsplit("/", 1)[-1]
             or intended["eks_region"] != binding["region"]
-            or intended["provider"] != "aws"
-            or intended["spot"] is not True
+            or intended["provider"] != plan["provider"]
+            or intended["spot"] is not plan["spot"]
             or intended["allowed_regions"] != regions
             or intended["retention"] not in ("retain", "cleanup")
             or intended["join_path_by_region"]
             != {
-                region: "native" if region == binding["region"] else "hybrid"
+                region: "native"
+                if not nebius and region == binding["region"]
+                else "hybrid"
                 for region in regions
             }
             or type(task["num_nodes"]) is not int
             or task["num_nodes"] != plan["node_count"]
-            or resources["use_spot"] is not True
+            or resources["use_spot"] is not plan["spot"]
             or not set(resources)
             <= {
                 "use_spot",
@@ -120,10 +144,14 @@ def approved_request(
             )
             or not isinstance(choices, list)
             or not choices
-            or {choice["region"] for choice in choices} != set(regions)
+            or (
+                any("region" in choice for choice in choices)
+                if native_aws
+                else {choice["region"] for choice in choices} != set(regions)
+            )
             or any(
-                choice.get("cloud") != "aws"
-                or ("use_spot" in choice and choice["use_spot"] is not True)
+                choice.get("cloud") != plan["provider"]
+                or ("use_spot" in choice and choice["use_spot"] is not plan["spot"])
                 or (
                     "any_of" in resources
                     and not set(choice)
@@ -157,9 +185,26 @@ def approved_request(
             or not 0 < seconds <= plan["max_runtime_seconds"]
         ):
             raise ValueError("Spot handoff exceeds installed limits")
+        if execution_mode is not None and (
+            execution_mode != "issue-agent"
+            or plan.get("bootstrap_mode")
+            != ("skypilot-hybrid" if hybrid else "skypilot-native")
+            or (not hybrid and regions != [binding["region"]])
+            or (
+                hybrid
+                and not nebius
+                and not native_aws
+                and (len(regions) != 1 or regions[0] == binding["region"])
+            )
+            or intended["retention"] != "cleanup"
+        ):
+            raise ValueError("direct execution requires bounded native cleanup")
+        if (nebius or hybrid) and execution_mode != "issue-agent":
+            raise ValueError("Hybrid requires original issue execution")
         parameters = {
             "product_run_id": product_run_id,
-            "provider": "aws",
+            "registered_handoff_sha256": registered_handoff_digest(handoff),
+            "provider": plan["provider"],
             "provider_account_id": binding["aws_account_id"],
             "credential_id": binding["credential_reference_id"],
             "credential_service": "aws",
@@ -172,10 +217,23 @@ def approved_request(
             "registered_task_sha256": _digest(task),
             "registered_profile_id": profile_id,
             "registered_regions": json.dumps(regions, separators=(",", ":")),
-            "registered_spot": "true",
+            "registered_spot": "true" if plan["spot"] else "false",
             "registered_deadline_utc": intended["deadline_utc"],
             "registered_retention": intended["retention"],
         }
+        if execution_mode is not None:
+            parameters["registered_execution_mode"] = execution_mode
+        if nebius:
+            parameters["registered_compute_connection"] = json.dumps(
+                plan["compute_connection"], sort_keys=True, separators=(",", ":")
+            )
+        if hybrid:
+            parameters["registered_hybrid"] = json.dumps(
+                plan["hybrid"], sort_keys=True, separators=(",", ":")
+            )
+            parameters["registered_bootstrap"] = "skypilot-hybrid"
+        elif plan.get("bootstrap_mode") == "skypilot-native":
+            parameters["registered_bootstrap"] = "skypilot-native"
         return OperationRequest("provision", operation_id, parameters)
     except (
         AttributeError,
@@ -196,6 +254,30 @@ def execution_profile(profile, binding, cluster_id):
     from copy import deepcopy
 
     plan = profile["plan"]
+    if plan.get("provider") == "nebius":
+        from superplane_executor.deployment_plan import NEBIUS_PROFILE_FIELDS
+
+        selected = deepcopy({key: plan[key] for key in NEBIUS_PROFILE_FIELDS})
+        if "batch_parallelism" in plan:
+            selected["batch_parallelism"] = plan["batch_parallelism"]
+        if (
+            any(
+                plan[key] != binding[field]
+                for key, field in (
+                    ("cluster_arn", "cluster_arn"),
+                    ("endpoint", "endpoint"),
+                    ("namespace", "namespace"),
+                    ("provider_account_id", "aws_account_id"),
+                )
+            )
+            or plan["credential_reference"]["credential_id"]
+            != binding["credential_reference_id"]
+            or plan["credential_reference"]["credential_service"] != "aws"
+        ):
+            raise ValueError("registered Nebius target changed")
+        selected["cluster_id"] = str(cluster_id)
+        selected["physical_gpus"] = plan["physical_gpus"] * plan["node_count"]
+        return selected
     fields = {
         "cluster_id",
         "cluster_arn",
@@ -220,7 +302,33 @@ def execution_profile(profile, binding, cluster_id):
         "max_runtime_seconds",
         "credential_reference",
         "serving_auth_contract",
+        "hybrid",
+        "batch_parallelism",
+        "aws_native_placement",
     }
+    bootstrap = plan.get("bootstrap_mode", "ssm-prepared")
+    if bootstrap == "skypilot-native":
+        if "node_bootstrap" in plan or [
+            region["region"] for region in plan["regions"]
+        ] != [binding["region"]]:
+            raise ValueError(
+                "SkyPilot native bootstrap requires only the cluster's own region"
+            )
+    elif bootstrap == "skypilot-hybrid":
+        regions = _regions(plan)
+        if (
+            (
+                "aws_native_placement" not in plan
+                and (len(regions) != 1 or regions[0] == binding["region"])
+            )
+            or "node_bootstrap" in plan
+            or not isinstance(plan.get("hybrid"), dict)
+        ):
+            raise ValueError(
+                "AWS hybrid requires one remote region and hybrid prerequisites"
+            )
+    elif bootstrap != "ssm-prepared" or "node_bootstrap" not in plan:
+        raise ValueError("registered joining prerequisites missing")
     controller_profile = {key: value for key, value in plan.items() if key in fields}
     controller_profile = deepcopy(controller_profile)
     if (
@@ -236,14 +344,22 @@ def execution_profile(profile, binding, cluster_id):
                 ("provider_account_id", "aws_account_id"),
             )
         )
-        or plan["network"]["cluster"]["cluster_id"] != plan["cluster_id"]
-        or "node_bootstrap" not in plan
-        or not isinstance(plan["regions"], list)
-        or any(not isinstance(region, dict) for region in plan["regions"])
+        or (
+            "network" in plan
+            and plan["network"]["cluster"]["cluster_id"] != plan["cluster_id"]
+        )
+        or (
+            "aws_native_placement" not in plan
+            and (
+                not isinstance(plan.get("regions"), list)
+                or any(not isinstance(region, dict) for region in plan["regions"])
+            )
+        )
     ):
         raise ValueError("registered execution profile identity changed")
     controller_profile["cluster_id"] = str(cluster_id)
-    controller_profile["network"]["cluster"]["cluster_id"] = str(cluster_id)
+    if "network" in controller_profile:
+        controller_profile["network"]["cluster"]["cluster_id"] = str(cluster_id)
     controller_profile["physical_gpus"] = plan["physical_gpus"] * plan["node_count"]
     return controller_profile
 
@@ -253,9 +369,13 @@ def validate_registration_profile(org_id, operation_id, binding, profile_id, pro
 
     This creates no workspace, paid operation, lease or Product run.
     """
-    from superplane_executor.deployment_plan import build_deployment_preview
+    from superplane_executor.deployment_plan import (
+        BATCH_FIELDS,
+        build_deployment_preview,
+    )
 
     selected = execution_profile(profile, binding, profile["plan"]["cluster_id"])
+    kind = selected["workload"]["kind"]
     build_deployment_preview(
         org_id=str(org_id),
         workspace_id=operation_id,
@@ -274,6 +394,12 @@ def validate_registration_profile(org_id, operation_id, binding, profile_id, pro
         },
         name=binding["name"],
         model_options=selected["model_options"],
+        workload_kind=kind,
+        batch_options=(
+            {key: selected["workload"][key] for key in BATCH_FIELDS}
+            if kind == "batch"
+            else None
+        ),
     )
 
 
@@ -282,17 +408,49 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
     from superplane_executor.deployment_plan import (
         DeploymentPreview,
         MODEL_FIELDS,
+        BATCH_FIELDS,
         build_deployment_preview,
         document_digest,
         validate_request,
     )
 
-    request = approved_request(handoff, now=now, **scope)
-    plan = scope["profile"]["plan"]
-    binding = scope["binding"]
+    from superplane_contracts.serving import resolve_serving_profile
+
     try:
+        selected_profile = resolve_serving_profile(
+            scope["profile"], handoff, model_options
+        )
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        raise RegisteredDispatchRefused(
+            "serving request does not fit installed runtime or capacity"
+        ) from None
+    request = approved_request(handoff, now=now, model_options=model_options, **scope)
+    plan = selected_profile["plan"]
+    binding = scope["binding"]
+    nebius = plan.get("provider") == "nebius"
+    regions = (
+        [{"region": name} for name in _regions(plan)]
+        if nebius
+        else plan.get("regions", [])
+    )
+    try:
+        kind = plan["workload"]["kind"]
+        # These are the selected profile's host requirements, not model sizing.
+        # Identify a copied/guessed value before the generic plan error hides it.
+        resources = handoff["task"]["resources"]
+        for field, expected in (
+            ("disk_size", plan["disk_size"]),
+            ("cpus", f"{plan['cpus']}+"),
+            ("memory", f"{plan['memory_gb']}+"),
+        ):
+            if resources.get(field) not in (None, expected):
+                raise RegisteredDispatchRefused(
+                    f"planning.task.resources.{field} differs from the selected "
+                    f"deployment profile; expected {expected}. Read this profile's "
+                    "capacity settings from deploy profiles and rebuild the handoff"
+                )
         if (
-            set(model_options) != MODEL_FIELDS
+            set(model_options) != (set() if kind == "batch" else MODEL_FIELDS)
             or model_options != plan["model_options"]
             or plan["credential_reference"]
             != {
@@ -300,29 +458,29 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
                 "credential_service": "aws",
                 "credential_label": scope["credential_label"],
             }
-            or not isinstance(plan["regions"], list)
-            or any(not isinstance(region, dict) for region in plan["regions"])
+            or not isinstance(regions, list)
+            or any(not isinstance(region, dict) for region in regions)
             or not isinstance(plan["accelerators"], list)
             or {
-                (region["region"], accelerator)
-                for region in plan["regions"]
+                (region, accelerator)
+                for region in (
+                    [None]
+                    if "aws_native_placement" in plan
+                    else [r["region"] for r in regions]
+                )
                 for accelerator in plan["accelerators"]
             }
             != {
-                (choice["region"], f"{gpu}:{count}")
-                for choice in handoff["task"]["resources"]["any_of"]
+                (choice.get("region"), f"{gpu}:{count}")
+                for choice in handoff["task"]["resources"].get(
+                    "any_of", [handoff["task"]["resources"]]
+                )
                 for gpu, count in choice["accelerators"].items()
             }
-            or handoff["task"]["resources"].get("disk_size")
-            not in (None, plan["disk_size"])
-            or handoff["task"]["resources"].get("cpus")
-            not in (None, f"{plan['cpus']}+")
-            or handoff["task"]["resources"].get("memory")
-            not in (None, f"{plan['memory_gb']}+")
         ):
             raise ValueError("registered model or capacity differs")
         controller_profile = execution_profile(
-            scope["profile"], binding, target["cluster_id"]
+            selected_profile, binding, target["cluster_id"]
         )
         controller_profile.update(
             max_cost_micros=int(request.parameters["max_cost_micros"]),
@@ -333,6 +491,10 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             for key in ("cluster_arn", "endpoint", "namespace", "provider_account_id")
         ):
             raise ValueError("registered target changed")
+        if "network" not in controller_profile and request.parameters.get(
+            "registered_bootstrap"
+        ) not in {"skypilot-native", "skypilot-hybrid"}:
+            raise ValueError("registered joining prerequisites missing")
         preview = build_deployment_preview(
             org_id=scope["principal"].org_id,
             workspace_id=scope["principal"].workspace_id,
@@ -342,6 +504,13 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             target=target,
             name=name,
             model_options=model_options,
+            workload_kind=kind,
+            reusable_serving=plan.get("serving_runtime") == "vllm",
+            batch_options=(
+                {key: controller_profile["workload"][key] for key in BATCH_FIELDS}
+                if kind == "batch"
+                else None
+            ),
         )
         parameters = dict(preview.request.parameters)
         document = {
@@ -349,6 +518,8 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             "planning": handoff,
             "product_run_id": scope["product_run_id"],
         }
+        if scope.get("execution_mode") is not None:
+            document["execution_mode"] = scope["execution_mode"]
         parameters["controller_request_sha256"] = document_digest(document)
         parameters.update(
             (key, value)
@@ -356,6 +527,18 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             if key.startswith("registered_") or key == "product_run_id"
         )
         parameters["controller_profile_sha256"] = document_digest(scope["profile"])
+        from superplane_executor.deployment_plan import execution_steps
+
+        if not nebius and "hybrid" not in controller_profile:
+            parameters["execution_steps"] = execution_steps(
+                scope["principal"].org_id,
+                scope["principal"].workspace_id,
+                parameters["allocation_id"],
+                "provision",
+                node_bootstrap="node_bootstrap" in controller_profile,
+                cleanup=parameters["registered_retention"] == "cleanup",
+                direct=parameters.get("registered_execution_mode") == "issue-agent",
+            )
         combined = OperationRequest("provision", request.idempotency_key, parameters)
         validate_request(
             combined,
@@ -405,7 +588,11 @@ async def registered_destination(db, org_id, workspace_id, *, for_update=False):
     if row is None:
         raise RegisteredDispatchRefused("registered deployment destination unavailable")
     try:
-        binding = binding_for_registered_target(*row)
+        from app.services.registered_membership import registration_membership
+
+        binding = binding_for_registered_target(
+            *row, *await registration_membership(db, row[0], for_update=for_update)
+        )
     except ValueError:
         raise RegisteredDispatchRefused(
             "registered deployment destination changed"
@@ -428,7 +615,7 @@ async def preview_registered(db, org_id, workspace_id, body):
         raise RegisteredDispatchRefused("registered deployment authority unavailable")
     row, receipt = await registered_destination(db, org_id, workspace_id)
     if (
-        body.expected_namespace is not None
+        getattr(body, "expected_namespace", None) is not None
         and body.expected_namespace != receipt["namespace"]
     ):
         raise RegisteredDispatchRefused(
@@ -448,10 +635,23 @@ async def preview_registered(db, org_id, workspace_id, body):
         raise RegisteredDispatchRefused(
             "registered installed execution profile unavailable"
         ) from None
-    from superplane_executor.deployment_plan import MODEL_FIELDS
+    from superplane_executor.deployment_plan import BATCH_FIELDS, MODEL_FIELDS
+    from app.schemas.proxy import CreateBatchRequest
+
+    batch = isinstance(body, CreateBatchRequest)
+    workload = profile["plan"]["workload"]
+    if workload["kind"] != ("batch" if batch else "serving") or (
+        batch
+        and body.batch_options.model_dump()
+        != {key: workload[key] for key in BATCH_FIELDS}
+    ):
+        raise RegisteredDispatchRefused(
+            "registered workload differs from the installed profile"
+        )
 
     return approved_preview(
         body.planning,
+        execution_mode=getattr(body, "execution_mode", None),
         principal=principal,
         operation_id=str(body.operation_id),
         product_run_id=body.product_run_id,
@@ -469,7 +669,9 @@ async def preview_registered(db, org_id, workspace_id, body):
             "provider_account_id": binding["aws_account_id"],
         },
         name=body.name,
-        model_options={key: getattr(body, key) for key in MODEL_FIELDS},
+        model_options={}
+        if batch
+        else {key: getattr(body, key) for key in MODEL_FIELDS},
     )
 
 

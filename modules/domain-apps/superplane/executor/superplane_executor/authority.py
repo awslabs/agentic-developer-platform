@@ -331,14 +331,30 @@ class GatewayAuthority:
         }
 
     async def preflight(self, operation):
+        registered = operation.request.parameters.get("product_run_id") is not None
+        if registered:
+            from .provider_session import session_for
+            from .registered_readiness import PREFLIGHT, admitted_preflight
+
+            body = {"operation_id": operation.grant.lease.operation_id}
+            result = await self.post(PREFLIGHT, body)
+            binding, _ = admitted_preflight(result, operation)
+            # Metadata deliberately reports no delivery. Require the maintained
+            # brokered session path and its real STS caller-identity proof too.
+            session = await session_for(self, operation, binding["region"])
+            if session._superplane_role_arn != binding["role_arn"]:
+                raise OperationRefused("registered provider role changed")
+            current, _ = admitted_preflight(await self.post(PREFLIGHT, body), operation)
+            if current != binding:
+                raise OperationRefused("registered Product target changed")
+            return
         if getattr(self, "brokered_provider", False):
+            body = {"operation_id": operation.grant.lease.operation_id}
             lifecycle = json.loads(operation.request.parameters["lifecycle_request"])
+            body["region"] = lifecycle["region"]
             result = await self.post(
                 "/internal/v1/controller-execution/provider-preflight",
-                {
-                    "operation_id": operation.grant.lease.operation_id,
-                    "region": lifecycle["region"],
-                },
+                body,
             )
             if result.get("admits_work") is not True:
                 raise OperationRefused("paid provider credential unavailable")

@@ -1,6 +1,6 @@
 """Native lifecycle worker preparation and deployment-owned configuration.
 
-Controller-only projections remain inert. Native lifecycle activation requires
+Both native modes remain paused until activation, which requires
 separate authenticated prepared and executable checks in the maintained installer.
 """
 
@@ -16,6 +16,67 @@ from .config import MODULE, SCHEMA, digest, https_origin, image, require
 COMPONENT = "superplane-paid-worker"
 WORKER = "superplane-paid-worker"
 UNAVAILABLE = "paid-worker-binding-attestation-unavailable"
+
+
+def nebius_profile(env, profile):
+    """Nebius compute credentials are distinct from its AWS EKS/SSM identity."""
+    from .controller_profiles import registered_contract
+
+    if not registered_contract()(profile):
+        return False
+    plan = profile["plan"]
+    target = profile.get("selector", profile.get("binding"))
+    account = target["aws_account_id"]
+    credential = plan.get("credential_reference", {})
+    if not (
+        isinstance(credential, dict)
+        and plan.get("provider_account_id") == account
+        and re.fullmatch(
+            rf"arn:aws:eks:[a-z0-9-]+:{account}:cluster/[A-Za-z0-9_-]+",
+            str(plan.get("cluster_arn", "")),
+        )
+        and credential.get("credential_service") == "aws"
+        and credential.get("credential_id") == target["credential_reference_id"]
+        and isinstance(credential.get("credential_label"), str)
+        and credential["credential_label"]
+        and re.fullmatch(
+            rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]+",
+            str(plan.get("hybrid", {}).get("role_arn", "")),
+        )
+    ):
+        return False
+    if "binding" in profile and any(
+        plan.get(key) != target[key] for key in ("cluster_arn", "endpoint", "namespace")
+    ):
+        return False
+    management = env.get("management_workspace")
+    if management:
+        authorities = [
+            a["document"]
+            for a in env.get("credential_controller", {}).get("authorities", [])
+            if a["document"]["cluster_id"] == management["cluster_id"]
+        ]
+        if len(authorities) != 1:
+            return False
+        authority = authorities[0]
+        expected = authority["target"]
+        if (
+            plan.get("cluster_id") != management["cluster_id"]
+            and plan.get("cluster_arn") != expected["cluster_arn"]
+        ):
+            return True
+        if plan.get("cluster_id") != management["cluster_id"]:
+            return False
+        return authority["target"] == authority["management_target"] and all(
+            plan.get(key) == expected[field]
+            for key, field in {
+                "provider_account_id": "account_id",
+                "cluster_arn": "cluster_arn",
+                "endpoint": "endpoint",
+                "certificate_authority": "certificate_authority_data",
+            }.items()
+        )
+    return True
 
 
 def validate(env, lock, *, retain_worker=False):
@@ -49,7 +110,11 @@ def validate(env, lock, *, retain_worker=False):
                 "lifecycle_policy_sha256",
             }
             if lifecycle
-            else {"workspace_credentials_secret", "provider_secret"}
+            else {
+                "workspace_credentials_secret",
+                "provider_secret",
+                "provider_role_arn",
+            }
         ),
         "paid_worker",
     )
@@ -121,17 +186,38 @@ def validate(env, lock, *, retain_worker=False):
             config["workspace_credentials_secret"] != "superplane-workspace-access",
             "paid_worker cannot use read-only manager credentials",
         )
+    if not lifecycle:
+        require(
+            isinstance(config["provider_role_arn"], str)
+            and re.fullmatch(
+                r"arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+",
+                config["provider_role_arn"],
+            ),
+            "native controller requires its explicit SkyPilot provider role",
+        )
+        registered = (
+            env.get("controller_profiles", {})
+            .get("tenants", {})
+            .get(env["org_id"], {})
+            .get("registered_profiles", {})
+        )
+        require(
+            all(
+                nebius_profile(env, profile)
+                if profile.get("plan", {}).get("provider") == "nebius"
+                else profile.get("binding", profile.get("selector", {})).get("role_arn")
+                == config["provider_role_arn"]
+                for profile in registered.values()
+            ),
+            "registered AWS profiles must match the installed SkyPilot provider identity; Nebius profiles require their own compute and AWS hybrid bindings",
+        )
     schema = config["operation_schema"]
     require(
         isinstance(schema, str)
         and SCHEMA.fullmatch(schema)
         and schema != "public"
-        and (
-            (schema != env.get("database", {}).get("schema"))
-            if lifecycle
-            else (schema == env.get("database", {}).get("schema"))
-        ),
-        "paid_worker native lifecycle requires separate domain and operation schemas",
+        and schema != env.get("database", {}).get("schema"),
+        "paid_worker requires separate domain and operation schemas",
     )
     if lifecycle:
         require(
@@ -313,6 +399,28 @@ def project(env, lock, docs):
         for value in pod["volumes"]
         if lifecycle or value["name"] not in {"state", "policy"}
     ]
+    if not lifecycle and env.get("controller_profiles", {}).get("tenants", {}).get(
+        env["org_id"], {}
+    ).get("registered_profiles"):
+        from .controller_profiles import DIRECTORY, FILENAME, PATH, projection
+
+        profiles = projection(env)
+        pod["volumes"].append(
+            {
+                "name": "controller-profiles",
+                "configMap": {
+                    "name": profiles["name"],
+                    "optional": False,
+                    "items": [{"key": FILENAME, "path": FILENAME}],
+                },
+            }
+        )
+        worker["volumeMounts"].append(
+            {"name": "controller-profiles", "mountPath": DIRECTORY, "readOnly": True}
+        )
+        worker["env"].append(
+            {"name": "SUPERPLANE_CONTROLLER_PROFILES_FILE", "value": PATH}
+        )
     for volume in pod["volumes"]:
         if lifecycle and volume["name"] == "state":
             volume["persistentVolumeClaim"]["claimName"] = config[
@@ -466,7 +574,10 @@ def preparation_report(env, lock):
 
 
 def require_activation_available(env):
-    if env.get("paid_worker", {}).get("mode") == "native-lifecycle":
+    if env.get("paid_worker", {}).get("mode") in {
+        "native-lifecycle",
+        "native-controller",
+    }:
         validate(env, None)
         return
     if env.get("paid_worker"):

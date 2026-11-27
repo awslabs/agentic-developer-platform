@@ -5,7 +5,10 @@ import asyncio
 import os
 from pathlib import Path
 import shlex
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +19,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ImageRuntimeTest(unittest.TestCase):
+    def test_worker_cold_start_with_docker_copy_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            packaged = Path(directory)
+            for line in (ROOT / "worker/Dockerfile").read_text().splitlines():
+                fields = shlex.split(line)
+                if not fields or fields[0] != "COPY":
+                    continue
+                destination = packaged / fields[-1].removeprefix("/app/")
+                for source in fields[1:-1]:
+                    original = ROOT.parents[1] / source
+                    target = destination / original.name if fields[-1].endswith("/") and original.is_file() else destination
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if original.is_dir():
+                        shutil.copytree(original, target, dirs_exist_ok=True)
+                    else:
+                        shutil.copyfile(original, target)
+            environment = {**os.environ, "AWS_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "testing",
+                           "AWS_SECRET_ACCESS_KEY": "testing", "AWS_EC2_METADATA_DISABLED": "true",
+                           "L5_INSIGHTS_EVIDENCE_BUCKET": "example-bucket", "L5_INSIGHTS_EVIDENCE_KMS_KEY": "example-key",
+                           "INSIGHTS_GATEWAY_URL": "https://gateway.example", "INSIGHTS_PROFILE_URL": "https://profile.example",
+                           "INSIGHTS_CATALOG_URL": "https://catalog.example", "INSIGHTS_ADMISSION_ENABLED": "false"}
+            result = subprocess.run([sys.executable, "-I", "-c",
+                "import sys; sys.path.insert(0, sys.argv[1]); import server; assert server.health() == {'status': 'ok'}",
+                str(packaged)], cwd=directory, env=environment, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_restricted_contexts_include_every_docker_copy_source(self):
         spec = importlib.util.spec_from_file_location("publisher", ROOT / "scripts/publish-emitter-image.py")
         publisher = importlib.util.module_from_spec(spec)
@@ -34,8 +63,8 @@ class ImageRuntimeTest(unittest.TestCase):
         expected = {
             "emitter": ["server.py", "usage_adapter.py", "registry_adapter.py",
                         "registry_runtime.py", "s3_admission.py"],
-            "worker": ["server.py", "pipeline_runtime.py", "dataset_runtime.py", "schedule_runtime.py", "registry_adapter.py", "registry_runtime.py",
-                       "s3_admission.py"],
+            "worker": ["server.py", "pipeline_runtime.py", "story_runtime.py", "deployment_runtime.py", "repository_deployments.py", "dataset_runtime.py", "publication_refresh.py", "schedule_runtime.py", "source_refresh.py", "continuous_runtime.py", "registry_adapter.py", "registry_runtime.py",
+                       "s3_admission.py", "upload_sessions.py", "story_history.py", "jira_snapshot.py", "source.py"],
         }
         for service, modules in expected.items():
             with self.subTest(service=service):
@@ -59,18 +88,20 @@ class ImageRuntimeTest(unittest.TestCase):
             "INSIGHTS_GATEWAY_URL": "https://gateway.example",
             "INSIGHTS_PROFILE_URL": "https://gateway.example/v1/products",
             "INSIGHTS_CATALOG_URL": "https://gateway.example/v1/catalog",
+            "INSIGHTS_SOURCE_REFRESH_ENABLED": "true",
+            "INSIGHTS_SERVICE_GATEWAY_URL": "https://service.example/dev",
         }
         spec = importlib.util.spec_from_file_location("worker_server", ROOT / "worker" / "server.py")
         module = importlib.util.module_from_spec(spec)
-        with patch.dict(os.environ, settings), patch.object(sys, "path", [str(ROOT.parent), str(ROOT / "worker"), str(ROOT / "emitter"), *sys.path]):
+        with patch.dict(os.environ, settings), patch.object(sys, "path", [str(ROOT.parent), str(ROOT), str(ROOT / "worker"), str(ROOT / "emitter"), *sys.path]):
             spec.loader.exec_module(module)
         routes = {(path, tuple(sorted(method.upper() for method in methods)))
                   for path, methods in module.app.openapi()["paths"].items()}
         self.assertIn(("/engineering-insights/v1/projects/{project_id}/registry/products/{product_id}/facts/{source}/{mapping}/{revision}", ("GET",)), routes)
         self.assertIn(("/health", ("GET",)), routes)
         self.assertEqual({path for path, methods in routes if "POST" in methods},
-                         {"/internal/v1/pipelines/publish", "/internal/v2/datasets/publish",
-                          "/internal/v2/datasets/slots/tick"})
+                          {"/internal/v1/pipelines/publish", "/internal/v1/stories/publish", "/internal/v1/deployments/publish", "/internal/v1/jira-snapshots/publish", "/internal/v2/datasets/publish", "/internal/v2/datasets/refresh",
+                           "/internal/v2/datasets/slots/tick", "/internal/v2/sources/slots/tick", "/internal/v2/sources/continuous/tick"})
         self.assertEqual(module.health(), {"status": "ok"})
         self.assertTrue(hasattr(module.results, "ResultsReader"))
 
@@ -83,6 +114,9 @@ class ImageRuntimeTest(unittest.TestCase):
                     "tenant_id": "tenant", "project_id": "project", "product_id": "product",
                     "admission_ids": ["a" * 64], "generation": 1})
                 self.assertEqual(dataset.status_code, 403)
+                refresh = await client.post("/internal/v2/datasets/refresh", json={
+                    "tenant_id": "tenant", "project_id": "project", "product_id": "product"})
+                self.assertEqual(refresh.status_code, 403)
                 slot = await client.post("/internal/v2/datasets/slots/tick")
                 self.assertEqual(slot.status_code, 403)
                 return await client.get("/engineering-insights/v1/projects/project/registry/products/product/facts/adp.profile/map/rev")

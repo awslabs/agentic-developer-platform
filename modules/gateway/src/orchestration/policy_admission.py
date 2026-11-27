@@ -84,6 +84,7 @@ from .models import (
 from .repository_connection import node_provider_scope
 from .stage_attempts import stage_attempts
 from .state import NodeState
+from .supervisor_budget import settled_cost as supervisor_settled_cost
 
 logger = logging.getLogger(__name__)
 
@@ -503,6 +504,7 @@ async def _observed_spend(
         # These are overlapping flow-wide readings, not additive charges. Never
         # lower the SQL observation or discard failed-call bounds in the meter.
         total = max(total, meter.total_usd)
+    total += await supervisor_settled_cost(session, org_id=org_id, flow_slug=flow_slug)
     return SpendObservation(total_usd=total, settled_node_ids=frozenset(settled), unexecuted_eval_ids=frozenset(unexecuted_evals))
 
 

@@ -191,6 +191,10 @@ spec:
             - configMapRef:
                 name: adp-product-context-engines
                 optional: true
+            # The optional Insights rollout owns its private routes and flags.
+            - configMapRef:
+                name: adp-insights-runtime
+                optional: true
             # The fenced connector handoff owns this release configuration.
             - configMapRef:
                 name: adp-tool-adapter-runtime

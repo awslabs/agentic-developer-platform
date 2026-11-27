@@ -358,7 +358,8 @@ def test_workflow_wrappers_keep_source_token_local_and_preserve_paid_cli():
         )
         assert checkout["with"] == {"fetch-depth": "0", "persist-credentials": "false"}
         assert any(
-            step.get("uses") == "./.github/actions/trusted-build"
+            step.get("uses") == "./.github/actions/aws-workflow-config"
+            and step.get("with", {}).get("profile") == "superplane-build"
             for step in job["steps"]
         )
         for step in job["steps"]:

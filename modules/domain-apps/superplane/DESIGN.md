@@ -1,5 +1,45 @@
 # Superplane authoritative design
 
+Management namespace executions reuse the installed member credential projection
+for workloads and the installed issuer for original-allocation Node operations.
+The existing issue-agent finalization and cleanup actions retain SSM/provider/UID
+checks; current Pod placement reads Nodes through the same execution API. See
+[management workspace Node access](installation/MANAGEMENT-WORKSPACE-NODES.md)
+for the optional installation inputs and external actor-role trust prerequisite.
+
+Serving replicas are part of the approved workload plan and actual Kubernetes
+Deployment. Readiness verifies every original replica and provider placement.
+Nebius capacity supports serving as well as batch; node count follows the selected
+capacity and prepared network roster. Reusable `serving_runtime: vllm` profiles
+accept model and sizing options from each request, preserving the installed
+provider, image, connection and workspace envelope. See the
+[serving runtime](images/serving/README.md) for image and profile setup.
+
+The original issue agent reuses the maintained
+[hybrid node scripts](agent/skills/skypilot/references/hybrid-node-scripts.md)
+for nodeadm, NVIDIA runtime and WireGuard/DNAT configuration on its owned GPU
+nodes and the selected existing gateway. The execution API sequences these fixed
+scripts through existing SkyPilot and SSM requests. The agent reviews exact
+serving CSRs and verifies actual CUDA, inference or NCCL workloads and teardown.
+
+An installation configures the selected Nebius account through the existing owner
+installation path using [Nebius connection setup](installation/NEBIUS-CONNECTION.md).
+Private local or native-vault-delivered service-account JSON is projected only
+to SkyPilot's standard credential directory. Normal rendering preserves the
+explicit credential, tenant and project binding for authentication and the
+pre-create guard. Credential projection alone does not prove provider execution,
+hybrid joining or workload success; the integrated original-issue path and its
+independent acceptance checks are described below. No new broker or paid worker
+is introduced.
+
+Original issue-agent execution can be enabled through the existing
+[paused runtime maintenance](installation/RUNTIME-MAINTENANCE.md) plan with
+`direct_execution: true`. Only the API mounts the existing SkyPilot service token;
+its installed service URL and discovered management endpoint are explicit runtime
+settings. The original agent sequences the approved launch, workload and cleanup.
+The paid worker and dispatch flag remain paused, and existing scoped NetworkPolicy
+is preserved. This mode may retain the independently sourced worker unchanged.
+
 A new workspace can receive its own lifecycle policy through the maintained
 [paused installation extension](installation/WORKSPACE-POLICY-EXTENSION.md). The
 owner reviews one added workspace policy, a new immutable ConfigMap and exactly
@@ -1488,3 +1528,56 @@ exact immutable access-entry ARN to the existing installer role, with at most a
 two-hour time condition. An additionally scoped STS session performs native
 revocation. Review saved plans and remove the policy after verified cleanup;
 provider trust and standing runtime authority remain unchanged.
+
+
+Registered native AWS Spot requests may explicitly seal `execution_mode: issue-agent`
+into their reviewed preview. The original GitHub agent then sequences finite
+`POST /workspaces/{workspace_id}/deployments/{dep_id}/execution` launch/down calls
+and observes their exact durable SkyPilot request IDs with GET. The API reuses
+existing approval, budget, outbox delivery, execution lease and inventory records;
+it never starts a second worker. `SUPERPLANE_DIRECT_EXECUTION_ENABLED` enables
+this finite path independently of paused paid-worker dispatch. The trusted API
+holds the SkyPilot credential and uses the existing Product credential broker
+for independent AWS and EKS observations. It reports capacity and Node absence;
+the agent separately applies the returned approved workload manifest and records
+its actual workload UID, CUDA results, logs and cleanup. Capacity success is not
+a claim that the workload ran successfully.
+
+
+### Original-issue Nebius hybrid execution
+
+Version 5 profiles keep the registered AWS EKS account/credential separate from
+an explicit Nebius credential, tenant, project and region. The current issue
+admission checks the personal credential owner's consent before quota reservation
+and on every execution request. Installed profile and reviewed request seal Spot
+choice, physical GPUs per node, node count, runtime, budget and public hybrid
+inputs. A backend pre-create guard validates the effective provider configuration
+and selected physical preset before security-group or compute creation.
+
+The original issue agent sequences launch, node WireGuard, gateway WireGuard,
+SSM activation/join, node finalization, down and exact hybrid cleanup through the
+existing execution API. Long node steps submit to SkyPilot's existing native LONG
+request machinery; the API stores their preselected request UUID before sending
+and returns promptly. Only public metadata and authenticated ciphertext enter
+SkyPilot request storage. Private activation material is decrypted in the backend
+and delivered to the fixed reviewed script through SSH stdin. There is no new ADP
+worker, service, queue or database table. Gateway actions use the exact installed
+EC2 gateway via SSM and contain public script inputs only.
+
+Existing provider-call journals and controller execution accounting retain the
+public request handles, activation IDs, per-node bindings and cumulative provider
+resource IDs. The API independently correlates node name/UID, SSM activation,
+provider instance, advertised IP and GPU readiness. The original agent applies
+UID-fenced allocation labels and the approved workload; it verifies actual logs,
+inference or both distributed-training ranks rather than treating capacity as a
+workload result. Request `observed` distinguishes confirmed effects from a native
+provider request that has merely reached `SUCCEEDED`.
+
+Cleanup observes instances, disks, GPU clusters and managed security groups,
+with static public IP creation disabled. It also observes original Kubernetes
+node absence, exact gateway cleanup command receipts and SSM activation/managed
+registration absence before shared inventory sealing and settlement. Existing
+shared networking and unrelated objects remain outside this allocation. Follow
+[the packaged execution procedure](agent/skills/skypilot/references/nebius-issue-execution.md)
+within the original authorization and retain its terminal receipt. Source tests
+are separate from actual cloud provisioning and workload acceptance.

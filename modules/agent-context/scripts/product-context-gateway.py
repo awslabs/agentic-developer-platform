@@ -93,12 +93,18 @@ def verify_context(receipt, read=command):
             raise ValueError("Scaled ingestion worker differs from selected release")
 
 
-def verify_gateway(receipt, engines, read=command):
+def verify_gateway(receipt, engines, read=command, *, qualification=None):
     selected = engines.split(",")
     if (not selected or len(set(selected)) != len(selected)
-            or not set(selected) <= {"search-v1", "markdown-v1"}
+            or not set(selected) <= {"search-v1", "markdown-v1", "scip-v1"}
             or not receipt.get("schema_heads", {}).get("gateway")):
         raise ValueError("Only independently supported installed engines may be declared")
+    if 'scip-v1' in selected:
+        verifier = runpy.run_path(str(Path(__file__).with_name('product-parser-qualification.py')))
+        verifier['verify'](receipt, qualification, read)
+        verify_context(receipt, read)
+    elif qualification is not None:
+        raise ValueError('Parser qualification requires an explicit structural engine declaration')
     components = receipt["components"]
     gateway, pods = deployment_replicas("bedrockgateway", "adp-gateway", components["gateway"]["image"], read)
     references = next(container for container in gateway["spec"]["template"]["spec"]["containers"]
@@ -145,12 +151,14 @@ def installed_writers(receipt, inventory, read=command):
     return installed
 
 
-def declare(receipt, engines, read=command, run=subprocess.run, inventory="[]"):
-    installed = verify_gateway(receipt, engines, read)
+def declare(receipt, engines, read=command, run=subprocess.run, inventory="[]", *, qualification=None):
+    installed = verify_gateway(receipt, engines, read, qualification=qualification)
     installed.update(installed_writers(receipt, inventory, read))
     manifest = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {
         "name": CONFIG_MAP, "namespace": "adp-gateway"},
         "data": {"PRODUCT_CONTEXT_AVAILABLE_ENGINES": engines}}
+    if qualification is not None:
+        manifest['data']['PRODUCT_STRUCTURE_PARSER_IMAGE'] = qualification['image']
     run(["kubectl", "apply", "-n", "adp-gateway", "-f", "-"], input=json.dumps(manifest),
         text=True, check=True, capture_output=True)
     for name, (deployment, _, container_name) in installed.items():
@@ -191,6 +199,11 @@ def declare(receipt, engines, read=command, run=subprocess.run, inventory="[]"):
                           "-c", container_name, "--", "printenv", "PRODUCT_CONTEXT_AVAILABLE_ENGINES"])
             if value.strip() != engines:
                 raise ValueError("Gateway replica lacks the declared engines")
+            if qualification is not None:
+                parser_image = read(['kubectl', 'exec', '-n', 'adp-gateway', pod['metadata']['name'],
+                                     '-c', container_name, '--', 'printenv', 'PRODUCT_STRUCTURE_PARSER_IMAGE'])
+                if parser_image.strip() != qualification['image']:
+                    raise ValueError('Gateway replica lacks the qualified parser image')
 
 
 def main():
@@ -199,14 +212,24 @@ def main():
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--engines", default="")
     parser.add_argument("--verify-context", action="store_true")
+    parser.add_argument('--parser-qualification', type=Path)
+    parser.add_argument('--parser-qualification-sha256')
     args = parser.parse_args()
     raw = args.receipt.read_bytes()
     if not re.fullmatch(r"[0-9a-f]{64}", args.sha256) or hashlib.sha256(raw).hexdigest() != args.sha256:
         raise ValueError("Selected release receipt digest differs")
+    qualification = None
+    if args.parser_qualification is not None or args.parser_qualification_sha256 is not None:
+        if args.parser_qualification is None or not re.fullmatch(r'[0-9a-f]{64}', args.parser_qualification_sha256 or ''):
+            raise ValueError('Both exact parser qualification inputs are required')
+        proof = args.parser_qualification.read_bytes()
+        if len(proof) > 65536 or hashlib.sha256(proof).hexdigest() != args.parser_qualification_sha256:
+            raise ValueError('Parser qualification receipt digest differs')
+        qualification = json.loads(proof)
     if args.verify_context:
         verify_context(json.loads(raw))
     else:
-        declare(json.loads(raw), args.engines, inventory=os.environ.get("ADP_GATEWAY_WRITER_INVENTORY", "[]"))
+        declare(json.loads(raw), args.engines, inventory=os.environ.get("ADP_GATEWAY_WRITER_INVENTORY", "[]"), qualification=qualification)
 
 
 if __name__ == "__main__":

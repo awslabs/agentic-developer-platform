@@ -20,9 +20,12 @@ from harness_jobs.store import _record, stored_outcome
 from .cleanup_graph import canonical, digest, header
 from .cleanup_recipes import network_recipes
 from .node_inventory import decode as node_identity
+from .node_inventory import hybrid_provider_id
 
 
-def document(operation, target, plan, resources, calls, network, revision):
+def document(
+    operation, target, plan, resources, calls, network, revision, hybrid_commands=()
+):
     """Build only from original durable membership and validated source calls."""
     lease = operation.grant.lease
     creates = {c["idempotency_key"]: c["operation_kind"] for c in calls}
@@ -76,6 +79,30 @@ def document(operation, target, plan, resources, calls, network, revision):
     for ref in nodes:
         identity = node_identity(ref)
         instance = identity["provider_id"].split("/")[-1]
+        if identity["provider_id"].startswith("eks-hybrid:///"):
+            if identity["provider_id"] != hybrid_provider_id(
+                plan.data["cluster_arn"], instance
+            ):
+                raise OperationRefused("snapshot hybrid Node target differs")
+            matches = []
+            for command in hybrid_commands:
+                receipt = json.loads(command["result"] or "{}")
+                if (
+                    command["purpose"] == "hybrid-bootstrap"
+                    and command["state"] == "succeeded"
+                    and command["operation_id"] == lease.operation_id
+                    and command["plan_digest"] == operation.plan_digest
+                    and command["region"] == identity["region"]
+                    and command["step_key"] in creates
+                    and creates[command["step_key"]] == "run-node-bootstrap"
+                    and receipt.get("managed_instance_id") == instance
+                    and receipt.get("node_uid") == identity["uid"]
+                    and receipt.get("contract_sha256") == command["contract_sha256"]
+                ):
+                    matches.append(command["instance_id"])
+            if len(matches) != 1:
+                raise OperationRefused("snapshot hybrid Node source is not unique")
+            instance = matches[0]
         if (
             plan.resource_reference("instance", instance, identity["region"])
             not in compute
@@ -141,12 +168,18 @@ async def capture(finalizer, operation, target, plan, assessment):
     if (
         operation.request.action != "provision"
         or "controller_deployment_id" not in operation.request.parameters
+        or assessment.may_mark_released
     ):
         return None
     finalizer.provider.workspace.require_dedicated_node_authority(target)
     inventory = assessment.inventory
     lease = operation.grant.lease
     allocation = operation.request.parameters["allocation_id"]
+    hybrid_commands = ()
+    if "hybrid" in (plan.node_bootstrap or {}):
+        from .node_command_inventory import rows as command_rows
+
+        hybrid_commands = await command_rows(finalizer.provider, operation)
     if (
         not inventory
         or not inventory.complete
@@ -267,7 +300,14 @@ async def capture(finalizer, operation, target, plan, assessment):
                 else []
             )
             value = document(
-                operation, target, plan, rows, calls, network, inventory.revision
+                operation,
+                target,
+                plan,
+                rows,
+                calls,
+                network,
+                inventory.revision,
+                hybrid_commands,
             )
             stored = await db.fetchrow(
                 "SELECT * FROM controller_cleanup_snapshots WHERE source_operation_id=$1",
@@ -410,9 +450,9 @@ async def retained(connection, source, snapshot):
     return value
 
 
-async def select(connection, source, graph=None):
+async def select(domain_connection, source, graph=None, *, operation_connection):
     """Read-only selection of source-owned evidence; no capture or fencing."""
-    snapshot = await connection.fetchrow(
+    snapshot = await domain_connection.fetchrow(
         "SELECT * FROM controller_cleanup_snapshots WHERE source_operation_id=$1 AND org_id=$2 AND workspace_id=$3",
         source["operation_id"],
         source["org_id"],
@@ -422,7 +462,7 @@ async def select(connection, source, graph=None):
         raise OperationRefused(
             "staged cleanup requires a retained original source snapshot"
         )
-    value = await retained(connection, source, snapshot)
+    value = await retained(operation_connection, source, snapshot)
     expected = header(value)
     if graph is not None and graph != expected:
         raise OperationRefused("cleanup graph differs from its original snapshot")

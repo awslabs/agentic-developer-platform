@@ -54,6 +54,7 @@ JOIN harness_approval_consumption a ON a.operation_id=o.operation_id
 JOIN harness_dispatch_outbox b ON b.operation_id=o.operation_id
 LEFT JOIN harness_operation_leases l ON l.operation_id=o.operation_id
 WHERE a.reservation_state IN ('confirmed','retained','released')
+ AND COALESCE(o.request_payload::jsonb->'parameters'->>'registered_execution_mode','') <> 'issue-agent'
  AND l.closed_at IS NULL
  AND (l.attempts IS NULL OR l.max_attempts IS NULL OR l.attempts<l.max_attempts)
  AND ((l.holder IS NOT NULL AND (l.expires_at<=clock_timestamp()
@@ -162,7 +163,12 @@ class ProducerTransport:
             # exception is unchanged. Remove once root-caused.
             logger.warning(
                 "operation producer post refused: route=%s status_code=%s body_len=%s body_excerpt=%r",
-                route, response.status_code, len(response.content), response.content[:2000],
+                route,
+                response.status_code,
+                len(response.content),
+                b"<redacted issue admission>"
+                if route == "/issue-admission"
+                else response.content[:2000],
             )
             raise RuntimeError("operation producer refused or unavailable")
         value = response.json()
@@ -197,6 +203,7 @@ class OperationDispatcher:
         interval=5,
         enabled=True,
         settlement_delivery=None,
+        result_delivery=None,
     ):
         self.connect, self.transport, self.policy_for = connect, transport, policy_for
         self.domain_connect = domain_connect
@@ -206,6 +213,7 @@ class OperationDispatcher:
         self.enabled = enabled
         self.interval = interval
         self.settlement_delivery = settlement_delivery
+        self.result_delivery = result_delivery
         self._task = None
         self._settlement_task = None
         self._recovery_cursor = ""
@@ -226,7 +234,9 @@ class OperationDispatcher:
         # Bounded: a long-running process must not grow this dict without limit
         # as distinct operations churn through recovery over days of uptime.
         if len(self._recent_recovery_dispatch) > 1000:
-            oldest = min(self._recent_recovery_dispatch, key=self._recent_recovery_dispatch.get)
+            oldest = min(
+                self._recent_recovery_dispatch, key=self._recent_recovery_dispatch.get
+            )
             del self._recent_recovery_dispatch[oldest]
             # #10264 diagnostic: this eviction was completely silent, so a dict
             # that is actually hitting the 1000-entry cap -- one of the three
@@ -239,7 +249,8 @@ class OperationDispatcher:
             logger.warning(
                 "Operation recovery cooldown entry evicted (1000-entry cap): "
                 "operation_id=%s dict_size=%s",
-                oldest, len(self._recent_recovery_dispatch) + 1,
+                oldest,
+                len(self._recent_recovery_dispatch) + 1,
             )
 
     async def _policy(self, org_id):
@@ -417,7 +428,27 @@ class OperationDispatcher:
                     "SELECT expires_at FROM operation_approvals WHERE approval_id=$1",
                     row["approval_id"],
                 )
-                return original["expires_at"] if original is not None else None
+                if original is not None:
+                    return original["expires_at"]
+                # Child approvals are explicit derivations, not new human rows.
+                # The normal sweep excludes issue-agent operations; retain the
+                # correct boundary for callers inspecting their original expiry.
+                child = await connection.fetchrow(
+                    "SELECT LEAST(c.expires_at,p.deadline,a.expires_at) AS expires_at "
+                    "FROM capacity_allocations c JOIN capacity_requests p "
+                    "ON p.id=c.capacity_request_id AND p.org_id=c.org_id "
+                    "AND p.workspace_id=c.workspace_id AND p.requester=c.requester "
+                    "JOIN operation_approvals a ON a.approval_id=p.approval_id "
+                    "AND a.org_id=p.org_id AND a.workspace_id=p.workspace_id "
+                    "AND a.requester=p.requester AND a.plan_digest=p.plan_digest "
+                    "WHERE c.id=$1 AND c.org_id=$2 AND c.workspace_id=$3 "
+                    "AND c.request_digest=$4",
+                    row["approval_id"],
+                    row["org_id"],
+                    row["workspace_id"],
+                    row["plan_digest"],
+                )
+                return child["expires_at"] if child is not None else None
         except UndefinedTableError:
             return None
 
@@ -501,15 +532,16 @@ class OperationDispatcher:
             return True
         from superplane_executor.deployment_registry import registration_values
 
-        async with self.connect() as connection:
+        async with self.connect() as connection, self.domain_connect() as domain:
             values = await registration_values(
-                connection,
+                domain,
+                operation_connection=connection,
                 operation_id=row["operation_id"],
                 org_id=row["org_id"],
                 workspace_id=row["workspace_id"],
                 deployment_id=deployment_id,
             )
-            registered = await connection.fetchrow(
+            registered = await domain.fetchrow(
                 "SELECT * FROM controller_deployment_operations WHERE operation_id=$1",
                 row["operation_id"],
             )
@@ -613,6 +645,16 @@ class OperationDispatcher:
                 "SELECT * FROM harness_operations WHERE operation_id=$1",
                 envelope.operation_id,
             )
+        if (
+            row is not None
+            and decode_payload(row["request_payload"]).parameters.get(
+                "registered_execution_mode"
+            )
+            == "issue-agent"
+        ):
+            # The original authenticated issue invocation performs finite API calls.
+            # Never dispatch a second worker, including stale queued envelopes.
+            return False
         if row is None or row["state"] not in {"pending", "running"}:
             logger.warning(
                 "Operation delivery refused (operation not pending/running): "
@@ -817,7 +859,10 @@ class OperationDispatcher:
                         candidate["operation_id"],
                     )
                     continue
-                if payload_digest(decode_payload(row["request_payload"])) != row["plan_digest"]:
+                if (
+                    payload_digest(decode_payload(row["request_payload"]))
+                    != row["plan_digest"]
+                ):
                     logger.warning(
                         "Operation recovery skipped (payload digest mismatch): operation_id=%s",
                         candidate["operation_id"],
@@ -889,7 +934,9 @@ class OperationDispatcher:
                     logger.warning(
                         "Operation recovery skipped (policy/binding org mismatch): operation_id=%s "
                         "policy_adp_org_id=%s binding_adp_org_id=%s",
-                        candidate["operation_id"], policy.adp_org_id, binding["adp_org_id"],
+                        candidate["operation_id"],
+                        policy.adp_org_id,
+                        binding["adp_org_id"],
                     )
                     continue
                 request = {
@@ -934,7 +981,9 @@ class OperationDispatcher:
                 # near `RECOVERY_COOLDOWN_SECONDS`).
                 logger.warning(
                     "Operation recovery dispatch deferred: operation_id=%s dispatcher_id=%s",
-                    candidate["operation_id"], id(self), exc_info=True,
+                    candidate["operation_id"],
+                    id(self),
+                    exc_info=True,
                 )
         return tuple(delivered)
 
@@ -947,6 +996,7 @@ class OperationDispatcher:
                 "JOIN harness_operations o ON o.operation_id=b.operation_id "
                 "AND o.org_id=b.org_id AND o.workspace_id=b.workspace_id "
                 "WHERE b.delivered_at IS NULL AND b.abandoned_at IS NULL "
+                "AND COALESCE(o.request_payload::jsonb->'parameters'->>'registered_execution_mode','') <> 'issue-agent' "
                 "AND (b.claimed_until IS NULL OR b.claimed_until<now()) "
                 "AND o.operation_id>$1 ORDER BY o.operation_id LIMIT 100",
                 self._dispatch_cursor,
@@ -1053,7 +1103,9 @@ class OperationDispatcher:
             )
 
     def start_settlement_delivery(self):
-        if self.settlement_delivery is not None and self._settlement_task is None:
+        if (
+            self.settlement_delivery is not None or self.result_delivery is not None
+        ) and self._settlement_task is None:
             self._settlement_task = asyncio.create_task(
                 self._run_settlements(), name="superplane-recovery-settlements"
             )
@@ -1061,9 +1113,14 @@ class OperationDispatcher:
     async def settle_once(self):
         # Native terminal receipts must remain deliverable while paid work is
         # paused. The receiver still checks their closed claim and ownership.
-        if self.settlement_delivery is None:
-            return ()
-        return await self.settlement_delivery.drain_once()
+        settled = ()
+        try:
+            if self.settlement_delivery is not None:
+                settled = await self.settlement_delivery.drain_once()
+        finally:
+            if self.result_delivery is not None:
+                await self.result_delivery.drain_once()
+        return settled
 
     async def _run_settlements(self):
         while True:

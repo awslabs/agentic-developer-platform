@@ -2,6 +2,7 @@ package worker
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -136,6 +137,29 @@ func TestCommittedReceiptAfterLostAcknowledgementDoesNotReopenCell(test *testing
 	}
 }
 
+func TestStoryRecoveryRequiresReaderBeforePublication(test *testing.T) {
+	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	want := Result{BatchID: batchIdentity("job", "attempt"), ContentDigest: strings.Repeat("a", 64), Items: 1}
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/internal/v1/collection-jobs/tenant/job/receipt" {
+			test.Errorf("recovery continued without a durable reader: %s", request.URL.Path)
+			response.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(response).Encode(map[string]any{
+			"job_id": "job", "tenant_id": "tenant", "state": "succeeded", "attempt_id": "attempt", "lease_fence": 1,
+			"receipt": want, "publication_required": true, "story_history": true,
+		})
+	}))
+	defer server.Close()
+	gateway := &Gateway{URL: server.URL, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil }}
+	result, err := Run(test.Context(), Config{TenantID: "tenant", JobID: "job", ClaimKey: "original-claim"}, gateway, nil)
+	if err != ErrWork || result != want || !gateway.PublicationRequired || !gateway.RecoveredClaim.StoryHistory {
+		test.Fatalf("unpublished story receipt was acknowledged without a reader: %+v %v", result, err)
+	}
+}
+
 func TestPickupRecoversAcknowledgmentLoss(test *testing.T) {
 	if sealedBatchAttempt("job", "job", "original", "sealed") != "original" ||
 		sealedBatchAttempt("job", "foreign", "original", "sealed") != "" ||
@@ -196,9 +220,10 @@ func TestGatewayCommittedReceiptRecovery(test *testing.T) {
 		test.Skip("requires gateway test bridge with real Product work lifecycle")
 	}
 	var config struct {
-		URL      string `json:"url"`
-		ClaimKey string `json:"claim_key"`
-		Claim    Claim  `json:"claim"`
+		URL                 string `json:"url"`
+		ClaimKey            string `json:"claim_key"`
+		Claim               Claim  `json:"claim"`
+		PublicationRequired bool   `json:"publication_required"`
 	}
 	if err := json.Unmarshal([]byte(fixture), &config); err != nil {
 		test.Fatal(err)
@@ -214,7 +239,8 @@ func TestGatewayCommittedReceiptRecovery(test *testing.T) {
 	restarted := &Gateway{URL: config.URL, Client: http.DefaultClient, Sign: func(*http.Request, []byte) error { return nil }}
 	for retry := 0; retry < 2; retry++ {
 		got, err := Run(test.Context(), Config{TenantID: config.Claim.TenantID, JobID: config.Claim.JobID, ClaimKey: config.ClaimKey}, restarted, nil)
-		if err != nil || got != want {
+		if got != want || restarted.PublicationRequired != config.PublicationRequired ||
+			config.PublicationRequired && !errors.Is(err, ErrWork) || !config.PublicationRequired && err != nil {
 			test.Fatalf("restart failed to recover original receipt without cell access: %+v %v", got, err)
 		}
 		if restarted.Claim.AttemptID != "" || len(restarted.Contexts) != 0 {

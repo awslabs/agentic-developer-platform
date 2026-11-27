@@ -557,3 +557,30 @@ export async function getProductIndexRequest(productId: string, operationId: str
   if (result.operation_id !== operationId) throw new Error('Could not confirm indexing progress.');
   return result;
 }
+
+export interface ArchitectureView {
+  id: string;
+  product_id: string;
+  name: string;
+  source_ids: string[];
+  created_at: string;
+}
+
+export async function listArchitectureViews(productId: string, signal?: AbortSignal): Promise<ArchitectureView[]> {
+  const result = await apiClient.get<{ product_id: string; items: ArchitectureView[] }>(
+    `/agent-context/products/${encodeURIComponent(productId)}/architecture-views`, signal);
+  if (result.product_id !== productId || !Array.isArray(result.items) || result.items.some(view => view.product_id !== productId)) {
+    throw new Error('Saved views are unavailable');
+  }
+  return result.items;
+}
+
+export async function saveArchitectureView(productId: string, viewId: string, name: string, sourceIds: string[]): Promise<ArchitectureView> {
+  return apiClient.put<ArchitectureView>(`/agent-context/products/${encodeURIComponent(productId)}/architecture-views/${encodeURIComponent(viewId)}`, {
+    name, source_ids: sourceIds,
+  });
+}
+
+export async function deleteArchitectureView(productId: string, viewId: string): Promise<void> {
+  await apiClient.delete(`/agent-context/products/${encodeURIComponent(productId)}/architecture-views/${encodeURIComponent(viewId)}`);
+}

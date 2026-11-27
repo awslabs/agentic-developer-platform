@@ -1182,7 +1182,9 @@ async def _handle_understand(
     return result
 
 
-async def _handle_product_understand(arguments: dict[str, Any], caller: CallerPrincipal) -> dict[str, Any]:
+async def _handle_product_understand(
+    arguments: dict[str, Any], caller: CallerPrincipal
+) -> dict[str, Any]:
     target = arguments.get("target")
     asset_id = arguments.get("asset_id")
     max_depth = arguments.get("max_depth", 3)
@@ -1193,8 +1195,16 @@ async def _handle_product_understand(arguments: dict[str, Any], caller: CallerPr
         return {"error": "Invalid Product structural target or traversal bounds", "code": "invalid_product_structure"}
     try:
         publication = read_product_structure(
-            state.db_pool, state.acl_store, caller, caller.product_id, asset_id,
-            s3_client=state.s3_client, bucket=config.s3_bucket,
+            state.db_pool,
+            state.acl_store,
+            caller,
+            caller.product_id,
+            asset_id,
+            s3_client=state.s3_client,
+            bucket=config.s3_bucket,
+            target=target,
+            max_nodes=max_nodes,
+            max_depth=max_depth,
         )
     except HTTPException as error:
         return {"error": "Product structure not found" if error.status_code == 404 else "Product structure unavailable",
@@ -1202,7 +1212,9 @@ async def _handle_product_understand(arguments: dict[str, Any], caller: CallerPr
     return understand_product_structure(publication, target, max_depth=max_depth, max_nodes=max_nodes)
 
 
-async def _handle_product_impact(arguments: dict[str, Any], caller: CallerPrincipal) -> dict[str, Any]:
+async def _handle_product_impact(
+    arguments: dict[str, Any], caller: CallerPrincipal
+) -> dict[str, Any]:
     diff = arguments.get("diff")
     base_revision = arguments.get("base_revision")
     head_revision = arguments.get("head_revision")
@@ -1216,10 +1228,32 @@ async def _handle_product_impact(arguments: dict[str, Any], caller: CallerPrinci
             or type(max_nodes) is not int or not 1 <= max_nodes <= 200):
         return {"error": "Invalid qualified diff or traversal bounds", "code": "invalid_product_impact"}
     try:
+        from door.product_diff_impact import parse_diff
+
+        paths = sorted(
+            {
+                change[key]
+                for change in parse_diff(diff)
+                for key in ("old_path", "new_path")
+                if change[key]
+            }
+        )
+        if len(paths) > 32:
+            raise ValueError("Product impact supports at most 32 changed paths per request")
         base, head = read_product_impact_publications(
-            state.db_pool, state.acl_store, caller, caller.product_id,
-            arguments["source_binding_id"], base_revision, head_revision,
-            s3_client=state.s3_client, bucket=config.s3_bucket)
+            state.db_pool,
+            state.acl_store,
+            caller,
+            caller.product_id,
+            arguments["source_binding_id"],
+            base_revision,
+            head_revision,
+            s3_client=state.s3_client,
+            bucket=config.s3_bucket,
+            paths=paths,
+            max_nodes=max_nodes,
+            max_depth=max_depth,
+        )
         changes = resolve_diff_changes(diff, base, head)
         result = recommend_impact(changes, base, head, max_depth=max_depth, max_nodes=max_nodes)
     except ValueError:

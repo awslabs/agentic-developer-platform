@@ -10,11 +10,11 @@
 #   docker push ${ECR_REGISTRY}/agent-context/ingestion:latest
 # Use the same immutable ADP security build as the search Deployment.
 # Override ZOEKT_IMAGE only together with the serving image.
-ARG ZOEKT_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-zoekt@sha256:29e0ded26418f3f1546a3758a10786f78e822ece44379ccc304598d274d50eed
+ARG ZOEKT_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-zoekt@sha256:300851a81193a685c0b7dd43f4d0f14d6fc8d8d21a764804205ef21ad9035be8
 ARG PILLOW_SECURITY_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:7b3df072a13b928bddbf70d71735fdc8572006442048868914627ebc8e635b68
 
 FROM ${PILLOW_SECURITY_IMAGE} AS pillow-security
-FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-ingestion@sha256:934b09fa0c9d4f52c90c68fa9227ba890ecadb303f8cff01a533fac3062c6c10 AS high-security-tools
+FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-ingestion@sha256:0623b0090781399f623eefe3fa7d61b6a247b30d928dc7846e8e7f688e5eb398 AS high-security-tools
 
 FROM public.ecr.aws/docker/library/ruby:3.4.11-slim-trixie@sha256:5b53e16f47e05acae56897d0f96b9d03dcb4563276e71c96415bf7777c9ba207 AS ruby-security
 FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-deepwiki@sha256:782f7587ec1a803231eb0fa38518975842d1748df09a6b20f179af1caedf823b AS curl-security
@@ -170,7 +170,8 @@ RUN crawl4ai-setup && python -m playwright install chromium
 # them those scripts die at import, which is the correct failure mode but a
 # needless one — they are listed here and asserted by the smoke check below.
 COPY config.py telemetry.py tracing.py metrics.py s3_store.py wiki_store.py guide_adapters.py code_embedder.py sbom_parser.py db.py stage_tracker.py capability_plan.py github_auth.py scope.py status_callback.py ingestion_result.py registry_reader.py lang_go.py url_denylist.py url_fetch.py browser_fetch.py s3_source_guard.py source_admission.py repo_acl.py job_client.py gitlab_snapshot.py receive-job.py queue-refresh.py stored_code_index.py /app/
-COPY scip_ingester.py scip_indexer.py scip_neptune_csv.py scip_neptune_loader.py product_structure.py product_structure_producer.py /app/
+COPY scip_ingester.py scip_indexer.py scip_neptune_csv.py scip_neptune_loader.py product_structure.py product_structure_producer.py product_publication_pages.py /app/
+COPY product_parser_backend.py parser_transport.py scip_structure_wire.py /app/
 COPY iac_terraform_parser.py iac_neptune_csv.py /app/
 COPY source_snapshot.py isolated_runner.py isolated_parser.py dep_preparation.py \
      parser_capability.py parser_manifest.py parser_publisher.py /app/

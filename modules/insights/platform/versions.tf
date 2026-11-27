@@ -58,6 +58,11 @@ variable "enable_worker_repository" {
   default     = false
   description = "Operator-approved first-time worker repository creation; default infrastructure stages do not create it."
 }
+variable "enable_collector_repository" {
+  type        = bool
+  default     = false
+  description = "Create the persistent Go collector image repository before installing collection cells."
+}
 variable "deployment_role_boundaries" {
   type        = map(string)
   default     = {}
@@ -113,10 +118,87 @@ variable "l5_authority_gateway_url" {
 variable "insights_gateway_url" {
   type        = string
   default     = ""
-  description = "Operator-approved HTTPS Gateway origin for registry authorization."
+  description = "Operator-approved HTTPS Gateway base URL for registry authorization, including its API path when deployed behind a proxy."
   validation {
-    condition     = var.insights_gateway_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", var.insights_gateway_url))
-    error_message = "Registry authority requires a protected HTTPS origin without path or credentials."
+    condition     = var.insights_gateway_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*$", var.insights_gateway_url))
+    error_message = "Registry authority requires a protected HTTPS base URL without credentials, query, fragment or traversal."
+  }
+}
+
+variable "insights_service_gateway_url" {
+  type        = string
+  default     = ""
+  description = "Explicit IAM-authenticated Gateway base URL for internal continuous collection routes."
+  validation {
+    condition     = var.insights_service_gateway_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*$", var.insights_service_gateway_url))
+    error_message = "Provide an explicit HTTPS authority without credentials, query, fragment or traversal."
+  }
+}
+
+variable "insights_export_gateway_url" {
+  type        = string
+  default     = ""
+  description = "Explicit IAM-authenticated Gateway base URL for delegated export routes, including the agent prefix where required."
+  validation {
+    condition     = var.insights_export_gateway_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*$", var.insights_export_gateway_url))
+    error_message = "Provide an explicit HTTPS authority without credentials, query, fragment or traversal."
+  }
+}
+
+variable "insights_admission_enabled" {
+  type        = bool
+  default     = false
+  description = "Enable authenticated sealed-batch admission after workload IAM and source authority are ready."
+}
+
+variable "insights_source_refresh_enabled" {
+  type        = bool
+  default     = false
+  description = "Install the optional one-minute Insights controller for an admitted collector cell."
+}
+
+variable "insights_continuous_iam_admitted" {
+  type        = bool
+  default     = false
+  nullable    = false
+  description = "Preserve operator-admitted continuous worker permissions independently of controller installation. This changes IAM only; source authorization and runtime activation remain separate."
+}
+
+variable "insights_native_refresh_enabled" {
+  type        = bool
+  default     = false
+  description = "Admit native source publication with current signed service selections and scoped evidence uploads."
+}
+
+variable "insights_cell_id" {
+  type        = string
+  default     = ""
+  description = "Existing authorized collector cell selected for the optional controller."
+  validation {
+    condition     = var.insights_cell_id == "" || can(regex("^[a-zA-Z0-9_-]{1,36}$", var.insights_cell_id))
+    error_message = "Provide an existing collector cell identifier, not a token or grant list."
+  }
+}
+
+variable "insights_dataset_publication_enabled" {
+  type        = bool
+  default     = false
+  description = "Enable the worker's authenticated immutable dataset publisher. Does not enable a collection schedule."
+}
+
+variable "insights_story_trace_enabled" {
+  type        = bool
+  default     = false
+  description = "Enable the worker's currently authorized story/history reader."
+}
+
+variable "worker_cursor_secret_name" {
+  type        = string
+  default     = ""
+  description = "Existing adp-insights Kubernetes Secret containing cursor-signing-key. Secret material is never a Terraform input."
+  validation {
+    condition     = var.worker_cursor_secret_name == "" || can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", var.worker_cursor_secret_name))
+    error_message = "Supply a Kubernetes Secret name, not secret material."
   }
 }
 
@@ -171,6 +253,10 @@ data "aws_prefix_list" "s3" {
   name = "com.amazonaws.${var.aws_region}.s3"
 }
 
+data "aws_eks_cluster" "insights" {
+  name = data.terraform_remote_state.platform.outputs.eks_cluster_name
+}
+
 data "aws_vpc_endpoint" "sts" {
   vpc_id       = data.terraform_remote_state.platform.outputs.vpc_id
   service_name = "com.amazonaws.${var.aws_region}.sts"
@@ -195,6 +281,8 @@ locals {
   images      = { for name, image in { emitter = var.emitter_image, distiller = var.distiller_image, worker = var.worker_image } : name => image if image != "" }
   registry_https_origins = toset([for url in compact([
     var.insights_gateway_url, var.insights_profile_url, var.insights_catalog_url,
+    var.insights_source_refresh_enabled ? var.insights_service_gateway_url : "",
+    var.insights_source_refresh_enabled && var.insights_native_refresh_enabled ? var.insights_export_gateway_url : "",
     var.emitter_image != "" && startswith(var.l5_authority_gateway_url, "https://") ? var.l5_authority_gateway_url : ""
   ]) : regex("^https://[^/]+", url)])
 }

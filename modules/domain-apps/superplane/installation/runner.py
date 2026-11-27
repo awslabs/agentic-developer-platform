@@ -545,12 +545,17 @@ class Installer:
         self.controller_profiles()
 
     def controller_profiles(self, probe=None):
-        from .controller_profiles import VERIFY_PROGRAM, policy, verify_result
+        from .controller_profiles import (
+            VERIFY_PROGRAM,
+            policy,
+            policy_environment,
+            verify_result,
+        )
 
         encoded = policy(self.env)
         if encoded is None:
             return
-        values = {"SUPERPLANE_INSTALLATION_PROFILES": encoded}
+        values = policy_environment(encoded)
         if probe is not None:
             result = probe.run(
                 "superplane-api", ["python", "-c", VERIFY_PROGRAM], values=values
@@ -564,8 +569,7 @@ class Installer:
                     "--network=none",
                     "--entrypoint",
                     "python",
-                    "--env",
-                    "SUPERPLANE_INSTALLATION_PROFILES",
+                    *[arg for key in values for arg in ("--env", key)],
                     image(self.lock, "superplane-api"),
                     "-c",
                     VERIFY_PROGRAM,
@@ -1305,6 +1309,8 @@ class Installer:
         from .terraform_sources import stage_control_plane
 
         stage_control_plane(tf, self.lock)
+        from .management_workspace import actor_roles
+
         variables = {
             "environment": self.env["environment"],
             "account_id": self.env["account_id"],
@@ -1316,6 +1322,7 @@ class Installer:
             "jwt_secret_name": self.env["secrets"]["observation"],
             "cors_allowed_origins": [self.env["origin"]],
             "api_producer_role": self.env.get("api_producer_role"),
+            "management_workspace_actor_roles": actor_roles(self.env),
             "lifecycle_observation_regions": self.env.get(
                 "lifecycle_observation", {}
             ).get("regions", []),
@@ -1694,19 +1701,27 @@ class Installer:
                 d
                 for d in self.docs
                 if not managed(self.env, d)
-                and d["kind"]
-                in {
-                    "Namespace",
-                    "ServiceAccount",
-                    "NetworkPolicy",
-                    "ConfigMap",
-                    "Service",
-                    "PodDisruptionBudget",
-                    "ScaledJob",
-                    "TriggerAuthentication",
-                    "Role",
-                    "RoleBinding",
-                }
+                and (
+                    d["kind"]
+                    in {
+                        "Namespace",
+                        "ServiceAccount",
+                        "NetworkPolicy",
+                        "ConfigMap",
+                        "Service",
+                        "PodDisruptionBudget",
+                        "ScaledJob",
+                        "TriggerAuthentication",
+                        "Role",
+                        "RoleBinding",
+                    }
+                    or (
+                        self.env.get("management_workspace")
+                        and d["kind"] in {"ClusterRole", "ClusterRoleBinding"}
+                        and d["metadata"]["name"]
+                        == "superplane-management-allocation-nodes"
+                    )
+                )
             ]
         )
         mappings = [
@@ -2030,7 +2045,10 @@ class Installer:
                     == worker_paused,
                     "Scoped paid worker rollout must remain paused",
                 )
-                if self.env["paid_worker"]["mode"] == "native-lifecycle":
+                if self.env["paid_worker"]["mode"] in {
+                    "native-lifecycle",
+                    "native-controller",
+                }:
                     binding = next(
                         doc
                         for doc in self.docs
@@ -2641,7 +2659,8 @@ class Installer:
                 runtime.get("mode")
                 == (
                     "full"
-                    if self.env.get("paid_worker", {}).get("mode") == "native-lifecycle"
+                    if self.env.get("paid_worker", {}).get("mode")
+                    in {"native-lifecycle", "native-controller"}
                     else "management"
                 )
                 and runtime.get("release_id") == self.release
@@ -2991,16 +3010,13 @@ class Installer:
                     self.phase(
                         "adapter-stage-verification", lambda: verify(self, token)
                     )
-                    if (
-                        not self.control_plane_only
-                        or self.env.get("paid_worker", {}).get("mode")
-                        == "native-lifecycle"
+                    if not self.control_plane_only or lifecycle_worker.enabled(
+                        self.env
                     ):
                         self.phase("adapter-activation", lambda: activate(self))
                 self.phase("private-verification", self.private_services)
                 if self.env.get("api_adapters") and (
-                    not self.control_plane_only
-                    or self.env.get("paid_worker", {}).get("mode") == "native-lifecycle"
+                    not self.control_plane_only or lifecycle_worker.enabled(self.env)
                 ):
                     from .adapter_staging import verify_active
 

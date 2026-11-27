@@ -207,6 +207,16 @@ class S3Admission:
                 return None
             raise
 
+    def read_sealed_upload_object(self, session, index, max_bytes):
+        key = self._upload_prefix(session["tenant_id"], session["project_id"]) + \
+            "objects/{}/{}".format(self._part(session["session_id"]), index)
+        try:
+            return self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read(max_bytes + 1)
+        except ClientError as error:
+            if _missing(error):
+                return None
+            raise
+
     def upload_manifest(self, tenant_id, project_id, session_id):
         prefix = self._upload_prefix(tenant_id, project_id)
         manifest = self._read(prefix + "manifests/{}.json".format(self._part(session_id)))
@@ -224,6 +234,7 @@ class S3Admission:
         if published:
             if published[0] != manifest:
                 raise ValueError("conflicting upload manifest")
+            self._index_committed_upload(session, manifest)
             return False
         state_key = prefix + "states/{}.json".format(self._part(session["session_id"]))
         first = False
@@ -253,7 +264,101 @@ class S3Admission:
             existing = self._read(key)
             if existing is None or existing[0] != manifest:
                 raise ValueError("conflicting upload manifest")
+        self._index_committed_upload(session, manifest)
         return first
+
+    def _index_committed_upload(self, session, manifest):
+        tenant_id, project_id = session["tenant_id"], session["project_id"]
+        admission_id = session["session_id"]
+        committed = self.upload_manifest(tenant_id, project_id, admission_id)
+        if (committed is None or committed[0] != manifest
+                or (manifest["tenant_id"], manifest["project_id"], manifest["receipt"]["admission_id"]) !=
+                (tenant_id, project_id, admission_id)):
+            raise ValueError("index requires committed admission")
+        key = (self._upload_prefix(tenant_id, project_id) + "pending/product={}/{}.json".format(
+            self._part(session["product_id"]), self._part(admission_id)))
+        data = {"admission_id": admission_id, "product_id": session["product_id"],
+                "manifest_sha256": hashlib.sha256(json.dumps(
+                    manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+        try:
+            self._put(key, data, IfNoneMatch="*")
+        except ClientError as error:
+            if not _raced(error):
+                raise
+            existing = self._read(key)
+            if existing is None or existing[0] != data:
+                raise ValueError("conflicting committed admission index") from error
+
+    def _admission_page(self, prefix, limit, token):
+        if type(limit) is not int or not 0 < limit <= 100:
+            raise ValueError("invalid admission page limit")
+        if token is not None and (not isinstance(token, str) or not token):
+            raise ValueError("invalid admission page cursor")
+        page = self.client.list_objects_v2(Bucket=self.bucket, Prefix=prefix, MaxKeys=limit,
+                                           **({"ContinuationToken": token} if token else {}))
+        return page.get("Contents", []), page.get("NextContinuationToken")
+
+    def repair_committed_index(self, tenant_id, project_id, product_id, *, cursor=None, limit=100):
+        if cursor is not None and (not isinstance(cursor, dict)
+                                   or cursor.get("phase") not in ("manifests", "states")
+                                   or set(cursor) != {"phase", "token"}):
+            raise ValueError("invalid repair cursor")
+        phase = cursor["phase"] if cursor else "manifests"
+        prefix = self._upload_prefix(tenant_id, project_id)
+        entries, next_token = self._admission_page(prefix + phase + "/", limit,
+                                                    cursor["token"] if cursor else None)
+        for entry in entries:
+            key = entry["Key"]
+            if not key.endswith(".json"):
+                continue
+            admission_id = key.rsplit("/", 1)[-1][:-5]
+            session = self.upload_session(tenant_id, project_id, admission_id)
+            if session is None or session[0]["product_id"] != product_id:
+                continue
+            committed = self.upload_manifest(tenant_id, project_id, admission_id)
+            if committed:
+                self._index_committed_upload(session[0], committed[0])
+        if next_token:
+            return {"phase": phase, "token": next_token}
+        return {"phase": "states", "token": None} if phase == "manifests" else None
+
+    def repair_pending_admissions(self, tenant_id, project_id, product_id, *, limit=100):
+        key = self._upload_prefix(tenant_id, project_id) + "repair/product={}.json".format(
+            self._part(product_id))
+        checkpoint = self._read(key)
+        cursor = self.repair_committed_index(
+            tenant_id, project_id, product_id,
+            cursor=checkpoint[0]["cursor"] if checkpoint else None, limit=limit)
+        data = {"cursor": cursor, "generation": checkpoint[0]["generation"] + 1 if checkpoint else 1}
+        try:
+            self._put(key, data, **({"IfMatch": checkpoint[1]} if checkpoint else {"IfNoneMatch": "*"}))
+        except ClientError as error:
+            if not _raced(error):
+                raise
+            return None
+        return cursor
+
+    def list_committed_admissions(self, tenant_id, project_id, product_id, *, cursor=None, limit=100):
+        prefix = (self._upload_prefix(tenant_id, project_id) + "pending/product={}/".format(
+            self._part(product_id)))
+        entries, next_token = self._admission_page(prefix, limit, cursor)
+        admissions = []
+        for entry in entries:
+            indexed = self._read(entry["Key"])
+            if indexed is None:
+                raise ValueError("committed admission index disappeared")
+            record = indexed[0]
+            admission_id = record["admission_id"]
+            session = self.upload_session(tenant_id, project_id, admission_id)
+            committed = self.upload_manifest(tenant_id, project_id, admission_id)
+            if (entry["Key"] != prefix + self._part(admission_id) + ".json"
+                    or session is None or session[0]["product_id"] != product_id or committed is None
+                    or record != {"admission_id": admission_id, "product_id": product_id,
+                                  "manifest_sha256": hashlib.sha256(json.dumps(
+                                      committed[0], sort_keys=True, separators=(",", ":")).encode()).hexdigest()}):
+                raise ValueError("committed admission index does not match manifest")
+            admissions.append(admission_id)
+        return admissions, next_token
 
     def seal_upload_object(self, session, index, data):
         key = self._upload_prefix(session["tenant_id"], session["project_id"]) + \

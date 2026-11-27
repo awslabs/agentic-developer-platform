@@ -1,3 +1,4 @@
+import { readSetupDraft } from '@/services/l5SetupAgent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -6,6 +7,7 @@ import { limitsDraft, parseLimits } from '@/pages/products/services/SecurityLimi
 import { getProduct, listProductSources, inspectProductSource } from '@/services/products';
 import { getSecurityConfiguration, getSecurityOptions, getSecurityContinuumBranches, listSecurityBindings, refreshSecurityProfile, saveSecurityConfiguration } from '@/services/l5Services';
 
+vi.mock('@/services/l5SetupAgent', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5SetupAgent')>(), readSetupDraft: vi.fn() }));
 vi.mock('@/services/l5Services', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5Services')>(),
   getSecurityConfiguration: vi.fn(), getSecurityOptions: vi.fn(), getSecurityContinuumBranches: vi.fn(), listSecurityBindings: vi.fn(), refreshSecurityProfile: vi.fn(), saveSecurityConfiguration: vi.fn() }));
 vi.mock('@/services/products', async importOriginal => ({ ...await importOriginal<typeof import('@/services/products')>(), getProduct: vi.fn(), listProductSources: vi.fn(), inspectProductSource: vi.fn() }));
@@ -26,6 +28,8 @@ const mount = () => render(<SecurityConfiguration productId="product-one" projec
 describe('Security setup limits and reviewed Product refresh', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ schema_version: 'l5.setup-autofill.v1', capability,
+      revision: 0, values: {}, selection: null, options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [] }));
     vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [], sources: [], regions: [], capabilities: ['threat_model'], unavailable_reasons: [] });
     vi.mocked(getSecurityConfiguration).mockResolvedValue(configuration as never);
@@ -39,17 +43,36 @@ describe('Security setup limits and reviewed Product refresh', () => {
     expect(await screen.findByLabelText('Maximum cost per assessment (USD)')).toHaveValue('2.50');
     await userEvent.clear(screen.getByLabelText('Maximum cost per assessment (USD)'));
     await userEvent.type(screen.getByLabelText('Maximum cost per assessment (USD)'), '1.25');
-    await userEvent.click(screen.getByRole('button', { name: 'Save advanced settings' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Done', exact: true }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save setup', exact: true }));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
       limits: { ...limits, max_cost: '1.25' }, triggers: configuration.value.settings.triggers,
     }), configuration.etag, undefined, undefined));
   });
   it('does not send untouched limits or create a budget', async () => {
     mount();
-    await screen.findByLabelText('Assessment type');
+    await screen.findByLabelText('Enable Threat modeling');
     await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
     expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2]).not.toHaveProperty('limits');
     expect(refreshSecurityProfile).not.toHaveBeenCalled();
+  });
+  it.each([
+    [[], 'Access check needed'],
+    [['execution_delegation'], 'Access approval needed'],
+    [['limits'], 'Needs attention'],
+  ])('distinguishes saved setup from remaining requirements %j', async (gaps, status) => {
+    const connection = { ...ref, record_type: 'aws_account', record_id: 'account' };
+    const document = { ...ref, record_type: 'document', record_id: 'architecture' };
+    vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [connection], sources: [document], regions: ['us-east-1'], capabilities: ['threat_model'], unavailable_reasons: [] });
+    vi.mocked(getSecurityConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value, gaps,
+      settings: { ...configuration.value.settings, enabled: true, connection_ref: connection, region: 'us-east-1', source_refs: [document] } } } as never);
+    vi.mocked(listSecurityBindings).mockResolvedValue({ items: [{ scope, configuration_id: 'config-one', binding_id: 'binding', state: 'ready', gaps: [], readiness: [] }] } as never);
+    mount();
+    const card = await screen.findByRole('region', { name: 'Threat modeling setup' });
+    expect(within(card).getByText(status)).toBeVisible();
+    expect(within(card).queryByText('Ready', { exact: true })).not.toBeInTheDocument();
+    if (gaps.includes('execution_delegation')) expect(within(card).getByText(/Product owner must approve assessment access/)).toBeVisible();
+    expect(saveSecurityConfiguration).not.toHaveBeenCalled();
   });
   it.each(['HEAD', 'latest', 'null'])('rejects a mutable budget reference %s before saving', value => {
     expect(() => parseLimits({ ...limitsDraft(limits), policy_revision: value }, scope.tenant_id, scope.project_id)).toThrow(/immutable budget/);
@@ -116,8 +139,8 @@ describe('Security setup limits and reviewed Product refresh', () => {
     await userEvent.click(screen.getByLabelText('I reviewed this Product revision and the effect on inherited Security setup'));
     await userEvent.click(screen.getByRole('button', { name: 'Apply reviewed Product profile' }));
     expect(screen.getByLabelText('Maximum cost per assessment (USD)')).toBeDisabled();
-    expect(screen.getByLabelText('Threat modeling')).toBeDisabled();
-    expect(screen.getByLabelText('Daily UTC time for threat_model')).toBeDisabled();
+    expect(screen.getByLabelText('Enable Threat modeling')).toBeDisabled();
+    expect(screen.getByLabelText('Enable Code scanning')).toBeDisabled();
     await userEvent.type(screen.getByLabelText('Maximum cost per assessment (USD)'), '9');
     expect(screen.getByLabelText('Maximum cost per assessment (USD)')).toHaveValue('2.50');
     const saved = { ...configuration, value: { ...configuration.value, hash: 'hash-four', settings: { ...configuration.value.settings, profile_ref: { ...ref, record_revision: '4' } } } };
@@ -139,7 +162,7 @@ describe('Security setup limits and reviewed Product refresh', () => {
   it('blocks writes after an uncertain ordinary save until the saved configuration is reloaded', async () => {
     vi.mocked(saveSecurityConfiguration).mockRejectedValue(new Error('response lost'));
     mount();
-    await screen.findByLabelText('Assessment type');
+    await screen.findByLabelText('Enable Threat modeling');
     await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Reload Security configuration');
     expect(screen.getByRole('button', { name: 'Save setup' })).toBeDisabled();
@@ -151,6 +174,8 @@ describe('Security setup limits and reviewed Product refresh', () => {
 
 it('shows the repository name without a home repository and saves the original pinned source', async () => {
   vi.resetAllMocks();
+  vi.mocked(readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ schema_version: 'l5.setup-autofill.v1', capability,
+    revision: 0, values: {}, selection: null, options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [] }));
   const source = { ...ref, record_type: 'repository_commit', record_id: '12345', record_revision: 'abcdef1234567890' };
   const github = { connection_ref: { kind: 'github_installation', id: ref.source_connection_id }, provider: 'github', label: 'Example', health: 'healthy', coverage: 'complete', capabilities: ['repository'] } as const;
   vi.mocked(getSecurityContinuumBranches).mockResolvedValue({ source_connection_id: source.source_connection_id, repository_id: source.record_id, repository: 'example/application', default_branch: 'trunk', branches: [{ name: 'trunk', commit_sha: 'a'.repeat(40) }], page: 1, next_page: null });
@@ -161,6 +186,8 @@ it('shows the repository name without a home repository and saves the original p
   vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...github, resources: [{ kind: 'repository', native_id: '12345', full_name: 'example/application' }] }] } as never);
   vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);
   mount();
+  await screen.findByRole('region', { name: 'Code scanning setup' });
+  await userEvent.click(within(screen.getByRole('region', { name: 'Code scanning setup' })).getByText('Edit setup'));
   expect(await screen.findByRole('option', { name: 'example/application' })).toBeInTheDocument();
   expect(screen.getByLabelText('Repository')).toHaveValue(JSON.stringify([source.tenant_id, source.project_id, source.source_connection_id, source.record_id]));
   await waitFor(() => expect(screen.getByLabelText('Scan branch')).toHaveValue('trunk'));
@@ -171,6 +198,8 @@ it('shows the repository name without a home repository and saves the original p
 
 it('selects by AWS account ID and saves the exact associated connection with its change reason', async () => {
   vi.resetAllMocks();
+  vi.mocked(readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ schema_version: 'l5.setup-autofill.v1', capability,
+    revision: 0, values: {}, selection: null, options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [] }));
   const first = { ...ref, record_type: 'connection', record_id: 'aws-first', source_connection_id: 'aws-first' };
   const second = { ...first, record_id: 'aws-second', source_connection_id: 'aws-second', record_revision: '8' };
   const metadata = [first, second].map((connection, index) => ({ connection_ref: { kind: 'credential', id: connection.record_id },
@@ -189,7 +218,8 @@ it('selects by AWS account ID and saves the exact associated connection with its
   await userEvent.click(screen.getByRole('button', { name: 'Advanced settings', exact: true }));
   await userEvent.clear(screen.getByLabelText('Why use these Security settings?'));
   await userEvent.type(screen.getByLabelText('Why use these Security settings?'), 'Assess the production account');
-  await userEvent.click(screen.getByRole('button', { name: 'Save advanced settings', exact: true }));
+  await userEvent.click(screen.getByRole('button', { name: 'Done', exact: true }));
+  await userEvent.click(screen.getByRole('button', { name: 'Save setup', exact: true }));
   const saved = vi.mocked(saveSecurityConfiguration).mock.calls[0][2];
   expect(saved.connection_ref).toEqual(second);
   expect(saved.overrides).toContainEqual({ field: 'connection_ref', reason: 'Assess the production account', value: second });
@@ -199,6 +229,8 @@ it('selects by AWS account ID and saves the exact associated connection with its
 
 it('shows server-inherited Product inputs and AWS settings immediately after the first save', async () => {
   vi.resetAllMocks();
+  vi.mocked(readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ schema_version: 'l5.setup-autofill.v1', capability,
+    revision: 0, values: {}, selection: null, options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [] }));
   const source = { ...ref, record_type: 'document', record_id: 'design', record_revision: '7' };
   const connection = { ...ref, record_type: 'connection', record_id: 'aws-connection', record_revision: '3' };
   vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [connection], sources: [source], regions: ['us-east-1'], capabilities: ['threat_model'], unavailable_reasons: [] });
@@ -207,7 +239,7 @@ it('shows server-inherited Product inputs and AWS settings immediately after the
     ...configuration.value.settings, source_refs: [source], connection_ref: connection, region: 'us-east-1',
   } } } as never);
   mount();
-  await userEvent.selectOptions(await screen.findByLabelText('Assessment type'), 'threat_model');
+  await userEvent.click(await screen.findByLabelText('Enable Threat modeling'));
   await userEvent.click(screen.getByRole('button', { name: 'Save setup', exact: true }));
   await screen.findByText(/Security setup saved/);
   expect(screen.getByLabelText('AWS account')).toHaveValue('0');

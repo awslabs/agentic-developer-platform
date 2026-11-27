@@ -57,6 +57,10 @@ type Reconciled struct {
 }
 
 func Reconcile(ctx context.Context, source Source, connectionID string, pages []NativePage, expected []NativeKey, classifier Classifier) (Reconciled, error) {
+	return reconcile(ctx, source, connectionID, pages, expected, classifier, true, 104857600)
+}
+
+func reconcile(ctx context.Context, source Source, connectionID string, pages []NativePage, expected []NativeKey, classifier Classifier, complete bool, byteLimit int) (Reconciled, error) {
 	if err := CheckFlags(); err != nil {
 		return Reconciled{}, err
 	}
@@ -75,7 +79,7 @@ func Reconcile(ctx context.Context, source Source, connectionID string, pages []
 	result := Reconciled{}
 	totalBytes := 0
 	for index, page := range pages {
-		if len(page.Records) > 100 || page.Complete != (index == len(pages)-1) ||
+		if len(page.Records) > 100 || page.Complete != (complete && index == len(pages)-1) ||
 			page.Complete == (page.NextCursor != "") ||
 			(page.NextCursor != "" && cursors[page.NextCursor]) {
 			return Reconciled{}, ErrIncomplete
@@ -87,7 +91,7 @@ func Reconcile(ctx context.Context, source Source, connectionID string, pages []
 				return Reconciled{}, ErrIncomplete
 			}
 			totalBytes += len(record.Payload)
-			if totalBytes > 104857600 {
+			if totalBytes > byteLimit {
 				return Reconciled{}, ErrIncomplete
 			}
 			seen[record.Key] = true
@@ -112,7 +116,7 @@ func Reconcile(ctx context.Context, source Source, connectionID string, pages []
 			}
 		}
 	}
-	if len(seen) != len(population) {
+	if complete && len(seen) != len(population) {
 		return Reconciled{}, ErrIncomplete
 	}
 	return result, nil

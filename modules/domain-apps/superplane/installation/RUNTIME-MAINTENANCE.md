@@ -21,6 +21,42 @@ preserves the worker image, exact binding bytes and all worker configuration. Th
 normal installation and maintenance defaults still require the worker's source to
 match the release. API build-context and clean-checkout verification remain in force.
 
+Source verification covers the API and any changed paid-worker image. It does not
+require unchanged controller or monitor images to have been built from the new
+maintenance source. A changed worker must match the exact selected source; a
+retained worker remains bound to its recorded immutable image. Account, operator,
+cluster, checkout and saved-object equality checks still run on plan and replay.
+
+To enable the original issue agent's direct SkyPilot path, set
+`direct_execution: true` in the reviewed environment and add `--direct-execution`
+when planning. This composes with `--retain-worker`: the paused worker image,
+binding and configuration remain unchanged. The API receives
+`SUPERPLANE_DIRECT_EXECUTION_ENABLED=true`, the installed SkyPilot service URL,
+`SUPERPLANE_DIRECT_SKYPILOT_TOKEN_FILE=/direct-skypilot/token`, and the management
+API endpoint discovered by target preflight. The existing
+`superplane-skypilot-auth` Secret's `token` key is projected read-only into only
+the API container; no token value enters the plan or agent image. This is the
+existing service credential, not the health-only credential.
+
+The selected plan additionally permits changes to exactly the API environment,
+volume and mount lists for this projection. All original entries are preserved;
+an incompatible existing projection refuses. Replay recomputes the exact change
+and JSON Patch tests the original lists before replacement. Actual serving pods
+must have the reviewed configuration and token projection as well as the selected
+image. This does not enable the paid-worker dispatch flag or unpause KEDA.
+`SUPERPLANE_MANAGEMENT_ONLY` also remains unchanged; compatible API code admits
+only the direct issue routes under its separate setting. Existing NetworkPolicy
+already permits the authenticated SkyPilot proxy on TCP 46581 to installation-owned
+pods in its namespace (the service exposes 46580); this option does not widen or
+rewrite networking. The operator still verifies actual service connectivity before
+running a workload.
+
+For example, use `--plan --retain-worker --direct-execution` with the same
+environment/release-lock/output arguments below. Keep the retained worker's actual
+source revision and digest in that release lock. As with worker selections, the
+direct-execution option is plan-only; apply and observation reuse the saved plan.
+This rollout verifies configuration and readiness, not a GPU launch or CUDA result.
+
 Optionally include `--worker-active-deadline-seconds` when creating the same plan.
 The value must equal the reviewed environment's `paid_worker.active_deadline_seconds`
 and satisfy its mode-specific bounds. The maintained worker projection supplies the
@@ -103,3 +139,42 @@ Gateway/Harness bindings/releases, provider enrollment renewal, authenticated
 runtime verification, native recovery and activation remain separate owner gates.
 Use the [shared binding owner procedure](../infra/shared-operation-authority/BINDING-MAINTENANCE.md)
 for its isolated Terraform saved plan and exact-digest ConfigMap maintenance.
+
+## Add management namespace execution to an existing installation
+
+Use the same maintenance command with `--management-setup --retain-worker`.
+Prepare the optional `management_workspace` and `credential_controller` environment
+inputs described in [management namespace setup](MANAGEMENT-WORKSPACE-NODES.md).
+The selected release must independently qualify both the API and executor build
+contexts: the executor image runs the credential registration Job and controller.
+Keep the installed worker's actual image/source and the existing recovery sidecar.
+Prepare IAM actors/trust, EKS entries, admission, delegation RBAC, database Secrets
+and projection Secrets through their existing owners first. This option verifies
+the projection UIDs and never creates, replaces or prints credential Secrets.
+
+Add management-bound profiles to the existing profile document. Existing tenants,
+workspace settings and dedicated profile entries must remain unchanged. The saved
+plan includes the new immutable profile/config maps, credential ServiceAccount and
+NetworkPolicy, issuer Node grants, registration Job and credential controller.
+Already-existing exact foundations remain unchanged. The API gains only the
+reviewed management/profile mounts and settings alongside its normal image update.
+
+```sh
+python -m installation.runtime_maintenance \
+  --environment "$MAINTENANCE_ENVIRONMENT" \
+  --release-lock "$MAINTENANCE_RELEASE_LOCK" \
+  --output "$MAINTENANCE_OUTPUT" \
+  --plan --retain-worker --management-setup --direct-execution
+```
+
+Review the ordinary saved plan and apply with the existing `--apply
+--approved-plan-sha256` command above. Under the same installation lock, the
+operation creates only the selected foundations, waits for the maintained
+`--register-management` Job, verifies the credential-controller rollout, then
+updates the API. Worker image, binding, configuration, pause and recovery sidecar
+stay unchanged. It does not run Terraform, migrations, platform installation,
+workspace creation or a GPU launch. Existing `--observe` and `--recover-lock`
+commands use the same receipt, including partial management setup effects.
+
+After completion, register the Product workspace through the normal CLI/UI and
+verify its projected credential and actual workload execution separately.

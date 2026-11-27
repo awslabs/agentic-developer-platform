@@ -47,6 +47,12 @@ def run(client, *arguments):
     return service.execute(args, client)["detail"]
 
 
+def test_automatic_remediation_status_is_a_read_only_result_request():
+    client = FakeClient()
+    run(client, "result", "automatic-remediation", "--result-id", "result-one")
+    assert client.calls == [("GET", BASE + "/results/result-one/automatic-remediation", None, {})]
+
+
 def test_configuration_transport_parity(tmp_path):
     client = FakeClient()
     assert run(client, "options")["capabilities"] == ["threat_model", "code_review"]

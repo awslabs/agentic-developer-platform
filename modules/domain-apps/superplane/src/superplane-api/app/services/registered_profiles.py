@@ -26,6 +26,7 @@ async def probe_for_registered_operation(db, path, operation, inspect):
     from harness_jobs.identity import (
         admitted_credential_reference,
         admitted_credential_target,
+        decode_payload,
     )
     from sqlalchemy import select
 
@@ -74,7 +75,11 @@ async def probe_for_registered_operation(db, path, operation, inspect):
         row = (await db.execute(query)).one_or_none()
         if row is None or row[0].id != workspace_id or row[0].org_id != org_id:
             return unavailable
-        binding = binding_for_registered_target(*row)
+        from app.services.registered_membership import registration_membership
+
+        binding = binding_for_registered_target(
+            *row, *await registration_membership(db, row[0])
+        )
         adp_org_id = row[3].adp_org_id
         if (
             binding["aws_account_id"] != account_id
@@ -88,13 +93,19 @@ async def probe_for_registered_operation(db, path, operation, inspect):
             binding,
             inspect,
             operation_id=operation_id,
+            profile_id=decode_payload(request_payload).parameters.get(
+                "registered_profile_id"
+            ),
         )
         if not result["available"]:
             return result
         latest = (await db.execute(query)).one_or_none()
         if (
             latest is None
-            or binding_for_registered_target(*latest) != binding
+            or binding_for_registered_target(
+                *latest, *await registration_membership(db, latest[0])
+            )
+            != binding
             or latest[3].adp_org_id != adp_org_id
             or UUID(str(operation.grant.lease.org_id)) != org_id
             or UUID(str(operation.grant.lease.workspace_id)) != workspace_id

@@ -3,6 +3,7 @@ package worker
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"testing"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
@@ -58,5 +59,40 @@ func TestPipelineSnapshotPreservesUnchangedRecordsAndRemovals(test *testing.T) {
 				test.Fatalf("snapshot has %d upserts and %d removals", upserts, removals)
 			}
 		})
+	}
+}
+
+func TestGithubAttemptGroupsKeepJobsWithTheirRunBeforeNativeConversion(t *testing.T) {
+	record := func(kind, id string) collection.NativeRecord {
+		return collection.NativeRecord{Key: collection.NativeKey{Kind: kind, NativeID: id}}
+	}
+	records := []collection.NativeRecord{
+		record("workflow_job", "91:2:301"), record("workflow_run", "100:1"),
+		record("workflow_run", "91:2"), record("workflow_job", "91:1:300"),
+		record("workflow_run", "91:1"),
+	}
+	groups, err := githubAttemptGroups(records)
+	if err != nil || len(groups) != 3 {
+		t.Fatalf("lost run or attempt group: %+v %v", groups, err)
+	}
+	for index, id := range []string{"91:1", "91:2", "100:1"} {
+		if groups[index].records[0].Key.NativeID != id || groups[index].records[0].Key.Kind != "workflow_run" {
+			t.Fatalf("native run must precede its jobs: %+v", groups[index])
+		}
+	}
+	if groups[0].records[1].Key.NativeID != "91:1:300" || groups[1].records[1].Key.NativeID != "91:2:301" {
+		t.Fatal("job crossed an attempt boundary")
+	}
+	for _, invalid := range [][]collection.NativeRecord{
+		{record("workflow_job", "91:1:300")},
+		{record("workflow_run", "91:1"), record("workflow_run", "91:1")},
+		{record("workflow_run", "91:0")},
+		{record("workflow_run", "91:6")},
+		{record("workflow_run", "091:1")},
+		{record("workflow_run", "91:1"), record("workflow_job", "91:2:300")},
+	} {
+		if _, err := githubAttemptGroups(invalid); !errors.Is(err, collection.ErrIncomplete) {
+			t.Fatalf("unpaired or malformed attempt accepted: %+v %v", invalid, err)
+		}
 	}
 }

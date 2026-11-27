@@ -98,6 +98,10 @@ async def dispatch(binding, body, store, *, authorize=None):
                 "SELECT operation_id FROM harness_operations WHERE operation_id=$1 AND org_id=$2 FOR UPDATE", body.operation_id, binding.org_id
             )
             operation = await paid_operation(binding, body.operation_id, connection=connection, require_current=body.mode == "execution")
+            if str(operation.get("approved_by", "")).startswith("strategy-delegation:"):
+                raise HTTPException(
+                    403, "capacity allocations require their original issue execution; broker execution and recovery are not supported"
+                )
             if body.mode == "recovery" and binding.current_identity_enforced:
                 from src.internal.domain_current_identity import revalidate_original_humans
 

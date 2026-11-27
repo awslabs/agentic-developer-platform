@@ -989,12 +989,17 @@ class TestWorkspaceAuthorizationEnforcement:
         assert response.status_code == 403
 
     @pytest.mark.asyncio
-    async def test_grant_with_insufficient_permission_is_403(self, client, enforcing):
+    @pytest.mark.parametrize("direct_mode", [False, True])
+    async def test_grant_with_insufficient_permission_is_403(
+        self, client, enforcing, monkeypatch, direct_mode
+    ):
         """READ does not imply PROVISION.
 
         `POST /kubeconfig` returns live cluster credentials, so a read-only
         grant must not reach it even on a workspace the caller may read.
         """
+        monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", str(direct_mode).lower())
+        monkeypatch.setattr(settings, "superplane_direct_execution_enabled", direct_mode)
         org_id, workspace_id = await _seed_workspace("workspace:read")
         token = _mint(enforcing, **{"custom:org_id": str(org_id)})
         response = await client.post(
@@ -1004,11 +1009,14 @@ class TestWorkspaceAuthorizationEnforcement:
         assert response.status_code == 403
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("direct_mode", [False, True])
     async def test_peer_workspace_grant_cannot_authorize_kubeconfig(
-        self, client, enforcing
+        self, client, enforcing, monkeypatch, direct_mode
     ):
         from tests.conftest import async_session_test
 
+        monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", str(direct_mode).lower())
+        monkeypatch.setattr(settings, "superplane_direct_execution_enabled", direct_mode)
         org_id, _ = await _seed_workspace("workspace:provision")
         target_workspace = uuid.uuid4()
         async with async_session_test() as session:

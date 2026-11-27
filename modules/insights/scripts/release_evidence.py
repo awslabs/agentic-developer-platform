@@ -44,6 +44,11 @@ def evidence(env, read):
         "resource_id": cluster_name + "/adp-insights",
     }
     inputs = {name: env["ADP_INPUT_" + name.upper()] for name in ("environment", "stage", "mode", "image")}
+    if inputs["stage"] == "continuous":
+        providers = env.get("ADP_INPUT_CONTINUOUS_PROVIDERS", "github,gitlab,jira")
+        if providers not in ("github,gitlab,jira", "github,gitlab"):
+            raise ValueError("Unsupported continuous provider scope")
+        inputs["continuous_providers"] = providers
     context = {
         "schema_version": 1,
         **identity,
@@ -61,8 +66,8 @@ def evidence(env, read):
     if image and not re.fullmatch(r"[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}", image):
         raise ValueError("Release image is not immutable")
     stage = inputs["stage"]
-    if stage not in ("infra", "emitter", "worker", "distiller", "verify") or (
-        stage in ("infra", "verify") and image
+    if stage not in ("infra", "emitter", "worker", "distiller", "continuous", "disable-continuous", "verify") or (
+        stage in ("infra", "continuous", "disable-continuous", "verify") and image
     ):
         raise ValueError("Release stage and image do not match")
     workload = None

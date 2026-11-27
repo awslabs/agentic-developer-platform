@@ -102,6 +102,7 @@ export interface AnswerEvidence {
   sources?: Array<{ label: string; url: string }>;
   has_more?: boolean;
   product_answer?: {
+    architecture_view?: { product_id: string; source_ids?: string[] };
     sections: Array<{ claims: Array<{
       text: string;
       citation_id: string;

@@ -1,6 +1,7 @@
 """Project an authorized, complete sealed export into an immutable pipeline dataset."""
 
 import base64
+from datetime import datetime, timezone
 import hashlib
 import io
 import json
@@ -16,6 +17,7 @@ MAX_BATCH_ROWS = 100_000
 MAX_BATCH_BYTES = 100 * 1024 * 1024
 MAX_PAGE_ROWS = 100
 MAX_PAGE_BYTES = 1 << 20
+MAX_MANIFEST_BYTES = MAX_BATCH_ROWS * 80 + 65536
 SCHEMA_VERSION = "pipeline-history/1.0"
 POLICY_SCHEMA = Draft202012Validator(json.loads((Path(__file__).resolve().parents[1] /
     "schemas/evidence-policy/v1/descriptor.schema.json").read_text()))
@@ -50,16 +52,22 @@ def _go_json(value):
 
 
 def _source_key(key):
-    return _go_json({name: key[name] for name in SOURCE_FIELDS}).decode()
+    names = SOURCE_FIELDS + (("FeedMode", "BindingGeneration") if "FeedMode" in key else ())
+    return _go_json({name: key[name] for name in names}).decode()
 
 
 def _valid_source_key(encoded, cell_id, tenant_id, project_id):
     try:
         source = json.loads(encoded)
-        return (isinstance(source, dict) and set(source) == set(SOURCE_FIELDS)
+        mode = source.get("FeedMode") if isinstance(source, dict) else None
+        expected = set(SOURCE_FIELDS) | ({"FeedMode", "BindingGeneration"} if mode is not None else set())
+        return (isinstance(source, dict) and set(source) == expected
                 and all(isinstance(source[name], str) and source[name] for name in SOURCE_FIELDS)
+                and (mode is None or mode == "pipeline.runs.v1" and source["Tool"] in ("github", "gitlab")
+                     and type(source["BindingGeneration"]) is int and source["BindingGeneration"] > 0)
                 and source["CellID"] == cell_id and source["TenantID"] == tenant_id
-                and source["ProjectID"] == project_id and source["Tool"] in ("gitlab", "jenkins")
+                and source["ProjectID"] == project_id and source["Tool"] in ("gitlab", "jenkins", "github")
+                and (source["Tool"] != "github" or re.fullmatch(r"[1-9][0-9]*", source["Scope"]))
                 and _source_key(source) == encoded)
     except (ValueError, KeyError, TypeError):
         return False
@@ -93,15 +101,15 @@ def _check_policy(descriptor, observation, item_digest):
         raise ValueError("pipeline policy descriptor digest differs from export")
 
 
-def _document(storage, bucket, key):
+def _document(storage, bucket, key, limit=4096):
     try:
         response = storage.get_object(Bucket=bucket, Key=key)
     except Exception as error:
         if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
             return None, None
         raise
-    body = response["Body"].read(4097)
-    if len(body) > 4096:
+    body = response["Body"].read(limit + 1)
+    if len(body) > limit:
         raise ValueError("pipeline publication document exceeds limit")
     return json.loads(body), response["ETag"]
 
@@ -129,7 +137,7 @@ def _pipeline_row(observation, *, tenant_id, project_id, cell_id, batch_id, gene
     reference = observation["source_ref"]
     snapshot = observation["source_snapshot"]
     if (key["TenantID"] != tenant_id or key["ProjectID"] != project_id or key["CellID"] != cell_id
-            or key["Tool"] not in ("gitlab", "jenkins") or key["Kind"] != "cicd_pipelines"
+            or key["Tool"] not in ("gitlab", "jenkins", "github") or key["Kind"] != "cicd_pipelines"
             or snapshot["batch_id"] != batch_id or snapshot["generation"] != generation
             or snapshot["item_sha256"] != item_digest
             or reference != observation["subject_ref"]
@@ -138,7 +146,7 @@ def _pipeline_row(observation, *, tenant_id, project_id, cell_id, batch_id, gene
                 reference["record_revision"]) != (
                 tenant_id, project_id, key["ConnectionID"], key["NativeID"], observation["source_revision"])):
         raise ValueError("pipeline source identity or snapshot differs from sealed export")
-    _checked_bytes(observation, "native_bytes")
+    native_bytes = _checked_bytes(observation, "native_bytes")
     normalized = json.loads(_checked_bytes(observation, "normalized_bytes"))
     if not isinstance(normalized, dict) or not isinstance(normalized.get("id"), str) or not normalized["id"]:
         raise ValueError("missing native normalized pipeline identity")
@@ -146,9 +154,23 @@ def _pipeline_row(observation, *, tenant_id, project_id, cell_id, batch_id, gene
     if (not isinstance(origin.get("_raw_data_table"), str) or not origin["_raw_data_table"]
             or not isinstance(origin.get("_raw_data_id"), int) or origin["_raw_data_id"] < 1):
         raise ValueError("missing native pipeline provenance")
+    if key["Tool"] == "github":
+        raw = json.loads(native_bytes)
+        if not isinstance(raw, dict) or not isinstance(raw.get("repository"), dict):
+            raise ValueError("GitHub run lacks repository provenance")
+        expected = f'github:GithubRun:{key["ConnectionID"]}:{key["Scope"]}:{raw.get("id")}:{raw.get("run_attempt")}'
+        if (key["NativeID"] != expected or origin["_raw_data_table"] != "_raw_github_api_runs"
+                or str(raw.get("repository", {}).get("id")) != key["Scope"]
+                or observation["field_map_version"] != "github-actions-v1"):
+            raise ValueError("GitHub run provenance does not match sealed source")
     fields = {name: normalized.get(name) for name in ("Status", "Result", "OriginalStatus", "OriginalResult")}
     if any(value is not None and not isinstance(value, str) for value in fields.values()):
         raise ValueError("invalid normalized pipeline field")
+    if key["Tool"] == "github":
+        if (not isinstance(raw.get("status"), str) or not raw["status"]
+                or raw.get("conclusion") is not None and not isinstance(raw["conclusion"], str)):
+            raise ValueError("invalid original GitHub run state")
+        fields["OriginalStatus"], fields["OriginalResult"] = raw["status"], raw.get("conclusion")
     return {
         "cell_id": cell_id, "tenant_id": tenant_id, "project_id": project_id,
         "provider": key["Tool"], "connection_id": key["ConnectionID"], "scope": key["Scope"],
@@ -164,17 +186,36 @@ def _pipeline_row(observation, *, tenant_id, project_id, cell_id, batch_id, gene
     }
 
 
+def utc_timestamp(value):
+    if not isinstance(value, str):
+        raise ValueError("pipeline coverage requires an aware timestamp")
+    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if instant.tzinfo is None:
+        raise ValueError("pipeline coverage requires an aware timestamp")
+    return instant.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 def project_batch(pages, *, tenant_id, project_id, cell_id, generation, window, observed_at,
-                  source_keys):
+                  source_keys, source_bindings=None):
     """Return Parquet bytes and a content-addressed manifest; never publish a partial export."""
     if (not pages or not tenant_id or not project_id or not cell_id or generation < 1
             or not source_keys or not window or not observed_at):
         raise ValueError("complete source selection and window required")
-    if (any(not isinstance(source, str) for source in source_keys)
+    if (not 1 <= len(source_keys) <= 20
+            or any(not isinstance(source, str) for source in source_keys)
             or len(source_keys) != len(set(source_keys))
             or any(not _valid_source_key(source, cell_id, tenant_id, project_id)
                    for source in source_keys)):
         raise ValueError("invalid owned source selection")
+    if source_bindings is not None:
+        validate_source_bindings(source_bindings, source_keys)
+    selected_keys = {_source_key({name: json.loads(key)[name] for name in SOURCE_FIELDS}): key for key in source_keys}
+    if len(selected_keys) != len(source_keys) or any(
+        "FeedMode" in json.loads(key) and
+        (source_bindings is None or json.loads(key)["BindingGeneration"] != source_bindings[key]["generation"])
+        for key in source_keys
+    ):
+        raise ValueError("ambiguous source selection")
     rows = []
     digests = []
     cursor = ""
@@ -210,12 +251,31 @@ def project_batch(pages, *, tenant_id, project_id, cell_id, generation, window, 
                 observation = item["observation"]
                 if observation["source_snapshot"]["manifest_sha256"] != manifest_digest:
                     raise ValueError("source manifest differs from sealed export")
-                if _source_key(observation["source_native_key"]) not in source_keys:
+                selected = selected_keys.get(_source_key(observation["source_native_key"]))
+                if selected is None:
                     raise ValueError("foreign pipeline source in sealed export")
+                if source_bindings is not None and observation["binding"] != source_bindings[selected]:
+                    raise ValueError("sealed observation differs from admitted binding")
                 _check_policy(next(policies), observation, item_digest)
-                rows.append(_pipeline_row(observation, tenant_id=tenant_id, project_id=project_id,
-                                          cell_id=cell_id, batch_id=batch_id, generation=generation,
-                                          item_digest=item_digest))
+                key = observation["source_native_key"]
+                if key["Tool"] == "github" and key["Kind"] != "cicd_pipelines":
+                    if key["Kind"] not in ("cicd_tasks", "repository", "issue", "pull_request"):
+                        raise ValueError("unsupported GitHub pipeline source kind")
+                    native = json.loads(_checked_bytes(observation, "native_bytes"))
+                    _checked_bytes(observation, "normalized_bytes")
+                    if key["Kind"] == "cicd_tasks":
+                        if not isinstance(native, dict):
+                            raise ValueError("GitHub job lacks native provenance")
+                        expected = (f'github:GithubJob:{key["ConnectionID"]}:{key["Scope"]}:'
+                                    f'{native.get("run_id")}:{native.get("run_attempt")}:{native.get("id")}')
+                        if (key["NativeID"] != expected
+                                or observation["raw_data_origin"]["_raw_data_table"] != "_raw_github_api_jobs"
+                                or observation["field_map_version"] != "github-actions-v1"):
+                            raise ValueError("GitHub job provenance does not match sealed source")
+                else:
+                    rows.append(_pipeline_row(observation, tenant_id=tenant_id, project_id=project_id,
+                                              cell_id=cell_id, batch_id=batch_id, generation=generation,
+                                              item_digest=item_digest))
             elif not item.get("removal_reason"):
                 raise ValueError("sealed item has no observation or removal")
         cursor = page.get("next_cursor", "")
@@ -237,7 +297,19 @@ def project_batch(pages, *, tenant_id, project_id, cell_id, generation, window, 
         "row_count": len(rows), "objects": [{"name": "pipelines.parquet", "sha256": _digest(body),
                                                 "size": len(body), "row_count": len(rows)}],
     }
+    if source_bindings is not None:
+        manifest["source_bindings"] = source_bindings
     return body, manifest
+
+
+def validate_source_bindings(bindings, sources):
+    if (not isinstance(bindings, dict) or set(bindings) != set(sources)
+            or any(not isinstance(binding, dict) or set(binding) != {"id", "generation", "revision"}
+                   or not isinstance(binding["id"], str) or not binding["id"]
+                   or any(type(binding[field]) is not int or binding[field] < 1 for field in ("generation", "revision"))
+                   for binding in bindings.values())
+            or len({binding["id"] for binding in bindings.values()}) != len(sources)):
+        raise ValueError("complete immutable source bindings required")
 
 
 def store_projected_batch(storage, bucket, *, parquet_bytes, manifest):
@@ -346,7 +418,7 @@ def reconcile_pending(storage, bucket, *, tenant_id, project_id, authorize):
             or pointer.get("manifest_sha256") != version):
         raise ValueError("invalid pending pipeline pointer")
     manifest_key = prefix + f"datasets/{version}/manifest.json"
-    manifest_limit = MAX_BATCH_ROWS * 80 + 8192
+    manifest_limit = MAX_MANIFEST_BYTES
     manifest_bytes = storage.get_object(Bucket=bucket, Key=manifest_key)["Body"].read(manifest_limit + 1)
     if len(manifest_bytes) > manifest_limit or _digest(manifest_bytes) != version:
         raise ValueError("pending pipeline manifest damaged")
@@ -363,7 +435,7 @@ def reconcile_pending(storage, bucket, *, tenant_id, project_id, authorize):
 
 def stage_completed_export(*, fetch_page, confirmed_receipt, current_authority, storage, bucket,
                            tenant_id, project_id, cell_id, generation, window, observed_at,
-                           source_keys):
+                           source_keys, source_bindings=None):
     """Consume the original job's authorized export, without accepting uploader storage paths.
 
     The collection worker supplies a fresh sealed receipt and an authorized page
@@ -400,7 +472,14 @@ def stage_completed_export(*, fetch_page, confirmed_receipt, current_authority, 
         raise ValueError("sealed export omits admitted items")
     data, manifest = project_batch(pages, tenant_id=tenant_id, project_id=project_id,
                                    cell_id=cell_id, generation=generation, window=window,
-                                   observed_at=observed_at, source_keys=source_keys)
+                                   observed_at=observed_at, source_keys=source_keys,
+                                   source_bindings=source_bindings)
     if not current_authority():
         raise PermissionError("publication authority changed")
+    if source_bindings is not None:
+        legacy_manifest = {key: value for key, value in manifest.items() if key != "source_bindings"}
+        legacy_version = _digest(_encoded(legacy_manifest))
+        legacy, _ = _document(storage, bucket, f"pipelines/v1/{tenant_id}/{project_id}/datasets/{legacy_version}/manifest.json", MAX_MANIFEST_BYTES)
+        if legacy == legacy_manifest:
+            manifest = legacy_manifest
     return store_projected_batch(storage, bucket, parquet_bytes=data, manifest=manifest)

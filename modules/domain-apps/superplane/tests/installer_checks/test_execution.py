@@ -8,6 +8,90 @@ from installation.config import LABEL, Refusal
 from installation.runner import Installer, local_lock
 
 
+@pytest.mark.parametrize("mode", ["native-controller", "native-lifecycle"])
+@pytest.mark.parametrize("refuse_verification", [False, True])
+@pytest.mark.parametrize("scoped", [False, True])
+def test_native_management_installation_activates_only_after_proof(
+    monkeypatch, mode, refuse_verification, scoped
+):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    from installation import adapter_staging, lifecycle_worker
+
+    calls = []
+    for name in ("require_quiescent", "activate", "verify_active", "restore_disabled"):
+        monkeypatch.setattr(
+            adapter_staging, name, lambda *a, _name=name, **k: calls.append(_name)
+        )
+
+    def verify(*args):
+        calls.append("prepared-proof")
+        if refuse_verification:
+            raise Refusal("prepared proof refused")
+
+    monkeypatch.setattr(adapter_staging, "verify", verify)
+    monkeypatch.setattr(
+        lifecycle_worker, "quiescence_job", lambda _: calls.append("worker-quiescence")
+    )
+    installer = SimpleNamespace(
+        env={
+            "paid_worker": {"mode": mode},
+            "api_adapters": {"configured": True},
+            "timeout_seconds": 60,
+        },
+        control_plane_only=True,
+        receipt={"plan_sha256": "reviewed", "completed": []},
+        directory=Path("/private/plan"),
+        exclusive=nullcontext,
+        commands=SimpleNamespace(call=Mock()),
+        save=Mock(),
+    )
+    for name in (
+        "preflight",
+        "disable_route",
+        "foundations",
+        "migrate",
+        "bootstrap",
+        "rollout",
+        "private_services",
+        "route",
+        "verify",
+        "verify_management_restart",
+    ):
+        setattr(installer, name, Mock())
+
+    def phase(name, action):
+        result = action()
+        installer.receipt["completed"].append(name)
+        return result
+
+    installer.phase = phase
+
+    def execute():
+        if scoped:
+            from installation import runtime_readiness
+
+            runtime_readiness.activate(installer, "verification-token")
+        else:
+            Installer.execute(installer, "reviewed", "verification-token")
+
+    if refuse_verification:
+        with pytest.raises(Refusal, match="prepared proof refused"):
+            execute()
+        assert "activate" not in calls and "verify_active" not in calls
+    else:
+        execute()
+        assert (
+            calls.index("require_quiescent")
+            < calls.index("prepared-proof")
+            < calls.index("activate")
+            < calls.index("verify_active")
+        )
+        if not scoped:
+            assert calls.index("worker-quiescence") < calls.index("prepared-proof")
+            assert installer.receipt["status"] == "installed-and-verified"
+
+
 class ToolProcess:
     """Records actual tool argv/stdin and supplies external observations."""
 

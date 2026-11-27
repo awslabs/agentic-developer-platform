@@ -114,15 +114,15 @@ class TestExistingFlowsUnaffected:
     """R1 acc. 1's second half: existing ADP surfaces keep their previous behaviour."""
 
     def test_existing_routes_did_not_gain_a_superplane_gate(self):
-        """Only the new route may reference this flag in App.tsx."""
+        """Only Superplane routes may reference this flag in App.tsx."""
         app = _APP_TSX.read_text()
         gated = [ln for ln in app.splitlines() if f'feature="{FLAG_KEY}"' in ln]
-        assert len(gated) == 1, (
-            f"Expected exactly one route gated on {FLAG_KEY}, found {len(gated)}. "
-            "Gating an existing route on this flag would remove it from every environment "
-            "where the flag is off — i.e. all of them."
+        expected = {ROUTE_PATH, "/products/:productId/projects/:projectId/superplane"}
+        routes = [re.search(r'<Route path="([^"]+)"', line) for line in gated]
+        assert all(routes), "Superplane gate must wrap an explicit route"
+        assert len(routes) == len(expected) and {route.group(1) for route in routes} == expected, (
+            "Only the dedicated and Product Superplane routes may be gated on this flag; existing ADP routes must remain available when it is off."
         )
-        assert f'path="{ROUTE_PATH}"' in gated[0]
 
     def test_login_and_setup_routes_remain_ungated_by_this_flag(self):
         """Named explicitly because the story lists login and local-assistant setup as impacted surfaces."""

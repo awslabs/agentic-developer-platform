@@ -141,13 +141,19 @@ async def claim_context(request, claim):
     from superplane_executor.plan import Plan
 
     operation = await claim_operation(request, claim)
-    async with composition(request).operation_connect() as connection:
+    owner = composition(request)
+    async with (
+        owner.operation_connect() as connection,
+        owner.domain_connect() as domain,
+    ):
         from superplane_executor.deployment_registry import (
             require_deployment_registration,
         )
 
-        await require_deployment_registration(connection, operation)
-        target = await connection.fetchrow(
+        await require_deployment_registration(
+            domain, operation, operation_connection=connection
+        )
+        target = await domain.fetchrow(
             "SELECT w.id::text AS workspace_id,w.org_id::text AS domain_org_id,w.namespace_name AS namespace,"
             "c.id::text AS cluster_id,c.eks_cluster_arn AS cluster_arn,c.endpoint,"
             "w.shared_cluster_id::text AS shared_cluster_id FROM workspaces w "
@@ -284,10 +290,17 @@ async def inventory(
         return await claim_context(request, body.claim)
 
     operation, _, _ = await claim_context(request, body.claim)
-    async with observation_provider(request, body.claim) as provider:
-        result = await ProviderInventory(provider=provider, context=context).snapshot(
-            operation.grant.lease, body.allocation_id, body.query_id
-        )
+    from superplane_executor.aws_prejoin_recovery import selected_uncancelled
+
+    if await selected_uncancelled(operation, composition(request).operation_connect):
+        from app.services.aws_prejoin_recovery import inventory as prejoin_inventory
+
+        result = await prejoin_inventory(request, body)
+    else:
+        async with observation_provider(request, body.claim) as provider:
+            result = await ProviderInventory(
+                provider=provider, context=context
+            ).snapshot(operation.grant.lease, body.allocation_id, body.query_id)
     await claim_context(request, body.claim)
     permitted(await _authenticated_submitter(request), body.claim.org_id)
     return {

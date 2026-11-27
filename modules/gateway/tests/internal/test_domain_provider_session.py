@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from harness_jobs.identity import OperationRequest, encode_payload
+from harness_jobs.identity import OperationRequest, encode_payload, payload_digest
 
 from src.agentauth.execution import ExecutionRecord, ExecutionStateError, ExecutionStatus, evaluate_execution_state
 from src.auth.vault_delivery import DeliveryRefusedError
@@ -156,6 +156,337 @@ async def test_current_paid_session_is_short_lived_and_excludes_raw_connection(c
     value = await broker.provider_session(None, context.body, context.db, context.sm)
     assert value["role_arn"] == ROLE and value["assumed_role_id"] == ROLE_ID
     assert "external_id" not in value and "user_id" not in value
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        "run",
+        "owner",
+        "revision",
+        "consent",
+        "account",
+        "role",
+        "version",
+        "membership",
+        "personal",
+        "secret_account",
+        "secret_role",
+        "secret_version",
+        "secret_corrupt",
+        "secret_rotation",
+        "secret_unavailable",
+        "secret_external_id",
+    ],
+)
+async def test_product_preflight_requires_current_run_membership_and_connection(monkeypatch, change):
+    from src.auth import product_aws_authority
+    from src.products import work_scope
+
+    request = OperationRequest("provision", "fixture", {"product_run_id": "run-a"})
+    operation = {"request_payload": encode_payload(request), "requester": "subject"}
+    binding = SimpleNamespace(adp_org_id="tenant")
+    user = SimpleNamespace(id="owner", user_kind="human", is_shadow=False)
+    run = SimpleNamespace(tenant_id="tenant", owner_user_id="owner", product_id="product-a", project_id="project-a", relationship_revision=1)
+    credential = SimpleNamespace(
+        id="credential",
+        user_id=None,
+        expires_at=None,
+        aws_external_id="external-id",
+        product_id="product-a",
+        agent_consent=True,
+        scopes={"role_arn": ROLE, "account_id": "123456789012"},
+        secret_arn="arn",
+    )
+    identity = dict(
+        subject="subject",
+        adp_org_id="tenant",
+        principal_type="human",
+        active=True,
+        enabled=True,
+        membership_id="membership",
+    )
+    if change == "run":
+        run = None
+    elif change == "owner":
+        run.owner_user_id = "other"
+    elif change == "revision":
+        run.relationship_revision = 2
+    elif change == "consent":
+        credential.agent_consent = False
+    elif change == "account":
+        credential.scopes["account_id"] = "000000000000"
+    elif change == "role":
+        credential.scopes["role_arn"] = "arn:aws:iam::000000000000:role/other"
+    elif change == "membership":
+        identity["active"] = False
+    elif change == "personal":
+        credential.user_id = "owner"
+
+    async def member(*args, **kwargs):
+        return user
+
+    async def get(model, key, **kwargs):
+        assert key == ("tenant", "run-a")
+        return run
+
+    async def project(*args, **kwargs):
+        assert kwargs == {"org_id": "tenant", "product_id": "product-a", "project_id": "project-a"}
+
+    async def connection(*args, **kwargs):
+        assert kwargs == dict(credential_id="credential", product_id="product-a", org_id="tenant", user_id="owner")
+        return credential
+
+    async def current_identity(*args, **kwargs):
+        return identity
+
+    monkeypatch.setattr(broker, "current_human_identity", current_identity)
+    evidence_at = datetime.now(UTC)
+    monkeypatch.setattr(broker, "verified_connection_evidence", lambda row: ("attempt", "version", "binding", evidence_at))
+    monkeypatch.setattr("src.auth.aws_connection_authority.validate_customer_role", lambda role: None)
+    monkeypatch.setattr(product_aws_authority, "connection_for_product", connection)
+    monkeypatch.setattr(product_aws_authority, "current_project", project)
+
+    async def scope(*args, **kwargs):
+        return SimpleNamespace(relationship_revision=1)
+
+    monkeypatch.setattr(work_scope, "resolve_project", scope)
+    database = SimpleNamespace(scalar=member, get=get)
+    versions = 0
+
+    def current_version(arn):
+        nonlocal versions
+        versions += 1
+        return "old" if change == "version" or change == "secret_rotation" and versions > 1 else "version"
+
+    def secret_at_version(arn, version):
+        if change == "secret_unavailable":
+            raise RuntimeError("provider secret error must be redacted")
+        if change == "secret_corrupt":
+            return "not-json", version
+        return json.dumps(
+            {
+                "role_arn": "arn:aws:iam::000000000000:role/other" if change == "secret_role" else ROLE,
+                "account_id": "000000000000" if change == "secret_account" else "123456789012",
+                "external_id": "other-id" if change == "secret_external_id" else "external-id",
+            }
+        ), "old" if change == "secret_version" else version
+
+    secret_store = SimpleNamespace(current_version_id=current_version, get_secret_at_version=secret_at_version)
+    if change:
+        with pytest.raises(HTTPException) as refusal:
+            await broker.product_preflight(database, secret_store, binding, operation, "credential", "123456789012")
+        assert refusal.value.status_code == 403
+        if change.startswith("secret_"):
+            assert refusal.value.detail == broker.REFUSED
+    else:
+        assert await broker.product_preflight(database, secret_store, binding, operation, "credential", "123456789012") == dict(
+            product_id="product-a", project_id="project-a", product_run_id="run-a", role_arn=ROLE
+        )
+
+
+async def test_product_preflight_reports_only_authority_it_can_verify(monkeypatch, context):
+    from src.internal import domain_registered_target
+
+    async def product(*args, **kwargs):
+        return dict(product_id="product-a", project_id="project-a", product_run_id="run-a", role_arn=ROLE)
+
+    async def target(*args, **kwargs):
+        return dict(
+            schema_version=1,
+            name="fixture",
+            cluster_name="fixture",
+            aws_account_id="123456789012",
+            region="us-east-1",
+            cluster_arn="arn:aws:eks:us-east-1:123456789012:cluster/fixture",
+            endpoint="https://fixture.example.invalid",
+            namespace="models",
+            namespace_uid="namespace-uid",
+            cluster_created_at="creation-time",
+            product_id="product-a",
+            project_id="project-a",
+            credential_reference_id="credential",
+            role_arn=ROLE,
+        )
+
+    request = OperationRequest(
+        "provision",
+        "fixture",
+        {
+            "product_run_id": "run-a",
+            "credential_id": "credential",
+            "credential_service": "aws",
+            "credential_label": "label",
+            "provider": "aws",
+            "provider_account_id": "123456789012",
+        },
+    )
+    context.state[4]["request_payload"] = encode_payload(request)
+    context.state[4]["plan_digest"] = payload_digest(request)
+    monkeypatch.setattr(broker, "product_preflight", product)
+    monkeypatch.setattr(domain_registered_target, "registered_target", target)
+    value = await broker.provider_session(None, context.body, context.db, context.sm, preflight_only=True)
+    assert value["version"] == 2
+    assert value["admits_work"] is False
+    assert value["checks"] == {"product_worker_delivery": False, "consent": True}
+    assert "binding_digest" in value and "profile_digest" not in value
+    assert value["registered_target"] == await target()
+    assert value["adp_org_id"] == "tenant"
+    assert context.changed.sts == 0
+
+
+async def test_registered_target_discovery_requires_current_product_authority(monkeypatch, context):
+    from src.internal import domain_registered_target
+
+    request = OperationRequest(
+        "provision",
+        "fixture",
+        {
+            "product_run_id": "run-a",
+            "credential_id": "credential",
+            "credential_service": "aws",
+            "credential_label": "label",
+            "provider": "aws",
+            "provider_account_id": "123456789012",
+        },
+    )
+    context.state[4]["request_payload"] = encode_payload(request)
+    context.state[4]["plan_digest"] = payload_digest(request)
+    context.body.region = None
+
+    async def product(*args, **kwargs):
+        return dict(product_id="product-a", project_id="project-a", product_run_id="run-a", role_arn=ROLE)
+
+    async def target(*args, **kwargs):
+        assert kwargs["region"] is None
+        return dict.fromkeys(domain_registered_target.FIELDS, "fixture") | {"product_id": "product-a", "project_id": "project-a", "role_arn": ROLE}
+
+    monkeypatch.setattr(broker, "product_preflight", product)
+    monkeypatch.setattr(domain_registered_target, "registered_target", target)
+    response = await broker.provider_session(None, context.body, context.db, context.sm, preflight_only=True)
+    assert response["admits_work"] is False
+    assert response["registered_target"]["role_arn"] == ROLE
+    assert context.changed.sts == 0
+    with pytest.raises(HTTPException):
+        await broker.provider_session(None, context.body, context.db, context.sm)
+    assert context.changed.sts == 0
+
+
+@pytest.mark.parametrize("change", [None, "requester", "consent", "secret_account", "secret_version", "entry", "product_role"])
+async def test_registered_product_session_is_bound_to_current_run_and_target(monkeypatch, context, change):
+    from src.auth import aws_connection_authority
+    from src.internal import domain_registered_target
+    from src.products.models import ProjectRun
+    from src.shared.models.vault import UserCredential
+
+    request = OperationRequest(
+        "provision",
+        "fixture",
+        {
+            "product_run_id": "run-a",
+            "credential_id": "credential",
+            "credential_service": "aws",
+            "credential_label": "product",
+            "provider": "aws",
+            "provider_account_id": "123456789012",
+        },
+    )
+    context.state[4]["request_payload"] = encode_payload(request)
+    context.state[4]["plan_digest"] = payload_digest(request)
+    context.changed.after = change if change == "requester" else None
+    target = {
+        "schema_version": 1,
+        "name": "fixture",
+        "cluster_name": "fixture",
+        "aws_account_id": "123456789012",
+        "region": "us-east-1",
+        "cluster_arn": "arn:aws:eks:us-east-1:123456789012:cluster/fixture",
+        "endpoint": "https://fixture.example.invalid",
+        "namespace": "models",
+        "namespace_uid": "namespace-uid",
+        "cluster_created_at": "creation-time",
+        "product_id": "product-a",
+        "project_id": "project-a",
+        "credential_reference_id": "credential",
+        "role_arn": ROLE,
+    }
+    product = {"product_id": "product-a", "project_id": "project-a", "product_run_id": "run-a", "role_arn": ROLE}
+    if change == "product_role":
+        product["role_arn"] = "arn:aws:iam::123456789012:role/replaced-product-connection"
+    connection = SimpleNamespace(
+        id="credential",
+        user_id=None,
+        org_id="tenant",
+        product_id="product-a",
+        agent_consent=True,
+        scopes={"role_arn": ROLE, "account_id": "123456789012"},
+        secret_arn="secret-arn",
+        aws_external_id="server-owned",
+    )
+
+    async def current_product(*args):
+        if connection.agent_consent is not True:
+            raise HTTPException(403, broker.REFUSED)
+        return product
+
+    async def registered(*args, **kwargs):
+        assert kwargs == {"account": "123456789012", "credential_id": "credential", "region": "us-east-1"}
+        return target
+
+    async def get(model, key, **kwargs):
+        if model is ProjectRun:
+            assert key == ("tenant", "run-a")
+            return SimpleNamespace(owner_user_id="canonical-human")
+        assert model is UserCredential and key == "credential"
+        return connection
+
+    def material(arn, version):
+        assert (arn, version) == ("secret-arn", "version")
+        return json.dumps(
+            {
+                "role_arn": ROLE,
+                "account_id": "000000000000" if change == "secret_account" else "123456789012",
+                "external_id": "server-owned",
+            }
+        ), "old" if change == "secret_version" else version
+
+    monkeypatch.setattr(broker, "product_preflight", current_product)
+    monkeypatch.setattr(domain_registered_target, "registered_target", registered)
+    monkeypatch.setattr(aws_connection_authority, "validate_customer_role", lambda role: None)
+    monkeypatch.setattr(broker, "connection_material", aws_connection_authority.connection_material)
+    if change == "consent":
+        original_assume = broker.assume_role
+
+        def revoke_during_assume(**kwargs):
+            answer = original_assume(**kwargs)
+            connection.agent_consent = False
+            return answer
+
+        monkeypatch.setattr(broker, "assume_role", revoke_during_assume)
+    context.db.get = get
+    context.sm.get_secret_at_version = material
+    if change == "entry":
+        context.body.access_entry_arn = "arn:aws:eks:us-east-1:123456789012:access-entry/fixture/other"
+    if change is not None:
+        with pytest.raises(HTTPException) as refusal:
+            await broker.provider_session(None, context.body, context.db, context.sm)
+        assert refusal.value.status_code == 403
+        assert context.changed.sts == (1 if change in {"requester", "consent"} else 0)
+        return
+    answer = await broker.provider_session(None, context.body, context.db, context.sm)
+    assert (answer["role_arn"], answer["account_id"], answer["assumed_role_id"]) == (ROLE, "123456789012", ROLE_ID)
+    assert answer["operation_id"] == "operation" and answer["access_entry_arn"] is None
+    assert "external_id" not in answer and "user_id" not in answer
+    assert context.changed.sts == 1
+
+
+async def test_legacy_provider_session_requires_explicit_region(context):
+    context.body.region = None
+    with pytest.raises(HTTPException) as refusal:
+        await broker.provider_session(None, context.body, context.db, context.sm, preflight_only=True)
+    assert refusal.value.status_code == 403
+    assert context.changed.sts == 0
 
 
 @pytest.mark.parametrize("mutation", ["requester", "lease", "owner", "delegation", "membership"])

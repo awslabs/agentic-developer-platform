@@ -14,6 +14,28 @@ from app.services.provisioning import ProvisioningUnavailable
 from pydantic import ValidationError
 
 
+def dedicated_workspace_lookup():
+    """Deletion may classify management placement before the paid lifecycle gate.
+
+    The stub offers one target read and no write/session methods. Any attempt to
+    change status, persist an intent or dispatch before admission still fails.
+    """
+    calls = []
+
+    async def execute(statement):
+        assert not calls
+        calls.append(statement)
+        assert "workspaces.org_id" in str(statement.whereclause)
+        assert "workspaces.id" in str(statement.whereclause)
+        return SimpleNamespace(
+            scalar_one_or_none=lambda: SimpleNamespace(
+                shared_cluster_id=None, provisioning_operation_id=None
+            )
+        )
+
+    return SimpleNamespace(execute=execute)
+
+
 @pytest.mark.parametrize("value", ["yes", "1", "TRUE", 1, None, [], {}])
 def test_dispatch_setting_is_exact_boolean(value):
     with pytest.raises(ValidationError):
@@ -160,8 +182,9 @@ async def test_domain_admission_entrypoints_refuse_before_any_domain_write(monke
     from fastapi import HTTPException
 
     monkeypatch.setattr(settings, "superplane_operation_dispatch_enabled", False)
-    # None for request/body/DB is intentional: touching any input or DB before
-    # the guard is a failure. This catches provisional quota and intent writes.
+    # None for request/body/DB catches provisional quota and intent writes.
+    # Deletion alone reads the target to distinguish namespace removal from a
+    # paid cluster teardown; its dedicated stub cannot perform writes.
     calls = [
         deployment_operations.create(None, None, None, None, None),
         deployment_operations.delete(None, None, None, None, None, None),
@@ -184,7 +207,7 @@ async def test_domain_admission_entrypoints_refuse_before_any_domain_write(monke
             await call
     for call in (
         create_workspace(None, None, None),
-        delete_workspace(None, None, None),
+        delete_workspace(None, None, dedicated_workspace_lookup()),
     ):
         with pytest.raises(HTTPException) as error:
             await call
@@ -198,7 +221,7 @@ def test_paid_worker_mode_is_closed(value):
 
 
 @pytest.mark.asyncio
-async def test_native_mode_refuses_lifecycle_before_domain_reads_or_writes(monkeypatch):
+async def test_native_mode_refuses_lifecycle_before_domain_writes(monkeypatch):
     from app.routers.workspaces import create_workspace, delete_workspace
     from app.services import lifecycle_proposals, provisioning, retirement_access
     from fastapi import HTTPException
@@ -224,7 +247,7 @@ async def test_native_mode_refuses_lifecycle_before_domain_reads_or_writes(monke
             await call
     for call in (
         create_workspace(None, None, None),
-        delete_workspace(None, None, None),
+        delete_workspace(None, None, dedicated_workspace_lookup()),
     ):
         with pytest.raises(HTTPException) as error:
             await call
@@ -383,7 +406,7 @@ async def test_native_lifecycle_rechecks_exact_installed_binding_before_shared_a
 
 
 @pytest.mark.asyncio
-async def test_public_lifecycle_admission_refuses_lost_binding_before_domain_reads(
+async def test_public_lifecycle_admission_refuses_lost_binding_before_domain_writes(
     monkeypatch,
 ):
     from app.routers.workspaces import create_workspace, delete_workspace
@@ -420,7 +443,7 @@ async def test_public_lifecycle_admission_refuses_lost_binding_before_domain_rea
         await create_workspace(None, "org", None)
     assert error.value.status_code == 503
     with pytest.raises(HTTPException) as error:
-        await delete_workspace(None, "org", None)
+        await delete_workspace(None, "org", dedicated_workspace_lookup())
     assert error.value.status_code == 503
     assert "teardown phase" in error.value.detail
     assert verifier.await_count == 3
@@ -629,3 +652,35 @@ async def test_prepared_binding_is_not_executable_installed_proof(
     binding_file.unlink()
     assert not await installation.prepared_lifecycle_binding(composition, available)
     dispatcher.transport.post.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_direct_mode_exposes_only_finite_routes_while_paid_admission_stays_paused(
+    monkeypatch,
+):
+    from fastapi import HTTPException
+    from app.management import enforce_management_surface
+    from app.operation_activation import require_admission_enabled
+
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", "true")
+    monkeypatch.setattr(settings, "superplane_operation_dispatch_enabled", False)
+    monkeypatch.setattr(settings, "superplane_direct_execution_enabled", True)
+    require_admission_enabled(enabled=False, execution_mode="issue-agent")
+    with pytest.raises(ProvisioningUnavailable):
+        require_admission_enabled()
+    with pytest.raises(ProvisioningUnavailable):
+        require_admission_enabled(lifecycle=True, execution_mode="issue-agent")
+    request = SimpleNamespace(
+        method="POST",
+        scope={
+            "route": SimpleNamespace(
+                path="/workspaces/{workspace_id}/deployments/{dep_id}/execution"
+            )
+        },
+    )
+    await enforce_management_surface(request)
+    monkeypatch.setattr(settings, "superplane_direct_execution_enabled", False)
+    with pytest.raises(HTTPException):
+        await enforce_management_surface(request)
+    with pytest.raises(ProvisioningUnavailable):
+        require_admission_enabled(execution_mode="issue-agent")

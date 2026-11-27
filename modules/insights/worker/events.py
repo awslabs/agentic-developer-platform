@@ -1,0 +1,320 @@
+"""Product event receipts from the existing Insights stores; no source polling."""
+
+import hashlib
+import hmac
+import io
+import json
+import os
+import re
+import time
+from datetime import UTC, datetime, timedelta
+
+import pyarrow.parquet as parquet
+from fastapi import APIRouter, Header, HTTPException, Response
+from insights.datasets import catalog
+from insights.pipelines.publisher import validate_source_bindings
+
+
+MAX_OBJECTS = 1000
+MAX_BYTES = 64 * 1024 * 1024
+MAX_ROWS = 10000
+IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,255}\Z")
+
+
+def instant(value):
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("timestamp must include timezone")
+    return parsed.astimezone(UTC)
+
+
+def encoded(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+class EventReader:
+    def __init__(self, sink, authorize, secret, *, clock=time.monotonic):
+        self.sink, self.authorize, self.secret = sink, authorize, secret
+        self.clock, self.deadline = clock, clock() + 25
+        self.bytes = 0
+        self.objects = 0
+        self.rows = []
+        self.allowed = {}
+
+    def budget(self):
+        if self.clock() >= self.deadline:
+            raise HTTPException(503, detail="reader_deadline")
+        if self.bytes > MAX_BYTES or self.objects > MAX_OBJECTS or len(self.rows) > MAX_ROWS:
+            raise HTTPException(429, detail="event_scan_limit")
+
+    def read_object(self, key, *, optional=False, maximum=2 * 1024 * 1024):
+        self.objects += 1
+        self.budget()
+        try:
+            result = self.sink.client.get_object(Bucket=self.sink.bucket, Key=key)
+        except Exception as error:
+            if optional and getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                return None
+            raise
+        raw = result["Body"].read(min(maximum, MAX_BYTES - self.bytes) + 1)
+        self.bytes += len(raw)
+        self.budget()
+        if len(raw) > maximum:
+            raise HTTPException(429, detail="event_scan_limit")
+        return raw, result
+
+    def listed(self, prefix):
+        count = 0
+        for page in self.sink.client.get_paginator("list_objects_v2").paginate(Bucket=self.sink.bucket, Prefix=prefix):
+            self.budget()
+            for item in page.get("Contents", []):
+                count += 1
+                if count > 100_000:
+                    raise HTTPException(429, detail="event_scan_limit")
+                yield item
+
+    def access(self, source, scope=None, *, fresh=False):
+        key = (source, scope)
+        if fresh or key not in self.allowed:
+            self.allowed[key] = self.authorize(source, scope)
+        return self.allowed[key]
+
+    def add(self, record, received_at, receipt, stage, sources=()):
+        if (record.get("tenant_id"), record.get("project_id")) != (self.tenant, self.project):
+            raise ValueError("event outside tenant/project")
+        if record.get("product_id", self.product) != self.product:
+            return
+        source = record["source_connection_id"]
+        scope = str(record["source_scope"]) if record.get("source_scope") is not None else None
+        dependencies = sorted(set(sources) | {source})
+        if not self.access(source, scope) or not all(self.access(other) for other in dependencies if other != source):
+            return
+        received = received_at.isoformat().replace("+00:00", "Z") if isinstance(received_at, datetime) else received_at
+        if not received or not self.start <= instant(received) <= self.end:
+            return
+        kind = str(record.get("record_type") or record.get("schema_version") or "source_record")
+        reference = record.get("subject_ref") or {}
+        record_id = str(record.get("record_id") or record.get("source_event_id") or reference.get("record_id") or receipt)
+        revision = str(record.get("record_revision") or record.get("normalized_revision") or reference.get("record_revision") or "")
+        event_time = record.get("event_time") or record.get("source_event_time") or record.get("started_at")
+        try:
+            event_time = instant(event_time).isoformat().replace("+00:00", "Z") if event_time else None
+        except (AttributeError, TypeError, ValueError):
+            event_time = None
+        # Deliberately project display fields, never raw payloads, prompts or logs.
+        title = record.get("title") or record.get("name") or (f"{kind.replace('story_', '').replace('_', ' ')} #{record['native_number']}" if record.get("native_number") else record_id)
+        status = record.get("outcome") or record.get("status") or record.get("state")
+        row = {
+            "id": hashlib.sha256(encoded([self.tenant, self.project, self.product, source, scope, kind, record_id, revision])).hexdigest(),
+            "tenant_id": self.tenant, "product_id": self.product, "project_id": self.project,
+            "source_connection_id": source, "source_system": str(record.get("source_system") or source),
+            "source_scope": scope, "event_type": kind, "event_time": event_time,
+            "received_at": received, "title": str(title)[:500], "status": str(status)[:80] if status is not None else None,
+            "record_id": record_id, "record_revision": revision, "receipt_id": receipt,
+            "stage": stage, "dependencies": dependencies,
+        }
+        self.rows.append(row)
+        self.budget()
+
+    def admissions(self):
+        prefix = self.sink._upload_prefix(self.tenant, self.project)
+        for item in self.listed(prefix + "states/"):
+            modified = item.get("LastModified")
+            if modified and not self.start <= modified <= self.end:
+                continue
+            state = json.loads(self.read_object(item["Key"])[0])
+            if state.get("state") != "admitted":
+                continue
+            manifest = state["manifest"]
+            admission = manifest["receipt"]["admission_id"]
+            if not re.fullmatch(r"[0-9a-f]{64}", admission):
+                raise ValueError("invalid admission id")
+            session = json.loads(self.read_object(prefix + f"sessions/{admission}.json")[0])
+            if session.get("product_id") != self.product:
+                continue
+            if any((doc.get("tenant_id"), doc.get("project_id")) != (self.tenant, self.project) for doc in (session, manifest)):
+                raise ValueError("invalid admission scope")
+            declarations = manifest["objects"]
+            if not declarations or len(declarations) > 100 or manifest["receipt"]["state"] != "admitted":
+                raise ValueError("invalid admission receipt")
+            if [{k: v for k, v in declaration.items() if k != "key"} for declaration in declarations] != session["objects"]:
+                raise ValueError("admission declaration mismatch")
+            hashes = ([{"sha256": part["sha256"], "report": part.get("report")} for part in declarations]
+                      if any("report" in part for part in declarations) else [part["sha256"] for part in declarations])
+            if hashlib.sha256(encoded(hashes)).hexdigest() != manifest["receipt"]["digest"]:
+                raise ValueError("admission digest mismatch")
+            count = 0
+            for index, part in enumerate(declarations):
+                if part.get("report") is not None:
+                    continue
+                key = prefix + f"objects/{admission}/{index}"
+                if part["key"] != key or part["schema_version"] != "admission-v2":
+                    raise ValueError("invalid admitted object")
+                content, metadata = self.read_object(key, maximum=part["size"])
+                if len(content) != part["size"] or hashlib.sha256(content).hexdigest() != part["sha256"]:
+                    raise ValueError("admitted object digest mismatch")
+                lines = content.splitlines()
+                if len(lines) != part["record_count"]:
+                    raise ValueError("admitted count mismatch")
+                count += len(lines)
+                for line in lines:
+                    record = json.loads(line)
+                    if not catalog.RECORD_SCHEMA.is_valid(record):
+                        raise ValueError("invalid admitted record")
+                    sources = catalog.record_sources(record, self.tenant, self.project)
+                    if not sources <= set(manifest["sources"]):
+                        raise ValueError("invalid admitted sources")
+                    self.add(record, modified or metadata.get("LastModified"), admission, "admitted", sources)
+            if count != manifest["record_count"]:
+                raise ValueError("invalid admission count")
+
+    def registry(self):
+        prefix = self.sink._prefix(self.tenant, self.project)
+        committed = set()
+        for item in self.listed(prefix + "manifests/"):
+            manifest = json.loads(self.read_object(item["Key"])[0])
+            committed.update((manifest["source"], revision) for revision in manifest["facts"])
+        for item in self.listed(prefix + "facts/"):
+            if item.get("LastModified") and not self.start <= item["LastModified"] <= self.end:
+                continue
+            record = json.loads(self.read_object(item["Key"])[0])
+            if (record["source_connection_id"], record["normalized_revision"]) not in committed:
+                continue
+            snapshot, subject = record.get("source_snapshot", {}), record.get("subject_ref", {})
+            product = snapshot.get("product_id") or (subject.get("record_id") if subject.get("record_type") == "product" else None)
+            if product != self.product and not (product is None and subject.get("record_type") == "project" and subject.get("record_id") == self.project):
+                continue
+            sources = {record["source_connection_id"]}
+            for reference in [record.get("subject_ref"), record.get("source_ref"), *record.get("source_revisions", [])]:
+                if reference and "source_connection_id" in reference:
+                    if (reference.get("tenant_id"), reference.get("project_id")) != (self.tenant, self.project):
+                        raise ValueError("registry reference outside project")
+                    sources.add(reference["source_connection_id"])
+            self.add(record, item.get("LastModified") or record.get("ingested_at"), record["normalized_revision"], "admitted", sources)
+        usage = prefix + f"usage/project/product={self.sink._part(self.product)}/facts/"
+        for item in self.listed(usage):
+            stored = json.loads(self.read_object(item["Key"])[0])
+            line = stored["line"]
+            self.add({**line, "source_connection_id": "adp.usage", "record_type": "usage_line",
+                      "record_id": line["line_id"], "record_revision": item["Key"].rsplit("/", 1)[1][:-5]},
+                     item.get("LastModified"), line["source_event_id"], "admitted")
+
+    def pipelines(self):
+        prefix = f"pipelines/v1/{self.tenant}/{self.project}/datasets/"
+        for item in self.listed(prefix):
+            if not item["Key"].endswith("/manifest.json"):
+                continue
+            modified = item.get("LastModified")
+            if modified and not self.start <= modified <= self.end:
+                continue
+            version = item["Key"][len(prefix):].split("/")[0]
+            content, metadata = self.read_object(item["Key"])
+            manifest = json.loads(content)
+            if (not re.fullmatch(r"[0-9a-f]{64}", version) or hashlib.sha256(content).hexdigest() != version
+                    or manifest["schema_version"] != "pipeline-history/1.0"
+                    or (manifest["tenant_id"], manifest["project_id"]) != (self.tenant, self.project)
+                    or len(manifest["objects"]) != 1 or not 1 <= len(manifest["sources"]) <= 20):
+                raise ValueError("invalid pipeline manifest")
+            selections = [json.loads(source) for source in manifest["sources"]]
+            if not all(s["TenantID"] == self.tenant and s["ProjectID"] == self.project for s in selections):
+                raise ValueError("pipeline scope mismatch")
+            if "source_bindings" in manifest:
+                validate_source_bindings(manifest["source_bindings"], manifest["sources"])
+            declared = {(s["Tool"], s["ConnectionID"], s["Scope"]) for s in selections}
+            part = manifest["objects"][0]
+            if part["name"] != "pipelines.parquet" or not 0 < part["size"] <= MAX_BYTES:
+                raise ValueError("invalid pipeline object")
+            raw, _ = self.read_object(prefix + version + "/pipelines.parquet", maximum=part["size"])
+            if len(raw) != part["size"] or hashlib.sha256(raw).hexdigest() != part["sha256"]:
+                raise ValueError("pipeline digest mismatch")
+            table = parquet.read_table(io.BytesIO(raw), use_threads=False)
+            if table.num_rows != part["row_count"] or table.num_rows != manifest["row_count"] or table.num_rows > MAX_ROWS:
+                raise ValueError("pipeline count mismatch")
+            for row in table.to_pylist():
+                if ((row["tenant_id"], row["project_id"]) != (self.tenant, self.project)
+                        or (row["provider"], row["connection_id"], row["scope"]) not in declared):
+                    raise ValueError("pipeline row outside source")
+                normalized = json.loads(row["normalized_json"])
+                self.add({"tenant_id": self.tenant, "project_id": self.project,
+                          "source_connection_id": row["connection_id"], "source_scope": row["scope"],
+                          "source_system": row["provider"], "record_type": "cicd_pipelines",
+                          "record_id": row["native_id"], "record_revision": row["source_revision"],
+                          "event_time": normalized.get("StartedDate"), "title": normalized.get("Name"),
+                          "status": row["result"] or row["status"]},
+                         modified or metadata.get("LastModified"), version, "stored")
+
+    def read(self, *, tenant_id, product_id, project_id, viewer_id, start, end, limit=50, cursor=None, source=None, event_type=None):
+        if (not self.secret or any(not IDENTIFIER.fullmatch(value) for value in (tenant_id, product_id, project_id, viewer_id))
+                or not 1 <= limit <= 100 or any(value is not None and not IDENTIFIER.fullmatch(value) for value in (source, event_type))):
+            raise HTTPException(422, detail="invalid_query")
+        self.tenant, self.product, self.project, self.viewer = tenant_id, product_id, project_id, viewer_id
+        self.start, self.end = instant(start), instant(end)
+        if not timedelta(0) < self.end - self.start <= timedelta(days=30):
+            raise HTTPException(422, detail="invalid_query")
+        self.admissions()
+        self.registry()
+        self.pipelines()
+        # A retry of the same source revision remains one event; retain its
+        # earliest durable receipt rather than making retries look like activity.
+        unique = {}
+        for row in sorted(self.rows, key=lambda row: (row["received_at"], row["id"])):
+            unique.setdefault(row["id"], row)
+        rows = sorted(unique.values(), key=lambda row: (
+            instant(row["event_time"] if row["event_type"] == "tracker_snapshot" else row["received_at"]), row["id"]), reverse=True)
+        snapshot = hashlib.sha256(encoded(rows)).hexdigest()
+        scope = [tenant_id, product_id, project_id, viewer_id, start, end, limit, source, event_type, snapshot]
+        position = 0
+        if cursor:
+            try:
+                value, signature = cursor.split(".")
+                if not hmac.compare_digest(signature, hmac.new(self.secret.encode(), encoded([scope, value]), hashlib.sha256).hexdigest()):
+                    raise ValueError
+                position = int(value)
+                if position < 0:
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise HTTPException(409, detail="stale_cursor") from None
+        sources = sorted({row["source_connection_id"] for row in rows})
+        kinds = sorted({row["event_type"] for row in rows})
+        selected = [row for row in rows if (source is None or row["source_connection_id"] == source) and (event_type is None or row["event_type"] == event_type)]
+        page = selected[position:position + limit]
+        # Recheck authority immediately before exposing either rows or facets.
+        if not all(self.access(key[0], key[1], fresh=True) for key, allowed in list(self.allowed.items()) if allowed):
+            raise HTTPException(403, detail="access_denied")
+        next_cursor = None
+        if position + limit < len(selected):
+            value = str(position + limit)
+            next_cursor = value + "." + hmac.new(self.secret.encode(), encoded([scope, value]), hashlib.sha256).hexdigest()
+        return {"schema_version": "insights-events/1.0", "product_id": product_id, "project_id": project_id,
+                "snapshot_id": snapshot, "generated_at": datetime.now(UTC).isoformat(), "window": {"start": start, "end": end},
+                "items": page, "sources": sources, "event_types": kinds, "next_cursor": next_cursor}
+
+
+def events_router(authority, sink, *, enabled):
+    router = APIRouter()
+
+    @router.get("/internal/v2/events")
+    def read_events(tenant_id: str, project_id: str, product_id: str, start: str, end: str, response: Response,
+                    limit: int = 50, cursor: str | None = None, source: str | None = None, event_type: str | None = None,
+                    authorization: str | None = Header(default=None)):
+        if not enabled():
+            raise HTTPException(503, detail="feature_disabled")
+        token, actor = authority.authenticate(authorization)
+        if actor["org_id"] != tenant_id or not authority.grant(token, actor, tenant_id, project_id, product_id, "adp.profile"):
+            raise HTTPException(403, detail="access_denied")
+        def allowed(source_id, scope):
+            return authority.grant(token, actor, tenant_id, project_id, product_id, source_id,
+                                   {"record_type": "tracker" if re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", scope)
+                                    else "repository", "record_id": scope} if scope else None)
+        try:
+            result = EventReader(sink, allowed, os.environ.get("INSIGHTS_PIPELINE_CURSOR_SECRET", "")).read(
+                tenant_id=tenant_id, project_id=project_id, product_id=product_id, viewer_id=actor["user_id"],
+                start=start, end=end, limit=limit, cursor=cursor, source=source, event_type=event_type)
+        except HTTPException:
+            raise
+        except (ValueError, KeyError, TypeError):
+            raise HTTPException(409, detail="event_snapshot_incomplete") from None
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    return router

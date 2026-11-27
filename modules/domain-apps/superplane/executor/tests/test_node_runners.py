@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import stat
@@ -226,6 +227,19 @@ def test_exact_contract_retains_original_identity(purpose):
     assert runner.decode_contract(encode(value), purpose) == value
 
 
+@pytest.mark.parametrize("purpose", ["node-bootstrap", "node-api-dns-tls"])
+def test_native_runner_refuses_remote_cluster_even_with_matching_instance_region(
+    purpose,
+):
+    value = contract(purpose)
+    value["region"] = "us-west-2"
+    value["availability_zone"] = "us-west-2a"
+    with pytest.raises(
+        runner.RunnerRefused, match="node contract unavailable or refused"
+    ):
+        runner.decode_contract(encode(value), purpose)
+
+
 @pytest.mark.parametrize(
     "field,value",
     [
@@ -410,8 +424,8 @@ def test_missing_success_receipt_is_failure():
 def test_fixed_documents_pin_real_bytes_and_no_generic_shell():
     root = Path(__file__).resolve().parents[1] / "node-command"
     hashes = {
-        "bootstrap": "02e65ce48a37bd18b64550493fcbeb1cdbcab7f57e667469e60779989417e7a2",
-        "probe": "41756cc3ea53232d1f22bff56ab5de5e07e9e22fd3a9b8ad6ca372723e0842ef",
+        "bootstrap": "713251aa8f03460574adb4b714ffad49257647ba9f8f4a5a64d20c7ace2103c5",
+        "probe": "f2ac395dc4b1d64cf3b4b52a829a4f68dc1f6c58909028d1e08e1e62ad8cd3fe",
     }
     for name, expected in hashes.items():
         raw = (root / (name + "-document.json")).read_bytes()
@@ -422,6 +436,26 @@ def test_fixed_documents_pin_real_bytes_and_no_generic_shell():
         ]
         launcher = (root / ("node-" + name + "-v1")).read_text()
         assert "env -i" in launcher and " -I -B -S " in launcher
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "bootstrap-document.json",
+        "probe-document.json",
+        "hybrid-bootstrap-document.json",
+        "hybrid-bootstrap-document-v2.json",
+    ],
+)
+def test_ssm_contract_uses_service_length_fields_and_safe_characters(name):
+    root = Path(__file__).resolve().parents[1] / "node-command"
+    parameter = json.loads((root / name).read_text())["parameters"]["Contract"]
+    assert (parameter["minChars"], parameter["maxChars"]) == (1, 16384)
+    pattern = parameter["allowedPattern"]
+    assert "16384" not in pattern  # SSM's regex parser rejects counts over 1000.
+    assert re.fullmatch(pattern, "a" * 16384)
+    for injected in ["", "a'", "a\n", "$(id)", "a;b"]:
+        assert re.fullmatch(pattern, injected) is None
 
 
 @pytest.mark.parametrize("executable", ["nodeadm", "nodeadm-internal"])

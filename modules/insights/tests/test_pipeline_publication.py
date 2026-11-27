@@ -117,6 +117,251 @@ class MemoryStorage:
 
 
 class PipelinePublicationTest(unittest.TestCase):
+    def test_real_mixed_github_export_publishes_only_pipeline_rows(self):
+        from insights.pipelines.reader import PipelineReader
+
+        fixture = pathlib.Path(__file__).resolve().parents[1] / "poc/devlake/cmd/collector-worker/internal/collection/testdata/github-pipeline-export.json"
+        exported = json.loads(fixture.read_text())
+        observations = [item["observation"] for item in exported["page"]["items"]]
+        self.assertEqual({observation["source_native_key"]["Kind"] for observation in observations},
+                         {"repository", "issue", "pull_request", "cicd_pipelines", "cicd_tasks"})
+        sources = sorted({publisher._source_key(observation["source_native_key"])
+                          for observation in observations})
+        data, manifest = publisher.project_batch(
+            [exported], tenant_id="tenant", project_id="project", cell_id="cell",
+            generation=2, window=WINDOW, observed_at=WINDOW["end"], source_keys=sources)
+        self.assertEqual(manifest["row_count"], 1)
+        storage = MemoryStorage()
+        publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        page = PipelineReader(storage, "example-bucket", "test-secret").read(
+            tenant_id="tenant", viewer_id="example-viewer", product_id="example-product",
+            project_id="project", sources=sources, start=WINDOW["start"], end=WINDOW["end"],
+            authorized=lambda: True)
+        self.assertEqual(len(page["items"]), 1)
+        pipeline = page["items"][0]
+        self.assertEqual((pipeline["provider"], pipeline["native_id"], pipeline["status"], pipeline["result"]),
+                         ("github", "github:GithubRun:opaque-github:42:91:1", "DONE", "SUCCESS"))
+        self.assertEqual((pipeline["original_status"], pipeline["original_result"]), ("completed", "success"))
+
+        for field, value in (("raw_data_origin", {"_raw_data_table": "_raw_gitlab_api_jobs"}),
+                             ("field_map_version", "unknown-mapping")):
+            with self.subTest(invalid_job_field=field):
+                invalid = copy.deepcopy(exported)
+                for item, descriptor in zip(invalid["page"]["items"], invalid["policies"]):
+                    observation = item["observation"]
+                    if observation["source_native_key"]["Kind"] != "cicd_tasks":
+                        continue
+                    observation[field] = value
+                    descriptor["observation_sha256"] = digest(publisher._go_json(observation))
+                    descriptor["descriptor_sha256"] = ""
+                    descriptor["descriptor_sha256"] = digest(publisher._go_json(descriptor))
+                with self.assertRaisesRegex(ValueError, "GitHub job provenance"):
+                    publisher.project_batch(
+                        [invalid], tenant_id="tenant", project_id="project", cell_id="cell",
+                        generation=2, window=WINDOW, observed_at=WINDOW["end"], source_keys=sources)
+
+    def test_github_attempt_rows_keep_history_without_job_dashboard_rows(self):
+        from insights.pipelines.reader import PipelineReader
+
+        github_source = (SOURCE_KEY.replace('"Tool":"gitlab"', '"Tool":"github"')
+                         .replace('"example-gitlab"', '"example-github"')
+                         .replace('"example-scope"', '"42"'))
+        exported, _, _ = source_page()
+        exported["page"]["items"] = []
+        exported["policies"] = []
+        for attempt, job in ((1, False), (1, True), (2, False)):
+            page, _, _ = source_page(revision=f"attempt-{attempt}-{'job' if job else 'run'}")
+            item = page["page"]["items"][0]
+            observation = item["observation"]
+            key = observation["source_native_key"]
+            key.update(Tool="github", ConnectionID="example-github", Scope="42",
+                       Kind="cicd_tasks" if job else "cicd_pipelines",
+                       NativeID=(f"github:GithubJob:example-github:42:91:{attempt}:501" if job
+                                 else f"github:GithubRun:example-github:42:91:{attempt}"))
+            identity = observation["subject_ref"]
+            identity.update(source_connection_id="example-github", record_id=key["NativeID"],
+                            record_type=key["Kind"])
+            observation["source_ref"] = identity.copy()
+            native = {"id": 501, "run_id": 91, "run_attempt": attempt, "status": "skipped"} if job else {
+                "id": 91, "run_attempt": attempt, "repository": {"id": 42},
+                "status": "completed", "conclusion": "failure" if attempt == 1 else "success"}
+            normalized = {"id": "github:GithubJob:17:91:501" if job else "github:GithubRun:17:42:91",
+                          "Name": "independent-actions-run", "Status": "DONE",
+                          "Url": (f"https://api.github.com/repos/example-org/ci-repo/actions/runs/91"
+                                  f"/attempts/{attempt}" if attempt == 2 else
+                                  "https://api.github.com/repos/example-org/ci-repo/actions/runs/91"),
+                          "Result": "FAILURE" if attempt == 1 else "SUCCESS",
+                          "OriginalStatus": native["status"].upper(),
+                          "OriginalResult": native.get("conclusion", "").upper()}
+            for name, value in (("native", native), ("normalized", normalized)):
+                body = json.dumps(value, separators=(",", ":")).encode()
+                observation[name + "_bytes"] = base64.b64encode(body).decode()
+                observation[name + "_sha256"] = digest(body)
+            observation["raw_data_origin"]["_raw_data_table"] = (
+                "_raw_github_api_jobs" if job else "_raw_github_api_runs")
+            observation["field_map_version"] = "github-actions-v1"
+            item["item_sha256"] = digest(key["NativeID"].encode())
+            observation["source_snapshot"]["item_sha256"] = item["item_sha256"]
+            descriptor = page["policies"][0]
+            envelope = descriptor["envelope"]
+            envelope["identity"] = identity.copy()
+            envelope["dependency_identities"] = [identity.copy()]
+            envelope["dependency_versions"][0]["identity"] = identity.copy()
+            descriptor["item_sha256"] = item["item_sha256"]
+            descriptor["observation_sha256"] = digest(publisher._go_json(observation))
+            descriptor["descriptor_sha256"] = ""
+            descriptor["descriptor_sha256"] = digest(publisher._go_json(descriptor))
+            exported["page"]["items"].append(item)
+            exported["policies"].append(descriptor)
+
+        data, manifest = publisher.project_batch(
+            [exported], tenant_id="example-tenant", project_id="example-project",
+            cell_id="example-cell", generation=2, window=WINDOW,
+            observed_at=WINDOW["end"], source_keys=[github_source],
+        )
+        self.assertEqual(manifest["row_count"], 2)
+        storage = MemoryStorage()
+        publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        def interrupt(key):
+            if key.endswith("published.json"):
+                raise RuntimeError("publication interrupted")
+
+        storage.before_put = interrupt
+        with self.assertRaisesRegex(RuntimeError, "publication interrupted"):
+            publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        self.assertNotIn(("example-bucket", "pipelines/v1/example-tenant/example-project/published.json"), storage.objects)
+        storage.before_put = None
+        publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        result = PipelineReader(storage, "example-bucket", "test-secret").read(
+            tenant_id="example-tenant", viewer_id="example-viewer", product_id="example-product",
+            project_id="example-project", sources=[github_source], start=WINDOW["start"],
+            end=WINDOW["end"], authorized=lambda: True,
+        )
+        self.assertEqual({entry["native_id"] for entry in result["items"]}, {
+            "github:GithubRun:example-github:42:91:1", "github:GithubRun:example-github:42:91:2"})
+        self.assertEqual({entry["original_result"] for entry in result["items"]}, {"failure", "success"})
+        self.assertEqual({entry["original_status"] for entry in result["items"]}, {"completed"})
+        self.assertEqual({(entry["source_ref"]["run_id"], entry["source_ref"]["run_attempt"])
+                          for entry in result["items"]}, {("91", 1), ("91", 2)})
+        self.assertEqual({entry["url"] for entry in result["items"]}, {
+            "https://github.com/example-org/ci-repo/actions/runs/91/attempts/1",
+            "https://github.com/example-org/ci-repo/actions/runs/91/attempts/2"})
+
+    def test_partial_or_revoked_export_retains_previous_complete_pointer(self):
+        storage = MemoryStorage()
+        scope = dict(tenant_id="example-tenant", project_id="example-project",
+                     cell_id="example-cell", window=WINDOW, observed_at=WINDOW["end"],
+                     source_keys=[SOURCE_KEY])
+        previous_page, _, _ = source_page(generation=1)
+        data, manifest = publisher.project_batch([previous_page], generation=1, **scope)
+        publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        previous = publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        pointer_key = "pipelines/v1/example-tenant/example-project/published.json"
+        previous_bytes = storage.objects["example-bucket", pointer_key]
+        next_page, _, _ = source_page(generation=2, batch_digest="d" * 64)
+
+        for failure in ("partial_child", "grant_revoked"):
+            with self.subTest(failure=failure):
+                page = copy.deepcopy(next_page)
+                allowed = {"current": True}
+                if failure == "partial_child":
+                    page["page"]["complete"] = False
+
+                def fetch_page(cursor, rows, size):
+                    if failure == "grant_revoked":
+                        allowed["current"] = False
+                    return page
+
+                writes = storage.writes
+                with self.assertRaises((ValueError, PermissionError)):
+                    publisher.stage_completed_export(
+                        fetch_page=fetch_page,
+                        confirmed_receipt=lambda: {"batch_id": BATCH_ID, "content_digest": "d" * 64, "items": 1},
+                        current_authority=lambda: allowed["current"], storage=storage,
+                        bucket="example-bucket", generation=2, **scope,
+                    )
+                self.assertEqual(storage.writes, writes)
+                self.assertEqual(storage.objects["example-bucket", pointer_key], previous_bytes)
+                self.assertEqual(json.loads(previous_bytes), previous)
+
+    def test_independent_selection_owns_complete_coverage(self):
+        exported, _, _ = source_page()
+        selected = [SOURCE_KEY, SOURCE_KEY.replace('"example-scope"', '"second-scope"')]
+        data, manifest = publisher.project_batch(
+            [exported], tenant_id="example-tenant", project_id="example-project",
+            cell_id="example-cell", generation=2, window=WINDOW,
+            observed_at=WINDOW["end"], source_keys=selected,
+        )
+        self.assertEqual(manifest["sources"], sorted(selected))
+        self.assertEqual(manifest["row_count"], 1)
+        storage = MemoryStorage()
+        publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        pointer = publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        self.assertEqual(pointer["sources"], sorted(selected))
+
+    def test_binding_pins_cover_empty_sources_and_reject_mismatched_observations(self):
+        from insights.pipelines.reader import PipelineReader
+
+        exported, _, _ = source_page()
+        selected = [SOURCE_KEY, *(SOURCE_KEY.replace('"example-scope"', f'"scope-{index}"') for index in range(1, 20))]
+        pins = {
+            source: {"id": "example-binding" if source == SOURCE_KEY else f"binding-{index}", "generation": 2, "revision": 1}
+            for index, source in enumerate(selected)
+        }
+        arguments = dict(tenant_id="example-tenant", project_id="example-project", cell_id="example-cell",
+                         generation=2, window=WINDOW, observed_at=WINDOW["end"], source_keys=selected)
+        data, manifest = publisher.project_batch([exported], **arguments, source_bindings=pins)
+        jsonschema.validate(manifest, json.loads(SCHEMA.read_text()))
+        storage = MemoryStorage()
+        publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        response = PipelineReader(storage, "example-bucket", "example-secret").read(
+            tenant_id="example-tenant", project_id="example-project", product_id="example-product",
+            viewer_id="example-viewer", sources=selected, start=WINDOW["start"], end=WINDOW["end"], authorized=lambda: True,
+        )
+        self.assertEqual(response["coverage"]["source_bindings"], pins)
+        self.assertEqual(response["coverage"]["input_receipts"], [{"batch_id": BATCH_ID, "content_digest": "b" * 64}])
+        self.assertEqual(len(response["items"]), 1)
+        for invalid in ({}, {**pins, "foreign": pins[SOURCE_KEY]}, {**pins, SOURCE_KEY: {**pins[SOURCE_KEY], "revision": 7}},
+                        {**pins, selected[1]: pins[SOURCE_KEY]}, {**pins, SOURCE_KEY: {**pins[SOURCE_KEY], "generation": True}}):
+            with self.subTest(pins=invalid), self.assertRaises(ValueError):
+                publisher.project_batch([exported], **arguments, source_bindings=invalid)
+
+    def test_feed_qualified_pipeline_source_preserves_receipt_binding(self):
+        exported, _, _ = source_page()
+        qualified = {**json.loads(SOURCE_KEY), "FeedMode": "pipeline.runs.v1", "BindingGeneration": 2}
+        source = publisher._source_key(qualified)
+        pins = {source: {"id": "example-binding", "generation": 2, "revision": 1}}
+        arguments = dict(tenant_id="example-tenant", project_id="example-project", cell_id="example-cell",
+                         generation=2, window=WINDOW, observed_at=WINDOW["end"], source_keys=[source])
+        _, manifest = publisher.project_batch([exported], **arguments, source_bindings=pins)
+        self.assertEqual(manifest["source_bindings"], pins)
+        self.assertEqual(manifest["sources"], [source])
+        with self.assertRaises(ValueError):
+            publisher.project_batch([exported], **arguments, source_bindings={source: {**pins[source], "generation": 3}})
+
+    def test_real_feed_qualified_go_export_passes_publication_binding_check(self):
+        fixture = pathlib.Path(__file__).resolve().parents[1] / "poc/devlake/cmd/collector-worker/internal/collection/testdata/github-pipeline-feed-export.json"
+        exported = json.loads(fixture.read_text())
+        source = publisher._source_key({
+            "CellID": "cell", "TenantID": "tenant", "ProjectID": "project", "Tool": "github",
+            "ConnectionID": "opaque-github", "Scope": "42", "FeedMode": "pipeline.runs.v1", "BindingGeneration": 3,
+        })
+        binding = {"id": "github-binding", "generation": 3, "revision": 4}
+        for item in exported["page"]["items"]:
+            self.assertEqual(item["observation"]["binding"], binding)
+        arguments = dict(tenant_id="tenant", project_id="project", cell_id="cell", generation=2,
+                         window=WINDOW, observed_at=WINDOW["end"], source_keys=[source])
+        _, manifest = publisher.project_batch([exported], **arguments, source_bindings={source: binding})
+        self.assertEqual(manifest["row_count"], 1)
+        self.assertEqual(manifest["source_bindings"], {source: binding})
+        for field, value in (("id", "foreign"), ("generation", 4), ("revision", 5)):
+            message = "ambiguous source selection" if field == "generation" else "differs from admitted binding"
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, message):
+                publisher.project_batch([exported], **arguments, source_bindings={source: {**binding, field: value}})
+
     def test_real_go_export_projects_native_pipeline_fields(self):
         fixture = pathlib.Path(__file__).resolve().parents[1] / "poc/devlake/cmd/collector-worker/internal/collection/testdata/pipeline-export.json"
         exported = json.loads(fixture.read_text())

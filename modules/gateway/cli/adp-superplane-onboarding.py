@@ -113,6 +113,7 @@ ENDPOINTS = {
     "getWorkspaceAccess": {"method": "GET", "path": "/workspaces/{workspace_id}/access/v1/me", "served": True},
     "grantWorkspaceAccess": {"method": "POST", "path": "/workspaces/{workspace_id}/access/v1/grants", "served": True},
     "createWorkspace": {"method": "POST", "path": "/workspaces", "served": True},
+    "registerExistingCluster": {"method": "POST", "path": "/workspaces/register-existing-cluster", "served": True},
     # Shared route vocabulary for the browser's operational surface. A served
     # route does not install a CLI command or establish workload readiness.
     "batchResult": {"method": "GET", "path": "/workspaces/{workspace_id}/batch-jobs/{job_id}/result", "served": True},

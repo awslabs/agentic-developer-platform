@@ -116,7 +116,14 @@ def _indexed_file(publication: dict, path: str) -> bytes | None:
     if len(files) != 1 or len(files[0]["evidence_refs"]) != 1:
         return None
     reference = files[0]["evidence_refs"][0]
-    return publication["source_bytes"][reference["start"]:reference["end"]]
+    content = publication["source_bytes"]
+    if isinstance(content, dict):
+        content = content.get(
+            tuple(reference[key] for key in ("bucket", "object_key", "version_id", "sha256"))
+        )
+        if content is None:
+            return None
+    return content[reference["start"] : reference["end"]]
 
 
 def _symbols_by_line(publication: dict, path: str, lines: set[int]) -> dict[int, list[dict]]:
@@ -237,8 +244,9 @@ def _symbol_identity(record: dict) -> tuple:
             payload["file"], payload.get("name"), symbol)
 
 
-def recommend_impact(changes: list[dict], base: dict, head: dict, *, max_depth: int = 3,
-                     max_nodes: int = 200) -> dict:
+def recommend_impact(
+    changes: list[dict], base: dict, head: dict, *, max_depth: int = 3, max_nodes: int = 200
+) -> dict:
     """Follow only recorded local call edges; never promote guessed filenames to edges."""
     if (type(max_depth) is not int or not 0 <= max_depth <= 8
             or type(max_nodes) is not int or not 1 <= max_nodes <= 200):
@@ -247,7 +255,7 @@ def recommend_impact(changes: list[dict], base: dict, head: dict, *, max_depth: 
     candidates = {}
     components = {}
     changed_entities = {}
-    truncated = False
+    truncated = bool(base.get("source_window_truncated") or head.get("source_window_truncated"))
     traversals = []
     historical_changes = []
     for change in changes:

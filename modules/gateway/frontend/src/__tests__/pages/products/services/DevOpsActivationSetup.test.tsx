@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import DevOpsActivationSetup from '@/pages/products/services/DevOpsActivationSetup';
 import { getDevOpsBindingOperation, getDevOpsConfiguration } from '@/services/l5Services';
 import { listOwnerGrants } from '@/services/l5OwnerConsent';
 import * as api from '@/services/devOpsActivation';
+import * as setupApi from '@/services/l5SetupAgent';
+import { readTaskEvents } from '@/services/taskActivity';
 import { binding, configuration, consent, grant, limits, policy, resources, selection, storageKey } from '../../../fixtures/devOpsActivation';
+
+vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@/services/l5SetupAgent', async importOriginal => ({ ...await importOriginal<typeof setupApi>(),
+  readSetupDraft: vi.fn(), prepareSetupTask: vi.fn(), submitSetupTask: vi.fn(), readSetupTask: vi.fn(), downloadSetupDocument: vi.fn(),
+}));
 
 vi.mock('@/services/l5Services', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5Services')>(),
   getDevOpsConfiguration: vi.fn(), getDevOpsBindingOperation: vi.fn() }));
@@ -22,7 +29,7 @@ const renderSetup = () => {
   return { ...render(<DevOpsActivationSetup productId="product" projectId="project" configuration={current} onActivated={onActivated} />), onActivated };
 };
 const click = (name: string) => userEvent.click(screen.getByRole('button', { name }));
-const read = () => click('Read resource setup and recover receipts');
+const read = () => click('Load workload setup');
 async function prepareConsent() {
   await read();
   await userEvent.selectOptions(screen.getByLabelText('Resource verification binding'), 'binding');
@@ -37,6 +44,7 @@ async function prepareConsent() {
 }
 beforeEach(() => {
   vi.resetAllMocks(); sessionStorage.clear();
+  vi.mocked(readTaskEvents).mockImplementation(async (_id, _cursor, signal) => new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })));
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-01T00:01:00Z'));
   vi.mocked(getDevOpsConfiguration).mockResolvedValue(current);
   vi.mocked(listOwnerGrants).mockResolvedValue({ items: [] });
@@ -50,10 +58,61 @@ beforeEach(() => {
   vi.mocked(getDevOpsBindingOperation).mockResolvedValue(operation);
   vi.mocked(api.readVerifiedResources).mockResolvedValue(resources);
   vi.mocked(api.readResourceAccessPolicy).mockResolvedValue(policy);
+  vi.mocked(setupApi.readSetupDraft).mockResolvedValue({ schema_version: 'l5.setup-autofill.v1', capability: 'investigation', revision: 0,
+    values: {}, selection: null, task: null, fields: ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode', 'role_arn'],
+    options: [{ binding_id: 'env', kind: 'environment', provider: 'aws', label: 'Application', native_id: 'us-east-1', namespace: '123456789012', connection_id: configuration.settings.devops.hosting_connection_ref.record_id, revision: 1, status: 'healthy' }],
+    profile_revision: 1, runtime_ready: false, runtime_gaps: [] });
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe('explicit DevOps resource and activation setup', () => {
+  it('allows discovery of active setup without exposing mutation controls', async () => {
+    const activeConfig = { ...current, value: { ...configuration, settings: { ...configuration.settings, enabled: true } } };
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(activeConfig);
+    render(<DevOpsActivationSetup productId="product" projectId="project" configuration={activeConfig} onActivated={vi.fn()} />);
+    await read();
+    expect(await screen.findByRole('button', { name: 'Populate setup' })).toBeVisible();
+    expect(screen.getByText('ADP Agent can inspect this setup without changing your active investigations.')).toBeVisible();
+    expect(screen.queryByLabelText('Resource verification binding')).not.toBeInTheDocument();
+    expect(api.grantResourceConsent).not.toHaveBeenCalled();
+    expect(api.verifyResource).not.toHaveBeenCalled();
+    expect(api.activateInvestigation).not.toHaveBeenCalled();
+  });
+  it.each(['populate', 'edited', 'stale_binding'])('populates current workload controls and preserves newer setup (%s)', async mode => {
+    const edited = mode === 'edited';
+    const values = { binding_id: 'binding', workload_kind: 'lambda', resource_arn: selection.resource_arn,
+      telemetry_arn: selection.telemetry_arn, reader_mode: 'existing', role_arn: selection.role_arn };
+    const task: setupApi.SetupTask = { task_id: 'task', status: 'running', idempotency_key: 'key', request: { inputs: { l5_setup: {
+      context_id: 'context', capability: 'investigation', selection: { environment_binding_id: 'env', repository_binding_id: null },
+      evidence: [{ id: 'incident_setup', value: { configuration_hash: configuration.hash, binding_id: binding.binding_id,
+        binding_generation: binding.generation - (mode === 'stale_binding' ? 1 : 0) } }],
+    } } } };
+    const doc: setupApi.SetupDocument = { schema_version: 'l5.setup-autofill.v1', context_id: 'context', capability: 'investigation', values,
+      sources: Object.fromEntries(Object.keys(values).map(key => [key, 'saved_workload'])), notes: [] };
+    let finish!: (snapshot: setupApi.SetupTaskSnapshot) => void;
+    vi.mocked(setupApi.readSetupTask).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    vi.mocked(setupApi.downloadSetupDocument).mockResolvedValue(doc);
+    vi.mocked(setupApi.prepareSetupTask).mockImplementation(async () => ({ ...(await setupApi.readSetupDraft('product', 'project', 'investigation')), task }));
+    vi.mocked(setupApi.submitSetupTask).mockResolvedValue({ task_id: 'task', status: 'running' });
+    renderSetup(); await read();
+    await userEvent.click(await screen.findByRole('button', { name: 'Populate setup' }));
+    await waitFor(() => expect(setupApi.readSetupTask).toHaveBeenCalled());
+    if (edited) fireEvent.change(screen.getByLabelText('ECS service ARN'), { target: { value: 'my-edited-service' } });
+    await act(async () => finish({ task_id: 'task', status: 'completed', input_request: null, result: { artifact_ids: ['artifact'] }, error: null }));
+    await waitFor(() => expect(setupApi.downloadSetupDocument).toHaveBeenCalled());
+    if (mode === 'stale_binding') {
+      expect(await screen.findByText(/The setup changed while ADP Agent was running/)).toBeVisible();
+      expect(screen.getByLabelText('ECS service ARN')).toHaveValue('');
+    } else if (edited) expect(screen.getByLabelText('ECS service ARN')).toHaveValue('my-edited-service');
+    else {
+      await waitFor(() => expect(screen.getByLabelText('Lambda function ARN')).toHaveValue(selection.resource_arn));
+      expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toHaveValue(selection.telemetry_arn);
+      expect(screen.getByLabelText('Existing resource IAM role ARN')).toHaveValue(selection.role_arn);
+    }
+    expect(api.grantResourceConsent).not.toHaveBeenCalled();
+    expect(api.verifyResource).not.toHaveBeenCalled();
+    expect(api.activateInvestigation).not.toHaveBeenCalled();
+  });
   it('fills one discovered workload and logs for review without starting setup or investigation', async () => {
     const suggestion = { workload_kind: 'lambda' as const, resource_arn: selection.resource_arn, telemetry_arn: selection.telemetry_arn, manage_role: true as const };
     vi.mocked(api.discoverWorkloads).mockResolvedValue({ binding_id: 'binding', configuration_hash: configuration.hash,
@@ -62,6 +121,8 @@ describe('explicit DevOps resource and activation setup', () => {
     renderSetup(); await read();
     expect(screen.getByLabelText('Resource verification binding')).toHaveValue('binding');
     expect(screen.getByLabelText('Lambda function ARN')).toHaveValue(selection.resource_arn);
+    expect(screen.getByLabelText('Lambda function ARN')).toBeVisible();
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toBeVisible();
     expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toHaveValue(selection.telemetry_arn);
     expect(screen.getByText(/Workload and logs filled from the Product AWS environment/)).toBeVisible();
     expect(api.grantResourceConsent).not.toHaveBeenCalled();
@@ -294,6 +355,6 @@ describe('explicit DevOps resource and activation setup', () => {
     await read();
     expect(screen.queryByText(/outcome is uncertain/)).not.toBeInTheDocument();
     expect(api.grantResourceConsent).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Read resource setup and recover receipts' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Load workload setup' })).toBeEnabled());
   });
 });

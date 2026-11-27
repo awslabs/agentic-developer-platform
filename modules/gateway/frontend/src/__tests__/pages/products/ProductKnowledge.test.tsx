@@ -8,6 +8,7 @@ import { listAssets, createAsset, listProductKnowledgeSources, listProductGuides
 
 vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ superplane: false }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'member-one', orgId: 'org-one' } }) }));
 vi.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }));
 vi.mock('@/pages/products/ProductPeople', () => ({ default: () => null }));

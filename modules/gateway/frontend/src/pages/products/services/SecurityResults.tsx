@@ -1,4 +1,6 @@
 import SecurityContinuumResults from "./SecurityContinuumResults";
+import SecurityRemediationControls from './SecurityRemediationControls';
+import type { SecurityRemediationAutomation } from '@/services/l5Services';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { compareSecurityResults, getSecurityPublication, getSecurityResult, listSecurityFindings, listSecurityResults, listSecurityTriage, retrySecurityPublication, setSecurityTriage, matchesSecurityScope, type SecurityComparison, type SecurityConfiguration, type SecurityFinding, type SecurityPublication, type SecurityResult, type SecurityTriage, type SecurityTriageInput, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
@@ -18,6 +20,7 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
   const [resultCursor, setResultCursor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [result, setResult] = useState<SecurityResult | null>(null);
+  const [automation, setAutomation] = useState<SecurityRemediationAutomation | null>(null);
   const [findings, setFindings] = useState<SecurityFinding[]>([]);
   const [findingCursor, setFindingCursor] = useState<string | null>(null);
   const [findingId, setFindingId] = useState('');
@@ -48,7 +51,7 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
 
   const clearDetail = useCallback(() => {
     resultGeneration.current++; triageGeneration.current++; comparisonGeneration.current++; baselineGeneration.current++;
-    setResult(null); setFindings([]); setFindingCursor(null); setFindingId(''); setTriage(null); setLoadingFindings(false);
+    setResult(null); setAutomation(null); setFindings([]); setFindingCursor(null); setFindingId(''); setTriage(null); setLoadingFindings(false);
     setComparison(null); setPublication(null); setPending(null); setBaselineId('');
     setBaselineResults(null); setBaselineCursor(null); setLoadingBaselines(false); setBaselineError('');
   }, []);
@@ -249,9 +252,9 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
   const longDescription = Boolean(finding && finding.claim.length > 480);
   const excerpt = finding && longDescription ? `${finding.claim.slice(0, 300).replace(/\s+\S*$/, '')}…` : finding?.claim;
   const latestTriage = triage?.value.items.reduce<SecurityTriage | null>((latest, item) => !latest || item.revision > latest.revision ? item : latest, null);
-  return <section id="security-results" aria-label="Security results" className="security-workspace security-panel">
+  return <section id="security-results" aria-label="Security results" className="security-workspace blueprint-card security-results-surface">
     <div className="security-panel-heading"><div><h3>Findings and remediation</h3></div>
-      {configuration && <button type="button" onClick={() => void refresh()} disabled={busy}>Refresh Security results</button>}
+      {configuration && <button type="button" onClick={() => void refresh()} disabled={busy}>Refresh findings</button>}
     </div>
     {error && <p role="alert">{error}</p>}
     {!configuration ? <p>Security configuration is unavailable for this workspace.</p> : <>
@@ -263,13 +266,15 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
       {result && <div aria-label="Security result detail" className="space-y-4">
         {!selectedRunId && <div className="security-panel-heading"><div><h3>{securityResultName(result)}</h3><p>{securityDate(result.observed_at)}</p></div>{result.provider_outcome && <SecurityBadge value={result.provider_outcome} />}</div>}
         {result.coverage !== 'complete' && <p className="security-note">Coverage is incomplete or unknown. Some sources may not have been checked.</p>}
+        {result.continuum && <SecurityRemediationControls key={result.result_id} productId={productId} projectId={projectId}
+          resultId={result.result_id} configuration={configuration} onProgress={setAutomation} />}
         <div className="security-findings-layout">
         <section aria-label="Findings" className="security-findings-sidebar">
         <h3>Findings <span className="product-muted">({result.finding_count ?? findings.length})</span></h3>
         <p className="product-muted">Select a finding to view its details and remediation.</p>
         <div className="security-list security-finding-list" aria-label="Finding list">
           {[...findings].sort((a, b) => securitySeverityRank(a.provider_severity) - securitySeverityRank(b.provider_severity)).map(item => <button type="button" className="security-list-row" key={item.finding_id} aria-pressed={findingId === item.finding_id} onClick={() => void inspectFinding(item.finding_id)}>
-            <span><strong>{item.claim}</strong><small>{item.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} · {item.locations[0] ? securityLocationLabel(item.locations[0]) : 'See source evidence'}</small></span><SecurityBadge value={item.provider_severity} />
+            <span><strong>{item.claim}</strong><span className="security-finding-meta"><SecurityBadge value={item.provider_severity} /><small title={item.locations.map(securityLocationLabel).join(', ')}>{item.locations[0] ? securityLocationLabel(item.locations[0]) : 'See source evidence'}</small></span></span>
           </button>)}
         </div>
         <ServiceDisclosure title="Select finding by reference">
@@ -282,14 +287,15 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
         </section>
         <div className="security-selected-finding">
         {!finding && <p className="security-empty">Select a finding from the list.</p>}
-        {finding && <div aria-label="Finding detail" className="security-panel">
+        {finding && <div aria-label="Finding detail" className="security-finding-detail">
           <div className="security-panel-heading"><h3>Finding details</h3><SecurityBadge value={finding.provider_severity} /></div>
           <p className="security-claim">{excerpt}</p>
           <p className="product-muted">{finding.locations.map(securityLocationLabel).join(', ') || 'No location provided'}</p>
           {longDescription && <details><summary>Full finding description</summary><p className="whitespace-pre-wrap break-words">{finding.claim}</p></details>}
           {finding.mitigations.length > 0 && <div className="security-mitigations"><h4>Recommended mitigation</h4><ul>{finding.mitigations.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
           {finding.assumptions.length > 0 && <div><h4>Assumptions to verify</h4><ul>{finding.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
-          <SecurityContinuumResults key={result.result_id} productId={productId} projectId={projectId} result={result} finding={finding}
+          <SecurityContinuumResults key={result.result_id} productId={productId} projectId={projectId} result={result} finding={finding} findings={findings}
+          automationRevision={automation?.updated_at} automaticStarting={Boolean(automation && ['queued', 'running', 'waiting'].includes(automation.state))}
           productAutoRescan={configuration.value.settings.continuum_auto_rescan === true}
           productDeliveryMode={configuration.value.settings.continuum_delivery_mode ?? 'pull_request'} />
           {!result.continuum && <section aria-label="Remediation"><h4>Remediation</h4><p>Automated remediation is not available for this assessment. Follow the recommended mitigation above.</p></section>}

@@ -338,7 +338,7 @@ export class ControlStateStore {
     const entry = this.journal.get(commandId);
     const proof = entry?.authorization;
     if (entry?.record.action !== 'steer' || entry.record.status !== 'pending' ||
-        !proof?.principal || !['human_session', 'delegated_grant'].includes(proof.authorityKind ?? '')) return null;
+        !proof?.principal || !['human_session', 'delegated_grant', 'flow_supervisor'].includes(proof.authorityKind ?? '')) return null;
     return { principal: proof.principal, authorityKind: proof.authorityKind! };
   }
 

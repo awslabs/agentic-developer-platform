@@ -74,6 +74,10 @@ async def register_existing_cluster(
     response: Response,
     org_id: uuid.UUID = Depends(get_current_org),
 ):
+    if body.placement == "management":
+        from app.services.management_registration import register_management_workspace
+
+        return await register_management_workspace(body, request, response, org_id)
     from app.adapters.product_aws_session import product_session, refusal
     from app.config import settings
     from app.services.existing_cluster_registration import (
@@ -98,23 +102,25 @@ async def register_existing_cluster(
             "Human registration authority is required",
         )
     await require_registration_authority(request, org_id, caller)
-    try:
-        policy = policy_for(org_id)
-    except ProvisioningRefused:
-        raise refusal(
-            403, "target_policy_denied", "The target is not authorized"
-        ) from None
-    except ProvisioningUnavailable:
-        raise refusal(
-            503, "target_policy_unavailable", "Target policy is unavailable"
-        ) from None
-    if (
-        body.aws_account_id not in policy.permitted_target_accounts
-        or body.region not in policy.permitted_regions
-    ):
-        raise refusal(
-            403, "target_policy_denied", "The account or region is not authorized"
-        )
+    native_controller = settings.superplane_paid_worker_mode == "native-controller"
+    if not native_controller:
+        try:
+            policy = policy_for(org_id)
+        except ProvisioningRefused:
+            raise refusal(
+                403, "target_policy_denied", "The target is not authorized"
+            ) from None
+        except ProvisioningUnavailable:
+            raise refusal(
+                503, "target_policy_unavailable", "Target policy is unavailable"
+            ) from None
+        if (
+            body.aws_account_id not in policy.permitted_target_accounts
+            or body.region not in policy.permitted_regions
+        ):
+            raise refusal(
+                403, "target_policy_denied", "The account or region is not authorized"
+            )
     async with async_session_factory() as db:
         body = await pinned_registration_request(db, org_id, body)
     project_id, connection, session = await product_session(
@@ -124,12 +130,21 @@ async def register_existing_cluster(
     body = body.model_copy(update={"project_id": project_id})
 
     def binding_for(actual_connection, actual_target):
-        return {
+        binding = {
             **body.model_dump(mode="json", exclude={"operation_id"}),
             **actual_target,
             "role_arn": actual_connection["scopes"]["role_arn"],
             "schema_version": 1,
         }
+        if native_controller:
+            from app.services.registration_target_policy import (
+                require_registered_target_policy,
+            )
+
+            require_registered_target_policy(
+                str(org_id), caller.source_org_id, str(body.operation_id), binding
+            )
+        return binding
 
     binding = binding_for(connection, target)
 
@@ -205,6 +220,7 @@ async def register_existing_cluster(
         "cluster_arn": target["cluster_arn"],
         "binding": binding,
         "execution_profile_id": readiness["profiles"][0],
+        "execution_profile_ids": readiness["profiles"],
         "registration_status": "registered",
         "ready_for_execution": True,
         "checks": [

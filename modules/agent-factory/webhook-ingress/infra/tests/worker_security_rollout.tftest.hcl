@@ -297,7 +297,7 @@ run "preparation_is_environment_scoped" {
     error_message = "Neither the role nor the cluster may silently target dev."
   }
   assert {
-    condition     = nonsensitive(aws_iam_role_policy.lambda_work_claim_admission[0].policy) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["execute-api:Invoke"], Resource = ["arn:aws:execute-api:eu-west-1:123456789012:staging123/staging/POST/internal/v1/agent/work/admit"] }] })
+    condition     = nonsensitive(aws_iam_role_policy.lambda_work_claim_admission[0].policy) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["execute-api:Invoke"], Resource = ["arn:aws:execute-api:eu-west-1:123456789012:staging123/staging/POST/internal/v1/agent/work/admit", "arn:aws:execute-api:eu-west-1:123456789012:staging123/staging/POST/internal/v1/agent/work/repository-context"] }] })
     error_message = "Producer IAM must target only the selected environment API, stage and region."
   }
 }

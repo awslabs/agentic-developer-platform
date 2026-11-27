@@ -66,8 +66,9 @@ async def set_workspace_quota(
             status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
         )
 
-    # Parse existing quotas
-    existing = parse_quotas(workspace.quotas_json)
+    # Persist only explicit workspace overrides; absent values keep inheriting
+    # the organization policy rather than becoming free-plan defaults.
+    existing = parse_quotas(workspace.quotas_json) if workspace.quotas_json else {}
 
     # Build update dict from non-None request fields
     updates: dict = {}
@@ -91,6 +92,7 @@ async def set_workspace_quota(
 
     await db.commit()
     await db.refresh(workspace)
+    _, merged = await get_workspace_quotas(workspace_id, org_id, db)
 
     # Compute current usage
     current_gpus = await count_workspace_gpus(workspace, db)

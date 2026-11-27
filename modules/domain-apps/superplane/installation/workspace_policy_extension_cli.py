@@ -188,6 +188,7 @@ def publication_receipt(path, installer):
             value["before"],
             request_id=value["request_id"],
             workspace_id=value["workspace_id"],
+            target_account=value.get("target_account"),
             policy_json=value["new_configmap"]["data"]["lifecycle.json"],
             configmap_name=value["new_configmap"]["metadata"]["name"],
         ),
@@ -320,6 +321,7 @@ def reviewed(installer, command, approved):
             value["before"],
             request_id=value["request_id"],
             workspace_id=value["workspace_id"],
+            target_account=value.get("target_account"),
             policy_json=value["new_configmap"]["data"]["lifecycle.json"],
             configmap_name=value["new_configmap"]["metadata"]["name"],
         ),
@@ -486,6 +488,7 @@ def main(argv=None):
     parser.add_argument("--publication-bundle", type=Path)
     parser.add_argument("--publish-only", action="store_true")
     for name in (
+        "target-account",
         "request-id",
         "workspace-id",
         "configmap-name",
@@ -535,6 +538,7 @@ def main(argv=None):
                             args.request_id,
                             args.workspace_id,
                             args.configmap_name,
+                            args.target_account,
                             args.publication_bundle,
                             args.publish_only,
                         )
@@ -551,6 +555,7 @@ def main(argv=None):
                     publication_bundle=args.publication_bundle,
                     request_id=args.request_id,
                     workspace_id=args.workspace_id,
+                    target_account=args.target_account,
                     policy_json=args.policy_json.read_text(),
                     configmap_name=args.configmap_name,
                 )

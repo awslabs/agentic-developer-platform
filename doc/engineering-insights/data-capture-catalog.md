@@ -170,8 +170,9 @@ accounting or derive true delivery cost solely from token counts.
 
 ### C05 — CI pipelines, jobs, stages and artifacts
 
-**Sources:** selected Jenkins jobs and GitLab CI pipelines initially; other
-registered CI providers, including GitHub Actions, through qualified adapters.
+**Sources:** selected Jenkins jobs, GitLab CI pipelines and GitHub Actions runs
+through qualified native connections. The Actions slice is read-only; it does
+not ingest artifacts, logs, reports or deployment evidence.
 
 **Capture:** trigger/queue/start; job and stage state changes; completion,
 cancellation and retry; artifact publication; test/scan/coverage report inventory
@@ -186,6 +187,16 @@ report references/checksums; environment label as source metadata until mapped.
 **Capture path:** DevLake collector → raw/tool/domain converter for supported
 records, retaining native provenance; source-owned artifact/report handoffs for
 additional evidence. Pipeline, job and attempt are distinct counting grains.
+For GitHub Actions, the broker resolves the selected numeric repository against
+the current App installation, then bounds run, attempt and job reads. The pinned
+DevLake run/job converters supply native domain rows; the sealed source snapshot
+keeps each `(connection, repository, run ID, attempt)` and its jobs even where
+the converter has no job domain row (for example, a skipped job). The v1
+`github-actions-v1` mapping publishes an attempt-qualified pipeline identity,
+normalized status/result and unchanged original GitHub state; the Product view
+links to the corresponding run attempt. A budget, permission, authority or
+publication failure cannot assert complete coverage. This history does not
+establish production deployment, report/test detail or DORA outcomes.
 
 **Views:** first-release pipeline history, FLOW bottlenecks, test/security
 drill-down and the artifact bridge for DORA-02. A pipeline with a deployment

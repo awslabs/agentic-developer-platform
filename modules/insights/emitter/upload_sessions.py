@@ -2,9 +2,11 @@
 
 import hashlib
 import json
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from jsonschema import Draft202012Validator
@@ -18,6 +20,18 @@ SCHEMA_PATH = Path(__file__).with_name("admission-v2.json")
 if not SCHEMA_PATH.exists():
     SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schemas/admission-v2.json"
 RECORD_VALIDATOR = Draft202012Validator(json.loads(SCHEMA_PATH.read_text()))
+REPORT_MEDIA_TYPES = {"junit": "application/xml", "cobertura": "application/xml",
+                      "coverage.py": "application/json", "lcov": "text/plain",
+                      "sarif": "application/sarif+json",
+                      "gate-decision": "application/json", "incident-report": "application/json"}
+
+
+class ReportDescriptor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    format: Literal["junit", "cobertura", "coverage.py", "lcov", "sarif", "gate-decision", "incident-report"]
+    artifact_id: str = Field(min_length=1, max_length=256)
+    version_id: str = Field(min_length=1, max_length=256)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ObjectDeclaration(BaseModel):
@@ -25,9 +39,10 @@ class ObjectDeclaration(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     size: int = Field(gt=0)
-    record_count: int = Field(gt=0)
+    record_count: int = Field(ge=0)
     media_type: str
     schema_version: str
+    report: ReportDescriptor | None = None
 
 
 class SessionDeclaration(BaseModel):
@@ -82,18 +97,31 @@ class UploadSessions:
     def create(self, token, actor, project_id, declaration):
         if not self.enabled():
             raise HTTPException(403, detail="admission_disabled")
-        objects = [item.model_dump() for item in declaration.objects]
+        objects = [item.model_dump(exclude_none=True) for item in declaration.objects]
+
+        def invalid_object(item):
+            if item["name"] in (".", "..") or "/" in item["name"] or "\\" in item["name"]:
+                return True
+            report = item.get("report")
+            if report is None:
+                return (item["record_count"] < 1 or item["media_type"] != "application/x-ndjson"
+                        or item["schema_version"] != "admission-v2")
+            return (item["size"] > 16 * 1024 * 1024 or item["record_count"] != 0
+                    or item["schema_version"] != "report-evidence-v1"
+                    or item["media_type"] != REPORT_MEDIA_TYPES[report["format"]]
+                    or item["sha256"] != report["sha256"])
+
         if (len(objects) > self.max_objects or sum(item["size"] for item in objects) > self.max_bytes
                 or sum(item["record_count"] for item in objects) > self.max_records
                 or len({item["name"] for item in objects}) != len(objects)
-                or any(item["name"] in (".", "..") or "/" in item["name"] or "\\" in item["name"]
-                       or item["media_type"] != "application/x-ndjson"
-                       or item["schema_version"] != "admission-v2" for item in objects)):
+                or any(invalid_object(item) for item in objects)
+                or len({(item["report"]["artifact_id"], item["report"]["version_id"])
+                        for item in objects if "report" in item}) != sum("report" in item for item in objects)):
             raise HTTPException(422, detail="invalid_declaration")
         self.allowed(token, actor, project_id, declaration.product_id, [declaration.source_connection_id])
         identity = [actor["org_id"], project_id, actor["user_id"], declaration.idempotency_key]
         session_id = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
-        payload = declaration.model_dump()
+        payload = declaration.model_dump(exclude_none=True)
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         existing = self.sink.upload_session(actor["org_id"], project_id, session_id)
         if existing and existing[0]["declaration_digest"] != digest:
@@ -171,9 +199,43 @@ class UploadSessions:
         if committed:
             self.allowed(token, actor, project_id, session["product_id"], committed[0]["sources"])
             self.sink.commit_upload(session, committed[0])
-            self.sink.discard_staging(session)
+            self._discard_admitted_staging(session)
             return committed[0]["receipt"], False
         return None
+
+    def correction_predecessor(self, session, line):
+        from insights.adapters.deployment_evidence import identity_key
+
+        document = line["source_document"]
+        revision = document.get("predecessor_revision")
+        if revision is None:
+            return
+        previous_key = identity_key(document, revision)
+        previous_id = hashlib.sha256(json.dumps(
+            [session["tenant_id"], session["project_id"], session["publisher_id"], previous_key],
+            separators=(",", ":")).encode()).hexdigest()
+        prior = self.sink.upload_session(session["tenant_id"], session["project_id"], previous_id)
+        manifest = self.sink.upload_manifest(session["tenant_id"], session["project_id"], previous_id)
+        if (prior is None or manifest is None or prior[0]["product_id"] != session["product_id"]
+                or prior[0]["sources"] != session["sources"]):
+            self.reject(session, "missing_deployment_predecessor")
+        for index, item in enumerate(manifest[0]["objects"]):
+            if item["media_type"] != "application/x-ndjson":
+                continue
+            data = self.sink.read_sealed_upload_object(prior[0], index, item["size"])
+            if data is None or hashlib.sha256(data).hexdigest() != item["sha256"]:
+                self.reject(session, "invalid_deployment_predecessor")
+            for raw in data.splitlines():
+                try:
+                    previous = json.loads(raw)
+                except ValueError:
+                    self.reject(session, "invalid_deployment_predecessor")
+                if (previous.get("record_type") == "deployment_attempt"
+                        and previous.get("record_id") == line["record_id"]
+                        and previous.get("record_revision") == revision
+                        and previous.get("source_revision") == line["source_revision"]):
+                    return
+        self.reject(session, "missing_deployment_predecessor")
 
     def finalize(self, token, actor, project_id, session_id):
         session = self.session(token, actor, project_id, session_id)
@@ -187,6 +249,12 @@ class UploadSessions:
         self.sink.set_upload_state(session, "validating")
         verified = []
         sources = set(session["sources"])
+        reports = {(item["report"]["artifact_id"], item["report"]["version_id"], item["sha256"])
+                   for item in session["objects"] if "report" in item}
+        report_ids = {report[0] for report in reports}
+        referenced_reports = set()
+        deployment_records = []
+        incident_records = []
         for index, item in enumerate(session["objects"]):
             data = self.sink.read_upload_object(session, index, item["size"])
             if data is None:
@@ -195,6 +263,10 @@ class UploadSessions:
                     return committed
             if data is None or len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
                 self.reject(session, "digest_or_size_mismatch")
+            if "report" in item:
+                verified.append(data)
+                continue
+
             def unique_fields(pairs):
                 value = {}
                 for key, child in pairs:
@@ -213,12 +285,75 @@ class UploadSessions:
                 if not RECORD_VALIDATOR.is_valid(line):
                     self.reject(session, "invalid_record_schema")
                 sources.update(self._sources(line, session))
+                if line.get("record_type") == "deployment_attempt" or "source_document" in line:
+                    deployment_records.append(line)
+                if (line.get("record_type") == "deployment_incident"
+                        or line.get("record_type") == "delivery_coverage" and line.get("feed") == "incidents"
+                        or "incident_source_document" in line):
+                    incident_records.append(line)
+                references = [line.get("report")]
+                if isinstance(line.get("artifact_refs"), list):
+                    references.extend(line["artifact_refs"])
+                for reference in references:
+                    if reports and isinstance(reference, dict) and "artifact_id" in reference:
+                        identity = (reference.get("artifact_id"), reference.get("version_id"),
+                                    reference.get("sha256"))
+                        if not all(isinstance(value, str) for value in identity):
+                            self.reject(session, "invalid_report_reference")
+                        if identity[0] in report_ids and identity not in reports:
+                            self.reject(session, "invalid_report_reference")
+                        if identity in reports:
+                            referenced_reports.add(identity)
             verified.append(data)
+        if reports - referenced_reports:
+            self.reject(session, "unreferenced_report")
+        if incident_records:
+            from insights.adapters.ci_evidence import normalize as normalize_ci
+
+            expected_incidents = []
+            raw_reports = {(item["report"]["artifact_id"], item["report"]["version_id"], item["sha256"]): data
+                           for item, data in zip(session["objects"], verified) if "report" in item}
+            for line in incident_records:
+                if "incident_source_document" not in line:
+                    continue
+                try:
+                    document = line["incident_source_document"]
+                    report = document["report"]
+                    raw = raw_reports[tuple(report[key] for key in ("artifact_id", "version_id", "sha256"))]
+                    if (json.loads(raw) != document["report_details"]["incident_report"]
+                            or document["source_revision"] != session["source_revision"]
+                            or document["policy_revision"] != session["policy_revision"]):
+                        raise ValueError("incident source differs from retained report")
+                    expected_incidents.extend(normalize_ci(document, tenant_id=session["tenant_id"],
+                        project_id=session["project_id"], source_connection_id=session["sources"][0]))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    self.reject(session, "invalid_incident_evidence")
+            def canonical(lines):
+                return sorted(json.dumps(line, sort_keys=True, separators=(",", ":")) for line in lines)
+            if canonical(incident_records) != canonical(expected_incidents):
+                self.reject(session, "invalid_incident_evidence")
         try:
             self.allowed(token, actor, project_id, session["product_id"], sources)
         except HTTPException:
             self.sink.set_upload_state(session, "revoked")
             raise
+        if deployment_records:
+            from insights.adapters.deployment_evidence import normalize as normalize_deployment
+
+            for line in deployment_records:
+                try:
+                    expected = normalize_deployment(
+                        line["source_document"], tenant_id=session["tenant_id"],
+                        project_id=session["project_id"],
+                        source_connection_id=session["sources"][0])[0]
+                except (KeyError, TypeError, ValueError):
+                    self.reject(session, "invalid_deployment_evidence")
+                if line != expected:
+                    self.reject(session, "invalid_deployment_evidence")
+                if ("native_sha256" in line["source_document"] and
+                        line["source_document"].get("product_id") != session["product_id"]):
+                    self.reject(session, "invalid_deployment_product")
+                self.correction_predecessor(session, line)
         objects = []
         for index, data in enumerate(verified):
             key = self.sink.seal_upload_object(session, index, data)
@@ -228,7 +363,10 @@ class UploadSessions:
         except HTTPException:
             self.sink.set_upload_state(session, "revoked")
             raise
-        digest = hashlib.sha256(json.dumps([item["sha256"] for item in objects], separators=(",", ":")).encode()).hexdigest()
+        digest_input = ([{"sha256": item["sha256"], "report": item.get("report")} for item in objects]
+                        if any("report" in item for item in objects) else
+                        [item["sha256"] for item in objects])
+        digest = hashlib.sha256(json.dumps(digest_input, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         receipt = {"admission_id": session_id, "digest": digest, "state": "admitted"}
         manifest = {"receipt": receipt, "objects": objects, "sources": sorted(sources),
                     "tenant_id": session["tenant_id"], "project_id": project_id,
@@ -242,8 +380,21 @@ class UploadSessions:
             raise HTTPException(422, detail="invalid_session") from error
         except ValueError as error:
             raise HTTPException(409, detail="conflicting_manifest") from error
-        self.sink.discard_staging(session)
+        self._discard_admitted_staging(session)
         return receipt, first
+
+    def _discard_admitted_staging(self, session):
+        from botocore.exceptions import ClientError
+
+        try:
+            self.sink.discard_staging(session)
+        except ClientError as error:
+            # Admission is already durable. Cleanup is not publication authority
+            # and must not turn the committed receipt into a false failure.
+            logging.getLogger(__name__).warning(
+                "admitted_staging_cleanup_deferred: %s",
+                error.response.get("Error", {}).get("Code", "unknown"),
+            )
 
     def reject(self, session, reason):
         self.sink.quarantine({"tenant_id": session["tenant_id"], "project_id": session["project_id"],

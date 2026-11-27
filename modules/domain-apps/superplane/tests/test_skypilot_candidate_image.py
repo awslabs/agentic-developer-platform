@@ -43,7 +43,7 @@ def test_parser_ci_imports_same_candidate_wheel_version():
 
 def test_candidate_verifier_runs_maintained_security_suite_after_wheel_import():
     verifier = (IMAGE / "verify_container.py").read_text()
-    assert verifier.index("assert sky.__version__=='0.14.3'") < verifier.index(
+    assert verifier.index("assert sky.__version__==") < verifier.index(
         '"/opt/adp-security/high-maintenance/verify_runtime.py"'
     )
     assert verifier.index(

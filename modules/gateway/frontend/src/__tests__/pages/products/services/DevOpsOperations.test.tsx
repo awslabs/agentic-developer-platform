@@ -41,6 +41,14 @@ const result = { scope, result_id: 'result-one', run_id: 'run-one', revision: 1,
 const prevention = { binding_id: 'binding-one', configuration_revision: 4, status: 'blocked', reason: 'prevention_readback_missing', desired: { enabled: false }, observed: null };
 
 describe('DevOps operations', () => {
+  it('opens the exact investigation result linked by setup', async () => {
+    window.history.replaceState({}, '', '/?run_id=run-one#l5-devops-results');
+    try {
+      render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+      await waitFor(() => expect(listDevOpsFindings).toHaveBeenCalledWith('product-one', 'project-one', 'result-one'));
+      expect(screen.getByRole('button', { name: 'View result' })).toHaveAttribute('aria-pressed', 'true');
+    } finally { window.history.replaceState({}, '', '/'); }
+  });
   beforeEach(() => {
     vi.resetAllMocks(); sessionStorage.clear();
     vi.mocked(listDevOpsBindings).mockResolvedValue({ items: [binding] } as never);

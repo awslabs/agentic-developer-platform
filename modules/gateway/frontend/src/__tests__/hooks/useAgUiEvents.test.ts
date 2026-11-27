@@ -441,6 +441,28 @@ describe('useAgUiEvents', () => {
     expect(messages).toHaveLength(1);
   });
 
+  it('retains a Product architecture view reference and rejects malformed Product IDs', async () => {
+    const onMsg = vi.fn();
+    renderHook(() => useAgUiEvents({ conversation: makeConversation(), onMessagesChange: onMsg }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    act(() => getLastWs().simulateOpen());
+    act(() => getLastWs().simulateMessage(agUiFrame({
+      event_type: AgUiEventType.TEXT_MESSAGE_START, messageId: 'architecture', role: 'assistant',
+    })));
+    const product_answer = { sections: [{ claims: [] }],
+      architecture_view: { product_id: '10000000-0000-4000-8000-000000000001', source_ids: ['source-one'] },
+      coverage: { status: 'partial' }, truncation: { truncated: false } };
+    const deliver = (answer: unknown) => act(() => getLastWs().simulateMessage(agUiFrame({
+      event_type: AgUiEventType.CUSTOM, name: 'answer_evidence',
+      value: { messageId: 'architecture', evidence: { status: 'partial', product_answer: answer } },
+    })));
+    deliver(product_answer);
+    expect((onMsg.mock.lastCall?.[1] as ChatMessage[])[0].evidence?.product_answer?.architecture_view).toEqual(product_answer.architecture_view);
+    deliver({ ...product_answer, architecture_view: { product_id: '../other-product' } });
+    expect((onMsg.mock.lastCall?.[1] as ChatMessage[])[0].evidence?.status).toBe('unavailable');
+    expect((onMsg.mock.lastCall?.[1] as ChatMessage[])[0].evidence?.product_answer).toBeUndefined();
+  });
+
   it('accepts bounded cited Product evidence on the matching assistant message but discards malformed claims', async () => {
     const onMsg = vi.fn();
     const conversation = makeConversation();

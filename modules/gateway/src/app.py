@@ -98,6 +98,7 @@ UNIT_MODULES = [
     # unconditioned DynamoDBWebhookEventsUpdate permission and onto a service that
     # derives the row key from the protected execution record.
     "src.agentauth.registration_routes",
+    "src.agentauth.repository_context_routes",
     "src.agentauth.flow_authoring_context",
     "src.agentauth.run_services",
     "src.agentauth.knowledge_service",
@@ -115,6 +116,9 @@ UNIT_MODULES = [
     "src.agentauth.task_dispatch_routes",
     "src.agentauth.task_runtime_routes",
     "src.agentauth.task_tool_routes",  # Generic Task tool authorization, no domain execution.
+    "src.orchestration.supervisor_tools",
+    "src.l5_setup_task_reads",  # Prepared Product setup Task inspection.
+    "src.l5_setup_task_execution",  # Explicitly authorized Product setup and verification.
     # #5799: Task API v1 read, streaming, artifact and host-reporting surface.
     # Mounted always and gated inside by ADP_TASK_API_READ_ENABLED /
     # ADP_TASK_API_WORKER_ENABLED (both default false, design section 11), which is
@@ -166,6 +170,7 @@ UNIT_MODULES = [
     "src.admin.onboarding.handler",  # Issue #538: Self-serve onboarding flow
     "src.pool.routes",
     "src.products.routes",
+    "src.products.insights_policy",
     "src.products.shared_profile_routes",
     # #10058: read-only Product AWS environments, each with a named availability reason.
     "src.products.aws_environment_routes",
@@ -183,6 +188,10 @@ UNIT_MODULES = [
     "src.products.well_architected_budget_routes",
     "src.products.work_scope_routes",
     "src.insights_results.routes",
+    "src.insights_results.events",
+    "src.insights_results.dora",
+    "src.insights_results.status",
+    "src.insights_results.publication",
     "src.products.source_routes",
     "src.products.repository_pin",
     "src.products.connector_grants",
@@ -290,6 +299,7 @@ UNIT_MODULES = [
     # call any internal route with any method, so promotion state must never be
     # registered there. Guarded by tests/orchestration/test_internal_plane_guard.py.
     "src.orchestration.routes",
+    "src.orchestration.insights_export",
     # Issue #4213: gate approval / rejection and loop-resume controls. Same
     # operator plane and same reasoning as the router above — these WRITE
     # promotion state, so registering them under src.internal.* would hand agent
@@ -481,6 +491,12 @@ async def lifespan(app: FastAPI):
     from src.l5_security_continuation import maintain as maintain_continuum_continuations
 
     continuum_task = asyncio.create_task(maintain_continuum_continuations(get_session_factory()), name="continuum_delivery_recovery")
+    from src.l5_security_automation import maintain as maintain_continuum_automation
+
+    continuum_start_task = asyncio.create_task(maintain_continuum_automation(get_session_factory()), name="continuum_automatic_remediation")
+    from src.orchestration.supervisor_schedule import maintain_supervisors
+
+    supervisor_task = asyncio.create_task(maintain_supervisors(get_session_factory()), name="flow_supervisor")
     from src.admin.request_log_queue import create_request_log_queue
 
     try:
@@ -529,6 +545,12 @@ async def lifespan(app: FastAPI):
         continuum_task.cancel()
         with suppress(asyncio.CancelledError):
             await continuum_task
+        continuum_start_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await continuum_start_task
+        supervisor_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await supervisor_task
         pricing_task.cancel()
         with suppress(asyncio.CancelledError):
             await pricing_task

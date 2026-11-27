@@ -120,6 +120,120 @@ def test_superplane_skill_is_staged_when_selected(
     )
 
 
+def test_staged_grouped_serving_helper_is_standalone(
+    staged_tree: Path, tmp_path: Path
+) -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(staged_tree / "skills/skypilot/scripts/grouped_serving.py"),
+            "--help",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "apply,status,cleanup" in result.stdout
+    assert "--receipt-file" in result.stdout
+    assert (staged_tree / "skills/skypilot/references/flexible-serving.md").is_file()
+
+
+def test_staged_node_preparation_uses_broker_environment_without_source_imports(
+    staged_tree: Path, tmp_path: Path
+) -> None:
+    target = {
+        "cluster_arn": "arn:aws:eks:eu-west-1:123456789012:cluster/example",
+        "region": "eu-west-1",
+        "role_arn": "arn:aws:iam::123456789012:role/registered",
+        "endpoint": "https://cluster.example.test",
+    }
+    receipt = tmp_path / "execution.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "deployment_id": "deployment",
+                "operation_id": "operation",
+                "cluster_name": "capacity",
+                "target": target,
+                "nodes": [],
+            }
+        )
+    )
+    caller = {
+        "Account": "123456789012",
+        "Arn": "arn:aws:sts::123456789012:assumed-role/registered/session",
+    }
+    config = {
+        "clusters": [{"cluster": {"server": target["endpoint"]}}],
+        "users": [
+            {
+                "user": {
+                    "exec": {
+                        "command": "aws",
+                        "args": [
+                            "--region",
+                            "eu-west-1",
+                            "eks",
+                            "get-token",
+                            "--cluster-name",
+                            "example",
+                            "--output",
+                            "json",
+                        ],
+                    }
+                }
+            }
+        ],
+    }
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    calls = tmp_path / "calls.jsonl"
+    for name, payload in (("aws", caller), ("kubectl", config)):
+        executable = fake_bin / name
+        executable.write_text(
+            f"#!{sys.executable}\nimport json, sys\n"
+            f"with open({str(calls)!r}, 'a') as f: "
+            f"f.write(json.dumps([{name!r}, *sys.argv[1:]]) + '\\n')\n"
+            f"payload = {payload!r}\n"
+            "if '--raw' in sys.argv: payload = {'items': []}\n"
+            "print(json.dumps(payload))\n"
+        )
+        executable.chmod(0o700)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(staged_tree / "skills/skypilot/scripts/prepare_nodes.py"),
+            "prepare",
+            "--execution-file",
+            str(receipt),
+            "--context",
+            target["cluster_arn"],
+            "--apply",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PATH": str(fake_bin)},
+    )
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["awaiting_node_receipts"] == ["operation"]
+    assert report["nodes"] == []
+    assert report["execution_observation_required"] is True
+    observed = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert observed[0] == ["aws", "sts", "get-caller-identity", "--output", "json"]
+    assert observed[-1][-3:] == ["get", "--raw", "/api/v1/nodes?limit=1"]
+    assert all(
+        call[1:3] == ["--context", target["cluster_arn"]]
+        for call in observed
+        if call[0] == "kubectl"
+    )
+
+
 def test_staged_skypilot_task_builder_runs_without_source_tree_imports(
     staged_tree: Path, tmp_path: Path
 ) -> None:
@@ -573,6 +687,20 @@ def test_installed_asset_manifest_and_helper_run_from_selected_package(
         "personas/superplane-researcher.md",
         "skills/skypilot/SKILL.md",
         "skills/skypilot/scripts/capacity_task.py",
+        "skills/skypilot/scripts/grouped_serving.py",
+        "skills/skypilot/scripts/workspace_kubeconfig.py",
+        "skills/skypilot/scripts/hybrid_node.py",
+        "skills/skypilot/scripts/approve_serving_csr.py",
+        "skills/skypilot/scripts/prepare_nodes.py",
+        "skills/skypilot/references/node-preparation.md",
+        "skills/skypilot/references/serving-inference.md",
+        "skills/skypilot/scripts/hybrid_wireguard.py",
+        "skills/skypilot/scripts/workload_baselines/nebius.py",
+        "skills/skypilot/scripts/workload_baselines/qwen_probe.py",
+        "skills/skypilot/references/hybrid-node-scripts.md",
+        "skills/skypilot/references/flexible-serving.md",
+        "skills/skypilot/references/nebius-issue-execution.md",
+        "skills/skypilot/references/aws-hybrid-issue-execution.md",
         "skills/skypilot/references/eks-hybrid.md",
         "skills/skypilot/references/model-workload.json",
         "skills/superplane/SKILL.md",

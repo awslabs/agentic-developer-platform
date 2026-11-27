@@ -15,6 +15,28 @@ describe('ApiClient', () => {
     vi.restoreAllMocks();
   });
 
+  it('downloads only matching retained report bytes through the authenticated API', async () => {
+    const digest = '845e91831319e89c4d656bdb80c278ac09a7230d61e5dfd2e1b1fbb436ac8917';
+    mockFetch.mockResolvedValueOnce(new Response('report', { headers: { 'Content-Type': 'text/plain' } }));
+    const verified = await client.requestVerifiedBlob('/reports/admitted', digest);
+    expect(verified.size).toBe(6);
+    expect(verified.type).toBe('text/plain');
+    expect(mockFetch.mock.calls[0][0]).toBe('http://localhost:3000/api/reports/admitted');
+    mockFetch.mockResolvedValueOnce(new Response('tampered', { headers: { 'Content-Type': 'text/plain' } }));
+    await expect(client.requestVerifiedBlob('/reports/admitted', digest)).rejects.toThrow('digest changed');
+    mockFetch.mockResolvedValueOnce(new Response('{"error":{"code":"access_denied"}}', { status: 403 }));
+    await expect(client.requestVerifiedBlob('/reports/admitted', digest)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('makes missing revisions explicit only for callers that support absent resources', async () => {
+    const value = { budget_amount_usd: null, policy_ref: null };
+    mockFetch.mockImplementation(async () => new Response(JSON.stringify(value)));
+    await expect(client.requestWithOptionalEtag('/budget/daily')).resolves.toEqual({ value, etag: null });
+    await expect(client.requestWithEtag('/configuration')).rejects.toThrow('did not return a revision token');
+    mockFetch.mockImplementation(async () => new Response(JSON.stringify(value), { headers: { ETag: '"revision"' } }));
+    await expect(client.requestWithEtag('/configuration')).resolves.toEqual({ value, etag: '"revision"' });
+  });
+
   describe('GET requests', () => {
     it('keeps an activity-only 401 local without clearing the authenticated session', async () => {
       sessionStorage.setItem('cognito_access_token', 'fixture-token');

@@ -11,6 +11,7 @@ from hashlib import sha256
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from l5_services.models.security_remediation import SecurityRemediation
@@ -22,7 +23,7 @@ from l5_services.continuum_review_context import encoded, review_constraints, re
 
 def public_receipt(receipt):
     """Keep internal configuration/CAS journal details off the client boundary."""
-    result = deepcopy({key: value for key, value in receipt.items() if key not in {"rescan_workflow", "merge_workflow", "merge_history", "task_board_request_sha256", "prepared_intent_correction", "prepared_intent"}})
+    result = deepcopy({key: value for key, value in receipt.items() if key not in {"initiation_operation_id", "rescan_workflow", "merge_workflow", "merge_history", "task_board_request_sha256", "prepared_intent_correction", "prepared_intent"}})
     payload = receipt.get("task_request", {}).get("inputs", {}).get("continuum_remediation", {})
     if payload.get("continuum_target_detail") is not None:
         result["continuum_target_detail"] = deepcopy(payload["continuum_target_detail"])
@@ -94,7 +95,25 @@ async def prepare(store, result_id, artifact_id, body, *, attempt_id=None):
             or len(set(selected_ids)) != len(selected_ids) or artifact_id not in selected_ids):
         raise HTTPException(422, detail={"code": "remediation_patch_selection_invalid"})
     key = (run.tenant_id, result_id, artifact_id)
+    # Serialize new batches for this configuration, including manual/automatic
+    # races and different anchors. A finding already on a repair board must use
+    # that repair's explicit continuation/recovery, never a second Task.
+    from l5_services.models.configuration import Configuration
+    await store.session.get(Configuration, (run.tenant_id, run.configuration_id), with_for_update=True)
+    others = (await store.session.scalars(select(SecurityRemediation).where(
+        SecurityRemediation.tenant_id == run.tenant_id, SecurityRemediation.result_id == result_id,
+        SecurityRemediation.artifact_id != artifact_id,
+    ))).all()
+    selected_issues = {item.get("issue_id") for item in result["continuum"]["artifacts"] if item.get("artifactId") in selected_ids}
+    for other in others:
+        retained_ids = other.receipt.get("patch_artifact_ids", [other.artifact_id])
+        retained_issues = {item.get("issue_id") for item in result["continuum"]["artifacts"] if item.get("artifactId") in retained_ids}
+        if set(selected_ids).intersection(retained_ids) or selected_issues.intersection(retained_issues):
+            raise HTTPException(409, detail={"code": "remediation_findings_already_selected", "artifact_id": other.artifact_id})
     prior = await store.session.get(SecurityRemediation, key, with_for_update=True, populate_existing=True)
+    initiation = getattr(store, "security_remediation_initiation_id", None)
+    if initiation and prior and prior.receipt.get("initiation_operation_id") != initiation:
+        raise HTTPException(409, detail={"code": "remediation_already_prepared"})
     if prior:
         from l5_services.continuum_attempts import resolve_row
         await resolve_row(store.session, key, store.actor_id, write=True)

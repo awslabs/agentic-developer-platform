@@ -1,0 +1,251 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetBucketLocation",
+        "s3:GetBucketAcl",
+        "s3:GetBucketCORS",
+        "s3:GetBucketWebsite",
+        "s3:GetAccelerateConfiguration",
+        "s3:GetBucketRequestPayment",
+        "s3:GetBucketLogging",
+        "s3:GetLifecycleConfiguration",
+        "s3:GetReplicationConfiguration",
+        "s3:GetBucketObjectLockConfiguration",
+        "s3:GetBucketVersioning",
+        "s3:GetEncryptionConfiguration",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketOwnershipControls",
+        "s3:GetBucketTagging",
+        "s3:GetBucketPolicy",
+        "s3:PutBucketPolicy",
+        "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketOwnershipControls",
+        "s3:PutBucketTagging",
+        "s3:DeleteBucket",
+        "s3:CreateBucket"
+      ],
+      "Resource": "arn:aws:s3:::adp-${environment}-insights-evidence"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::adp-terraform-state-${aws_account_id}"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::adp-terraform-state-${aws_account_id}/${environment}/modules/insights/terraform.tfstate"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::adp-terraform-state-${aws_account_id}/${environment}/platform/terraform.tfstate"
+    },
+    {
+      "Sid": "ContinuousSourceRead",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::adp-${environment}-insights-evidence/continuous/v1/*"
+    },
+    {
+      "Sid": "ContinuousSourceDecrypt",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "${evidence_kms_key_arn}",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.${region}.amazonaws.com",
+          "kms:EncryptionContext:aws:s3:arn": "arn:aws:s3:::adp-${environment}-insights-evidence"
+        }
+      }
+    },
+    {
+      "Sid": "FrontendReleaseRead",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::adp-${environment}-deployment-evidence-${aws_account_id}/deployment-evidence/v1/*/release/gateway-frontend.json"
+    },
+    {
+      "Sid": "FrontendReleaseList",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::adp-${environment}-deployment-evidence-${aws_account_id}",
+      "Condition": { "StringLike": { "s3:prefix": "deployment-evidence/v1/*/release/gateway-frontend.json" } }
+    },
+    {
+      "Sid": "InsightsStateLockTable",
+      "Effect": "Allow",
+      "Action": "dynamodb:DescribeTable",
+      "Resource": "arn:aws:dynamodb:${region}:${aws_account_id}:table/adp-terraform-locks"
+    },
+    {
+      "Sid": "InsightsStateLock",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:DeleteItem"
+      ],
+      "Resource": "arn:aws:dynamodb:${region}:${aws_account_id}:table/adp-terraform-locks",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": [
+            "adp-terraform-state-${aws_account_id}/${environment}/modules/insights/terraform.tfstate",
+            "adp-terraform-state-${aws_account_id}/${environment}/modules/insights/terraform.tfstate-md5"
+          ]
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRoleTags",
+        "iam:ListInstanceProfilesForRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::${aws_account_id}:role/adp-${environment}-insights-emitter",
+        "arn:aws:iam::${aws_account_id}:role/adp-${environment}-insights-distiller",
+        "arn:aws:iam::${aws_account_id}:role/adp-${environment}-insights-worker-reader"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ecr:CreateRepository",
+        "ecr:DeleteRepository",
+        "ecr:DescribeRepositories",
+        "ecr:DescribeImages",
+        "ecr:PutImageTagMutability",
+        "ecr:PutLifecyclePolicy",
+        "ecr:GetLifecyclePolicy",
+        "ecr:TagResource",
+        "ecr:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:ecr:${region}:${aws_account_id}:repository/adp-${environment}-insights-*"
+    },
+    {
+      "Sid": "ReviewedGatewayImageRead",
+      "Effect": "Allow",
+      "Action": "ecr:DescribeImages",
+      "Resource": "arn:aws:ecr:${region}:${aws_account_id}:repository/adp-gateway"
+    },
+    {
+      "Sid": "ListRegionalKeyAliases",
+      "Effect": "Allow",
+      "Action": "kms:ListAliases",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "${region}"
+        }
+      }
+    },
+    {
+      "Sid": "ExistingInsightsEvidenceKey",
+      "Effect": "Allow",
+      "Action": [
+        "kms:DescribeKey",
+        "kms:EnableKeyRotation",
+        "kms:GetKeyRotationStatus",
+        "kms:GetKeyPolicy",
+        "kms:ListResourceTags"
+      ],
+      "Resource": "${evidence_kms_key_arn}"
+    },
+    {
+      "Sid": "CreateInsightsEvidenceAlias",
+      "Effect": "Allow",
+      "Action": "kms:CreateAlias",
+      "Resource": [
+        "arn:aws:kms:${region}:${aws_account_id}:alias/adp-${environment}-insights-evidence",
+        "${evidence_kms_key_arn}"
+      ]
+    },
+    {
+      "Sid": "DeleteInsightsEvidenceAlias",
+      "Effect": "Allow",
+      "Action": "kms:DeleteAlias",
+      "Resource": "arn:aws:kms:${region}:${aws_account_id}:alias/adp-${environment}-insights-evidence"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": [
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/platform/account-id",
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/deployment-config",
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/l5-consumer-verification-keys",
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/l5-authority-gateway-url",
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/gateway/cloudfront-domain"
+      ]
+    },
+    {
+      "Sid": "InsightsRegistryParameter",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/gateway/agent-registry-table"
+    },
+    {
+      "Sid": "InsightsRegistryMetadata",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable",
+        "dynamodb:DescribeContinuousBackups",
+        "dynamodb:DescribeTimeToLive",
+        "dynamodb:ListTagsOfResource"
+      ],
+      "Resource": "arn:aws:dynamodb:${region}:${aws_account_id}:table/bedrockgw-${environment}-agent-registry"
+    },
+    {
+      "Sid": "InsightsControllerRegistration",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"],
+      "Resource": "arn:aws:dynamodb:${region}:${aws_account_id}:table/bedrockgw-${environment}-agent-registry",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": ["adp-${environment}-insights-controller"]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false"
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": "eks:DescribeCluster",
+      "Resource": "arn:aws:eks:${region}:${aws_account_id}:cluster/adp-${environment}-eks-cluster"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribePrefixLists",
+        "ec2:DescribeVpcEndpoints",
+        "ec2:DescribeNetworkInterfaces"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "${region}"
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": "sts:GetCallerIdentity",
+      "Resource": "*"
+    }
+  ]
+}

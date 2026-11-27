@@ -17,22 +17,36 @@ from .deployment_plan import teardown_request
 
 
 async def source_for(
-    connection, *, org_id, workspace_id, deployment_id, source_id=None
+    domain_connection,
+    *,
+    operation_connection,
+    org_id,
+    workspace_id,
+    deployment_id,
+    source_id=None,
 ):
-    row = await connection.fetchrow(
-        "SELECT o.*,l.closed_at,l.holder AS lease_holder,l.attempt_id AS lease_attempt,"
-        "l.closed_holder,l.closed_attempt_id,l.fence_token AS source_fence,"
-        "l.acquired_at AS source_acquired_at FROM controller_deployment_operations r "
-        "JOIN harness_operations o ON o.operation_id=r.operation_id AND o.org_id=r.org_id "
-        "AND o.workspace_id=r.workspace_id AND o.plan_digest=r.plan_digest "
-        "JOIN harness_operation_leases l ON l.operation_id=o.operation_id "
-        "AND l.org_id=o.org_id AND l.workspace_id=o.workspace_id "
-        "WHERE r.org_id=$1 AND r.workspace_id=$2 AND r.deployment_id=$3 "
-        "AND r.action='provision' AND ($4::text IS NULL OR r.operation_id=$4)",
+    registration = await domain_connection.fetchrow(
+        "SELECT operation_id,org_id,workspace_id,plan_digest FROM controller_deployment_operations "
+        "WHERE org_id=$1 AND workspace_id=$2 AND deployment_id=$3 "
+        "AND action='provision' AND ($4::text IS NULL OR operation_id=$4)",
         org_id,
         workspace_id,
         deployment_id,
         source_id,
+    )
+    if registration is None:
+        raise OperationRefused("original registered deployment source is unavailable")
+    row = await operation_connection.fetchrow(
+        "SELECT o.*,l.closed_at,l.holder AS lease_holder,l.attempt_id AS lease_attempt,"
+        "l.closed_holder,l.closed_attempt_id,l.fence_token AS source_fence,"
+        "l.acquired_at AS source_acquired_at FROM harness_operations o "
+        "JOIN harness_operation_leases l ON l.operation_id=o.operation_id "
+        "AND l.org_id=o.org_id AND l.workspace_id=o.workspace_id "
+        "WHERE o.operation_id=$1 AND o.org_id=$2 AND o.workspace_id=$3 AND o.plan_digest=$4",
+        registration["operation_id"],
+        registration["org_id"],
+        registration["workspace_id"],
+        registration["plan_digest"],
     )
     if row is None:
         raise OperationRefused("original registered deployment source is unavailable")
@@ -42,8 +56,8 @@ async def source_for(
     return row
 
 
-async def existing(connection, source):
-    return await connection.fetchrow(
+async def existing(domain_connection, source):
+    return await domain_connection.fetchrow(
         "SELECT * FROM controller_cleanup_bindings WHERE source_operation_id=$1 "
         "AND org_id=$2 AND workspace_id=$3",
         source["operation_id"],
@@ -52,7 +66,7 @@ async def existing(connection, source):
     )
 
 
-async def eligibility(connection, source, *, binding=None):
+async def eligibility(domain_connection, source, *, operation_connection, binding=None):
     settled = source["closed_at"] is not None and source["state"] in {
         "succeeded",
         "failed",
@@ -74,7 +88,7 @@ async def eligibility(connection, source, *, binding=None):
         if source["closed_at"] is not None
         else source["lease_attempt"]
     )
-    claim = await connection.fetchrow(
+    claim = await operation_connection.fetchrow(
         "SELECT * FROM harness_recovery_claim_bindings WHERE operation_id=$1 "
         "AND org_id=$2 AND workspace_id=$3 AND fence_token=$4 AND holder=$5 AND attempt_id=$6",
         source["operation_id"],
@@ -89,15 +103,21 @@ async def eligibility(connection, source, *, binding=None):
             "cancelled source awaits authenticated recovery takeover after execution expiry and dispatch quiescence"
         )
     if binding is None:
-        paid = await connection.fetchval(
-            "SELECT 1 FROM harness_approval_consumption a JOIN operation_budget_reservations r "
-            "ON r.reservation_id=a.reservation_id AND r.org_id=a.org_id AND r.workspace_id=a.workspace_id "
-            "WHERE a.operation_id=$1 AND a.org_id=$2 AND a.workspace_id=$3 AND a.plan_digest=$4 "
-            "AND a.reservation_state IN ('confirmed','retained') AND r.state IN ('confirmed','retained')",
+        approval = await operation_connection.fetchrow(
+            "SELECT reservation_id,org_id,workspace_id FROM harness_approval_consumption "
+            "WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3 AND plan_digest=$4 "
+            "AND reservation_state IN ('confirmed','retained')",
             source["operation_id"],
             source["org_id"],
             source["workspace_id"],
             source["plan_digest"],
+        )
+        paid = approval is not None and await domain_connection.fetchval(
+            "SELECT 1 FROM operation_budget_reservations WHERE reservation_id=$1 "
+            "AND org_id=$2 AND workspace_id=$3 AND state IN ('confirmed','retained')",
+            approval["reservation_id"],
+            approval["org_id"],
+            approval["workspace_id"],
         )
         if not paid:
             raise OperationRefused(
@@ -110,7 +130,7 @@ async def eligibility(connection, source, *, binding=None):
         or source["source_fence"] < binding["source_fence"]
     ):
         raise OperationRefused("cancelled source cleanup fencing changed")
-    if binding is not None and not await connection.fetchval(
+    if binding is not None and not await operation_connection.fetchval(
         "SELECT 1 FROM harness_recovery_claim_bindings WHERE operation_id=$1 "
         "AND org_id=$2 AND workspace_id=$3 AND fence_token=$4 AND holder=$5 AND attempt_id=$6 AND subject=$7",
         source["operation_id"],
@@ -159,12 +179,25 @@ def matches(binding, source, request, *, approval_id=None):
 
 
 async def validate(
-    connection, source, request, *, approval_id=None, require_binding=False
+    domain_connection,
+    source,
+    request,
+    *,
+    operation_connection,
+    approval_id=None,
+    require_binding=False,
 ):
-    graph = await validated_graph(connection, source, request)
+    graph = await validated_graph(
+        domain_connection, source, request, operation_connection=operation_connection
+    )
     require_original_request(source, request, graph)
-    binding = await existing(connection, source)
-    claim = await eligibility(connection, source, binding=binding)
+    binding = await existing(domain_connection, source)
+    claim = await eligibility(
+        domain_connection,
+        source,
+        operation_connection=operation_connection,
+        binding=binding,
+    )
     if binding is not None:
         matches(binding, source, request, approval_id=approval_id)
     elif require_binding and claim is not None:
@@ -174,18 +207,27 @@ async def validate(
     return claim
 
 
-async def bind(connection, source, request, *, approval_id):
+async def bind(
+    domain_connection, source, request, *, operation_connection, approval_id
+):
     """Commit this intent before external ledger admission; never lock source I/O."""
-    graph = await validated_graph(connection, source, request)
+    graph = await validated_graph(
+        domain_connection, source, request, operation_connection=operation_connection
+    )
     require_original_request(source, request, graph)
-    binding = await existing(connection, source)
-    claim = await eligibility(connection, source, binding=binding)
+    binding = await existing(domain_connection, source)
+    claim = await eligibility(
+        domain_connection,
+        source,
+        operation_connection=operation_connection,
+        binding=binding,
+    )
     if binding is not None:
         matches(binding, source, request, approval_id=approval_id)
         return
     if claim is None:
         return
-    await connection.execute(
+    await domain_connection.execute(
         "INSERT INTO controller_cleanup_bindings "
         "(source_operation_id,org_id,workspace_id,deployment_id,allocation_id,source_plan_digest,"
         "source_fence,claim_holder,claim_attempt_id,claim_subject,cancel_requested_at,cancel_requested_by,"
@@ -208,18 +250,20 @@ async def bind(connection, source, request, *, approval_id):
         payload_digest(request),
         str(approval_id),
     )
-    binding = await existing(connection, source)
+    binding = await existing(domain_connection, source)
     if binding is None:
         raise OperationRefused("allocation already has another cleanup owner")
     matches(binding, source, request, approval_id=approval_id)
 
 
-async def validated_graph(connection, source, request):
+async def validated_graph(domain_connection, source, request, *, operation_connection):
     from .cleanup_graph import PARAMETER, read
     from .cleanup_snapshot import select
 
     if PARAMETER not in request.parameters:
         return None
     graph = read(request.parameters[PARAMETER])
-    await select(connection, source, graph)
+    await select(
+        domain_connection, source, graph, operation_connection=operation_connection
+    )
     return graph

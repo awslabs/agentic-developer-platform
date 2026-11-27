@@ -1,0 +1,6 @@
+{
+  "namespace": "adp-superplane",
+  "principal_arn": "arn:aws:iam::444455556666:role/example-product-superplane",
+  "operator_profile": "example-target-cluster-owner",
+  "create_namespace": true
+}

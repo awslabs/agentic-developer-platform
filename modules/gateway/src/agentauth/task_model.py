@@ -56,8 +56,6 @@ def _valid_response_block(block, request):
         return False
     if set(block) == {"type", "text"} and block["type"] == "text":
         return isinstance(block["text"], str)
-    if "tools" not in request:
-        return False
     from pydantic import ValidationError
 
     from src.agentauth.task_runtime_routes import ModelThinking, ModelToolUse
@@ -66,10 +64,34 @@ def _valid_response_block(block, request):
         if block.get("type") == "thinking":
             ModelThinking.model_validate(block)
             return True
+        if "tools" not in request:
+            return False
         tool = ModelToolUse.model_validate(block)
     except ValidationError:
         return False
     return tool.name in {item["name"] for item in request["tools"]}
+
+
+def messages_response_content(document, request):
+    """Validate and retain provider blocks for lossless conversation history.
+
+    Bedrock can return signed thinking even without a requested tool or thinking
+    mode. It remains opaque conversation state; it must never become progress
+    or report text. The child extracts text for JSON parsing but returns these
+    original blocks in subsequent assistant messages.
+    Unknown or malformed blocks still fail, and token usage is accounted from
+    the complete provider response by the caller.
+    """
+    content = document.get("content")
+    # A provider refusal may deliberately contain no content and zero output
+    # tokens. It is still a known response whose input usage must be settled.
+    if (
+        not isinstance(content, list)
+        or (not content and document.get("stop_reason") != "refusal")
+        or any(not _valid_response_block(block, request) for block in content)
+    ):
+        raise TaskStoreError("task provider returned unsupported content")
+    return content
 
 
 async def invoke_task_messages(db, *, identity, binding, target, request, operation_id, before_send=None):
@@ -105,9 +127,7 @@ async def invoke_task_messages(db, *, identity, binding, target, request, operat
         return json.loads(raw), response
 
     document, metadata = await run_in_threadpool(invoke)
-    content = document.get("content")
-    if not isinstance(content, list) or not content or any(not _valid_response_block(block, request) for block in content):
-        raise TaskStoreError("task provider returned unsupported content")
+    content = messages_response_content(document, request)
     usage = document.get("usage", {})
     if any(type(usage.get(field)) is not int or usage[field] < 0 for field in ("input_tokens", "output_tokens")):
         raise TaskStoreError("task provider usage unavailable")
@@ -116,7 +136,7 @@ async def invoke_task_messages(db, *, identity, binding, target, request, operat
     capture.response(document, metadata)
     stop_reason = document.get("stop_reason")
     has_tool = any(block["type"] == "tool_use" for block in content)
-    allowed_stops = {"end_turn", "max_tokens", "stop_sequence"}
+    allowed_stops = {"end_turn", "max_tokens", "stop_sequence", "refusal"}
     if "tools" in request:
         allowed_stops.add("tool_use")
     if not capture.provider_request_id or stop_reason not in allowed_stops or (stop_reason == "tool_use") != has_tool:
@@ -359,7 +379,12 @@ class TaskModel:
         if payload_digest(request) != request_digest:
             raise TaskStoreError("model request digest mismatch")
         task = await run_in_threadpool(self._current, identity)
-        if sdk_request and task["persona"] not in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"}:
+        if sdk_request and task["persona"] not in {
+            "agent-task-cyber",
+            "agent-task-claude-developer",
+            "agent-task-codex-developer",
+            "agent-task-flow-supervisor",
+        }:
             raise TaskStoreError("SDK model request requires an SDK Task persona")
         import rfc8785
 

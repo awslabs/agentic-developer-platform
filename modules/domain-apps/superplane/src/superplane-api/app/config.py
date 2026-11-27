@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     # Deployment-owned tenant/target policy; never accepted from HTTP input.
     superplane_lifecycle_config_file: str = ""
     superplane_controller_profiles_file: str = ""
+    superplane_management_workspace_config_file: str = ""
+    # Trusted API transport for the original issue agent's finite capacity calls.
+    superplane_direct_execution_enabled: bool = False
+    superplane_direct_skypilot_url: str = ""
+    superplane_direct_skypilot_token_file: str = ""
+    superplane_management_api_server: str = ""
+    superplane_workspace_credentials_dir: str = ""
     superplane_operation_gateway_url: str = ""
     superplane_operation_gateway_region: str = ""
     # Omission preserves existing operation hosts; staged installs set false.
@@ -44,7 +51,11 @@ class Settings(BaseSettings):
     ] = "legacy"
     superplane_paid_worker_binding_file: str = ""
 
-    @field_validator("superplane_operation_dispatch_enabled", mode="before")
+    @field_validator(
+        "superplane_operation_dispatch_enabled",
+        "superplane_direct_execution_enabled",
+        mode="before",
+    )
     @classmethod
     def strict_dispatch_enabled(cls, value):
         if type(value) is bool:

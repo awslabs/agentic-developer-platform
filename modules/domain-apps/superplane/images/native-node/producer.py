@@ -38,13 +38,13 @@ def validate_plan(plan):
             "budget_approval_reference",
         },
     )
-    if type(plan["version"]) is not int or plan["version"] not in {1, 2}:
+    if type(plan["version"]) is not int or plan["version"] not in {1, 2, 3}:
         raise image.ImageRefused("unsupported producer input")
     image.pattern(plan["source_revision"], r"[a-f0-9]{40}")
     image.digest(plan["source_attestation_sha256"])
     image.pattern(plan["account_id"], r"[0-9]{12}")
     image.pattern(plan["region"], r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]")
-    image.exact(plan["source_files"], image.SOURCE_FILES)
+    image.exact(plan["source_files"], image.producer_source_files(plan))
     for digest in plan["source_files"].values():
         image.digest(digest)
     image.exact(plan["helper"], {"ami_id", "owner_id"})
@@ -114,7 +114,17 @@ def validate_plan(plan):
     image.exact(
         plan["upstream"],
         {"python", "nodeadm", "crictl", "go_image"}
-        | ({"cni_image", "cni_files"} if plan["version"] == 1 else {"cni_sources"}),
+        | ({"cni_image", "cni_files"} if plan["version"] == 1 else {"cni_sources"})
+        | (
+            {
+                "hybrid_source",
+                "hybrid_modules",
+                "hybrid_go_image",
+                "hybrid_nodeadm_sha256",
+            }
+            if plan["version"] == 3
+            else set()
+        ),
     )
     for key in ("python", "nodeadm", "crictl"):
         value = plan["upstream"][key]
@@ -133,6 +143,33 @@ def validate_plan(plan):
     ):
         raise image.ImageRefused(
             "nodeadm source must be the exact upstream commit archive"
+        )
+    if plan["version"] == 3:
+        hybrid = plan["upstream"]
+        image.exact(hybrid["hybrid_source"], {"file", "sha256", "prefix"})
+        image.exact(hybrid["hybrid_modules"], {"file", "sha256", "prefix"})
+        image.digest(hybrid["hybrid_modules"]["sha256"])
+        image.digest(hybrid["hybrid_nodeadm_sha256"])
+        if hybrid["hybrid_modules"]["prefix"] != "module-proxy":
+            raise image.ImageRefused("offline hybrid module proxy required")
+        image.pattern(
+            hybrid["hybrid_modules"]["file"], r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}"
+        )
+        image.pattern(
+            hybrid["hybrid_go_image"],
+            r"[A-Za-z0-9][A-Za-z0-9./:_-]*@sha256:[a-f0-9]{64}",
+        )
+        if (
+            hybrid["hybrid_source"]["prefix"]
+            != "aws-eks-hybrid-" + image.runner.HYBRID_NODEADM_COMMIT[:7]
+            or hybrid["hybrid_source"]["sha256"]
+            != "f14359f10fd9149a533aa5f87770f542bdc46910087c79cd6c35ff43f1ddc7b3"
+        ):
+            raise image.ImageRefused(
+                "hybrid source differs from reviewed commit archive"
+            )
+        image.pattern(
+            hybrid["hybrid_source"]["file"], r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}"
         )
     image.pattern(
         plan["upstream"]["go_image"],
@@ -425,6 +462,25 @@ def record(plan, output, recipe, base, build_id, evidence):
             != plan["source_files"]["executor/superplane_executor/" + name]
         ):
             raise image.ImageRefused("generated wrapper source provenance differs")
+    if plan["version"] == 3:
+        expected_hybrid = {
+            "nodeadm_commit": image.runner.HYBRID_NODEADM_COMMIT,
+            "nodeadm_sha256": plan["upstream"]["hybrid_nodeadm_sha256"],
+            "wrapper_sha256": plan["source_files"][
+                "executor/superplane_executor/hybrid_bootstrap_runner.py"
+            ],
+        }
+        if (
+            descriptor.get("hybrid_artifacts") != expected_hybrid
+            or root["manifest"]["files"].get(image.runner.HYBRID_NODEADM_PATH)
+            != expected_hybrid["nodeadm_sha256"]
+            or not image.runner.HYBRID_FILES <= root["manifest"]["files"].keys()
+        ):
+            raise image.ImageRefused(
+                "hybrid image closure differs from approved inputs"
+            )
+    elif "hybrid_artifacts" in descriptor:
+        raise image.ImageRefused("native image cannot attest hybrid artifacts")
     build.write(output / "root-evidence.json", root)
     build.write(output / "descriptor.json", descriptor)
     build.write(
@@ -517,7 +573,7 @@ def run(args):
             upstream.assemble(plan, Path(args.inputs), stage),
         )
         for name in (
-            *image.SOURCE_FILES,
+            *image.producer_source_files(plan),
             "executor/superplane_executor/__init__.py",
             *[
                 "images/native-node/" + name

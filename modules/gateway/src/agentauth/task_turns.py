@@ -86,7 +86,12 @@ class TaskTurnStore:
             raise TaskStoreError("task attempt changed")
         if type(allow_autonomous) is not bool:
             raise TaskStoreError("invalid autonomous turn flag")
-        if allow_autonomous and task["persona"] not in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"}:
+        setup_research = task["persona"] == "agent-task-l5-setup" and "l5_setup.inspect" in task.get("tool_grants", [])
+        if (
+            allow_autonomous
+            and not setup_research
+            and task["persona"] not in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer", "agent-task-flow-supervisor"}
+        ):
             from src.admin.persona_models.catalogue import persona_compatibility_class
 
             if persona_compatibility_class(task["persona"]) != "codex-sdk" or not task["persona"].startswith("agent-task-"):

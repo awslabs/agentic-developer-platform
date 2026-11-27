@@ -98,6 +98,106 @@ def transport(monkeypatch):
     return calls, proof
 
 
+@pytest.mark.parametrize("operation", ["inspect", "steer", "preview", "recover"])
+def test_supervisor_tools_reach_authenticated_transport(transport, monkeypatch, operation):
+    """Exercise tool -> _post -> signed HTTP; mocking _post hid the live failure."""
+    import hashlib
+    import uuid
+
+    calls, proof = transport
+    run = client.TaskRunClient()
+    run.bootstrap({"schema_version": "1.0", "task_id": "task-test", "invocation_id": "invocation-test"})
+    artifacts = []
+
+    def artifact(body):
+        artifacts.append(body)
+        content = base64.b64decode(body["content_base64"])
+        digest = hashlib.sha256(content).hexdigest()
+        artifact_id = "art_" + str(uuid.UUID(
+            bytes=hashlib.sha256(f"task-test:application/json:{digest}".encode()).digest()[:16], version=4,
+        ))
+        return {"schema_version": "1.0", "artifact_id": artifact_id, "version": 1,
+                "content_sha256": digest, "content_type": "application/json", "expires_at": None}
+
+    monkeypatch.setattr(run, "artifact", artifact)
+    attempt = {"run": {"task_id": "task-test", "invocation_id": "invocation-test", "generation": 1},
+               "runtime_attempt_id": str(uuid.uuid4())}
+    body = {"schema_version": "1.0", "attempt": attempt, "operation_id": str(uuid.uuid4()),
+            "operation": operation, "payload": {"node_id": str(uuid.uuid4())}}
+    receipt = run.tool("flow_supervisor." + operation, body)
+    assert len(calls) == 2
+    url, request, trust_env = calls[1]
+    assert url == "https://gateway.execute-api.us-east-1.amazonaws.com/dev/internal/v1/agent/task/supervisor-operation"
+    assert json.loads(request["data"]) == body
+    assert request["headers"]["X-Adp-Run-Credential"] == "run-secret"
+    assert request["headers"][client.WORKLOAD_HEADER] == proof
+    assert request["headers"]["Authorization"].startswith("AWS4-HMAC-SHA256 ")
+    assert trust_env is False and request["allow_redirects"] is False
+    assert receipt["operation_status"] == "confirmed"
+    assert receipt["operation_id"] == body["operation_id"]
+    assert len(artifacts) == 1 and artifacts[0]["run"] == attempt["run"]
+    assert receipt["artifact"]["artifact_id"].startswith("art_")
+
+
+def test_supervisor_transport_does_not_admit_arbitrary_actions(transport):
+    calls, _ = transport
+    run = client.TaskRunClient()
+    with pytest.raises(client.TaskRunClientError, match="unsupported task operation"):
+        run._post("supervisor-operation/../../admin", {}, run_bound=False)
+    assert calls == []
+
+
+@pytest.mark.parametrize("detail,busy", [
+    ("Engine is updating this flow; inspect again before requesting recovery", True),
+    ("Steering target attempt changed", False),
+    ("private-server-value", False),
+])
+def test_supervisor_conflict_returns_refusal_without_claiming_artifact(transport, monkeypatch, detail, busy):
+    calls, _ = transport
+    original = client.requests.Session.post
+
+    def post(session, url, **kwargs):
+        response = original(session, url, **kwargs)
+        if url.endswith("/supervisor-operation"):
+            response.status_code = 409
+            response.raw.read.return_value = json.dumps({"detail": detail}).encode()
+        return response
+
+    monkeypatch.setattr(client.requests.Session, "post", post)
+    run = client.TaskRunClient()
+    run.bootstrap({"schema_version": "1.0", "task_id": "task-test", "invocation_id": "invocation-test"})
+    monkeypatch.setattr(run, "artifact", lambda _: pytest.fail("A refusal is not confirmed tool evidence"))
+    body = {"attempt": {"run": {"task_id": "task-test"}}, "operation_id": "operation-test"}
+    result = run.tool("flow_supervisor.inspect", body)
+    assert len(calls) == 2  # No automatic HTTP retry.
+    assert result["operation_status"] == "rejected"
+    assert result["result"]["status"] == "refused"
+    assert result["result"]["retry_after_inspection"] is busy
+    assert result["error_code"] == ("supervisor_engine_busy" if busy else "supervisor_conflict")
+    assert "artifact" not in result and detail not in json.dumps(result)
+    assert result["operation_id"] == "operation-test" and result["task_id"] == "task-test"
+
+
+@pytest.mark.parametrize("status", [401, 403, 422, 500, 503])
+def test_supervisor_authority_and_unknown_failures_remain_fatal(transport, monkeypatch, status):
+    calls, _ = transport
+    original = client.requests.Session.post
+
+    def post(session, url, **kwargs):
+        response = original(session, url, **kwargs)
+        if url.endswith("/supervisor-operation"):
+            response.status_code = status
+        return response
+
+    monkeypatch.setattr(client.requests.Session, "post", post)
+    run = client.TaskRunClient()
+    run.bootstrap({"schema_version": "1.0", "task_id": "task-test", "invocation_id": "invocation-test"})
+    expected = client.TaskRunClientUnavailable if status >= 500 else client.TaskRunClientError
+    with pytest.raises(expected):
+        run.tool("flow_supervisor.steer", {"attempt": {"run": {"task_id": "task-test"}}, "operation_id": "test"})
+    assert len(calls) == 2
+
+
 def test_bootstrap_has_only_workload_proof_run_calls_add_opaque_credential(transport):
     calls, proof = transport
     run = client.TaskRunClient()
@@ -111,6 +211,23 @@ def test_bootstrap_has_only_workload_proof_run_calls_add_opaque_credential(trans
     assert "X-Adp-Run-Credential" not in settlement[1]["headers"]
     assert all(call[1]["headers"]["X-Adp-Workload-Token"] == proof for call in calls)
     assert all(call[2] is False and call[1]["allow_redirects"] is False for call in calls)
+
+
+def test_setup_timeout_is_host_bounded_and_does_not_change_other_routes(transport):
+    calls, _ = transport
+    run = client.TaskRunClient()
+    run.bootstrap({"schema_version": "1.0", "task_id": "task-test", "invocation_id": "invocation-test"})
+    run._post("l5-setup-operation", {}, run_bound=True, setup_timeout=80)
+    run.control({"schema_version": "1.0"})
+    assert [call[1]["timeout"] for call in calls] == [25, (5, 80), 25]
+
+
+@pytest.mark.parametrize("action,seconds", [("model", 80), ("l5-setup-operation", 0), ("l5-setup-operation", 91), ("l5-setup-operation", float("inf"))])
+def test_invalid_setup_timeout_never_sends(action, seconds, transport):
+    calls, _ = transport
+    with pytest.raises(client.TaskRunClientError, match="timeout"):
+        client.TaskRunClient()._post(action, {}, run_bound=False, setup_timeout=seconds)
+    assert calls == []
 
 
 def test_replacement_host_cannot_finalize_with_unknown_validation_work(transport, monkeypatch):
@@ -348,6 +465,28 @@ def test_generic_tool_registry_refuses_unapproved_gateway_tool(monkeypatch):
     posted.assert_not_called()
 
 
+@pytest.mark.parametrize("tool,operation,route", [("l5_setup.inspect", "inspect", "l5-setup-read"), ("l5_setup.execute", "execute", "l5-setup-operation")])
+def test_setup_inspection_uses_fixed_attempt_bound_route_and_publishes_evidence(monkeypatch, tool, operation, route):
+    from lib import task_tool_artifacts
+
+    monkeypatch.setenv(client.CONTROL_ENDPOINT_ENV, 'https://gateway.example/internal/v1/agent')
+    run = client.TaskRunClient()
+    observed = {'evidence': [{'id': 'read-one', 'kind': 'deployment', 'value': {'exists': True}}]}
+    posted = Mock(return_value=observed)
+    published = Mock(return_value={'artifact_id': 'art_fixture'})
+    monkeypatch.setattr(run, '_post', posted)
+    monkeypatch.setattr(task_tool_artifacts, 'publish_tool_result', published)
+    body = {'schema_version': '1.0', 'attempt': {'run': {'task_id': 'task-test'}},
+            'operation_id': '00000000-0000-4000-8000-000000000099', 'operation': operation,
+            'payload': {'kind': 'deployment', 'target_id': 'saved_workload'}}
+    result = run.tool(tool, body)
+    posted.assert_called_once_with(route, body, run_bound=True)
+    published.assert_called_once_with(run, attempt=body['attempt'], result=observed)
+    assert result['result'] == observed
+    assert result['artifact'] == {'artifact_id': 'art_fixture'}
+    assert result['operation_status'] == 'confirmed'
+
+
 def test_gateway_facade_dispatch_preserves_result_and_human_receipt(transport, monkeypatch):
     from lib import task_tool_artifacts
 
@@ -462,7 +601,7 @@ def test_code_interpreter_host_uses_exact_signed_route(transport, monkeypatch):
         run.tool('code_interpreter.execute', body)
 
 
-@pytest.mark.parametrize("action", ["repository-publication", "repository-completion"])
+@pytest.mark.parametrize("action", ["repository-publication", "repository-completion", "l5-setup-read", "l5-setup-operation"])
 def test_repository_delivery_uses_real_allowlisted_signed_transport(transport, action):
     calls, proof = transport
     run = client.TaskRunClient()

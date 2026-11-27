@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { ReleaseForm as SetupAgentForm } from './DevOpsReleaseSetup';
+import type { SetupDocument, SetupTask, SetupValues } from '@/services/l5SetupAgent';
 import { getDevOpsBindingOperation, getDevOpsConfiguration, type Versioned } from '@/services/l5Services';
 import { consentScopeMatches, devOpsSetupDraft, expiryValid, listOwnerGrants, sameConsentScope, type ConsentPreview, type OwnerGrant } from '@/services/l5OwnerConsent';
 import { productReceipt } from '@/services/products';
@@ -13,6 +15,7 @@ import {
 interface Props {
   productId: string; projectId: string; configuration: Versioned<SetupConfiguration>;
   onAttention?: (message: string) => void;
+  showAgent?: boolean;
   disabled?: boolean; onActivated: (configuration: Versioned<SetupConfiguration>, confirmedRevision?: number) => void;
 }
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
@@ -32,13 +35,12 @@ export default function DevOpsActivationSetup(props: Props) {
   return <section aria-label="Investigation activation setup" className="space-y-3" onKeyDown={event => {
     if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
   }}>
-    <h4>{config.settings.enabled ? "Workload setup saved" : "Verify resources and activate Investigation"}</h4>
-    <p>{config.settings.enabled ? "The workload and logs are saved for investigations. Current run access is checked in Runs & schedules." : "Complete these steps after creating the DevOps workspace. They use the saved configuration; local setup edits are excluded."}</p>
+    {!config.settings.enabled && <p>Select the workload and logs to investigate. Values from Product discovery and ADP Agent remain editable.</p>}
     <ActivationPanel {...props} key={[config.scope.tenant_id, props.productId, props.projectId, config.configuration_id, config.scope.owner_id].join(':')} />
   </section>;
 }
 
-function ActivationPanel({ productId, projectId, configuration, disabled = false, onActivated, onAttention }: Props) {
+function ActivationPanel({ productId, projectId, configuration, disabled = false, showAgent = true, onActivated, onAttention }: Props) {
   const config = configuration.value;
   const owner = config.scope.owner_id;
   const storageKey = owner?.trim() ? `adp:devops-activation:${JSON.stringify([config.scope.tenant_id, productId, projectId, config.configuration_id, owner])}` : null;
@@ -371,20 +373,52 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     }, 'Workload discovery is unavailable.');
   }
   const changeLimits = () => { setActivation(null); setActivationReviewed(false); };
+  const incidentValues: SetupValues = Object.fromEntries(Object.entries({
+    binding_id: bindingId, ...(lambda ? { workload_kind: workloadKind, resource_arn: lambda, reader_mode: manageRole ? 'managed' : 'existing' } : {}), telemetry_arn: logs, ...(!manageRole && role ? { role_arn: role } : {}),
+  }).filter(([, value]) => value));
+  function populateIncident(document: SetupDocument, setupTask: SetupTask) {
+    const evidence = setupTask.request.inputs.l5_setup.evidence.find(item => item.id === 'incident_setup')?.value;
+    if (evidence?.configuration_hash !== config.hash
+      || !bindings.some(item => item.binding_id === evidence?.binding_id && item.generation === evidence?.binding_generation)
+      || !readBack || pending || verificationRunning || accessDenied) {
+      throw new Error('The setup changed while ADP Agent was running. Read the current setup before using these values.');
+    }
+    const values = document.values;
+    if (!Object.keys(values).length) return false;
+    if (config.settings.enabled) {
+      setMessage('ADP Agent inspected the current setup. Review its discoveries below. Your active configuration is unchanged.');
+      return false;
+    }
+    if (selectionEdited.current) {
+      setMessage('ADP Agent finished. Your edited workload and access settings were kept.');
+      return false;
+    }
+    if (!bindings.some(item => item.binding_id === values.binding_id)
+      || !['ecs', 'lambda'].includes(String(values.workload_kind)) || !values.resource_arn || !values.telemetry_arn
+      || !['managed', 'existing'].includes(String(values.reader_mode))
+      || (values.reader_mode === 'existing' && !values.role_arn)) {
+      throw new Error('The Task did not return a complete workload selection. Review its notes.');
+    }
+    setBindingId(String(values.binding_id)); setWorkloadKind(values.workload_kind as 'ecs' | 'lambda');
+    setLambda(String(values.resource_arn)); setLogs(String(values.telemetry_arn));
+    setManageRole(values.reader_mode === 'managed'); setRole(String(values.role_arn || ''));
+    setWorkloadPreset(false); setPreview(null); setConsentReviewed(false); setResources(null); setPolicy(null);
+    setActivation(null); setActivationReviewed(false);
+    setMessage('Workload and logs filled by ADP Agent from the selected Product. Review the editable values, then verify access.');
+  }
   return <div className="space-y-3">
     {!config.settings.enabled && <p>Verify the workload, activate investigations, then review execution consent in Owner consent.</p>}
     {!setupEligible && !config.settings.enabled && <p>Resource setup requires a saved disabled Investigation draft, one account and environment, a created or adopted space matching that saved selection, and native automation disabled.</p>}
     {!owner?.trim() && <p>Reload the configuration with its owner identity before making setup requests.</p>}
-    <button type="button" disabled={blocked} onClick={() => void readSetup()}>Read resource setup and recover receipts</button>
+    <button type="button" disabled={blocked} onClick={() => void readSetup()}>Load workload setup</button>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-    {readBack && !accessDenied && (!config.settings.enabled || pending) && <>
-      <label className="block">Resource verification binding <select value={bindingId} disabled={blocked || pending} onChange={event => { setBindingId(event.target.value); changeSelection(); }}>
+    {!accessDenied && (!config.settings.enabled || pending) && <div className="devops-capability-fields">
+      <label className="block">Resource verification binding <select value={bindingId} disabled={blocked || pending || !readBack} onChange={event => { setBindingId(event.target.value); changeSelection(); }}>
         <option value="">Choose the created or adopted binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
       </select></label>
       {grants?.some(active) && <p>An owner grant is active. Review and explicitly revoke it in Owner consent before granting a different resource scope. Existing matching consent can be used for verification.</p>}
       {workloadPreset && <p>Product workload: {lambda.split('/').pop()}. Logs: {logs.split(':log-group:')[1]?.replace(/:\*$/, '')}. ADP will create scoped read access.</p>}
-      <details open={!workloadPreset}><summary>Workload and access settings</summary>
-      <fieldset disabled={blocked || pending || !setupEligible}><legend>Workload and logs</legend>
+      <fieldset disabled={blocked || pending || !setupEligible || !readBack}><legend>Workload and logs</legend>
         <button type="button" disabled={!bindingId} onClick={() => void loadWorkloads()}>Find Product workloads</button>
         <label className="block">Workload type <select value={workloadKind} onChange={event => { setWorkloadKind(event.target.value as 'lambda' | 'ecs'); setLambda(''); changeSelection(); }}>
           <option value="ecs">ECS service</option><option value="lambda">Lambda function</option>
@@ -396,8 +430,15 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
         <label className="block"><input type="checkbox" checked={manageRole} onChange={event => { setManageRole(event.target.checked); changeSelection(); }} /> Let ADP create the scoped workload reader</label>
         {!manageRole && <label className="block">Existing resource IAM role ARN <input value={role} onChange={event => { setRole(event.target.value); changeSelection(); }} /></label>}
       </fieldset>
-      </details>
-      <button type="button" disabled={blocked || !setupEligible || !owner?.trim() || (!bindingId && !pendingConsent) || Boolean(pendingCheck || pendingActivation) || verificationRunning} onClick={() => void previewConsent()}>Review resource consent scope</button>
+      <button type="button" disabled={blocked || !readBack || !setupEligible || !owner?.trim() || (!bindingId && !pendingConsent) || Boolean(pendingCheck || pendingActivation) || verificationRunning} onClick={() => void previewConsent()}>Review resource consent scope</button>
+    </div>}
+    {showAgent && readBack && !accessDenied && !pending && <>
+      {config.settings.enabled && <p>ADP Agent can inspect this setup without changing your active investigations.</p>}
+      <SetupAgentForm productId={productId} projectId={projectId} tenantId={config.scope.tenant_id}
+        capability="investigation" incident={{ values: incidentValues, canExecute: config.settings.enabled === true, onAutofill: populateIncident,
+          environment: { connectionId: config.settings.devops.hosting_connection_ref.record_id,
+            accountId: String((config.settings.devops.accounts[0] as { account_id?: string })?.account_id ?? ''), region: config.settings.devops.region },
+          onSetupComplete: async () => { const current = await getDevOpsConfiguration(productId, projectId); onActivated(current as Versioned<SetupConfiguration>); } }} />
     </>}
     {preview && <div>
       <p>Consent permits reading the selected workload and logs and creating its AWS association in this DevOps space. If selected, ADP also creates a scoped reader role; it preserves conflicting existing roles.</p>

@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 import sys
 import unittest
@@ -115,8 +116,34 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             )
             c.execute("TRUNCATE " + ", ".join("public." + name for name in names))
             c.execute(
-                "TRUNCATE devlake_meta.collection_generations, devlake_meta.collection_batch_manifests, devlake_meta.collection_checkpoints CASCADE"
+                "TRUNCATE devlake_meta.collection_generations, devlake_meta.collection_batch_manifests, "
+                "devlake_meta.collection_checkpoints, devlake_meta.github_attempt_snapshots, "
+                "devlake_meta.github_attempt_raw_snapshots CASCADE"
             )
+
+    def test_story_tables_are_pinned_and_generation_guarded(self):
+        names = ("_raw_github_api_events", "_raw_github_api_pull_request_reviews",
+                 "_raw_gitlab_api_issues", "_raw_gitlab_api_issue_state_events", "_raw_gitlab_api_merge_requests",
+                 "_raw_gitlab_api_merge_request_notes", "_tool_github_issue_events",
+                 "_tool_github_pull_request_reviews", "_tool_gitlab_issues",
+                 "_tool_gitlab_issue_labels", "_tool_gitlab_issue_assignees",
+                 "_tool_gitlab_mr_labels", "_tool_gitlab_reviewers", "_tool_gitlab_assignees",
+                 "_tool_gitlab_merge_requests", "_tool_gitlab_mr_notes", "_tool_gitlab_accounts",
+                 "_tool_gitlab_mr_comments", "issue_labels", "pull_request_comments",
+                 "pull_request_assignees", "pull_request_reviewers", "pull_request_labels")
+        with self.pg.connect(self.dsns["migration"]) as migration:
+            for name in names:
+                self.assertIn(name, self.manifest["staging"]["generation_guards"])
+                row = migration.execute(
+                    "SELECT tgenabled, tgtype & 31 FROM pg_catalog.pg_trigger "
+                    "WHERE tgrelid=pg_catalog.to_regclass(%s) "
+                    "AND tgfoid='devlake_meta.require_current_generation()'::regprocedure",
+                    ("public." + name,),
+                ).fetchone()
+                self.assertEqual(row, ("O", 31))
+        with self.pg.connect(self.dsns["reader"]) as reader:
+            for name in names:
+                reader.execute(self.sql.SQL("SELECT 1 FROM public.{} LIMIT 1").format(self.sql.Identifier(name)))
 
     def test_registration_uses_visible_postgres_role_and_membership_catalog(self):
         roles = self.roles
@@ -186,6 +213,91 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             ).fetchone()[0]
         )
 
+    def feed_batch(self, mode, binding_generation=3, collection_generation=1):
+        batch_id, payloads, manifest_bytes = self.batch(generation=collection_generation)
+        source = json.loads(payloads[0])["Key"]
+        del source["Kind"], source["NativeID"]
+        if mode:
+            source.update(FeedMode=mode, BindingGeneration=binding_generation)
+        source_key = encoded(source).decode()
+        manifest = json.loads(manifest_bytes)
+        manifest["SourceKeys"] = [source_key]
+        manifest["SourceBindings"] = {
+            source_key: {"id": "binding-one", "generation": binding_generation, "revision": 2}
+        }
+        checkpoints = [{"source_key": source_key, "expected_cursor": None, "next_cursor": "page-2"}]
+        return (batch_id, payloads, encoded(manifest)), checkpoints
+
+    def test_feed_qualified_seal_preserves_native_bytes_and_checkpoint_identity(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            for index, (mode, generation) in enumerate((("", 3), ("repository.story_history.v1", 3),
+                                                       ("pipeline.runs.v1", 3), ("pipeline.runs.v1", 4))):
+                with self.subTest(mode=mode, binding_generation=generation):
+                    self.begin(writer, index, f"attempt-{index}")
+                    batch, checkpoints = self.feed_batch(mode, generation, index + 1)
+                    for _ in range(2):
+                        self.assertEqual(self.seal(writer, batch, generation=index + 1, checkpoints=checkpoints),
+                                         hashlib.sha256(batch[2]).digest())
+                    row = writer.execute(
+                        "SELECT source_key, cursor_value, batch_id::text FROM devlake_meta.collection_checkpoints "
+                        "WHERE cell_id='fixture-cell' AND source_key=%s", (checkpoints[0]["source_key"],)
+                    ).fetchone()
+                    self.assertEqual(row, (checkpoints[0]["source_key"], "page-2", batch[0]))
+                    with self.pg.connect(self.dsns["reader"]) as reader:
+                        row = reader.execute(
+                            "SELECT manifest_payload FROM devlake_meta.collection_batch_manifests WHERE batch_id=%s",
+                            (batch[0],),
+                        ).fetchone()
+                        self.assertEqual(bytes(row[0]), batch[2])
+                        row = reader.execute(
+                            "SELECT item_payload FROM devlake_meta.collection_batch_items WHERE batch_id=%s", (batch[0],)
+                        ).fetchone()
+                        self.assertEqual(bytes(row[0]), batch[1][0])
+            self.assertEqual(writer.execute("SELECT count(*) FROM devlake_meta.collection_checkpoints").fetchone()[0], 4)
+
+    def test_feed_contract_upgrade_retains_legacy_batch_and_checkpoint(self):
+        legacy, checkpoints = self.feed_batch("")
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+            self.seal(writer, legacy, checkpoints=checkpoints)
+        with self.pg.connect(self.dsns["migration"]) as migration:
+            migration.execute("UPDATE devlake_meta.schema_receipts SET manifest_sha256=%s",
+                              ("57a353db189cf9dec23a74bd2bbe19cd9414b93c5c64c68686789f925f910d9f",))
+            migration.execute(self.migration_sql)
+            self.assertEqual(migration.execute("SELECT manifest_sha256 FROM devlake_meta.schema_receipts").fetchone()[0], self.digest)
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.assertEqual(self.seal(writer, legacy, checkpoints=checkpoints), hashlib.sha256(legacy[2]).digest())
+            self.begin(writer, 1, "attempt-two")
+            versioned, updates = self.feed_batch("pipeline.runs.v1", collection_generation=2)
+            self.seal(writer, versioned, generation=2, checkpoints=updates)
+            rows = writer.execute("SELECT source_key, cursor_value FROM devlake_meta.collection_checkpoints").fetchall()
+            self.assertEqual(set(rows), {(checkpoints[0]["source_key"], "page-2"), (updates[0]["source_key"], "page-2")})
+
+    def test_feed_qualified_seal_rejects_foreign_or_invalid_identity_atomically(self):
+        changes = [(field, "foreign") for field in ("CellID", "TenantID", "ProjectID", "ConnectionID", "Scope")]
+        changes += [("Tool", "gitlab"), ("Tool", "jira"), ("FeedMode", "unknown.v1"), ("FeedMode", "backlog.issue_snapshot.v1"),
+                    ("FeedMode", ""), ("BindingGeneration", 0), ("BindingGeneration", -1),
+                    ("BindingGeneration", "3"), ("BindingGeneration", 4), ("BindingGeneration", None)]
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+            for field, value in changes:
+                with self.subTest(field=field, value=value):
+                    batch, checkpoints = self.feed_batch("pipeline.runs.v1")
+                    manifest = json.loads(batch[2])
+                    original_key = manifest["SourceKeys"][0]
+                    source = json.loads(original_key)
+                    source[field] = value
+                    key = encoded(source).decode()
+                    manifest["SourceKeys"] = [key]
+                    manifest["SourceBindings"] = {key: manifest["SourceBindings"][original_key]}
+                    checkpoints[0]["source_key"] = key
+                    with self.assertRaises(self.pg.Error):
+                        self.seal(writer, (batch[0], batch[1], encoded(manifest)), checkpoints=checkpoints)
+                    self.assertEqual(writer.execute("SELECT count(*) FROM devlake_meta.collection_checkpoints").fetchone()[0], 0)
+                    with self.pg.connect(self.dsns["reader"]) as reader:
+                        for table in ("collection_batch_manifests", "collection_batch_items"):
+                            self.assertEqual(reader.execute("SELECT count(*) FROM devlake_meta." + table).fetchone()[0], 0)
+
     def test_independent_batch_read_rejects_item_missing_from_manifest(self):
         batch = self.batch()
         with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
@@ -229,6 +341,69 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             self.assertEqual((altered["actual_items"], altered["manifest_items"], altered["items_intact"]),
                              (1, 1, False))
             migration.rollback()
+
+    def test_github_attempt_snapshots_are_scoped_immutable_and_not_reader_visible(self):
+        source = encoded(dict(CellID="fixture-cell", TenantID="tenant-one", ProjectID="project-one",
+                              Tool="github", ConnectionID="connection-one", Scope="42")).decode()
+
+        def item(attempt, status="completed"):
+            raw = encoded({"id": 91, "run_attempt": attempt, "status": status})
+            key = dict(CellID="fixture-cell", TenantID="tenant-one", ProjectID="project-one",
+                       Tool="github", ConnectionID="connection-one", Scope="42",
+                       Kind="cicd_pipelines", NativeID=f"github:GithubRun:connection-one:42:91:{attempt}")
+            return encoded(dict(Key=key, NativeConnectionID=17,
+                                RawDataOrigin={"_raw_data_table": "_raw_github_api_runs",
+                                               "_raw_data_params": '{"ConnectionId":17,"Name":"42"}',
+                                               "_raw_data_id": 3},
+                                NativeBytes=base64.b64encode(raw).decode(),
+                                NormalizedBytes=base64.b64encode(b'{"id":"github:GithubRun:17:42:91"}').decode(),
+                                FieldMapVersion="github-actions-v1"))
+
+        def raw_records(attempt, status="completed"):
+            key = dict(CellID="fixture-cell", TenantID="tenant-one", ProjectID="project-one",
+                       Tool="github", ConnectionID="connection-one", Scope="42")
+            return encoded([
+                dict(Key={**key, "Kind": "workflow_run", "NativeID": f"91:{attempt}"},
+                     Revision="run-revision", Payload={"id": 91, "repository": {"id": 42},
+                                                        "run_attempt": attempt, "status": status}),
+                dict(Key={**key, "Kind": "workflow_job", "NativeID": f"91:{attempt}:501"},
+                     Revision="job-revision", Payload={"id": 501, "run_id": 91,
+                                                        "run_attempt": attempt, "status": "skipped"}),
+            ])
+
+        statement = "SELECT devlake_meta.seal_github_attempt('fixture-cell', %s, %s, 91, %s, %s::bytea, %s::bytea[])"
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            generation = self.begin(writer)
+            writer.execute(statement, (generation, source, 1, raw_records(1), [item(1)]))
+            writer.execute(statement, (generation, source, 1, raw_records(1), [item(1)]))
+            with self.assertRaises(self.pg.Error):
+                writer.execute(statement, (generation, source, 1, raw_records(1, "failure"), [item(1)]))
+            with self.assertRaises(self.pg.Error):
+                writer.execute(statement, (generation, source.replace('"Scope":"42"', '"Scope":"43"'),
+                                           2, raw_records(2), [item(2)]))
+            writer.execute(statement, (generation, source, 2, raw_records(2), [item(2)]))
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                writer.execute("SELECT item_payload FROM devlake_meta.github_attempt_snapshots")
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                writer.execute("SELECT raw_records FROM devlake_meta.github_attempt_raw_snapshots")
+        with self.pg.connect(self.dsns["migration"]) as migration:
+            rows = migration.execute("SELECT run_attempt, item_payload, item_sha256 FROM "
+                                     "devlake_meta.github_attempt_snapshots ORDER BY run_attempt").fetchall()
+            self.assertEqual([row[0] for row in rows], [1, 2])
+            for attempt, payload, digest in rows:
+                self.assertEqual(bytes(payload), item(attempt))
+                self.assertEqual(bytes(digest), hashlib.sha256(item(attempt)).digest())
+            raw_rows = migration.execute("SELECT run_attempt, raw_records, raw_sha256 FROM "
+                                         "devlake_meta.github_attempt_raw_snapshots ORDER BY run_attempt").fetchall()
+            self.assertEqual([row[0] for row in raw_rows], [1, 2])
+            for attempt, payload, digest in raw_rows:
+                self.assertEqual(bytes(payload), raw_records(attempt))
+                self.assertEqual(bytes(digest), hashlib.sha256(raw_records(attempt)).digest())
+        with self.pg.connect(self.dsns["reader"], autocommit=True) as reader:
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                reader.execute("SELECT item_payload FROM devlake_meta.github_attempt_snapshots")
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                reader.execute("SELECT raw_records FROM devlake_meta.github_attempt_raw_snapshots")
 
     def test_independent_batch_read_refuses_duplicate_manifest_identity(self):
         batch = self.batch()
@@ -439,6 +614,145 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_story_native_conversion(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresStoryNativeConversion$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"]},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_story_source_isolation_sql(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresStorySourceIsolation$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"], "DEVLAKE_S03_READER_DSN": self.dsns["reader"]},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_story_page_six_restart_checkpoint_sql(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresStoryPageSixRestartCheckpoint$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"], "DEVLAKE_S03_READER_DSN": self.dsns["reader"]},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_jira_completed_pages_reach_events_and_retain_updates(self):
+        from datetime import datetime
+        from unittest.mock import patch
+
+        from modules.insights.tests.test_jira_snapshot import JiraSnapshotTest
+
+        with tempfile.TemporaryDirectory(prefix="jira-snapshots-") as directory:
+            result = subprocess.run(
+                [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresJiraCompletedPagesToAdmission$", "-test.v"],
+                env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"],
+                     "DEVLAKE_S03_READER_DSN": self.dsns["reader"], "DEVLAKE_S03_SCHEMA_PATH": str(POC / "schema-manifest.json"),
+                     "DEVLAKE_JIRA_EXPORT_DIR": directory},
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            exports = json.loads((Path(directory) / "jira.json").read_text())
+            self.assertEqual(len(exports), 2)
+            received = patch("modules.insights.tests.test_jira_snapshot.RECEIVED",
+                             datetime.fromisoformat(exports[0]["end"].replace("Z", "+00:00")))
+            received.start()
+            self.addCleanup(received.stop)
+            case = JiraSnapshotTest()
+            case.setUp()
+            self.addCleanup(case.doCleanups)
+            for index, exported in enumerate(exports):
+                source = exported["source"]
+                selected = {field: source[field] for field in
+                            ("CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope", "FeedMode", "BindingGeneration")}
+                source_key = json.dumps(selected, separators=(",", ":"))
+                case.fixture.scope.update(cell_id=source["CellID"], receipt=exported["receipt"],
+                                          window={"end": exported["end"]}, source_keys=[source_key],
+                                          source_bindings={source_key: {"id": source["BindingID"], "generation": 1, "revision": 1}})
+                body = {"generation": exported["generation"], "pages": exported["pages"]}
+                admitted = case.publish(body)
+                self.assertEqual(admitted.status_code, 200, admitted.text)
+                self.assertEqual(case.publish(body).json(), admitted.json())
+                events = case.read_events(start=exported["start"], end=exported["end"])["items"]
+                expected = {("jira:100:91:issue:7", exported["updated"], "To Do"),
+                            ("jira:100:91:issue:8", exported["updated"], "To Do")}
+                if index == 1:
+                    expected.add(("jira:100:91:issue:7", exported["latest"], "Done"))
+                    self.assertEqual((events[0]["record_id"], events[0]["status"]), ("jira:100:91:issue:7", "Done"))
+                self.assertEqual({(event["record_id"], event["record_revision"], event["status"]) for event in events}, expected)
+                self.assertEqual(len(events), len(expected))
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_provider_history(self):
+        from modules.insights.tests.test_story_runtime import StoryPublicationTest
+
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        with tempfile.TemporaryDirectory(prefix="story-history-") as directory:
+            result = subprocess.run(
+                [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresStoryProviderToAdmissionFixture$", "-test.v"],
+                env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"],
+                     "DEVLAKE_S03_READER_DSN": self.dsns["reader"], "DEVLAKE_SCN01_EXPORT_DIR": directory},
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for tool, expected in (("github", ("101", "301", "201", "401", "402")),
+                                   ("gitlab", ("111", "311", "211", "411", "412"))):
+                with self.subTest(tool=tool):
+                    exported = json.loads((Path(directory) / (tool + ".json")).read_text())
+                    fixture = StoryPublicationTest()
+                    fixture.setUp()
+                    try:
+                        source = exported["source"]
+                        fixture.source = {field: source[field] for field in
+                                          ("CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope")}
+                        fixture.scope.update(tenant_id=source["TenantID"], project_id=source["ProjectID"],
+                                             cell_id=source["CellID"], receipt=exported["receipt"])
+                        source_key = json.dumps(fixture.source, separators=(",", ":"))
+                        fixture.scope["source_keys"] = [source_key]
+                        fixture.scope["source_bindings"] = {source_key: {"id": source["BindingID"],
+                                                                          "generation": 1, "revision": 1}}
+                        body = {"generation": exported["generation"], "pages": exported["pages"]}
+                        admitted = fixture.publish(body, tenant_id=source["TenantID"])
+                        self.assertEqual(admitted.status_code, 200, admitted.text)
+                        manifests = list(Path(fixture.directory.name).rglob("uploads/manifests/*.json"))
+                        self.assertEqual(len(manifests), 5)
+                        records = [json.loads(fixture.store.get_object(Key=json.loads(path.read_text())["objects"][0]["key"])["Body"].read())
+                                   for path in manifests]
+                        by_id = {record["native_id"]: record for record in records}
+                        self.assertEqual(set(by_id), set(expected))
+                        self.assertTrue(all(record["historical_membership"] == "unknown" and
+                                            record["source_scope"] == "42" and record["source_system"] == tool
+                                            for record in records))
+                        self.assertEqual(by_id[expected[0]]["created_at"], "2026-10-01T00:00:00Z")
+                        self.assertIn("earlier_body_unavailable", by_id[expected[0]]["gaps"])
+                        self.assertEqual(by_id[expected[1]]["event_time"], "2026-10-03T00:00:00Z")
+                        self.assertEqual(by_id[expected[2]]["merge_sha"], "b" * 40)
+                        self.assertEqual(by_id[expected[2]]["head_sha"], "a" * 40)
+                        self.assertEqual(by_id[expected[2]]["merged_at"], "2026-10-05T00:00:00Z")
+                        self.assertEqual(by_id[expected[3]]["parent_native_id"], expected[2])
+                        self.assertEqual(by_id[expected[4]]["parent_native_id"], expected[2])
+                        if tool == "github":
+                            self.assertEqual([by_id[identifier]["reviewed_sha"] for identifier in expected[-2:]], ["a" * 40] * 2)
+                            self.assertEqual([by_id[identifier]["state"] for identifier in expected[-2:]],
+                                             ["APPROVED", "CHANGES_REQUESTED"])
+                        else:
+                            self.assertIn("approval_history_unavailable", by_id[expected[2]]["gaps"])
+                            self.assertIn("reviewed_commit_unavailable", by_id[expected[3]]["gaps"])
+                    finally:
+                        fixture.doCleanups()
 
     def test_payload_contract_upgrade_preserves_old_sealed_bytes(self):
         first = self.batch()

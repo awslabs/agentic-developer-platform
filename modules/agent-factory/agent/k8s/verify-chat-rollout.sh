@@ -119,6 +119,8 @@ def check(label, live, expected):
     (ok if live == expected else drift).append(f"{label}: live={live!r} expected={expected!r}")
 
 template = scaledjob["spec"]["jobTargetRef"]["template"]["spec"]
+check("ScaledJob consolidation protection",
+      scaledjob["spec"]["jobTargetRef"]["template"].get("metadata", {}).get("annotations", {}).get("karpenter.sh/do-not-disrupt"), "true")
 container = template["containers"][0]
 env = {item.get("name"): item.get("value", "") for item in container.get("env", [])}
 check("ScaledJob supervisor image", container.get("image"), supervisor)

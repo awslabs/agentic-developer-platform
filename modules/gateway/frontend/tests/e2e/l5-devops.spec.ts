@@ -252,7 +252,7 @@ async function installOperationFixture(page: Page) {
   return { ...fixture, prefix, bindingId, mutations, run, result, event, currentPrevention: () => prevention };
 }
 
-test('simple workspace keeps setup compact and preserves panel drafts on desktop and mobile', async ({ page }, testInfo) => {
+test('capability fields stay visible and shared setup preserves drafts on desktop and mobile', async ({ page }, testInfo) => {
   const fixture = await installOperationFixture(page);
   await page.goto(`/products/${productId}/projects/${projects[0]}/services/devops`);
   const workspace = page.getByRole('region', { name: 'DevOps configuration' });
@@ -260,7 +260,10 @@ test('simple workspace keeps setup compact and preserves panel drafts on desktop
   for (const name of ['Workload', 'AWS connection', 'DevOps workspace']) await expect(setup.getByRole('region', { name, exact: true })).toBeVisible();
   await expect(setup.getByText('From Product profile', { exact: true })).toBeVisible();
   await expect(setup.getByText('Service override', { exact: true })).toBeVisible();
-  await expect(setup.getByRole('textbox')).toHaveCount(0);
+  const incident = setup.getByRole('region', { name: 'Automatic incident response', exact: true });
+  await expect(incident.getByLabel('Investigation guidance', { exact: true })).toBeVisible();
+  await expect(incident.getByLabel('Daily allowance (USD)', { exact: true })).toBeVisible();
+  await expect(incident.getByText('Configure alarms', { exact: true })).toHaveCount(0);
   await expect(workspace.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
   await expect(workspace.getByRole('button', { name: /Read retained setup receipt|Read owner consent/ })).toHaveCount(0);
   const capture = async (name: string) => {

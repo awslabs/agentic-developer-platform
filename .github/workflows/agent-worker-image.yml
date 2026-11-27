@@ -21,6 +21,10 @@ on:
       - 'modules/agent-factory/agent/**'
       - 'modules/gateway/src/admin/persona_models/request-shape-manifest.json'
       - 'modules/agent-factory/agent-worker-image/**'
+      - 'modules/gateway/cli/adp'
+      - 'modules/gateway/cli/adp-superplane.py'
+      - 'modules/gateway/cli/adp_common.py'
+      - 'modules/gateway/cli/adp_deployments.py'
       - 'modules/domain-apps/superplane/agent/skills/**'
       - 'modules/domain-apps/superplane/agent/personas/**'
       - 'modules/domain-apps/superplane/agent/package-manifest.json'
@@ -30,8 +34,10 @@ on:
       - 'modules/agent-factory/codex-reviewer/**'
       - 'modules/agent-factory/codex-harness/**'
       - 'modules/agent-factory/task-agents/investigator/**'
+      - 'modules/agent-factory/task-agents/cyber/**'
       - 'modules/tools/task-sdk/**'
       - 'tests/task-api/test_model_message_seam.py'
+      - 'tests/task-api/test_supervisor_sdk_host.py'
       - 'modules/agent-factory/rules/**'
       - 'modules/agent-factory/skills/**'
       - 'codebuild/bs-agent-runtime.yml'
@@ -57,6 +63,10 @@ on:
       - 'modules/agent-factory/agent/**'
       - 'modules/gateway/src/admin/persona_models/request-shape-manifest.json'
       - 'modules/agent-factory/agent-worker-image/**'
+      - 'modules/gateway/cli/adp'
+      - 'modules/gateway/cli/adp-superplane.py'
+      - 'modules/gateway/cli/adp_common.py'
+      - 'modules/gateway/cli/adp_deployments.py'
       - 'modules/domain-apps/superplane/agent/skills/**'
       - 'modules/domain-apps/superplane/agent/personas/**'
       - 'modules/domain-apps/superplane/agent/package-manifest.json'
@@ -66,8 +76,10 @@ on:
       - 'modules/agent-factory/codex-reviewer/**'
       - 'modules/agent-factory/codex-harness/**'
       - 'modules/agent-factory/task-agents/investigator/**'
+      - 'modules/agent-factory/task-agents/cyber/**'
       - 'modules/tools/task-sdk/**'
       - 'tests/task-api/test_model_message_seam.py'
+      - 'tests/task-api/test_supervisor_sdk_host.py'
       - 'modules/agent-factory/rules/**'
       - 'modules/agent-factory/skills/**'
       - 'codebuild/bs-agent-runtime.yml'
@@ -241,6 +253,8 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: modules/agent-factory/codex-reviewer/package-lock.json
+      - name: Test packaged Superplane CLI
+        run: python3 -m unittest discover -s modules/agent-factory/agent-worker-image/tests -p 'test_superplane_cli*.py'
       - name: Test worker rollout ordering
         run: python3 -m unittest discover -s platform/scripts/tests -p test_worker_image_rollout.py
       - name: Build and test Codex adapter
@@ -283,6 +297,14 @@ jobs:
       - name: Build and test the investigator task agent
         working-directory: modules/agent-factory/task-agents/investigator
         run: npm ci --include=dev && npm test
+      - name: Build and test the standard supervisor SDK runtime
+        working-directory: modules/agent-factory/task-agents/cyber
+        run: |
+          npm ci --include=dev
+          npm run build
+          npm test
+          ADP_TASK_INCLUDE_CYBER=false npm run build
+          node --test test/supervisor.test.mjs
       - name: Verify pinned Codex binary against the Task start protocol
         run: |
           set -euo pipefail
@@ -305,6 +327,8 @@ jobs:
         run: pip install -e './modules/gateway[dev]' requests
       - name: Verify actual child to gateway model HTTP contract
         run: pytest -q tests/task-api/test_model_message_seam.py
+      - name: Verify packaged supervisor through Task host finalization
+        run: pytest -q tests/task-api/test_supervisor_sdk_host.py
 
   model-readiness:
     name: Verify Runtime Model Readiness

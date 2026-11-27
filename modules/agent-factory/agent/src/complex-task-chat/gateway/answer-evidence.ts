@@ -25,6 +25,8 @@ const reference = z.object({
   url: z.string().max(2048).optional(),
 }).passthrough().refine(value => !!(value.ref || value.version_id));
 export const productAnswerSchema = z.object({
+  architecture_view: z.object({ product_id: z.string().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/),
+    source_ids: z.array(z.string().min(1).max(128)).max(50).default([]) }).strict().nullable().optional(),
   sections: z.array(z.object({ claims: z.array(z.object({
     text: z.string().min(1).max(16_000), citation_id: z.string().regex(/^[a-f0-9]{64}$/),
     source_id: z.string().min(1).max(128), kind: z.string().min(1).max(128),

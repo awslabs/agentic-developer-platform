@@ -12,18 +12,27 @@ SCHEMA = Path(__file__).with_name("schema-manifest.json")
 HOST = re.compile(r"[a-zA-Z0-9.-]+\.rds\.amazonaws\.com\Z")
 RESOURCE_ID = re.compile(r"(?:db|cluster)-[A-Za-z0-9]+\Z")
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]{0,62}\Z")
+CELL_ID = re.compile(r"(?:[a-z][a-z0-9_-]{0,62}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\Z")
 ROLE = re.compile(r"[A-Za-z0-9+=,.@_-]{1,64}\Z")
 TABLE = re.compile(r"(?:_raw_(?:github|jira|slack|sonarqube|jenkins|argocd|gitlab|pagerduty|linear)_[a-z0-9_]+|_tool_(?:github|jira|slack|sonarqube|jenkins|argocd|gitlab|pagerduty|linear)_[a-z0-9_]+|_devlake_subtask_states|[a-z][a-z0-9_]*)\Z")
-STAGING_TABLES = {"collection_generations", "native_connections", "collection_batch_manifests", "collection_batch_items", "collection_checkpoints"}
+STAGING_TABLES = {"collection_generations", "native_connections", "collection_batch_manifests", "collection_batch_items", "collection_checkpoints", "github_attempt_snapshots", "github_attempt_raw_snapshots"}
 RAW_TABLES = {"_raw_github_scopes", "_raw_jira_scopes", "_raw_github_api_issues",
-              "_raw_github_api_pull_requests", "_raw_jira_api_boards", "_raw_jira_api_issues",
+              "_raw_github_api_pull_requests", "_raw_github_api_events", "_raw_github_api_pull_request_reviews",
+              "_raw_gitlab_api_issues", "_raw_gitlab_api_issue_state_events", "_raw_gitlab_api_merge_requests", "_raw_gitlab_api_merge_request_notes",
+              "_raw_github_api_runs", "_raw_github_api_jobs", "_raw_jira_api_boards", "_raw_jira_api_issues",
               "_raw_slack_channel", "_raw_slack_channel_message",
               "_raw_sonarqube_api_projects", "_raw_sonarqube_api_issues", "_raw_jenkins_api_jobs", "_raw_jenkins_api_builds", "_raw_argocd_api_applications",
               "_raw_argocd_api_sync_operations", "_raw_gitlab_api_pipeline_details",
               "_raw_pagerduty_services", "_raw_pagerduty_incidents",
               "_raw_linear_teams", "_raw_linear_issues"}
 TOOL_TABLES = {"_tool_github_repos", "_tool_jira_boards", "_tool_github_issues",
-               "_tool_github_pull_requests", "_tool_jira_issues",
+               "_tool_github_pull_requests", "_tool_github_issue_events", "_tool_github_pull_request_reviews",
+               "_tool_github_repo_accounts", "_tool_github_accounts", "_tool_github_issue_labels", "_tool_github_issue_assignees",
+               "_tool_github_issue_field_values", "_tool_github_pull_request_labels", "_tool_github_reviewers",
+               "_tool_gitlab_issues", "_tool_gitlab_issue_labels", "_tool_gitlab_issue_assignees", "_tool_gitlab_accounts",
+               "_tool_gitlab_merge_requests", "_tool_gitlab_mr_labels", "_tool_gitlab_reviewers", "_tool_gitlab_assignees",
+               "_tool_gitlab_mr_notes", "_tool_gitlab_mr_comments",
+               "_tool_github_runs", "_tool_github_jobs", "_tool_jira_issues",
                "_tool_slack_channels", "_tool_slack_channel_messages",
                "_tool_sonarqube_projects", "_tool_sonarqube_issues",
                "_tool_sonarqube_issue_code_blocks", "_tool_sonarqube_issue_impacts",
@@ -35,9 +44,9 @@ TOOL_TABLES = {"_tool_github_repos", "_tool_jira_boards", "_tool_github_issues",
                "_tool_pagerduty_assignments", "_tool_pagerduty_users",
                "_tool_linear_teams", "_tool_linear_issues",
                "_tool_linear_issue_labels", "_tool_linear_accounts"}
-DOMAIN_TABLES = {"repos", "boards", "issues", "pull_requests", "cq_projects", "cq_issues", "cicd_pipelines", "cicd_tasks", "cicd_scopes",
+DOMAIN_TABLES = {"repos", "boards", "issues", "pull_requests", "pull_request_comments", "pull_request_assignees", "pull_request_reviewers", "pull_request_labels", "cq_projects", "cq_issues", "cicd_pipelines", "cicd_pipeline_commits", "cicd_tasks", "cicd_scopes",
                  "cicd_deployments", "cicd_deployment_commits",
-                 "board_issues", "issue_assignees"}
+                 "board_issues", "issue_labels", "issue_assignees"}
 
 
 def checked_manifest():
@@ -68,7 +77,7 @@ def checked_manifest():
 
 
 def readback(host, database, cell, resource_id, username, ca_path, region, account, role, label):
-    if (not HOST.fullmatch(host) or not all(IDENTIFIER.fullmatch(value) for value in (database, cell)) or
+    if (not HOST.fullmatch(host) or not IDENTIFIER.fullmatch(database) or not CELL_ID.fullmatch(cell) or
             not ROLE.fullmatch(username) or not ROLE.fullmatch(role) or
             not RESOURCE_ID.fullmatch(resource_id) or
             not re.fullmatch(r"[0-9]{12}", account) or not label or

@@ -17,7 +17,7 @@ variables {
 run "storage_is_optional" {
   command = plan
   assert {
-    condition     = length(kubernetes_storage_class_v1.lifecycle) == 0 && length(data.kubernetes_resource.lifecycle_claim) == 0 && length(kubernetes_cluster_role_v1.namespaces.rule) == 4
+    condition     = length(kubernetes_storage_class_v1.lifecycle) == 0 && length(data.kubernetes_resource.lifecycle_claim) == 0 && length(kubernetes_cluster_role_v1.namespaces.rule) == 5
     error_message = "Omitting native storage must preserve existing resources and permissions."
   }
 }
@@ -37,7 +37,7 @@ run "retained_auto_mode_storage_with_named_read" {
     error_message = "Native storage must use encrypted retained EBS on the selected Auto Mode nodes."
   }
   assert {
-    condition = length(kubernetes_cluster_role_v1.namespaces.rule) == 5 && length([
+    condition = length(kubernetes_cluster_role_v1.namespaces.rule) == 6 && length([
       for rule in kubernetes_cluster_role_v1.namespaces.rule : rule
       if rule.api_groups == tolist(["storage.k8s.io"]) && rule.resources == tolist(["storageclasses"]) && rule.resource_names == tolist(["superplane-lifecycle-0123456789abcdef01234567"]) && rule.verbs == tolist(["get"])
     ]) == 1
@@ -63,7 +63,7 @@ run "owned_bound_claim_grants_only_actual_pv_read" {
     }
   }
   assert {
-    condition = length(kubernetes_cluster_role_v1.namespaces.rule) == 6 && length([
+    condition = length(kubernetes_cluster_role_v1.namespaces.rule) == 7 && length([
       for rule in kubernetes_cluster_role_v1.namespaces.rule : rule
       if rule.api_groups == tolist([""]) && rule.resources == tolist(["persistentvolumes"]) && rule.resource_names == tolist(["pvc-00000000-0000-4000-8000-000000000001"]) && rule.verbs == tolist(["get"])
     ]) == 1

@@ -2,9 +2,9 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ProductExplore } from '@/components/knowledge/ProductExplore';
-import { getProductMap, type ProductMap } from '@/services/knowledge';
+import { getProductMap, saveArchitectureView, type ProductMap } from '@/services/knowledge';
 
-vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn() }));
+vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), saveArchitectureView: vi.fn() }));
 
 const architecture: ProductMap = {
   schema_version: 1, product_id: 'product-a',
@@ -113,4 +113,34 @@ it('defaults to all repositories, shows publication freshness and clears evidenc
   expect(screen.getByRole('button', { name: 'other component symbol' })).toBeInTheDocument();
   await userEvent.selectOptions(repository, '');
   expect(screen.getByRole('button', { name: 'start symbol' })).toBeInTheDocument();
+});
+
+
+it('renders only indexed call arrows and supports keyboard selection in the diagram', async () => {
+  render(<ProductExplore productId="product-a" />);
+  const node = await screen.findByRole('button', { name: 'Inspect start' });
+  node.focus(); await userEvent.keyboard('{Enter}');
+  expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('src/service.py');
+  expect(screen.getByRole('group', { name: 'Repository architecture diagram' }).querySelectorAll('path[marker-end]')).toHaveLength(1);
+});
+
+it('saves a source selection with a stable retry identifier, not a cached graph', async () => {
+  vi.mocked(saveArchitectureView).mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce({
+    id: 'view-id', product_id: 'product-a', name: 'Overview', source_ids: ['source-a'], created_at: '2026-01-01T00:00:00Z',
+  });
+  render(<ProductExplore productId="product-a" />);
+  await userEvent.type(await screen.findByRole('textbox', { name: 'Architecture view name' }), 'Overview');
+  await userEvent.click(screen.getByRole('button', { name: 'Save view' }));
+  await screen.findByText(/view could not be saved/);
+  await userEvent.click(screen.getByRole('button', { name: 'Save view' }));
+  await screen.findByText(/Saved under Product Architecture/);
+  expect(vi.mocked(saveArchitectureView).mock.calls[0]).toEqual(vi.mocked(saveArchitectureView).mock.calls[1]);
+  expect(saveArchitectureView).toHaveBeenCalledWith('product-a', expect.any(String), 'Overview', ['source-a']);
+});
+
+it('does not render saved sources after they disappear from the authorized map', async () => {
+  render(<ProductExplore productId="product-a" sourceIds={['revoked-source']} />);
+  expect(await screen.findByText(/Some saved repositories are no longer available/)).toBeVisible();
+  expect(screen.queryByRole('group', { name: 'Repository architecture diagram' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save view' })).not.toBeInTheDocument();
 });

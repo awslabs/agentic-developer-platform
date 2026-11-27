@@ -4,14 +4,15 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ProductInsights from '@/pages/products/ProductInsights';
-import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, preparePipelineSources } from '@/services/engineeringInsights';
-import { listSourceBindings } from '@/services/products';
+import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, getStoryEvidence, getStoryTrace, preparePipelineSources } from '@/services/engineeringInsights';
+import { getProduct, listSourceBindings, verifySourceBinding } from '@/services/products';
+import traceOracle from '../../fixtures/story-trace-oracle.json';
 
 const auth = vi.hoisted(() => ({ user: { id: 'owner', orgId: 'tenant' } }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: auth.user }) }));
 vi.mock('@/services/engineeringInsights', async original => ({ ...await original<typeof import('@/services/engineeringInsights')>(),
-  getBusinessContextEvidence: vi.fn(), getPipelineHistory: vi.fn(), preparePipelineSources: vi.fn(), createPipelineGrant: vi.fn(), createPipelineJob: vi.fn(), getPipelineJob: vi.fn() }));
-vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), listSourceBindings: vi.fn() }));
+  getBusinessContextEvidence: vi.fn(), getPipelineHistory: vi.fn(), getStoryTrace: vi.fn(), getStoryEvidence: vi.fn(), preparePipelineSources: vi.fn(), createPipelineGrant: vi.fn(), createPipelineJob: vi.fn(), getPipelineJob: vi.fn() }));
+vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), listSourceBindings: vi.fn(), getProduct: vi.fn(), verifySourceBinding: vi.fn() }));
 const evidence = { schema_version: 'results/1.0', view: 'business_context', product_id: 'product', project_id: 'project', as_of: new Date().toISOString(), dataset_version: 'dataset-one', mapping_versions: ['mapping-one'], coverage: 'complete', work_count: 7, cost_by_currency: { USD: '18.50' }, contexts: [{ subject_ref: { record_id: 'story-one', record_type: 'story', record_revision: '4' } }], next_cursor: null } as const;
 const history = { schema_version: 'pipeline-history/1.0', product_id: 'product', project_id: 'project', dataset_version: 'dataset-one', as_of: '2026-11-02T12:00:00Z', window: { start: '', end: '' },
   coverage: { status: 'complete', reasons: [], sources: [{ provider: 'gitlab', connection_id: 'connection', scope: 'team/repo', binding_id: 'binding', binding_generation: 1, binding_revision: 1, input_receipts: [{ content_digest: 'receipt', batch_id: null }] }], refresh: null },
@@ -46,14 +47,261 @@ function preparationFor(state: 'usable' | 'absent' | 'expired' | 'revoked' | 'st
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId="product" projectId="project" /></MemoryRouter></QueryClientProvider>);
-  return { ...view, client, changeScope: (projectId: string) => view.rerender(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId="product" projectId={projectId} /></MemoryRouter></QueryClientProvider>) };
+  return { ...view, client, changeScope: (projectId: string) => view.rerender(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId="product" projectId={projectId} /></MemoryRouter></QueryClientProvider>),
+    changeProduct: (productId: string) => view.rerender(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId={productId} projectId="project" /></MemoryRouter></QueryClientProvider>) };
 }
-beforeEach(() => { auth.user = { id: 'owner', orgId: 'tenant' }; vi.resetAllMocks(); vi.mocked(listSourceBindings).mockResolvedValue({ items: [] }); vi.mocked(getBusinessContextEvidence).mockResolvedValue(evidence as never); vi.mocked(getPipelineHistory).mockResolvedValue(history as never); });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+beforeEach(() => { auth.user = { id: 'owner', orgId: 'tenant' }; vi.resetAllMocks(); vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' }); vi.mocked(preparePipelineSources).mockResolvedValue(ready as never); vi.mocked(getBusinessContextEvidence).mockResolvedValue(evidence as never); vi.mocked(getPipelineHistory).mockResolvedValue(history as never); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('Product Insights', () => {
+  it('keeps the optional story reader off without changing the existing pipeline control', () => {
+    mount();
+    expect(screen.queryByRole('button', { name: 'Story trace' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pipeline history' })).toBeVisible();
+    expect(listSourceBindings).not.toHaveBeenCalled();
+    expect(getStoryTrace).not.toHaveBeenCalled();
+  });
+  it('keeps an expired repository visible and verifies it before a story read', async () => {
+    vi.stubEnv('VITE_INSIGHTS_STORY_TRACE_ENABLED', 'true');
+    const repository = { id: 'github', project_id: 'project', status: 'degraded',
+      selection: { provider: 'github', namespace: 'example', kind: 'repository', native_id: '42', connection_ref: { kind: 'github_installation', id: 'source-a' } } };
+    vi.mocked(listSourceBindings).mockResolvedValueOnce({ items: [repository] } as never)
+      .mockResolvedValue({ items: [{ ...repository, status: 'healthy' }] } as never);
+    vi.mocked(getStoryTrace).mockRejectedValue({ status: 409, error: { code: 'snapshot_pending' } });
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
+    expect(await screen.findByRole('option', { name: /Recheck needed/ })).toBeVisible();
+    await userEvent.selectOptions(screen.getByLabelText('Repository'), 'github');
+    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Read story trace' }));
+    await waitFor(() => expect(getStoryTrace).toHaveBeenCalled());
+    expect(verifySourceBinding).toHaveBeenCalledWith('product', 'project', 'github', 4);
+    expect(vi.mocked(verifySourceBinding).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(getStoryTrace).mock.invocationCallOrder[0]);
+  });
+  it('does not read story evidence after repository verification is denied', async () => {
+    vi.stubEnv('VITE_INSIGHTS_STORY_TRACE_ENABLED', 'true');
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ id: 'github', status: 'degraded', selection: {
+      provider: 'github', kind: 'repository', native_id: '42', connection_ref: { id: 'source-a' } } }] } as never);
+    vi.mocked(verifySourceBinding).mockRejectedValue({ status: 403 });
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Repository'), 'github');
+    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Read story trace' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not verify repository access');
+    expect(getStoryTrace).not.toHaveBeenCalled();
+  });
+  it('hides a previously loaded story when repository verification is later denied', async () => {
+    vi.stubEnv('VITE_INSIGHTS_STORY_TRACE_ENABLED', 'true');
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ ...bindings.items[0], status: 'healthy',
+      selection: { provider: 'github', namespace: 'example', kind: 'repository', native_id: '42',
+        connection_ref: { kind: 'installation', id: 'source-a' } } }] } as never);
+    vi.mocked(getStoryTrace).mockResolvedValue({ dataset_version: 'old-revision', nodes: [], gaps: [], freshness: {},
+      accounting_by_currency_and_basis: {}, next_cursor: null } as never);
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
+    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    const read = screen.getByRole('button', { name: 'Read story trace' });
+    await userEvent.click(read);
+    expect(await screen.findByText(/Dataset old-revision/)).toBeVisible();
+    vi.mocked(verifySourceBinding).mockRejectedValueOnce({ status: 403 });
+    await userEvent.click(read);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not verify repository access');
+    expect(screen.queryByText(/Dataset old-revision/)).not.toBeInTheDocument();
+    expect(getStoryTrace).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    [409, 'snapshot_pending', 'Story snapshot pending.'],
+    [409, 'stale_cursor', 'Story cursor stale. Read the story again.'],
+    [429, 'capacity_exceeded', 'Story trace exceeds the read limit.'],
+  ])('explains story status %s (%s) without presenting empty success', async (status, code, message) => {
+    vi.stubEnv('VITE_INSIGHTS_STORY_TRACE_ENABLED', 'true');
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ ...bindings.items[0], status: 'healthy',
+      selection: { provider: 'github', namespace: 'example', kind: 'repository', native_id: '42',
+        connection_ref: { kind: 'installation', id: 'source-a' } } }] } as never);
+    vi.mocked(getStoryTrace).mockRejectedValueOnce({ status, error: { code } });
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
+    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Read story trace' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByText(/No admitted story records in this window/)).not.toBeInTheDocument();
+  });
+  it('retries pending stories and refreshes loaded evidence from the first page', async () => {
+    vi.stubEnv('VITE_INSIGHTS_STORY_TRACE_ENABLED', 'true');
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ ...bindings.items[0], status: 'healthy',
+      selection: { provider: 'github', namespace: 'example', kind: 'repository', native_id: '42',
+        connection_ref: { kind: 'installation', id: 'source-a' } } }] } as never);
+    const trace = { dataset_version: 'revision-one', nodes: [], gaps: [], freshness: {}, accounting_by_currency_and_basis: {}, next_cursor: 'next-page' };
+    vi.mocked(getStoryTrace).mockRejectedValueOnce({ status: 409, error: { code: 'snapshot_pending' } })
+      .mockResolvedValueOnce(trace as never)
+      .mockResolvedValueOnce({ ...trace, dataset_version: 'revision-two' } as never)
+      .mockResolvedValueOnce({ ...trace, dataset_version: 'page-two', next_cursor: null } as never)
+      .mockResolvedValueOnce({ ...trace, dataset_version: 'revision-three' } as never);
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
+    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    const read = screen.getByRole('button', { name: 'Read story trace' });
+    await userEvent.click(read);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Story snapshot pending.');
+    await userEvent.click(read);
+    expect(await screen.findByText(/revision-one/)).toBeVisible();
+    await userEvent.click(read);
+    expect(await screen.findByText(/revision-two/)).toBeVisible();
+    expect(getStoryTrace).toHaveBeenCalledTimes(3);
+    await userEvent.click(screen.getByRole('button', { name: 'Next story events' }));
+    expect(await screen.findByText(/page-two/)).toBeVisible();
+    expect(vi.mocked(getStoryTrace).mock.calls[3][5]).toBe('next-page');
+    await userEvent.click(read);
+    expect(await screen.findByText(/revision-three/)).toBeVisible();
+    expect(getStoryTrace).toHaveBeenCalledTimes(5);
+    expect(vi.mocked(getStoryTrace).mock.calls[4][5]).toBeUndefined();
+    await userEvent.type(screen.getByLabelText('Story number'), '4');
+    expect(getStoryTrace).toHaveBeenCalledTimes(5);
+    expect(screen.queryByText(/revision-three/)).not.toBeInTheDocument();
+  });
+  it('reads a qualified story only after selection and displays native evidence dates and revisions', async () => {
+    vi.stubEnv('VITE_INSIGHTS_STORY_TRACE_ENABLED', 'true');
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ ...bindings.items[0], status: 'healthy',
+      selection: { provider: 'github', namespace: 'example', kind: 'repository', native_id: '42',
+        connection_ref: { kind: 'installation', id: 'source-a' } } }] } as never);
+    vi.mocked(getStoryTrace).mockResolvedValue({ schema_version: 'story-trace/1.0', product_id: 'product', project_id: 'project',
+      dataset_version: 'dataset-one', dependencies: ['source-a', 'adp.delivery'],
+      subject_ref: { source_connection_id: 'source-a', source_system: 'github', source_scope: '42', native_number: '3' },
+      nodes: [{ tenant_id: 'tenant', project_id: 'project', source_connection_id: 'source-a', record_type: 'story_issue',
+        record_id: traceOracle.story_issue, record_revision: '2026-11-21T14:03:00Z',
+        event_time: '2025-09-01T01:00:00Z', historical_membership: 'unknown', reviewed_sha: 'reviewed-sha' },
+      { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'adp.delivery', record_type: 'native_run_report',
+        record_id: traceOracle.native_run, record_revision: 'native-revision', event_time: '2026-11-21T14:03:00Z',
+        payload: { attempt: 1, terminal_receipt: { outcome: 'failed' } } },
+      { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'source-a', record_type: 'source_evidence',
+        record_id: traceOracle.coverage_report, record_revision: 'ci-revision', event_time: '2026-11-01T10:00:00Z',
+        report: { artifact_id: 'coverage-report', version_id: 'v1', sha256: traceOracle.coverage_sha256 }, evidence_token: 'admitted-token',
+        coverage: traceOracle.coverage },
+      { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'adp.delivery', record_type: 'deployment_attempt',
+        record_id: traceOracle.deployment_attempt, record_revision: 'deploy-revision', event_time: '2026-11-21T14:03:00Z',
+        deployment_id: 'deploy-1', outcome: 'unknown', receipt_sha256: 'b'.repeat(64) }],
+      edges: [], freshness: { published_at: '2026-11-22T01:00:00Z', source_observed_at: '2026-11-21T00:00:00Z' },
+      gaps: ['earlier_body_unavailable', 'report_missing'], accounting_by_currency_and_basis: { USD: {
+        metered: { known_subtotal: '1.35', complete: false }, settled: { known_subtotal: '0.00', complete: true },
+      } }, next_cursor: null } as never);
+    mount();
+    expect(getStoryTrace).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
+    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    expect(getStoryTrace).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Read story trace' }));
+    expect(await screen.findByText(/story_issue · github:42:story_issue:100/)).toBeVisible();
+    await userEvent.click(screen.getByText(/story_issue · github:42:story_issue:100/));
+    expect(screen.getByText(/Reviewed SHA: reviewed-sha/)).toBeVisible();
+    expect(screen.getByText(/Missing: earlier_body_unavailable/)).toBeVisible();
+    expect(screen.getByText(/USD · metered: 1.35 known · Total unknown/)).toBeVisible();
+    expect(screen.getByText(/USD · settled: 0.00 known/)).toBeVisible();
+    expect(screen.getByText(/Source observed: 2026-11-21T00:00:00Z · Aggregated: Unknown · Published: 2026-11-22T01:00:00Z/)).toBeVisible();
+    await userEvent.click(screen.getByText(/native_run_report · run_report:run-1/));
+    expect(screen.getByText(/Developer\/reviewer attempt 1 · Outcome: failed/)).toBeVisible();
+    await userEvent.click(screen.getByText(/source_evidence · coverage-run\/2\/job-tests\/coverage-report/));
+    expect(screen.getByText(/Admitted report: coverage-report · SHA-256/)).toBeVisible();
+    expect(screen.getByText('Code coverage: 8/10')).toBeVisible();
+    await userEvent.click(screen.getByText(/deployment_attempt · deploy-1\/deploy-action/));
+    expect(screen.getByText(/Deployment attempt: deploy-1 · Outcome: unknown · Receipt SHA-256:/)).toBeVisible();
+    const createUrl = vi.fn(() => 'blob:admitted-report');
+    const revokeUrl = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: createUrl, revokeObjectURL: revokeUrl }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.mocked(getStoryEvidence).mockResolvedValueOnce(new Blob(['admitted report']));
+    await userEvent.click(screen.getByRole('button', { name: 'Download admitted report' }));
+    await waitFor(() => expect(revokeUrl).toHaveBeenCalledWith('blob:admitted-report'));
+    expect(createUrl).toHaveBeenCalledOnce();
+    vi.mocked(getStoryEvidence).mockRejectedValueOnce({ status: 403 });
+    await userEvent.click(screen.getByRole('button', { name: 'Download admitted report' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Report access denied.');
+    expect(screen.queryByText(/Admitted report: coverage-report · SHA-256/)).not.toBeInTheDocument();
+    expect(getStoryEvidence).toHaveBeenCalledWith('product', 'project',
+      { source_connection_id: 'source-a', source_system: 'github', source_scope: '42', native_number: '3' },
+      expect.any(String), expect.any(String), undefined, expect.objectContaining({ evidence_token: 'admitted-token' }));
+    expect(getStoryTrace).toHaveBeenCalledWith('product', 'project',
+      { source_connection_id: 'source-a', source_system: 'github', source_scope: '42', native_number: '3' },
+      expect.any(String), expect.any(String), undefined, expect.any(AbortSignal));
+  });
+  it('prepares a GitHub-only source and shows run, attempt, result and original state', async () => {
+    const githubBinding = { ...bindings.items[0], id: 'github-binding',
+      selection: { provider: 'github', namespace: 'example-org', kind: 'repository', native_id: '42' } };
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [githubBinding] });
+    vi.mocked(preparePipelineSources).mockResolvedValue({ ...ready, sources: [{ ...ready.sources[0],
+      provider: 'github', label: 'GitHub example-org/ci-repo', binding_id: 'github-binding' }] } as never);
+    const nativeId = 'github:GithubRun:connection:42:91:2';
+    vi.mocked(getPipelineHistory).mockResolvedValue({ ...history,
+      coverage: { ...history.coverage, sources: [{ ...history.coverage.sources[0], provider: 'github', scope: '42', binding_id: 'github-binding' }] },
+      items: [{ ...history.items[0], provider: 'github', native_id: nativeId, status: 'DONE', result: 'FAILURE',
+        original_status: 'completed', original_result: 'failure', source_ref: { ...history.items[0].source_ref,
+          record_id: nativeId, run_id: '91', run_attempt: 2 } }] } as never);
+    mount(); await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
+    expect(await screen.findByRole('checkbox', { name: 'github source example-org/42' })).toBeChecked();
+    expect(await screen.findByText('GitHub run 91 · Attempt 2')).toBeVisible();
+    expect(screen.getByText(/Result: FAILURE.*Original status: completed.*Original result: failure/)).toBeVisible();
+    expect(preparePipelineSources).toHaveBeenCalledWith('product', 'project', ['github-binding'], expect.any(AbortSignal));
+  });
+  it('automatically prepares and refreshes the sole Jenkins source', async () => {
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [bindings.items[1]] });
+    vi.mocked(preparePipelineSources).mockResolvedValue({ ...ready, sources: [ready.sources[1]] } as never);
+    vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'jenkins-job', tenant_id: 'tenant', state: 'pending' });
+    vi.mocked(getPipelineJob).mockResolvedValue({ ...completedJob, state: 'pending', receipt: null } as never);
+    mount(); await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
+    expect(await screen.findByRole('checkbox', { name: 'jenkins source team/build' })).toBeChecked();
+    expect(preparePipelineSources).toHaveBeenCalledWith('product', 'project', ['jenkins-binding'], expect.any(AbortSignal));
+    await userEvent.click(await screen.findByRole('button', { name: 'Refresh pipelines' }));
+    await waitFor(() => expect(createPipelineJob).toHaveBeenCalledWith('product', 'project', expect.objectContaining({
+      body: expect.objectContaining({ grant_ids: ['jenkins-grant'] }),
+    }), expect.any(AbortSignal)));
+    expect(getPipelineHistory).toHaveBeenCalledWith('product', 'project', expect.any(String), expect.any(String), undefined,
+      expect.any(AbortSignal), ['jenkins-binding']);
+  });
+  it('prepares and refreshes one Jenkins or two GitLab bindings without requiring the other provider', async () => {
+    const second = { ...bindings.items[0], id: 'other-gitlab', selection: { ...bindings.items[0].selection, native_id: 'other-repo' } };
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [bindings.items[0], second] });
+    vi.mocked(preparePipelineSources).mockImplementation(async (_productId, _projectId, ids) => ({ ...ready,
+      sources: ids.map(id => ({ ...ready.sources[0], binding_id: id, consent: { ...ready.sources[0].consent, grant_id: `grant-${id}` } })) }) as never);
+    vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
+    vi.mocked(getPipelineJob).mockResolvedValue({ ...completedJob, state: 'pending', receipt: null } as never);
+    mount(); await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
+    expect(screen.queryByRole('button', { name: 'Refresh pipelines' })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'gitlab source team/repo' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'gitlab source team/other-repo' }));
+    expect(await screen.findByRole('button', { name: 'Refresh pipelines' })).toBeEnabled();
+    expect(preparePipelineSources).toHaveBeenLastCalledWith('product', 'project', ['gitlab-binding', 'other-gitlab'], expect.any(AbortSignal));
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh pipelines' }));
+    await waitFor(() => expect(createPipelineJob).toHaveBeenCalledWith('product', 'project', expect.objectContaining({
+      body: expect.objectContaining({ grant_ids: ['grant-gitlab-binding', 'grant-other-gitlab'] }),
+    }), expect.any(AbortSignal)));
+    expect(getPipelineHistory).toHaveBeenCalledWith('product', 'project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal), ['gitlab-binding', 'other-gitlab']);
+  });
+
+  it('clears one Product’s rows and cursors before reading a second Product', async () => {
+    const view = mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
+    expect(await screen.findByText(/Build pipeline/)).toBeVisible();
+    let release!: (value: typeof history) => void;
+    vi.mocked(getPipelineHistory).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }) as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Next pipelines' }));
+    await waitFor(() => expect(release).toBeDefined());
+    const signal = vi.mocked(getPipelineHistory).mock.calls.at(-1)![5];
+    vi.mocked(getPipelineHistory).mockResolvedValue({ ...history, product_id: 'other-product', items: [], next_cursor: null } as never);
+    view.changeProduct('other-product');
+    expect(signal?.aborted).toBe(true);
+    expect(screen.queryByText(/Build pipeline/)).not.toBeInTheDocument();
+    await act(async () => release(history));
+    expect(await screen.findByText(/No pipeline records in this window/)).toBeVisible();
+    expect(getPipelineHistory).toHaveBeenLastCalledWith('other-product', 'project', expect.any(String), expect.any(String), undefined,
+      expect.any(AbortSignal), ['gitlab-binding', 'jenkins-binding']);
+    expect(view.client.getQueryCache().findAll({ queryKey: ['pipeline-history', 'tenant', 'owner', 'product', 'project'] })).toHaveLength(0);
+  });
   it.each(['usable', 'absent', 'expired', 'revoked', 'stale'] as const)('maps %s preparation consent to its allowed action', async state => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValue(preparationFor(state) as never);
     mount(); await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
     expect(await screen.findByText(new RegExp(`GitLab team/repo.*consent ${state}`))).toBeVisible();
@@ -74,7 +322,7 @@ describe('Product Insights', () => {
   });
 
   it.each(['disabled', 'runtime_unavailable'] as const)('explains %s without offering a collection mutation', async reason => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValue({ ...preparationFor('absent'), cell: null,
       sources: preparationFor('absent').sources.map(source => ({ ...source, consent: { state: 'absent', grant_id: null, expires_at: null } })),
       refresh: { state: 'blocked', reason } } as never);
@@ -100,7 +348,7 @@ describe('Product Insights', () => {
   });
 
   it('blocks revoked or stale rechecks and requires confirmation before renewing expired consent', async () => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValueOnce(preparationFor('revoked') as never)
       .mockResolvedValueOnce(preparationFor('stale') as never).mockResolvedValueOnce(preparationFor('expired') as never)
       .mockResolvedValue(ready as never);
@@ -125,7 +373,7 @@ describe('Product Insights', () => {
   });
 
   it('stops a rejected grant and reprepares instead of silently retrying or collecting', async () => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValueOnce(preparationFor('expired') as never)
       .mockResolvedValue(preparationFor('stale') as never);
     vi.mocked(createPipelineGrant).mockRejectedValue({ status: 409, detail: { code: 'stale_source_or_profile' } });
@@ -140,7 +388,7 @@ describe('Product Insights', () => {
   });
 
   it('does not infer empty history or collect when preparation is unavailable', async () => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockRejectedValue({ status: 503 });
     vi.mocked(getPipelineHistory).mockRejectedValue({ status: 503 });
     mount(); await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
@@ -168,7 +416,7 @@ describe('Product Insights', () => {
     await act(async () => release(history));
     expect(screen.queryByText(/Build pipeline/)).not.toBeInTheDocument();
     expect(await screen.findByText(/No pipeline records in this window/)).toBeVisible();
-    expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'other-project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal));
+    expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'other-project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal), ['gitlab-binding', 'jenkins-binding']);
     expect(view.client.getQueryCache().findAll({ queryKey: ['pipeline-history', 'tenant', 'owner', 'product', 'project'] })).toHaveLength(0);
     const readsBeforeActorSwitch = vi.mocked(getPipelineHistory).mock.calls.length;
     auth.user = { id: 'other-actor', orgId: 'tenant' };
@@ -184,6 +432,8 @@ describe('Product Insights', () => {
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     mount();
     await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'gitlab source team/repo' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'jenkins source team/build' }));
     expect(await screen.findByText(/Build pipeline/)).toBeVisible();
     let release!: (value: typeof history) => void;
     vi.mocked(getPipelineHistory).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }) as never);
@@ -191,17 +441,17 @@ describe('Product Insights', () => {
     await waitFor(() => expect(release).toBeDefined());
     const oldSignal = vi.mocked(getPipelineHistory).mock.calls.at(-1)![5];
     vi.mocked(getPipelineHistory).mockResolvedValue({ ...history, items: [], next_cursor: null } as never);
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'gitlab source' }), 'alternate-gitlab');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'gitlab source team/other-repo' }));
     expect(oldSignal?.aborted).toBe(true);
     await act(async () => release(history));
     expect(await screen.findByText(/No pipeline records in this window/)).toBeVisible();
     expect(screen.queryByText(/Build pipeline/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next pipelines' })).toBeDisabled();
-    expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal));
+    expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal), ['alternate-gitlab', 'gitlab-binding', 'jenkins-binding']);
   });
 
   it('clears old rows, cursor and in-flight refresh when polling loses access', async () => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
     vi.mocked(getPipelineJob).mockRejectedValue({ status: 403 });
@@ -228,11 +478,11 @@ describe('Product Insights', () => {
     expect(screen.getByText(/Coverage: complete · Last published:/)).toBeVisible();
     expect(screen.getByText(/UTC window:.*Z to .*Z/)).toBeVisible();
     const firstCall = vi.mocked(getPipelineHistory).mock.calls[0];
-    expect(firstCall).toEqual(['product', 'project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal)]);
+    expect(firstCall).toEqual(['product', 'project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal), ['gitlab-binding', 'jenkins-binding']]);
     await userEvent.click(screen.getByRole('button', { name: 'Next pipelines' }));
-    await waitFor(() => expect(getPipelineHistory).toHaveBeenCalledWith('product', 'project', firstCall[2], firstCall[3], 'next-cursor', expect.any(AbortSignal)));
+    await waitFor(() => expect(getPipelineHistory).toHaveBeenCalledWith('product', 'project', firstCall[2], firstCall[3], 'next-cursor', expect.any(AbortSignal), ['gitlab-binding', 'jenkins-binding']));
     await userEvent.selectOptions(screen.getByLabelText('History window'), '1');
-    await waitFor(() => expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'project', expect.any(String), firstCall[3], undefined, expect.any(AbortSignal)));
+    await waitFor(() => expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'project', expect.any(String), firstCall[3], undefined, expect.any(AbortSignal), ['gitlab-binding', 'jenkins-binding']));
   });
 
   it('keeps complete empty coverage distinct from failed refresh and unsafe links', async () => {
@@ -241,13 +491,13 @@ describe('Product Insights', () => {
     expect(await screen.findByText(/No pipeline records in this window. Coverage: complete/)).toBeVisible();
     vi.mocked(getPipelineHistory).mockResolvedValue({ ...history, items: [{ ...history.items[0], url: 'javascript:alert(1)' }], coverage: { ...history.coverage, status: 'stale', refresh: { state: 'failed', content_digest: null, reason: 'source_unavailable' } } } as never);
     await userEvent.click(screen.getByRole('button', { name: 'Check latest pipelines' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Latest refresh failed: source_unavailable');
+    expect(await screen.findByText(/Latest refresh failed: source_unavailable/)).toBeVisible();
     expect(screen.getByText(/Source link unavailable/)).toBeVisible();
     expect(screen.queryByRole('link', { name: 'Open source pipeline' })).not.toBeInTheDocument();
   });
 
   it('connects explicit refresh to one native job and waits for its exact source and receipt publication', async () => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
     const selected_sources = [
@@ -272,7 +522,7 @@ describe('Product Insights', () => {
   });
 
   it('retries an ambiguous admission with the identical job payload, revision and key', async () => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     vi.mocked(createPipelineJob).mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
     vi.mocked(getPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', product_id: 'product', project_id: 'project', cell_id: 'cell', created_at: '2026-11-21T00:00:00Z', state: 'pending', receipt: null } as never);
@@ -292,7 +542,7 @@ describe('Product Insights', () => {
   });
 
   it('bounds collection polling at 30 minutes and checks the existing job without submitting a second one', async () => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
     const pendingJob = { job_id: 'job-one', tenant_id: 'tenant', product_id: 'product', project_id: 'project', cell_id: 'cell', created_at: '2026-11-21T00:00:00Z', state: 'pending', receipt: null };
@@ -320,7 +570,7 @@ describe('Product Insights', () => {
   });
 
   it('keeps a newer but mismatched publication pending, then stops after two minutes', async () => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
     vi.mocked(getPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', product_id: 'product', project_id: 'project', cell_id: 'cell', created_at: '2026-11-21T00:00:00Z', state: 'succeeded', receipt: { content_digest: 'expected' }, selected_sources: [
@@ -360,7 +610,7 @@ describe('Product Insights', () => {
     ['collection', 30 * 60000], ['grant expiry', 60000], ['publication', 2 * 60000],
   ] as const)('aborts a stalled %s read at its deadline and discards a late response', async (phase, duration) => {
     const now = Date.now();
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValue((phase === 'grant expiry' ? { ...ready, sources: ready.sources.map(source =>
       ({ ...source, consent: { ...source.consent, expires_at: new Date(now + duration).toISOString() } })) } : ready) as never);
     vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
@@ -389,7 +639,7 @@ describe('Product Insights', () => {
   });
 
   it.each(['automatic', 'manual'] as const)('restarts history at page one after %s publication confirmation', async mode => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
     vi.mocked(getPipelineJob).mockResolvedValue(completedJob as never);
@@ -420,7 +670,7 @@ describe('Product Insights', () => {
   });
 
   it.each(['automatic', 'manual'] as const)('keeps confirmed %s publication when an older background history read finishes', async mode => {
-    vi.mocked(listSourceBindings).mockResolvedValue(bindings);
+    vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(getProduct).mockResolvedValue({ revision: 4 } as never); vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify-1', status: 'succeeded', coverage: 'complete' });
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
     vi.mocked(getPipelineJob).mockResolvedValue({ ...completedJob, state: 'pending', receipt: null } as never);
@@ -457,12 +707,14 @@ describe('Product Insights', () => {
   });
 
   it.each(['window', 'source'] as const)('clears a pending manual check when the history %s changes', async selection => {
-    vi.mocked(listSourceBindings).mockResolvedValue({ items: [...bindings.items, { ...bindings.items[0], id: 'other-gitlab' }] });
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [...bindings.items,
+      { ...bindings.items[0], id: 'other-gitlab', selection: { ...bindings.items[0].selection, native_id: 'other-repo' } }] });
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
     vi.mocked(getPipelineJob).mockResolvedValue(completedJob as never);
     mount(); await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'gitlab source' }), 'gitlab-binding');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'gitlab source team/repo' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'jenkins source team/build' }));
     const refresh = await screen.findByRole('button', { name: 'Refresh pipelines' });
     vi.useFakeTimers();
     await act(async () => { fireEvent.click(refresh); });
@@ -472,10 +724,15 @@ describe('Product Insights', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check existing job again' })); });
     const signal = vi.mocked(getPipelineHistory).mock.calls.at(-1)![5]!;
     expect(screen.getByRole('button', { name: 'Check existing job again' })).toBeDisabled();
-    await act(async () => { fireEvent.change(screen.getByRole('combobox', { name: selection === 'window' ? 'History window' : 'gitlab source' }),
-      { target: { value: selection === 'window' ? '1' : 'other-gitlab' } }); });
+    await act(async () => { if (selection === 'window') fireEvent.change(screen.getByRole('combobox', { name: 'History window' }), { target: { value: '1' } });
+      else fireEvent.click(screen.getByRole('checkbox', { name: 'gitlab source team/repo' })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(signal.aborted).toBe(true);
+    if (selection === 'source') {
+      expect(screen.queryByRole('button', { name: 'Check existing job again' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Matching pipeline publication is available.')).not.toBeInTheDocument();
+      return;
+    }
     expect(screen.getByRole('button', { name: 'Refresh pipelines' })).toBeEnabled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh pipelines' })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60000); });

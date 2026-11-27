@@ -191,3 +191,45 @@ run "worker_cannot_be_enrolled_as_native_owner_signer" {
   }
   expect_failures = [data.aws_iam_role.portal_engine]
 }
+
+run "engine_reads_owner_key_but_cannot_write_or_read_admin" {
+  command = apply
+  variables {
+    flow_engine_role_name = "adp-test-orchestration-tick-role"
+  }
+  override_data {
+    target = data.aws_iam_role.portal_engine[0]
+    values = {
+      name = "adp-test-orchestration-tick-role"
+      arn  = "arn:aws:iam::123456789012:role/adp-test-orchestration-tick-role"
+    }
+  }
+  assert {
+    condition = (
+      contains(jsondecode(aws_secretsmanager_secret_policy.gateway_signing_key[0].policy).Statement[0].Condition.ArnNotEquals["aws:PrincipalArn"], data.aws_iam_role.portal_engine[0].arn) &&
+      !contains(jsondecode(aws_secretsmanager_secret_policy.gateway_signing_key[0].policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"], data.aws_iam_role.portal_engine[0].arn) &&
+      !contains(jsondecode(aws_secretsmanager_secret_policy.reconciler_admin[0].policy).Statement[0].Condition.ArnNotEquals["aws:PrincipalArn"], data.aws_iam_role.portal_engine[0].arn)
+    )
+    error_message = "Only native owner key reads may include the scheduled engine; key writes and administrator access remain denied."
+  }
+  assert {
+    condition = (
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[0].Resource == aws_secretsmanager_secret.gateway_signing_key.arn &&
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[1].Action[0] == "ssm:GetParameter" &&
+      endswith(jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[1].Resource, "/adp/test/gitlab/url") &&
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[2].Effect == "Deny" &&
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[2].Resource == aws_secretsmanager_secret.reconciler_admin.arn &&
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[3].Effect == "Deny" &&
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[3].Action[0] == "secretsmanager:PutSecretValue"
+    )
+    error_message = "Engine permissions must bind exact deployment resources and explicitly deny credential mutation and administrator access."
+  }
+}
+
+run "worker_cannot_be_enrolled_as_native_owner_signer" {
+  command = plan
+  variables {
+    flow_engine_role_name = "shared-worker-role"
+  }
+  expect_failures = [data.aws_iam_role.portal_engine]
+}

@@ -50,3 +50,31 @@ then runs the actual Context Alembic `upgrade head` and verifies its version row
 and new table. It does not qualify the full historical migration chain. Endpoint
 tests cover dependency resolution and deployment availability, including absent
 declarations and restoration without mutation. S12 retains deployed qualification.
+
+## Architecture views in Chat and the Product workspace
+
+Ask Product Chat to show the architecture. The existing `knowledge.explain` tool
+accepts `view: "architecture"`; `view: "answer"` remains the default for cited
+questions. An architecture reply carries a Product view reference, not a cached
+copy of source content. The browser reads the current authorized map before
+showing files and indexed call relationships. Switch to **Files and symbols**
+for detail, or select a component to inspect its evidence and trace calls.
+
+**Save view** stores a name and the selected repository source IDs. Saved views
+appear under Product **Architecture** and follow the current authorized index;
+they are not historical snapshots. Removed or inaccessible sources do not render
+from a saved copy. Saving and removing views require current Product write access;
+archived Products remain read-only. A save retry uses the same view identifier.
+
+Deploy Gateway migration `205_product_architecture_views` before serving the new
+saved-view routes, and release the Gateway, Chat worker and frontend contracts
+together. The UI needs current structural publications to draw a map. This feature
+does not declare `scip-v1` installed, enable indexing, or bypass ingestion release,
+budget or recovery gates. Without a verified structural engine and indexed
+repositories, it reports that no current architecture is available.
+
+Main and Crew Chat now share the Gateway's Product-focused prompt, including
+architecture, Product-domain research and concise redirects for unrelated work.
+These are behavioral instructions, not a new security boundary or a measured
+relevance classifier. Existing tool authorization and Product source checks remain
+independent of the prompt.

@@ -4,6 +4,7 @@ import { productReceipt, type RecordReference } from './products';
 export interface SecurityOptions {
   connections: RecordReference[];
   sources: RecordReference[];
+  registered_revision_sources?: RecordReference[];
   regions: string[];
   capabilities: ('threat_model' | 'code_review' | 'vulnerability_remediation')[];
   unavailable_reasons: string[];
@@ -14,6 +15,7 @@ export interface SecuritySettings {
   continuum_branch_selector?: RecordReference;
   continuum_delivery_mode?: 'pull_request' | 'auto_merge';
   continuum_auto_rescan?: boolean;
+  continuum_auto_remediate?: boolean;
   limits?: SecurityLimits;
   continuum?: { integration_ref: RecordReference; source_bucket: string };
   purpose?: string;
@@ -407,7 +409,9 @@ export const refreshSecurityProfile = (productId: string, projectId: string, pro
   });
 
 export const saveSecurityConfiguration = (
-  productId: string, projectId: string, settings: Partial<Omit<SecuritySettings, 'profile_ref'>>,
+  productId: string, projectId: string, settings: Partial<Omit<SecuritySettings, 'profile_ref' | 'continuum_branch_selector' | 'code_review_branch_selector'>> & {
+    continuum_branch_selector?: RecordReference | null; code_review_branch_selector?: RecordReference | null;
+  },
   etag?: string, receipt = productReceipt(), evidenceChallenge?: string,
 ) => apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration`, {
   method: 'PUT',
@@ -415,6 +419,18 @@ export const saveSecurityConfiguration = (
     ...(evidenceChallenge ? { 'X-ADP-Security-Evidence': evidenceChallenge } : {}) },
   body: settings,
 });
+
+export interface SecurityRemediationAutomation {
+  state: 'not_requested' | 'queued' | 'running' | 'waiting' | 'blocked' | 'complete' | 'skipped';
+  stage?: string;
+  operation_id?: string;
+  updated_at?: string;
+  reason_code?: string;
+  artifact_id?: string;
+  task_id?: string;
+}
+export const getSecurityRemediationAutomation = (productId: string, projectId: string, resultId: string) =>
+  apiClient.get<SecurityRemediationAutomation>(`${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/automatic-remediation`);
 
 export interface SecurityBinding {
   scope: SecurityScope;

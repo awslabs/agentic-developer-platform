@@ -117,7 +117,8 @@ COPY modules/agent-factory/task-agents/investigator/package.json modules/agent-f
 RUN npm ci --include=dev
 COPY modules/agent-factory/task-agents/investigator/tsconfig.json ./
 COPY modules/agent-factory/task-agents/investigator/src/ ./src/
-RUN npx tsc --project tsconfig.json && npm prune --omit=dev
+COPY modules/agent-factory/task-agents/investigator/skills/ ./skills/
+RUN npm run build && npm prune --omit=dev
 
 # Shared native Codex SDK harness. Packaged only; persona admission is separate.
 FROM public.ecr.aws/docker/library/node:24-bookworm-slim AS codex-harness-builder
@@ -385,6 +386,12 @@ COPY --chown=agent:agent modules/agent-factory/rules/ /app/codex-harness/rules/
 COPY --chown=agent:agent modules/agent-factory/codex-harness/scripts/report-probe* /app/codex-harness/scripts/
 COPY --from=task-investigator-builder --chown=agent:agent /build/dist/ /app/task-agents/investigator/dist/
 COPY --from=task-investigator-builder --chown=agent:agent /build/package.json /app/task-agents/investigator/package.json
+RUN test -s /app/task-agents/investigator/dist/skills/l5-setup/SKILL.md
+RUN test -s /app/task-agents/investigator/dist/skills/l5-service-security-agent/SKILL.md \
+ && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/SKILL.md \
+ && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/references/release-readiness.md \
+ && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/references/release-verification.md \
+ && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/references/incident-response.md
 COPY --from=task-cyber-builder --chown=agent:agent /build/dist/ /app/task-agents/cyber/dist/
 COPY --from=task-cyber-builder --chown=agent:agent /build/package.json /app/task-agents/cyber/package.json
 COPY --from=task-cyber-builder --chown=agent:agent /build/node_modules/ /app/task-agents/cyber/node_modules/
@@ -430,6 +437,17 @@ RUN printf '#!/bin/sh\nexec python3 -m lib.validation "$@"\n' > /usr/local/bin/a
 
 # Bound GitLab repository operations for the shared native Codex developer.
 RUN printf '#!/bin/sh\nexec node /app/codex-reviewer/dist/gitlab-cli.js "$@"\n' > /usr/local/bin/adp-gitlab && chmod +x /usr/local/bin/adp-gitlab
+
+# Ship the maintained Superplane CLI beside its standard-library transport.
+# Issue workers use the protected-run path; no laptop login helper is installed.
+COPY modules/gateway/cli/adp modules/gateway/cli/adp-superplane.py modules/gateway/cli/adp-superplane-lifecycle.py modules/gateway/cli/adp_common.py modules/gateway/cli/adp_deployments.py /opt/adp/
+RUN chmod +x /opt/adp/adp && ln -s /opt/adp/adp /usr/local/bin/adp \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy execution --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy preview --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy profiles --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane capacity --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane capacity preview --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane capacity receipt --help >/dev/null
 
 # Install adp-cred CLI (vault credential access for skills, #137).
 # /usr/local/bin/adp-cred is a small shell wrapper that execs the Python
@@ -493,6 +511,8 @@ ENV PYTHONPATH="/app:${PYTHONPATH}"
 # Bind-mounted tests and temporary compiled probes stay out of the image.
 RUN --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests,target=/app/tests,readonly \
     python3 -B -m unittest discover -s /app/tests -p test_task_network_exec.py -v
+RUN --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests,target=/app/tests,readonly \
+    python3 -B -m unittest discover -s /app/tests -p test_superplane_cli.py -v
 
 RUN --network=none \
     --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests/container/apply-patch-runtime.sh,target=/tmp/apply-patch-runtime.sh,readonly \

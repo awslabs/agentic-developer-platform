@@ -1082,6 +1082,27 @@ async def continue_run(
     review_retry = (
         action.detail.get("review_retry_of") == expected_run_id and action.detail.get("action") in {"review", "repair"} and failed_review(prior)
     )
+    if protected_recovery_id := action.detail.get("protected_recovery_decision_id"):
+        from .execution_runner import RunnerContext
+        from .models import OrchestrationNode
+        from .pr_bindings import active_binding_for_node
+        from .protected_review_recovery import verified_decision
+
+        if action.detail.get("action") != "review" or recovery_services is None:
+            raise WorkClaimError("recovery_not_committed", "Owner recovery must name this committed review action.")
+        node = await session.get(OrchestrationNode, identity.node_id)
+        binding = await active_binding_for_node(session, org_id=identity.org_id, node_id=identity.node_id, attempt=identity.cycle)
+        await verified_decision(
+            session,
+            decision_id=protected_recovery_id,
+            context=RunnerContext(identity, loaded.record, _now()),
+            node=node,
+            binding=binding,
+            services=recovery_services,
+            prior_run_id=expected_run_id,
+            head_sha=action.detail["head_sha"],
+        )
+        review_retry = action.detail.get("review_retry_of") == expected_run_id and failed_review(prior, owner_recovery=True)
     if developer_recovery_decision_id:
         from .developer_review_protocol import verify_transfer
 

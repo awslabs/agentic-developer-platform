@@ -47,8 +47,11 @@ import io
 import json
 import os
 import re
+import runpy
+import subprocess
 import sys
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -1572,6 +1575,191 @@ def test_deployment_submission_preserves_exact_preview_request(teardown):
     assert str(validated.approval_id) == DEPLOY_APPROVAL
     assert validated.plan_revision == DEPLOY_REVISION
     assert "operation_id" in result["detail"] and "operation_state" in result["detail"]
+
+
+def test_registered_handoff_reaches_preview_and_approved_create_unchanged(tmp_path):
+    builder = runpy.run_path(str(REPO / "modules/domain-apps/superplane/agent/skills/skypilot/scripts/capacity_task.py"))
+    requirements = {
+        "parameters_b": 8,
+        "weight_bits": 16,
+        "kv_cache_gb_per_1024_tokens": 1,
+        "context_tokens": 4096,
+        "concurrency": 1,
+        "runtime_overhead_gb": 10,
+        "gpu_memory_gb": {"H100": 80},
+    }
+    task = builder["capacity_task"](
+        name="gpu-node",
+        gpus=["H100:1"],
+        nodes=1,
+        disk_gb=100,
+        hold_seconds=900,
+        clouds=["aws"],
+        regions=["us-west-2", "us-east-1"],
+        spot=True,
+        model_requirements=requirements,
+    )
+    handoff = builder["operation_handoff"](
+        task,
+        requirements,
+        workspace=WORKSPACE_ID,
+        target="existing",
+        eks_region="us-west-2",
+        budget_usd="0.25",
+        deadline_utc=(datetime.now(UTC) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        retention="cleanup",
+    )
+    assert handoff["operation"]["join_path_by_region"] == {"us-west-2": "native", "us-east-1": "hybrid"}
+    path = tmp_path / "handoff.json"
+    path.write_text(json.dumps(handoff))
+    flags = ["--handoff-file", str(path), "--product-run-id", "run-original"]
+    args = [*deployment_preview_arguments(), *flags]
+    preview_api, preview = run(args)
+    preview_body = preview_api.sent[-1][2]
+    endpoint = f"{cli.API_BASE}/workspaces/{WORKSPACE_ID}/deployments"
+    assert preview_api.paths() == [("POST", endpoint + "/preview")]
+    assert preview_body["planning"] == handoff
+    assert preview_body["product_run_id"] == "run-original"
+    assert str(CreateDeploymentRequest.model_validate(preview_body).operation_id) == DEPLOY_REQUEST
+    assert preview["detail"]["request_id"] == DEPLOY_REQUEST
+
+    create_args = list(args)
+    create_args[1] = "create"
+    create_api, _ = run([*create_args, "--approval-id", DEPLOY_APPROVAL, "--plan-revision", DEPLOY_REVISION, "--yes"])
+    assert create_api.body("POST", endpoint) == {
+        **preview_body,
+        "approval_id": DEPLOY_APPROVAL,
+        "plan_revision": DEPLOY_REVISION,
+    }
+
+
+@pytest.mark.parametrize("problem", ["unpaired", "malformed", "oversized", "symlink", "unplanned"])
+def test_registered_handoff_refuses_before_network_or_create(tmp_path, problem):
+    path = tmp_path / "handoff.json"
+    path.write_text(json.dumps({"status": "planned-not-submitted", "task": {}, "model_requirements": {}, "sizing": {}, "operation": {}}))
+    flags = ["--handoff-file", str(path), "--product-run-id", "run-original"]
+    if problem == "unpaired":
+        flags = flags[:2]
+    elif problem == "malformed":
+        path.write_text("not json")
+    elif problem == "oversized":
+        path.write_text("x" * 65537)
+    elif problem == "symlink":
+        actual = tmp_path / "original.json"
+        path.rename(actual)
+        path.symlink_to(actual)
+    else:
+        path.write_text(json.dumps({"status": "submitted", "task": {}, "model_requirements": {}, "sizing": {}, "operation": {}}))
+    api = Recorder()
+    with pytest.raises(cli.CliError) as refused:
+        cli.run(cli.parser().parse_args([*deployment_preview_arguments(), *flags]), api)
+    assert refused.value.code in {"usage_error", "invalid_deployment_handoff"}
+    assert api.sent == []
+
+
+def test_registered_handoff_fifo_refuses_without_blocking_or_network(tmp_path):
+    path = tmp_path / "handoff.fifo"
+    os.mkfifo(path)
+    program = """
+import runpy
+import sys
+
+cli = runpy.run_path(sys.argv[1])
+class NoAPI:
+    def request(self, *args, **kwargs):
+        raise AssertionError("rejected FIFO reached network")
+
+arguments = cli["parser"]().parse_args(sys.argv[2:])
+try:
+    cli["run"](arguments, NoAPI())
+except cli["CliError"] as error:
+    print(error.code)
+else:
+    raise AssertionError("FIFO was accepted")
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            program,
+            str(CLI_DIR / "adp-superplane.py"),
+            *deployment_preview_arguments(),
+            "--handoff-file",
+            str(path),
+            "--product-run-id",
+            "run-original",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=3,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "invalid_deployment_handoff"
+
+
+@pytest.mark.parametrize("subcommand", ["preview", "create"])
+def test_registered_handoff_dry_run_does_not_echo_planning_file(tmp_path, subcommand):
+    path = tmp_path / "handoff.json"
+    path.write_text(
+        json.dumps(
+            {
+                "status": "planned-not-submitted",
+                "task": {},
+                "model_requirements": {},
+                "sizing": {},
+                "operation": {"private": "not-for-output"},
+            }
+        )
+    )
+    args = list(deployment_preview_arguments())
+    args[1] = subcommand
+    if subcommand == "create":
+        args.extend(["--approval-id", DEPLOY_APPROVAL, "--plan-revision", DEPLOY_REVISION])
+    api, result = run([*args, "--handoff-file", str(path), "--product-run-id", "run-original", "--dry-run"])
+    assert api.sent == []
+    payload = result["detail"]["request" if subcommand == "preview" else "deployment"]
+    assert payload["planning"] == "<contents omitted>"
+    assert "not-for-output" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("capture", ["retained", "not_captured"])
+def test_serving_result_reads_original_workspace_and_deployment_without_write(capture):
+    endpoint = f"{cli.API_BASE}/workspaces/{WORKSPACE_ID}/deployments/{DOMAIN_RECORD}/result"
+    payload = {
+        "workspace_id": WORKSPACE_ID,
+        "deployment_id": DOMAIN_RECORD,
+        "operation_id": DEPLOY_REQUEST,
+        "status": capture,
+        "result": {"content": "verified fixture", "placement": {"region": "us-west-2"}} if capture == "retained" else None,
+        "cleanup_status": "independent",
+    }
+    api, result = run(
+        ["deploy", "result", "--workspace", WORKSPACE_ID, "--id", DOMAIN_RECORD],
+        {("GET", endpoint): payload},
+    )
+    assert api.paths() == [("GET", endpoint)]
+    assert forwardable("GET", endpoint)
+    assert result["status"] == ("ok" if capture == "retained" else "pending")
+    assert result["detail"] == payload
+
+
+@pytest.mark.parametrize("changed", ["workspace_id", "deployment_id", "status", "result"])
+def test_serving_result_refuses_changed_binding_or_capture(changed):
+    endpoint = f"{cli.API_BASE}/workspaces/{WORKSPACE_ID}/deployments/{DOMAIN_RECORD}/result"
+    payload = {
+        "workspace_id": WORKSPACE_ID,
+        "deployment_id": DOMAIN_RECORD,
+        "operation_id": DEPLOY_REQUEST,
+        "status": "retained",
+        "result": {"content": "fixture"},
+    }
+    payload[changed] = "changed" if changed != "result" else None
+    api = Recorder({("GET", endpoint): payload})
+    with pytest.raises(cli.CliError) as refused:
+        cli.run(cli.parser().parse_args(["deploy", "result", "--workspace", WORKSPACE_ID, "--id", DOMAIN_RECORD]), api)
+    assert refused.value.code == "invalid_deployment_result"
+    assert api.paths() == [("GET", endpoint)]
 
 
 @pytest.mark.parametrize("change", ["revision", "request_id", "deployment_id", "approval_request", "approval_key"])

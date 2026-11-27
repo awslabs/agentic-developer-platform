@@ -3,7 +3,7 @@ set -euo pipefail
 
 module_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
-  echo 'Usage: deploy.sh [--infra|--emitter|--worker|--distiller|--verify|--bootstrap-ci] [--plan] --env ENV --region REGION [--image ECR_IMAGE@sha256:DIGEST] [--account ACCOUNT_ID for --bootstrap-ci]' >&2
+  echo 'Usage: deploy.sh [--infra|--emitter|--worker|--distiller|--continuous|--disable-continuous|--verify|--bootstrap-ci] [--plan] --env ENV --region REGION [--image ECR_IMAGE@sha256:DIGEST] [--account ACCOUNT_ID --kms-key-arn EXISTING_KEY_ARN for --bootstrap-ci]' >&2
   exit 2
 }
 
@@ -13,17 +13,19 @@ environment=
 region=
 image=
 bootstrap_account=
+kms_key_arn=
 while (($#)); do
   case "$1" in
-    --infra|--emitter|--worker|--distiller|--verify|--bootstrap-ci) stage="${1#--}" ;;
+    --infra|--emitter|--worker|--distiller|--continuous|--disable-continuous|--verify|--bootstrap-ci) stage="${1#--}" ;;
     --plan) plan=true ;;
-    --env|--region|--image|--account)
+    --env|--region|--image|--account|--kms-key-arn)
       (($# >= 2)) || usage
       case "$1" in
         --env) environment="$2" ;;
         --region) region="$2" ;;
         --image) image="$2" ;;
         --account) bootstrap_account="$2" ;;
+        --kms-key-arn) kms_key_arn="$2" ;;
       esac
       shift ;;
     *) usage ;;
@@ -35,30 +37,23 @@ done
 
 if [[ "$stage" == bootstrap-ci ]]; then
   [[ "$plan" == false && -z "$image" && "$bootstrap_account" =~ ^[0-9]{12}$ ]] || usage
-  cat <<POLICY
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {"Effect":"Allow","Action":["s3:ListBucket","s3:GetBucketLocation","s3:GetBucketVersioning","s3:GetBucketEncryption","s3:GetBucketPublicAccessBlock","s3:GetBucketOwnershipControls","s3:GetBucketTagging","s3:GetBucketPolicy","s3:PutBucketPolicy","s3:PutBucketVersioning","s3:PutEncryptionConfiguration","s3:PutBucketPublicAccessBlock","s3:PutBucketOwnershipControls","s3:PutBucketTagging","s3:DeleteBucket","s3:CreateBucket"],"Resource":"arn:aws:s3:::adp-${environment}-insights-evidence"},
-    {"Effect":"Allow","Action":"s3:ListBucket","Resource":"arn:aws:s3:::adp-terraform-state-${bootstrap_account}"},
-    {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":"arn:aws:s3:::adp-terraform-state-${bootstrap_account}/${environment}/modules/insights/terraform.tfstate"},
-    {"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::adp-terraform-state-${bootstrap_account}/${environment}/platform/terraform.tfstate"},
-    {"Effect":"Allow","Action":["iam:GetRole","iam:GetRolePolicy","iam:ListRolePolicies","iam:ListAttachedRolePolicies","iam:ListRoleTags","iam:ListInstanceProfilesForRole"],"Resource":["arn:aws:iam::${bootstrap_account}:role/adp-${environment}-insights-emitter","arn:aws:iam::${bootstrap_account}:role/adp-${environment}-insights-distiller","arn:aws:iam::${bootstrap_account}:role/adp-${environment}-insights-worker-reader"]},
-    {"Effect":"Allow","Action":["ecr:CreateRepository","ecr:DeleteRepository","ecr:DescribeRepositories","ecr:DescribeImages","ecr:PutImageTagMutability","ecr:PutLifecyclePolicy","ecr:GetLifecyclePolicy","ecr:TagResource","ecr:ListTagsForResource"],"Resource":"arn:aws:ecr:${region}:${bootstrap_account}:repository/adp-${environment}-insights-*"},
-    {"Effect":"Allow","Action":["kms:CreateKey","kms:ListAliases"],"Resource":"*","Condition":{"StringEquals":{"aws:RequestedRegion":"${region}"}}},
-    {"Effect":"Allow","Action":["kms:DescribeKey","kms:EnableKeyRotation","kms:GetKeyRotationStatus","kms:PutKeyPolicy","kms:GetKeyPolicy","kms:TagResource","kms:ListResourceTags"],"Resource":"arn:aws:kms:${region}:${bootstrap_account}:key/*"},
-    {"Effect":"Allow","Action":["kms:CreateAlias","kms:DeleteAlias"],"Resource":"arn:aws:kms:${region}:${bootstrap_account}:alias/adp-${environment}-insights-*"},
-    {"Effect":"Allow","Action":"ssm:GetParameter","Resource":["arn:aws:ssm:${region}:${bootstrap_account}:parameter/adp/${environment}/platform/account-id","arn:aws:ssm:${region}:${bootstrap_account}:parameter/adp/${environment}/insights/l5-consumer-verification-keys","arn:aws:ssm:${region}:${bootstrap_account}:parameter/adp/${environment}/insights/l5-authority-gateway-url"]},
-    {"Effect":"Allow","Action":"eks:DescribeCluster","Resource":"arn:aws:eks:${region}:${bootstrap_account}:cluster/adp-${environment}-eks-cluster"},
-    {"Effect":"Allow","Action":["ec2:DescribePrefixLists","ec2:DescribeVpcEndpoints","ec2:DescribeNetworkInterfaces"],"Resource":"*","Condition":{"StringEquals":{"aws:RequestedRegion":"${region}"}}},
-    {"Effect":"Allow","Action":"sts:GetCallerIdentity","Resource":"*"}
-  ]
-}
-POLICY
+  [[ "$kms_key_arn" =~ ^arn:aws:kms:${region}:${bootstrap_account}:key/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|mrk-[a-f0-9]{32})$ ]] || usage
+  python3 - "$module_dir/deployment-policy.json.tftpl" "$environment" "$region" "$bootstrap_account" "$kms_key_arn" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+from string import Template
+
+source, environment, region, account, kms_key_arn = sys.argv[1:]
+policy = Template(Path(source).read_text()).substitute(
+    environment=environment, region=region, aws_account_id=account, evidence_kms_key_arn=kms_key_arn,
+)
+print(json.dumps(json.loads(policy), indent=2))
+PYTHON
   exit
 fi
 
-[[ -z "$bootstrap_account" ]] || usage
+[[ -z "$bootstrap_account" && -z "$kms_key_arn" ]] || usage
 [[ -z "$image" || "$stage" == emitter || "$stage" == distiller || "$stage" == worker ]] || usage
 [[ "$stage" != verify || "$plan" == false ]] || usage
 if [[ "$stage" == emitter || "$stage" == distiller || "$stage" == worker ]]; then
@@ -111,11 +106,58 @@ IFS='|' read -r emitter_image distiller_image worker_image <<< "$saved_images"
 if [[ -n "$worker_image" ]]; then
   [[ "$worker_image" =~ ^${account}\.dkr\.ecr\.${region}\.amazonaws\.com/adp-${environment}-insights-worker@sha256:[a-f0-9]{64}$ ]] || usage
 fi
+if [[ "$stage" == continuous ]]; then
+  [[ -z "$image" && -n "$emitter_image" && "$emitter_image" == "${ADP_CONTINUOUS_EMITTER_IMAGE:-}" ]] || usage
+  [[ -n "${ADP_CONTINUOUS_WORKER_IMAGE:-}" && "${ADP_CONTINUOUS_WORKER_IMAGE}" =~ ^${account}\.dkr\.ecr\.${region}\.amazonaws\.com/adp-${environment}-insights-worker@sha256:[a-f0-9]{64}$ ]] || usage
+  [[ -n "${TF_VAR_insights_cell_id:-}" && "${TF_VAR_enable_worker_repository:-}" == true ]] || usage
+  [[ -n "${TF_VAR_insights_service_gateway_url:-}" && -n "${TF_VAR_insights_export_gateway_url:-}" ]] || usage
+  worker_image="$ADP_CONTINUOUS_WORKER_IMAGE"
+fi
 if [[ "$stage" == emitter ]]; then emitter_image="$image"; fi
 if [[ "$stage" == distiller ]]; then distiller_image="$image"; fi
 if [[ "$stage" == worker ]]; then worker_image="$image"; fi
 vars=("-var=environment=${environment}" "-var=aws_region=${region}" "-var=aws_account_id=${account}"
       "-var=emitter_image=${emitter_image}" "-var=distiller_image=${distiller_image}" "-var=worker_image=${worker_image}")
+if [[ "$stage" == continuous ]]; then
+  vars+=("-var=insights_source_refresh_enabled=true" "-var=insights_native_refresh_enabled=true" "-var=insights_cell_id=${TF_VAR_insights_cell_id}"
+         "-var=insights_service_gateway_url=${TF_VAR_insights_service_gateway_url}"
+         "-var=insights_export_gateway_url=${TF_VAR_insights_export_gateway_url}")
+elif [[ "$stage" == disable-continuous ]]; then
+  vars+=("-var=insights_source_refresh_enabled=false" "-var=insights_native_refresh_enabled=false")
+else
+  saved_refresh=$(terraform -chdir="$module_dir/platform" show -json | python3 -c '
+import json
+import re
+import sys
+
+state = json.load(sys.stdin)
+resources = state.get("values", {}).get("root_module", {}).get("resources", [])
+controllers = [resource for resource in resources if resource["address"] == "kubernetes_cron_job_v1.continuous[0]"]
+if not controllers:
+    print("false|false|||")
+else:
+    containers = controllers[0]["values"]["spec"][0]["job_template"][0]["spec"][0]["template"][0]["spec"][0]["container"]
+    controller = next(container for container in containers if container["name"] == "controller")
+    settings = {item["name"]: item["value"] for item in controller["env"]}
+    source = settings["INSIGHTS_SOURCE_REFRESH_ENABLED"]
+    native = settings["INSIGHTS_NATIVE_REFRESH_ENABLED"]
+    cell = settings["INSIGHTS_CELL_ID"]
+    if source != "true" or native not in ("true", "false") or not re.fullmatch(r"[a-zA-Z0-9_-]{1,36}", cell):
+        raise ValueError("Invalid saved continuous configuration")
+    service = settings.get("INSIGHTS_SERVICE_GATEWAY_URL", "")
+    export = settings.get("INSIGHTS_EXPORT_GATEWAY_URL", "")
+    origin = r"https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*"
+    if not re.fullmatch(origin, service) or (native == "true" and not re.fullmatch(origin, export)) or (export and not re.fullmatch(origin, export)):
+        raise ValueError("Invalid saved continuous authority URLs")
+    print("|".join((source, native, cell, service, export)))
+')
+  IFS='|' read -r source_refresh native_refresh cell_id service_gateway_url export_gateway_url <<< "$saved_refresh"
+  vars+=("-var=insights_source_refresh_enabled=${source_refresh}" "-var=insights_native_refresh_enabled=${native_refresh}")
+  if [[ "$source_refresh" == true ]]; then
+    vars+=("-var=insights_cell_id=${cell_id}" "-var=insights_service_gateway_url=${service_gateway_url}"
+           "-var=insights_export_gateway_url=${export_gateway_url}")
+  fi
+fi
 plan_directory=$(mktemp -d)
 trap 'rm -rf "$plan_directory"' EXIT
 # An installed emitter must retain operator-owned receiver configuration on

@@ -206,6 +206,10 @@ async def test_failed_initial_observation_restores_receipt_in_live_scopes_once(m
     for scope in [meter.target, run, chain]:
         assert await meter.store.observe("prior", [scope])
         await meter.store.reconcile("prior", Decimal(7), [scope])
+    # Keep this fixture above the flow-retention renewal floor so the TTL
+    # comparison measures receipt restoration, not independent maintenance.
+    # Field deadlines and the run/chain expirations remain unchanged.
+    await meter.client.expire(meter.target.key(), meter.target.ttl_seconds + 60)
     before = {scope.key(): await meter.client.hgetall(scope.key()) for scope in [meter.target, run, chain]}
     ttls = {scope.key(): await meter.client.pttl(scope.key()) for scope in [meter.target, run, chain]}
     async with db_session_factory() as session:

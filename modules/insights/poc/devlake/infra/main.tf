@@ -84,7 +84,7 @@ variable "cell_id" {
   type    = string
   default = ""
   validation {
-    condition     = var.cell_id == "" || can(regex("^[a-z][a-z0-9-]{0,30}$", var.cell_id))
+    condition     = var.cell_id == "" || can(regex("^([a-z][a-z0-9-]{0,30}|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})$", var.cell_id))
     error_message = "Supply the registered cell ID, not an arbitrary database name."
   }
 }
@@ -115,6 +115,11 @@ variable "ca_configmap_name" {
 variable "worker_role_boundary_arn" {
   type    = string
   default = ""
+}
+variable "manage_worker_boundary" {
+  type        = bool
+  default     = false
+  description = "Operator-owned cell boundary. Enable only for a fresh cell whose IAM prerequisites will be applied by the operator."
 }
 variable "writer_db_username" {
   type    = string
@@ -156,21 +161,24 @@ data "terraform_remote_state" "platform" {
   }
 }
 locals {
-  name      = "adp-${var.environment}-insights-devlake-${var.cell_id}"
+  # Native cell UUIDs keep their full identity in configuration and Kubernetes.
+  # Use a compact IAM name for UUIDs; existing slug-based names stay stable.
+  role_cell = length(var.cell_id) == 36 ? replace(var.cell_id, "-", "") : var.cell_id
+  name      = length(var.cell_id) == 36 ? "adp-${var.environment}-insights-cell-${local.role_cell}" : "adp-${var.environment}-insights-devlake-${local.role_cell}"
   namespace = "adp-insights-devlake-${var.cell_id}"
   platform  = try(data.terraform_remote_state.platform[0].outputs, {})
 }
 resource "aws_iam_role" "worker" {
   count                = var.enabled ? 1 : 0
   name                 = "${local.name}-worker"
-  permissions_boundary = var.worker_role_boundary_arn
+  permissions_boundary = var.manage_worker_boundary ? aws_iam_policy.worker_boundary[0].arn : var.worker_role_boundary_arn
   lifecycle {
     precondition {
       condition = (var.connectors_enabled && var.cell_id != "" && var.worker_image != "" && var.worker_config_secret_name != "" && length(var.allowed_egress_cidrs) > 0 &&
         var.gateway_api_id != "" && var.gateway_stage != "" &&
         var.existing_db_endpoint != "" && var.existing_db_resource_id != "" &&
         var.ca_configmap_name != "" && var.writer_db_username != "" && var.reader_db_username != "" && var.writer_db_username != var.reader_db_username && var.schema_manifest_sha256 == filesha256("${path.module}/../schema-manifest.json") &&
-      can(regex("^arn:aws:iam::${var.aws_account_id}:policy/[A-Za-z0-9_/-]+$", var.worker_role_boundary_arn)))
+      (var.manage_worker_boundary || can(regex("^arn:aws:iam::${var.aws_account_id}:policy/[A-Za-z0-9_/-]+$", var.worker_role_boundary_arn))))
       error_message = "Collection requires connectors, a registered cell, an existing DB/CA, approved boundary and the pinned S09 schema."
     }
   }
@@ -188,10 +196,18 @@ resource "aws_iam_role" "worker" {
   })
 }
 resource "aws_iam_role_policy" "worker_database" {
-  count = var.enabled ? 1 : 0
-  name  = "cell-db-connect"
-  role  = aws_iam_role.worker[0].id
-  policy = jsonencode({
+  count  = var.enabled ? 1 : 0
+  name   = "cell-db-connect"
+  role   = aws_iam_role.worker[0].id
+  policy = local.worker_policy
+}
+resource "aws_iam_policy" "worker_boundary" {
+  count  = var.enabled && var.manage_worker_boundary ? 1 : 0
+  name   = "${local.name}-ceiling"
+  policy = local.worker_policy
+}
+locals {
+  worker_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect = "Allow"
@@ -209,6 +225,8 @@ resource "aws_iam_role_policy" "worker_database" {
         "POST/internal/v1/collection-jobs/*/*/claim",
         "POST/internal/v1/collection-jobs/*/*/renew",
         "POST/internal/v1/collection-jobs/*/*/finish",
+        "POST/internal/v1/collection-jobs/*/*/export",
+        "POST/internal/v1/collection-jobs/*/*/published",
         "POST/internal/v1/connector-contexts/resolve",
         "GET/internal/v1/connector-contexts/*",
         "POST/internal/v1/connector-contexts/*/derive"
@@ -231,7 +249,8 @@ resource "kubernetes_service_account_v1" "worker" {
     name      = "devlake-${var.cell_id}-worker"
     namespace = kubernetes_namespace_v1.collection[0].metadata[0].name
     annotations = {
-      "eks.amazonaws.com/role-arn" = aws_iam_role.worker[0].arn
+      "eks.amazonaws.com/role-arn"               = aws_iam_role.worker[0].arn
+      "eks.amazonaws.com/sts-regional-endpoints" = "true"
     }
   }
 }
@@ -257,6 +276,20 @@ resource "kubernetes_network_policy_v1" "worker_egress" {
       match_labels = { app = "devlake-${var.cell_id}-worker" }
     }
     policy_types = ["Egress"]
+    egress {
+      ports {
+        port     = "8080"
+        protocol = "TCP"
+      }
+      ports {
+        port     = "80"
+        protocol = "TCP"
+      }
+      to {
+        namespace_selector { match_labels = { "kubernetes.io/metadata.name" = "adp-gateway" } }
+        pod_selector { match_labels = { app = "bedrockgateway" } }
+      }
+    }
     dynamic "egress" {
       for_each = var.allowed_egress_cidrs
       content {
@@ -362,6 +395,7 @@ resource "kubernetes_deployment_v1" "worker" {
           security_context {
             allow_privilege_escalation = false
             read_only_root_filesystem  = true
+            run_as_non_root            = true
             run_as_user                = 65532
             capabilities { drop = ["ALL"] }
           }

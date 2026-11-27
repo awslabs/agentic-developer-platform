@@ -242,8 +242,16 @@ async def test_off_proven_no_send_releases_only_current_task_reservation(account
 
 
 @pytest.mark.parametrize("failure", ["provider_unknown", "price_unknown", "usage_unavailable"])
-async def test_off_ambiguous_or_unsettled_provider_receipt_keeps_all_holds_and_never_replays(accounting, failure):
+@pytest.mark.parametrize("verified_ceiling", [True, False])
+async def test_off_ambiguous_or_unsettled_provider_receipt_keeps_all_holds_and_never_replays(accounting, failure, verified_ceiling):
+    from src.orchestration.provider_quotes import Capability, QuoteReason, QuoteRefusal
+
     s = accounting
+    module.quote_request.return_value.maximum_cost_usd = Decimal(".25")
+    if not verified_ceiling:
+        # The accounting check cannot confirm the quote; off-mode observation
+        # must keep an unknown even if the Task's own later check succeeds.
+        s.enforcement._confirm_policy_quote.return_value = QuoteRefusal(reason=QuoteReason.ADAPTER_TIMEOUT, capability=Capability.TEXT)
     if failure == "provider_unknown":
         s.model.provider.side_effect = TimeoutError("unknown")
     elif failure == "price_unknown":
@@ -255,8 +263,13 @@ async def test_off_ambiguous_or_unsettled_provider_receipt_keeps_all_holds_and_n
     assert first["reservation_status"] in {"unknown", "reserved"}
     assert (await s.ledger.snapshot(s.task)).total_usd == Decimal(".01")
     assert await s.redis.hexists(s.task.key(), "pending:" + s.model.turn_id)
-    assert await s.redis.hexists(s.project.key(), "unbounded:" + s.model.turn_id)
+    marker = "bounded:" if verified_ceiling else "unbounded:"
+    assert await s.redis.hexists(s.project.key(), marker + s.model.turn_id)
+    assert bool(await s.redis.hexists(s.project.key(), "unbounded:" + s.model.turn_id)) is not verified_ceiling
+    amount = Decimal((await s.redis.hget(s.project.key(), s.model.turn_id)).split(":")[0])
+    assert amount == (Decimal(".25") if verified_ceiling else Decimal(0))
     assert await s.redis.hexists(s.project.key(), "retained:" + s.model.turn_id)
+    assert await s.db.get(BudgetSettlementReceipt, ("tenant-a", s.model.turn_id)) is None
     assert await execute(s.model) == first
     s.model.provider.assert_awaited_once()
     await assert_history_retained(s)

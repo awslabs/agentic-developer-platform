@@ -54,6 +54,32 @@ from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegatio
 from tests.products.test_i01 import HEADERS, REQUEST
 
 
+@pytest.fixture
+async def app(monkeypatch):
+    """Keep production middleware and Product/L5 routes in this integration test."""
+    from src import app as app_module
+
+    required = {
+        "src.products.routes",
+        "src.products.source_routes",
+        "src.products.source_snapshot_routes",
+        "src.l5_integration",
+        "src.internal.l5_product_routes",
+        "src.internal.l5_snapshot_routes",
+        "src.internal.l5_credential_routes",
+        "src.internal.assume_role_routes",
+    }
+    assert required <= set(app_module.UNIT_MODULES)
+    # Unrelated router construction otherwise consumes the security scenario's
+    # deadline under coverage. Preserve the real routes, registration order,
+    # middleware, dependencies and authority checks used by every case below.
+    modules = [name for name in app_module.UNIT_MODULES if name in required]
+    with monkeypatch.context() as registration:
+        registration.setattr(app_module, "UNIT_MODULES", modules)
+        application = app_module.create_app()
+    yield application
+
+
 def _archive_runtime(tmp_path):
     module_root = Path(__file__).resolve().parents[4] / "modules/L5-services"
     wheel_output = subprocess.run(
@@ -222,6 +248,8 @@ async def test_mounted_security_code_review_admission(
             "policy_ref": {**connection_ref, "record_type": "policy", "record_id": "example-budget"},
         },
     }
+    if is_threat:
+        settings["exclusions"] = ["modules", "ARCHITECTURE.md"]
     if is_continuum:
         if provider_boundary == "continuum_mixed":
             settings["capabilities"] = ["code_review", "vulnerability_remediation"]
@@ -777,6 +805,9 @@ async def test_mounted_security_code_review_admission(
         assert work is not None and snapshot is not None and receipt is not None and preparation is not None
         if is_threat:
             assert durable.admission["native_model_ref"] == current_model(binding)
+            assert durable.admission["exclusions"] == []
+            assert capture.await_args.args[2].exclusions == []
+            assert settings["exclusions"] == ["modules", "ARCHITECTURE.md"]
         else:
             assert durable.admission["source_registration"]["bucket"] == "example-source-staging"
         assert durable.admission["source_snapshots"][0]["snapshot_id"] == snapshot.id

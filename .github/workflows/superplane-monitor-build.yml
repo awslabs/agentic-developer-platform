@@ -93,10 +93,10 @@ jobs:
           git merge-base --is-ancestor HEAD FETCH_HEAD
 
       - name: Establish trusted build identity
-        uses: ./.github/actions/trusted-build
+        uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_BUILD_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          profile: superplane-build
+          environment: dev
 
       - name: Setup Python for the lock resolver
         uses: actions/setup-python@v7

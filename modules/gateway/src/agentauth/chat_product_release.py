@@ -40,6 +40,9 @@ def _retained_answer(header):
 def _combine_answers(retained, answer):
     if retained is None:
         return answer
+    view = answer.architecture_view or retained.architecture_view
+    if answer.architecture_view and retained.architecture_view and answer.architecture_view.product_id != retained.architecture_view.product_id:
+        raise ChatAuthorizationRefusedError("Product architecture scope changed")
     claims = {}
     for cited in (retained, answer):
         for claim in cited.sections[0].claims:
@@ -48,6 +51,7 @@ def _combine_answers(retained, answer):
     try:
         return ProductAnswerEvidence.model_validate(
             {
+                **({"architecture_view": view.model_dump()} if view else {}),
                 "sections": [{"claims": list(claims.values())}],
                 "coverage": {"status": "complete"},
                 "truncation": {"truncated": False},

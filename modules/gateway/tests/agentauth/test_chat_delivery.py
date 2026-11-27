@@ -524,12 +524,18 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
     revoked = False
     checked = []
     provider_result = model.provider.return_value
+    answer_text = "Revoked source claim https://example.test/source-a\n" + "Résumé 😀\n" * 700
 
     async def provider(**kwargs):
         await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": "Revoked source claim"})
         first_delta.set()
         await continue_generation.wait()
-        await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": " https://example.test/source-a"})
+        # Providers may split a long answer into hundreds of tiny fragments.
+        remaining = answer_text[len("Revoked source claim") :]
+        fragment_size = 29
+        assert len(range(0, len(remaining), fragment_size)) >= 200
+        for offset in range(0, len(remaining), fragment_size):
+            await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": remaining[offset : offset + fragment_size]})
         return provider_result
 
     async def contexts():
@@ -556,6 +562,21 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
     monkeypatch.setattr(chat_product_release, "bound_product", AsyncMock(return_value="product-a"))
     monkeypatch.setattr(chat_product_release, "stored_product_actor", AsyncMock(return_value=SimpleNamespace(org_id="tenant")))
     monkeypatch.setattr(product_explain, "verify_answer_current", verify)
+    # This scenario changes Product source visibility while model authority stays
+    # fixed. Keep the real provider loop, but avoid hundreds of repeated emulator
+    # reads for that fixed authority. Route entry, provider boundaries and delivery
+    # still use the real checks; per-delta and silent-provider revocation have
+    # separate tests in test_chat_model_execution.py.
+    provider_authorize = AsyncMock(return_value=None)
+    invoke_provider = model.service._invoke
+
+    async def invoke_with_fixed_authority(*, authorize, **kwargs):
+        await authorize()
+        result = await invoke_provider(authorize=provider_authorize, **kwargs)
+        await authorize()
+        return result
+
+    monkeypatch.setattr(model.service, "_invoke", invoke_with_fixed_authority)
     model.provider.side_effect = provider
     body = {
         "run_id": "run-user",
@@ -565,21 +586,25 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
         "deliver_response": True,
         "evidence": evidence,
     }
-    request = asyncio.create_task(
-        model.client.post(
-            "/v1/chat/model/invoke",
-            json=body,
-            headers={"Accept": MEDIA_TYPE} if stream else None,
+    # A readiness timeout or failed assertion must drain the request before
+    # the fixture closes its database; otherwise a later case can hang during
+    # event-loop cleanup with the previous request still holding connections.
+    async with asyncio.TaskGroup() as requests:
+        request = requests.create_task(
+            model.client.post(
+                "/v1/chat/model/invoke",
+                json=body,
+                headers={"Accept": MEDIA_TYPE} if stream else None,
+            )
         )
-    )
-    try:
-        async with asyncio.timeout(5):
-            await first_delta.wait()
-        transport.client.send_message.assert_not_called()
-        revoked = revoke_after_pause
-    finally:
-        continue_generation.set()
-    response = await request
+        try:
+            async with asyncio.timeout(5):
+                await first_delta.wait()
+            transport.client.send_message.assert_not_called()
+            revoked = revoke_after_pause
+        finally:
+            continue_generation.set()
+    response = request.result()
     if revoke_after_pause:
         if stream:
             frames = [json.loads(line) for line in response.text.splitlines()]
@@ -593,10 +618,17 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
     else:
         assert response.status_code == 200, response.text
         if stream:
-            assert [json.loads(line)["type"] for line in response.text.splitlines()] == ["text_delta", "text_delta", "receipt"]
-        published = " ".join(call.kwargs["MessageBody"] for call in transport.client.send_message.call_args_list)
-        assert "Revoked source claim" in published
-        assert "https://example.test/source-a" in published
+            frames = [json.loads(line) for line in response.text.splitlines()]
+            assert frames[-1]["type"] == "receipt"
+            assert "".join(frame["text"] for frame in frames[:-1]) == answer_text
+        events = [json.loads(call.kwargs["MessageBody"])["event"] for call in transport.client.send_message.call_args_list]
+        deltas = [event["delta"] for event in events if event["event_type"] == "TEXT_MESSAGE_CONTENT"]
+        assert "".join(deltas) == answer_text
+        assert len(deltas) == (len(answer_text) + 1023) // 1024
+        assert all(len(delta) <= 1024 for delta in deltas)
+        assert [event["stream_sequence"] for event in events] == list(range(len(events)))
+    assert provider_authorize.await_count >= 200
+    model.provider.assert_awaited_once()
     assert checked == [True]
 
 

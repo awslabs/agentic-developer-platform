@@ -118,6 +118,11 @@ class CaptureContractTests(unittest.TestCase):
 
     def test_case_02(self):
         _, original = self.publish(ci())
+        absent = self.query(original, SHA2)
+        self.assertEqual((absent["runs"], absent["results"], absent["coverage"]), ([], [], []))
+        self.assertIsNone(absent["production_deployments"])
+        self.assertIsNone(absent["restored_incidents"])
+        self.assertIn("ci_producer_missing", absent["gaps"])
         _, mismatched = self.publish(ci(SHA2, run_attempt=2))
         self.assertEqual(len(self.query(original + mismatched, SHA1)["runs"]), 1)
         self.assertEqual(len(self.query(original + mismatched, SHA1)["results"]), 3)
@@ -232,6 +237,12 @@ class CaptureContractTests(unittest.TestCase):
         self.assertEqual(self.fixture.manifest(ci_receipt["admission_id"])[0]["record_count"], len(attempts))
         self.assertEqual(self.fixture.storage._file(ci_manifest["objects"][0]["key"]).read_bytes(), expected_ci)
         self.assertEqual(self.fixture.storage._file(old_manifest["objects"][0]["key"]).read_bytes(), expected_r1)
+        self.assertEqual(self.fixture.manifest(r1["admission_id"])[0], old_manifest)
+        self.assertEqual(self.fixture.manifest(ci_receipt["admission_id"])[0], ci_manifest)
+        r2_manifest = self.fixture.manifest(r2["admission_id"])[0]
+        self.assertEqual(self.fixture.storage._file(r2_manifest["objects"][0]["key"]).read_bytes(), encoded(
+            requirements.normalize(requirement("R2"), tenant_id=TENANT,
+                                   project_id=PROJECT, source_connection_id=SOURCE)))
         self.assertEqual({item["record_revision"] for item in newer}, {"R2"})
         conflict = requirement()
         conflict["criteria"][0]["text"] = "Changed without a new revision"
@@ -268,6 +279,11 @@ class CaptureContractTests(unittest.TestCase):
             text = workflow.read_text()
             self.assertIn('publish_ci_evidence.py run-tests "$RUNNER_TEMP/insights-tests.json"', text)
             self.assertIn('publish_ci_evidence.py publish "$RUNNER_TEMP/insights-tests.json"', text)
+            self.assertIn('uses: ./.github/actions/upload-ci-evidence-s3', text)
+            self.assertLess(text.index('publish_ci_evidence.py run-tests'),
+                            text.index('uses: ./.github/actions/upload-ci-evidence-s3'))
+            self.assertLess(text.index('uses: ./.github/actions/upload-ci-evidence-s3'),
+                            text.index('publish_ci_evidence.py publish'))
             self.assertIn("vars.INSIGHTS_CI_PUBLISH_ENABLED == 'true'", text)
 
     def test_ci_runner_records_actual_failure_and_selection(self):
@@ -277,11 +293,79 @@ class CaptureContractTests(unittest.TestCase):
                 def test_failure(self):
                     self.fail("measured failure")
 
-            with patch.object(unittest.defaultTestLoader, "discover", return_value=unittest.defaultTestLoader.loadTestsFromTestCase(Failing)), redirect_stderr(io.StringIO()):
+            with patch.object(publisher, "REQUIRED_SOURCE_SCENARIOS", {}), patch.object(unittest.defaultTestLoader, "discover", return_value=unittest.defaultTestLoader.loadTestsFromTestCase(Failing)), redirect_stderr(io.StringIO()):
                 self.assertFalse(run_tests(destination))
             report = json.loads(destination.read_text())
             self.assertEqual(report["results"][0]["outcome"], "failed")
             self.assertEqual(report["selection"], [report["results"][0]["test_id"]])
+
+    def test_ci_requires_discovered_and_passing_deployment_scenarios(self):
+        expected = {
+            "SCN-01": "test_deployment_evidence.DeploymentEvidenceTests.test_observed_attempts",
+            "SCN-02": "test_deployment_evidence.DeploymentEvidenceTests.test_incomplete_evidence",
+            "SCN-03": "test_deployment_evidence.DeploymentEvidenceTests.test_denied_evidence",
+            "SCN-04": "test_deployment_evidence.DeploymentEvidenceTests.test_replay_correction",
+        }
+        self.assertEqual(publisher.REQUIRED_DEPLOYMENT_SCENARIOS, expected)
+
+        class SelectedDeploymentCases(unittest.TestCase):
+            def test_observed_attempts(self):
+                pass
+
+            def test_incomplete_evidence(self):
+                pass
+
+            def test_denied_evidence(self):
+                pass
+
+            def test_replay_correction(self):
+                pass
+
+        selected = unittest.defaultTestLoader.getTestCaseNames(SelectedDeploymentCases)
+        scenarios = {key: SelectedDeploymentCases(name).id()
+                     for key, name in zip(expected, ("test_observed_attempts", "test_incomplete_evidence",
+                                                     "test_denied_evidence", "test_replay_correction"))}
+        selection = list(scenarios.values())
+        outcomes = dict.fromkeys(selection, "passed")
+        with patch.object(publisher, "REQUIRED_DEPLOYMENT_SCENARIOS", scenarios):
+            self.assertTrue(publisher.deployment_scenarios_pass(selection, outcomes))
+            for test_id in selection:
+                self.assertFalse(publisher.deployment_scenarios_pass(
+                    [case for case in selection if case != test_id], outcomes))
+                self.assertFalse(publisher.deployment_scenarios_pass(
+                    selection, {**outcomes, test_id: "skipped"}))
+
+            with tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory) / "report.json"
+                with patch.object(publisher, "REQUIRED_SOURCE_SCENARIOS", {}):
+                    for test_id in selection:
+                        suite = unittest.TestSuite(SelectedDeploymentCases(name) for name in selected
+                                                   if SelectedDeploymentCases(name).id() != test_id)
+                        with patch.object(unittest.defaultTestLoader, "discover", return_value=suite):
+                            with self.assertRaisesRegex(ValueError, "required deployment scenarios not discovered"):
+                                run_tests(destination, require_deployment_scenarios=True)
+
+                    with patch.object(SelectedDeploymentCases, "test_denied_evidence",
+                                      unittest.skip("unavailable")(SelectedDeploymentCases.test_denied_evidence)):
+                        suite = unittest.defaultTestLoader.loadTestsFromTestCase(SelectedDeploymentCases)
+                        with patch.object(unittest.defaultTestLoader, "discover", return_value=suite), redirect_stderr(io.StringIO()):
+                            self.assertFalse(run_tests(destination, require_deployment_scenarios=True))
+                    report = json.loads(destination.read_text())
+                    self.assertEqual(next(row["outcome"] for row in report["results"]
+                                          if row["test_id"] == scenarios["SCN-03"]), "skipped")
+
+    def test_cli_requires_report_and_deployment_contracts_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "report.json"
+            for successful, expected_exit in ((True, 0), (False, 1)):
+                with self.subTest(successful=successful), patch.object(
+                        publisher, "run_tests", return_value=successful) as runner, patch.object(
+                        sys, "argv", ["publish_ci_evidence.py", "run-tests", str(destination)]):
+                    self.assertEqual(publisher.main(), expected_exit)
+                    runner.assert_called_once_with(destination, require_report_scenario=True,
+                                                   require_report_contracts=True,
+                                                   require_deployment_scenarios=True,
+                                                   require_native_scenarios=True)
 
     def test_source_collision_does_not_complete_another_sources_selection(self):
         completed = {**ci(), "selection": ["t1"],
@@ -332,7 +416,7 @@ class CaptureContractTests(unittest.TestCase):
     def run_and_admit(self, suite):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "report.json"
-            with patch.object(unittest.defaultTestLoader, "discover", return_value=suite), redirect_stderr(io.StringIO()):
+            with patch.object(publisher, "REQUIRED_SOURCE_SCENARIOS", {}), patch.object(unittest.defaultTestLoader, "discover", return_value=suite), redirect_stderr(io.StringIO()):
                 successful = run_tests(destination)
             report = json.loads(destination.read_text())
             _, records = self.publish({**ci(), **report})

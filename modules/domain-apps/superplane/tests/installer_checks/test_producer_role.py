@@ -329,6 +329,9 @@ def test_identity_preflight_has_exact_readiness_invoke_route(managed):
     resources = policy["Statement"][0]["Resource"]
     assert {resource.split("/internal/v1/", 1)[1] for resource in resources} == {
         "controller-execution/producer-readiness",
+        "controller-execution/issue-admission",
+        "controller-execution/serving-result",
+        "credential-assume-role",
         "controller-execution/verify-run",
         "controller-execution/dispatch",
         "controller-execution/binding-proof",

@@ -1,6 +1,6 @@
 export interface ControlOrigin {
   principal: string;
-  authorityKind: 'human_session' | 'delegated_grant';
+  authorityKind: 'human_session' | 'delegated_grant' | 'flow_supervisor';
 }
 
 /** Private journal proof; never exposed in status responses. */

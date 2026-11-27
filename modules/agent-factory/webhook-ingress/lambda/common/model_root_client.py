@@ -31,6 +31,9 @@ def _canonical(value):
 def register_model_root(envelope, *, source, subject, instance="", project_id=0):
     """Return the gateway's final canonical queue bytes, never a local policy."""
     started = time.monotonic()
+    # GitLab includes a bounded optional Product/workspace read before sealing.
+    # Keep chat at its existing budget; both remain below the Lambda timeout.
+    budget = 12 if source == "gitlab" else 6
     endpoint = os.environ.get("ADP_AGENT_CONTROL_ENDPOINT", "").rstrip("/")
     match = re.fullmatch(
         r"https://[a-z0-9]+\.execute-api\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?/[A-Za-z0-9_-]+(?:/agent)?/internal/v1/agent",
@@ -85,7 +88,7 @@ def register_model_root(envelope, *, source, subject, instance="", project_id=0)
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
 
-        remaining = 6 - (time.monotonic() - started)
+        remaining = budget - (time.monotonic() - started)
         if remaining <= 0:
             raise ValueError()
         opener = urllib.request.build_opener(
@@ -99,7 +102,7 @@ def register_model_root(envelope, *, source, subject, instance="", project_id=0)
             if (
                 response.status != 200
                 or len(raw) > 262144
-                or time.monotonic() - started >= 6
+                or time.monotonic() - started >= budget
             ):
                 raise ValueError()
             receipt = json.loads(raw)

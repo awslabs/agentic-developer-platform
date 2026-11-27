@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/hex"
@@ -18,21 +19,52 @@ import (
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
 )
 
-type emptySealedConnector struct{ batch collection.PreparedBatch }
-type emptySealedConnection struct{ batch collection.PreparedBatch }
+type emptySealedConnector struct {
+	batch  collection.PreparedBatch
+	cursor string
+}
+type emptySealedConnection struct {
+	batch  collection.PreparedBatch
+	cursor string
+}
+
+func TestPipelineSelectionMatchesEverySource(t *testing.T) {
+	for _, scenario := range []struct {
+		tools []string
+		want  bool
+	}{
+		{[]string{"gitlab"}, true},
+		{[]string{"jenkins"}, true},
+		{[]string{"gitlab", "gitlab"}, true},
+		{[]string{"jenkins", "gitlab"}, true},
+		{[]string{"github"}, true},
+		{[]string{"github", "gitlab"}, true},
+		{[]string{"gitlab", "jira"}, false},
+	} {
+		sources := make([]collection.Source, len(scenario.tools))
+		for index, tool := range scenario.tools {
+			sources[index].Tool = tool
+		}
+		if pipelineSelection(sources) != scenario.want {
+			t.Fatalf("pipeline selection %v: want %t", scenario.tools, scenario.want)
+		}
+	}
+}
+
 type emptySealedTx struct{}
 type emptySealedRows struct {
 	batch    collection.PreparedBatch
 	manifest bool
 	read     bool
+	index    int
 }
 
 func (connector emptySealedConnector) Connect(context.Context) (driver.Conn, error) {
-	return emptySealedConnection{connector.batch}, nil
+	return emptySealedConnection{connector.batch, connector.cursor}, nil
 }
 func (connector emptySealedConnector) Driver() driver.Driver { return connector }
 func (connector emptySealedConnector) Open(string) (driver.Conn, error) {
-	return emptySealedConnection{connector.batch}, nil
+	return emptySealedConnection{connector.batch, connector.cursor}, nil
 }
 func (connection emptySealedConnection) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("unavailable")
@@ -45,7 +77,16 @@ func (connection emptySealedConnection) BeginTx(context.Context, driver.TxOption
 func (emptySealedTx) Commit() error   { return nil }
 func (emptySealedTx) Rollback() error { return nil }
 func (connection emptySealedConnection) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if len(args) != 2 || args[0].Value != connection.batch.CellID || args[1].Value != connection.batch.BatchID {
+	if len(args) != 2 || args[0].Value != connection.batch.CellID {
+		return nil, errors.New("wrong sealed batch")
+	}
+	if strings.Contains(query, "FROM devlake_meta.collection_checkpoints WHERE") {
+		if connection.cursor == "" || args[1].Value != connection.batch.SourceKeys[0] {
+			return nil, errors.New("unscoped checkpoint")
+		}
+		return &checkpointSealedRows{cursor: connection.cursor, batchID: connection.batch.BatchID}, nil
+	}
+	if args[1].Value != connection.batch.BatchID {
 		return nil, errors.New("wrong sealed batch")
 	}
 	if strings.Contains(query, "FROM devlake_meta.collection_batch_manifests WHERE") {
@@ -64,12 +105,39 @@ func (rows *emptySealedRows) Columns() []string {
 }
 func (rows *emptySealedRows) Close() error { return nil }
 func (rows *emptySealedRows) Next(values []driver.Value) error {
-	if !rows.manifest || rows.read {
+	if rows.manifest {
+		if rows.read {
+			return io.EOF
+		}
+		rows.read = true
+		digest, _ := hex.DecodeString(rows.batch.ContentSHA256)
+		values[0], values[1], values[2], values[3] = rows.batch.ManifestPayload, digest, rows.batch.Generation, int64(len(rows.batch.Items))
+		return nil
+	}
+	if rows.index >= len(rows.batch.ItemPayloads) {
+		return io.EOF
+	}
+	payload := rows.batch.ItemPayloads[rows.index]
+	digest := sha256.Sum256(payload)
+	values[0], values[1] = payload, digest[:]
+	rows.index++
+	return nil
+}
+
+type checkpointSealedRows struct {
+	cursor  string
+	batchID string
+	read    bool
+}
+
+func (*checkpointSealedRows) Columns() []string { return []string{"cursor_value", "batch_id"} }
+func (*checkpointSealedRows) Close() error      { return nil }
+func (rows *checkpointSealedRows) Next(values []driver.Value) error {
+	if rows.read {
 		return io.EOF
 	}
 	rows.read = true
-	digest, _ := hex.DecodeString(rows.batch.ContentSHA256)
-	values[0], values[1], values[2], values[3] = rows.batch.ManifestPayload, digest, rows.batch.Generation, int64(0)
+	values[0], values[1] = rows.cursor, rows.batchID
 	return nil
 }
 
@@ -167,7 +235,7 @@ func TestCompletedEmptyBatchReachesPublisherThroughDirectAndPollingRecovery(test
 			test.Error("publication requested provider/write authority")
 		}
 		opened++
-		return sql.OpenDB(emptySealedConnector{batch}), nil
+		return sql.OpenDB(emptySealedConnector{batch: batch}), nil
 	}
 	newGateway := func() *Gateway {
 		return &Gateway{URL: server.URL, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil }}

@@ -116,6 +116,7 @@ class GatewayFixture:
                             "record_id": "example-portfolio", "record_revision": "1"}
         self.catalog_source_revisions = [self.catalog_ref]
         self.calls = []
+        self.native_allowed = False
 
     def open(self, request, timeout=30):
         path = urlsplit(request.full_url).path
@@ -138,6 +139,14 @@ class GatewayFixture:
             result = self.profile.get_revision(PRODUCT, PROJECT, int(path.rsplit("/", 1)[-1]))
         elif path == f"/v1/products/{PRODUCT}/projects/{PROJECT}/bindings":
             result = {"items": self.bindings, "next_cursor": None}
+        elif path == f"/engineering-insights/v2/projects/{PROJECT}/native-lineage-authority":
+            query = parse_qs(urlsplit(request.full_url).query)
+            if not self.native_allowed or query not in (
+                {"product_id": [PRODUCT], "source": ["adp.delivery"]},
+                {"product_id": [PRODUCT], "source": ["adp.usage"]},
+            ):
+                raise HTTPError(request.full_url, 403, "denied", {}, None)
+            result = {"authorized": True}
         elif path == "/v1/catalog/changes/catalog-event/revision":
             if not self.catalog_granted:
                 raise HTTPError(request.full_url, 403, "denied", {}, None)
@@ -161,6 +170,18 @@ class GatewayFixture:
 
 
 class RegistryRuntimeTests(unittest.TestCase):
+    def test_native_lineage_requires_current_product_delegation(self):
+        gateway = GatewayFixture()
+        authority = runtime.GatewayAuthority("https://gateway.example", opener=gateway.open)
+        actor = {"org_id": TENANT, "user_id": "example-publisher"}
+        self.assertFalse(authority.grant("accepted", actor, TENANT, PROJECT, PRODUCT, "adp.delivery"))
+        gateway.native_allowed = True
+        self.assertTrue(authority.grant("accepted", actor, TENANT, PROJECT, PRODUCT, "adp.delivery"))
+        self.assertTrue(authority.grant("accepted", actor, TENANT, PROJECT, PRODUCT, "adp.usage"))
+        self.assertFalse(authority.grant("accepted", actor, TENANT, PROJECT, "foreign-product", "adp.delivery"))
+        gateway.native_allowed = False
+        self.assertFalse(authority.grant("accepted", actor, TENANT, PROJECT, PRODUCT, "adp.delivery"))
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

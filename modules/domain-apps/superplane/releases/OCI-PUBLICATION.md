@@ -2,7 +2,7 @@
 
 `publish_oci.py` publishes already reviewed linux/amd64 OCI bytes with Skopeo's
 `--preserve-digests`. It supports Python 3.12 maintenance bases mirrored separately
-into the existing API and paid-worker repositories, and the qualified SkyPilot
+into the existing API, executor and paid-worker repositories, and the qualified SkyPilot
 image into its existing repository. It creates no repositories or IAM grants.
 The consumer build roles need only their existing repository access.
 
@@ -41,7 +41,8 @@ python3 modules/domain-apps/superplane/releases/publish_oci.py \
   --receipt "$API_BASE_RECEIPT" --publish
 ```
 
-Repeat with `--repository adp-superplane-paid-worker` and a separate receipt.
+Repeat with `--repository adp-superplane-paid-worker` or
+`--repository adp-superplane-executor` and a separate receipt.
 Both repositories then contain the identical platform digest. Omitting
 `--publish` performs local preparation only; it neither checks AWS nor claims
 publication. Immutable tags are `python-base-<full platform hash>`.
@@ -102,6 +103,24 @@ full API repository base reference. The paid-worker tag is its full source SHA;
 a different image already using that immutable tag must be reconciled, never
 overwritten. Keep the selected source and lock metadata truthful when promoting
 actual resulting digests.
+
+For an existing SkyPilot 0.12.3 installation, the selected `skypilot-api` build
+also accepts `SKYPILOT_EXISTING_BASE`, an explicitly reviewed digest in the
+target account's existing `adp-superplane-skypilot` repository. This selects
+`images/skypilot/Dockerfile.nebius-existing`, which adds the native Nebius plugin
+and its verified hybrid scripts without changing the SkyPilot version. It pins
+the compatible Nebius SDK and backports explicit new-instance Spot pricing as
+described in [Nebius Spot compatibility](../images/skypilot/NEBIUS-SPOT.md).
+The source/base-specific immutable tag and separate
+`skypilot-0.12.3-nebius-existing-v1` label preserve that distinction. This build
+does not qualify an upgrade to 0.14.3 or claim retained request recovery.
+
+The existing-version verifier checks actual version, nonroot API startup,
+request completion, restart health and the maintained security checks before
+publication. Live PostgreSQL compatibility, the selected provider identity,
+the ConfigMap provisioning guard and real provisioning remain deployment
+acceptance checks. Preserve the installed database, credential mounts and
+operator ownership when projecting the merged runtime ConfigMap and image.
 
 Collect each new application image once and run the release's native/SARIF scan,
 runtime checks and occurrence/file evidence bindings against those actual bytes.

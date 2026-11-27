@@ -27,8 +27,21 @@ def test_production_developer_catalogue_and_existing_reports():
     existing = json.loads(
         (CATALOGUE.parent / "codex-github-catalogue.json").read_text()
     )
-    assert catalogue["snapshots"][:-1] == existing["snapshots"]
-    assert [tool["permission"] for tool in catalogue["tools"]] == TOOLS
+    report_count = len(existing["snapshots"])
+    assert catalogue["snapshots"][:report_count] == existing["snapshots"]
+    task_definitions = [
+        json.loads(snapshot["definition"])
+        for snapshot in catalogue["snapshots"][report_count:]
+    ]
+    assert [definition["key"] for definition in task_definitions] == [
+        "gpt-developer",
+        "gpt-l5-service-setup",
+    ]
+    assert [tool["permission"] for tool in catalogue["tools"]] == [
+        "l5_setup.inspect",
+        "l5_setup.execute",
+        *TOOLS,
+    ]
     policy = {
         "allowed_personas": ["agent-task-gpt-developer"],
         "allowed_tools": TOOLS,

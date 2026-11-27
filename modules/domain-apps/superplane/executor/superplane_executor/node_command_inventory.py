@@ -100,7 +100,12 @@ async def rows(provider, operation):
             != (step.provider, step.operation_kind, step.target)
             or intent["provider"] != "aws"
             or intent["allocation_id"] != allocation
-            or KINDS[intent["operation_kind"]] != row["purpose"]
+            or row["purpose"]
+            not in (
+                {"node-bootstrap", "hybrid-bootstrap"}
+                if intent["operation_kind"] == "run-node-bootstrap"
+                else {KINDS[intent["operation_kind"]]}
+            )
         ):
             raise OperationRefused("original node command inventory binding differs")
     return found
@@ -137,14 +142,15 @@ async def authorize(provider, operation):
             raise OperationRefused("node command observation authority changed")
 
 
-async def terminated(provider, operation, plan, row):
+async def terminated(provider, operation, plan, row, callback=None):
+    callback = callback or (lambda: authorize(provider, operation))
     session, _ = await provider.session_for(operation, plan)
-    await authorize(provider, operation)
+    await callback()
     response = await asyncio.to_thread(
         session.client("ec2", region_name=row["region"]).describe_instances,
         InstanceIds=[row["instance_id"]],
     )
-    await authorize(provider, operation)
+    await callback()
     instances = [
         i
         for reservation in response.get("Reservations", [])
@@ -180,7 +186,7 @@ async def observe(provider, operation, plan, resource):
         )
 
 
-async def require_completed(provider, operation, plan, callback):
+async def require_completed(provider, operation, plan, callback, *, target=None):
     if plan.node_bootstrap is None:
         return
     await callback()
@@ -188,29 +194,61 @@ async def require_completed(provider, operation, plan, callback):
     instances = await provider.instances(operation, plan)
     from .node_command import contract_for, original_instances
 
-    await original_instances(provider, operation, plan, instances)
+    hybrid = any(
+        plan.join_path(instance["SuperplaneRegion"]) == "hybrid"
+        for instance in instances
+    )
+    if hybrid:
+        from .hybrid_nodes import enrich
+
+        if target is None:
+            raise OperationRefused("hybrid completion requires the current target")
+        instances = await enrich(provider, operation, target, plan, instances, callback)
+    else:
+        await original_instances(provider, operation, plan, instances)
     expected = {
-        (i["InstanceId"], purpose) for i in instances for purpose in KINDS.values()
+        (instance["InstanceId"], purpose)
+        for instance in instances
+        for purpose in (
+            ("hybrid-bootstrap", "node-api-dns-tls") if hybrid else KINDS.values()
+        )
     }
     if {(r["instance_id"], r["purpose"]) for r in found} != expected:
         raise OperationRefused("original native command receipts are incomplete")
     by_instance = {instance["InstanceId"]: instance for instance in instances}
     for row in found:
-        if json.loads(row["contract"]) != contract_for(
-            operation, plan, by_instance[row["instance_id"]], row["purpose"]
+        contract = json.loads(row["contract"])
+        extras = (
+            {
+                "activation_id": contract["activation_id"],
+                "secret_ref": contract["secret_parameter_name"],
+            }
+            if row["purpose"] == "hybrid-bootstrap"
+            else {}
+        )
+        if contract != contract_for(
+            operation, plan, by_instance[row["instance_id"]], row["purpose"], **extras
         ):
             raise OperationRefused("completed node command differs from approved plan")
         if row["state"] != "succeeded" or not row["result"]:
             raise OperationRefused("original native command remains unresolved")
-        validate_receipt(row["result"], json.loads(row["contract"]))
+        if row["purpose"] != "hybrid-bootstrap":
+            validate_receipt(row["result"], contract)
     await callback()
 
 
-async def recover(provider, operation, plan, kind, request_id):
+async def recover(provider, operation, plan, kind, request_id, *, target=None):
     if kind not in KINDS or request_id != "native-command:" + kind:
         raise OperationRefused("original native request identity unavailable")
     found = [
-        row for row in await rows(provider, operation) if row["purpose"] == KINDS[kind]
+        row
+        for row in await rows(provider, operation)
+        if row["purpose"]
+        in (
+            {"node-bootstrap", "hybrid-bootstrap"}
+            if kind == "run-node-bootstrap"
+            else {KINDS[kind]}
+        )
     ]
     if len(found) != plan.data["node_count"]:
         return "unknown", None
@@ -219,12 +257,36 @@ async def recover(provider, operation, plan, kind, request_id):
     if all([await terminated(provider, operation, plan, row) for row in found]):
         return "absent", None
     session, _ = await provider.session_for(operation, plan)
+    if any(row["purpose"] == "hybrid-bootstrap" for row in found):
+        from .hybrid_nodes import enrich
+
+        if target is None or any(
+            row["state"] != "succeeded" or not row["result"] for row in found
+        ):
+            return "unknown", None
+        instances = await enrich(
+            provider,
+            operation,
+            target,
+            plan,
+            await provider.instances(operation, plan),
+            lambda: authorize(provider, operation),
+            ready=False,
+        )
+        if len(instances) != len(found) or any(
+            "SuperplaneHybridNode" not in item for item in instances
+        ):
+            return "unknown", None
+        return "succeeded", found[0]["reference"]
     for row in found:
         if not row["command_id"]:
             return "unknown", None
         try:
             result = await invocation(
-                ssm_client(session, row["region"]),
+                ssm_client(
+                    session,
+                    json.loads(row["contract"]).get("cluster_region", row["region"]),
+                ),
                 row,
                 lambda: authorize(provider, operation),
             )

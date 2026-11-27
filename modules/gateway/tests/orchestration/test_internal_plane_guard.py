@@ -105,6 +105,10 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/l5/credential-session", "POST"),
     ("/internal/v1/l5/knowledge-publication-session", "POST"),
     ("/internal/v1/l5/contribution-authority", "POST"),
+    # CloudWatch admission verifies current Product, alarm, delegation and
+    # feature budget; it writes only L5 event/run records and queue work.
+    # It cannot read, approve or advance orchestration release-promotion state.
+    ("/internal/v1/l5/devops/alarm-admissions", "POST"),
     ("/internal/v1/l5/well-architected/schedule-admissions", "POST"),
     ("/internal/v1/l5/transform/schedule-admissions", "POST"),
     # Verify a leased operator candidate and capture its permitted source only;
@@ -182,6 +186,8 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/credential-delivery/preflight", "POST"),
     ("/internal/v1/controller-execution/authority", "POST"),
     ("/internal/v1/controller-execution/current-identity", "POST"),
+    ("/internal/v1/controller-execution/serving-result", "POST"),
+    ("/internal/v1/controller-execution/issue-admission", "POST"),
     ("/internal/v1/controller-execution/current-identity/readiness", "POST"),
     ("/internal/v1/controller-execution/provider-session", "POST"),
     ("/internal/v1/controller-execution/provider-preflight", "POST"),
@@ -542,6 +548,9 @@ class TestOrchestrationRouterIsOperatorPlane:
             # node and edge rows, so it is promotion activity of the strongest
             # kind — PLAN_APPROVE and nothing weaker.
             ("/orchestration/flows", "POST"): "Permission.PLAN_APPROVE",
+            # Observation is read-only; enabling paid supervision requires flow control.
+            ("/orchestration/flows/{flow_id}/supervisor", "GET"): "Permission.USAGE_READ",
+            ("/orchestration/flows/{flow_id}/supervisor", "PUT"): "Permission.PLAN_APPROVE",
             # Issue #4869: the flows list — the engine's entry point in the UI.
             # Same path as the POST above, deliberately weaker permission, and the
             # two must not be confused for each other. This handler reads

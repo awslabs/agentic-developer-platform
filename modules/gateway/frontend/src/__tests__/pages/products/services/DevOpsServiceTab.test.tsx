@@ -1,3 +1,16 @@
+vi.mock('@/pages/products/services/DevOpsIncidentSetup', async () => {
+  const { useState } = await import('react');
+  return { default: function RetainedSetup({ onSetupComplete, configuration }: {
+    onSetupComplete: () => Promise<void>; configuration: { value: { revision: number } };
+  }) {
+    const [status, setStatus] = useState('Task running');
+    return <div><p>{status}</p><p>Incident revision {configuration.value.revision}</p><button onClick={async () => {
+      setStatus('Finishing report');
+      try { await onSetupComplete(); setStatus('Task ready'); } catch { setStatus('Refresh needs attention'); }
+    }}>Complete setup Task</button></div>;
+  } };
+});
+vi.mock('@/pages/products/services/DevOpsReleaseSetup', () => ({ default: () => null }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -49,6 +62,42 @@ describe('DevOps simple setup', () => {
     vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [] });
     vi.mocked(listDevOpsResults).mockResolvedValue({ items: [] });
     vi.mocked(listOwnerGrants).mockResolvedValue({ items: [] });
+  });
+  it.each([false, true])('retains the completed Task card through configuration refresh (new revision: %s)', async changed => {
+    view();
+    await screen.findByRole('button', { name: 'Complete setup Task' });
+    const current = configuration('project-one');
+    current.value.revision = changed ? 3 : 2;
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(current as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Complete setup Task' }));
+    expect(await screen.findByText('Task ready')).toBeVisible();
+    expect(screen.getByText(`Incident revision ${current.value.revision}`)).toBeVisible();
+    expect(screen.queryByText('Task running')).not.toBeInTheDocument();
+  });
+  it('keeps user edits when a completed Task refreshes current configuration', async () => {
+    view(); const panel = await edit();
+    await userEvent.clear(within(panel).getByLabelText('AWS Region'));
+    await userEvent.type(within(panel).getByLabelText('AWS Region'), 'us-west-2');
+    await close();
+    await userEvent.click(screen.getByRole('button', { name: 'Complete setup Task' }));
+    expect(await screen.findByText('Task ready')).toBeVisible();
+    const reopened = await edit();
+    expect(within(reopened).getByLabelText('AWS Region')).toHaveValue('us-west-2');
+    expect(within(reopened).getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+  it('preserves the Task card on a temporary refresh error while keeping saves gated', async () => {
+    view(); await screen.findByRole('button', { name: 'Complete setup Task' });
+    vi.mocked(getDevOpsConfiguration).mockRejectedValue({ status: 503 });
+    await userEvent.click(screen.getByRole('button', { name: 'Complete setup Task' }));
+    expect(await screen.findByText('Refresh needs attention')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('could not be loaded');
+  });
+  it('removes the Task card when configuration access is revoked during refresh', async () => {
+    view(); await screen.findByRole('button', { name: 'Complete setup Task' });
+    vi.mocked(getDevOpsConfiguration).mockRejectedValue({ status: 403 });
+    await userEvent.click(screen.getByRole('button', { name: 'Complete setup Task' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('access is unavailable');
+    expect(screen.queryByRole('button', { name: 'Complete setup Task' })).not.toBeInTheDocument();
   });
   it('prefills a sole verified Product target, labels its origin and saves without technical entry', async () => {
     const choices = profileOptions();
@@ -106,11 +155,14 @@ describe('DevOps simple setup', () => {
     expect(within(panel).queryByLabelText('Filled from Product profile')).not.toBeInTheDocument();
     expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('');
   });
-  it('shows three compact summaries, one refresh action and no editing or recovery controls by default', async () => {
+  it('groups shared AWS settings above the investigation card and keeps workload fields visible', async () => {
     view(); await waitFor(() => expect(within(screen.getByRole('region', { name: 'Workload', exact: true })).getByText('environment-one', { exact: true })).toBeVisible());
     const setup = within(screen.getByRole('region', { name: 'Setup', exact: true }));
+    expect(setup.getByRole('region', { name: 'Shared AWS setup', exact: true })).toBeVisible();
+    expect(setup.getByRole('region', { name: 'Investigation', exact: true })).toBeVisible();
     for (const name of ['Workload', 'AWS connection', 'DevOps workspace']) expect(setup.getByRole('region', { name, exact: true })).toBeVisible();
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('ECS service ARN')).toBeVisible();
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Read retained setup receipt|Read owner consent/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /Refresh/ })).toHaveLength(1);

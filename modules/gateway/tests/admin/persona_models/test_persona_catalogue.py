@@ -24,10 +24,10 @@ from src.admin.persona_models.catalogue_service import build_persona_catalogue
 class TestPersonaCatalogue:
     """AC-01 and AC-02: the persona catalogue reads from the authoritative source."""
 
-    def test_catalogue_has_exactly_28_personas(self):
-        """AC-02: all 29 registered keys, including automatic personas."""
+    def test_catalogue_has_exactly_32_personas(self):
+        """AC-02: all 32 registered keys, including automatic personas."""
         catalogue = build_persona_catalogue()
-        assert len(catalogue) == 29, f"Expected 29 personas, got {len(catalogue)}: {[p.key for p in catalogue]}"
+        assert len(catalogue) == 32, f"Expected 32 personas, got {len(catalogue)}: {[p.key for p in catalogue]}"
 
     def test_catalogue_keys_match_valid_personas(self):
         """AC-01/AC-02: keys are exactly VALID_PERSONAS, no more, no less."""
@@ -53,6 +53,7 @@ class TestPersonaCatalogue:
             expected = COMPATIBILITY_CLASS_CODEX if persona.key.startswith("agent-codex-") else COMPATIBILITY_CLASS_CLAUDE
             if persona.key in {
                 "agent-task-gpt-developer",
+                "agent-task-gpt-l5-service-setup",
                 "agent-task-gpt-intent-refinement",
                 "agent-task-gpt-architect",
                 "agent-task-gpt-product",
@@ -78,7 +79,7 @@ class TestPersonaCatalogue:
                 assert persona.not_configurable_reason is None, f"{persona.key} is configurable but has reason: {persona.not_configurable_reason}"
 
     def test_expected_persona_keys_present(self):
-        """All 29 expected persona keys are present."""
+        """All 30 expected persona keys are present."""
         expected = {
             "agent-codex-reviewer",
             "agent-codex-developer",
@@ -105,11 +106,14 @@ class TestPersonaCatalogue:
         catalogue_keys = {p.key for p in catalogue}
         assert catalogue_keys == expected | {
             "agent-task-gpt-developer",
+            "agent-task-gpt-l5-service-setup",
             "agent-task-gpt-intent-refinement",
             "agent-task-gpt-architect",
             "agent-task-gpt-product",
             "agent-task-gpt-pm",
             "agent-task-investigator",
+            "agent-task-flow-supervisor",
+            "agent-task-l5-setup",
             "agent-task-cyber",
             "agent-task-claude-developer",
             "agent-task-codex-developer",

@@ -66,6 +66,18 @@ class SkyPilot:
         return request_id
 
     async def status(self, request_id):
+        status = await self.status_observation(request_id)
+        if status is None:
+            raise OperationRefused("SkyPilot request identity unavailable")
+        return status
+
+    async def status_observation(self, request_id):
+        """Read an exact request, distinguishing absent history from bad transport.
+
+        Absence is not success or resource cleanup. Ordinary execution continues
+        to use status(), which refuses it; fenced owner recovery can combine this
+        observation with separate fresh, complete allocation inventory.
+        """
         if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
             raise OperationRefused("invalid SkyPilot request handle")
         try:
@@ -78,6 +90,8 @@ class SkyPilot:
             ).json()
         except ValueError:
             raise OperationRefused("SkyPilot request status unavailable") from None
+        if results == []:
+            return None
         # Prefix queries may match several requests. Require the exact full ID.
         if (
             not isinstance(results, list)
@@ -97,6 +111,32 @@ class SkyPilot:
         }:
             raise OperationRefused("SkyPilot request status unavailable")
         return status
+
+    async def cluster_requests_absent(self, cluster_name):
+        """Observe complete exact-capacity request absence after a lost handle.
+
+        Recovery must separately prove native cancellation, expired authority and
+        fresh allocation absence. No request ID, completion or cleanup is inferred.
+        """
+        if not isinstance(cluster_name, str) or not re.fullmatch(
+            r"sp-[0-9a-f]{31,32}", cluster_name
+        ):
+            raise OperationRefused("Invalid original capacity name")
+        try:
+            results = (
+                await self.request(
+                    "GET",
+                    "/api/status",
+                    params={"cluster_name": cluster_name, "all_status": "true"},
+                )
+            ).json()
+        except ValueError:
+            raise OperationRefused(
+                "SkyPilot capacity request history unavailable"
+            ) from None
+        if results != []:
+            raise OperationRefused("Original capacity request absence is unconfirmed")
+        return True
 
     async def complete(self, request_id, authorize):
         # /api/get blocks behind the proxy timeout. Poll the pinned status API

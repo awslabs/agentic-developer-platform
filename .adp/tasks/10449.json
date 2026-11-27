@@ -1,0 +1,305 @@
+{
+  "version": 2,
+  "issue": 10449,
+  "updated_at": "2026-11-24T19:00:04.982Z",
+  "node_address": "adp-10182-continuous/epic-10182/w1/CI-01",
+  "flow_id": "7619e76c-a31b-4a27-aa09-be9ae8656f09",
+  "scope_hash": "1f5f5fcd6e38638c54a7688fab80e454587d03e2f3702e17313a591a37a043d3",
+  "plan": [
+    {
+      "id": "policy",
+      "title": "Let Product owners choose and inspect bounded Insights collection",
+      "status": "done",
+      "taskIds": [
+        "CI-01-verified-implementation-c1",
+        "CI-01-verified-implementation-c-wire",
+        "CI-01-verified-implementation-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "delegation",
+      "title": "Keep collection running safely without a human session",
+      "status": "done",
+      "taskIds": [
+        "CI-01-verified-implementation-c2",
+        "CI-01-verified-implementation-t2",
+        "R1-retire-stale-policy-jobs",
+        "R1-verify-policy-pickup-progress"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "readiness",
+      "title": "Show owners whether collection is enabled and ready",
+      "status": "done",
+      "taskIds": [
+        "CI-01-verified-implementation-c3",
+        "CI-01-verified-implementation-t3"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Keep source-redaction checks precise and reproducible",
+      "status": "done",
+      "taskIds": [
+        "CI-redaction-uuid-collision"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "CI-01-verified-implementation-c1",
+      "kind": "code",
+      "criterion": "CI-01-verified-implementation",
+      "title": "Persist a disabled-by-default Product Insights policy with revisions and supported feeds",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/models.py",
+        "modules/gateway/alembic/versions/207_product_insights_policy.py",
+        "modules/gateway/src/products/insights_policy.py"
+      ],
+      "note": "Previous completed status retained. Policy persistence and schema are unchanged by this repair.",
+      "planStep": {
+        "id": "policy",
+        "title": "Let Product owners choose and inspect bounded Insights collection"
+      },
+      "commits": [
+        "a58a7a1"
+      ],
+      "started_at": "2026-11-24T14:40:16.591Z",
+      "finished_at": "2026-11-24T14:43:51.305Z",
+      "run_id": "orch:a45b669e-79d5-5947-8da1-752f32bb520d",
+      "attempt": 1,
+      "checkpoint_note": "Previous completed status retained. Policy persistence and schema are unchanged by this repair."
+    },
+    {
+      "id": "CI-01-verified-implementation-c-wire",
+      "kind": "code",
+      "criterion": "CI-01-verified-implementation",
+      "title": "Expose owner-managed policy routes and setup gaps through the production Gateway",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/app.py",
+        "modules/gateway/src/products/insights_policy.py"
+      ],
+      "note": "Previous completed status retained. Production policy route tests pass in the current focused verification.",
+      "planStep": {
+        "id": "policy",
+        "title": "Let Product owners choose and inspect bounded Insights collection"
+      },
+      "started_at": "2026-11-24T14:43:51.305Z",
+      "finished_at": "2026-11-24T14:43:51.305Z",
+      "run_id": "orch:a45b669e-79d5-5947-8da1-752f32bb520d",
+      "attempt": 1,
+      "checkpoint_note": "Previous completed status retained. Production policy route tests pass in the current focused verification."
+    },
+    {
+      "id": "CI-01-verified-implementation-t1",
+      "kind": "test",
+      "criterion": "CI-01-verified-implementation",
+      "title": "Run Gateway route integration cases for default-off policy, owner updates, feed validation, and revision conflict",
+      "status": "done",
+      "covers": [
+        "CI-01-verified-implementation-c1",
+        "CI-01-verified-implementation-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_insights_policy.py"
+      ],
+      "note": "Revalidated all 15 policy cases without skips. From modules/gateway, using the Python 3.12.16 environment and test-only AWS settings: /tmp/ci01-review-venv/bin/pytest tests/products/test_i08_downstream.py tests/products/test_i08_api.py tests/products/test_insights_policy.py -q --tb=short --timeout=60 --disable-warnings — 21 passed.",
+      "planStep": {
+        "id": "policy",
+        "title": "Let Product owners choose and inspect bounded Insights collection"
+      },
+      "started_at": "2026-11-24T14:43:51.305Z",
+      "finished_at": "2026-11-24T14:43:51.305Z",
+      "run_id": "orch:a45b669e-79d5-5947-8da1-752f32bb520d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated all 15 policy cases without skips. From modules/gateway, using the Python 3.12.16 environment and test-only AWS settings: /tmp/ci01-review-venv/bin/pytest tests/products/test_i08_downstream.py tests/products/test_i08_api.py tests/products/test_insights_policy.py -q --tb=short --timeout=60 --disable-warnings — 21 passed."
+    },
+    {
+      "id": "CI-01-verified-implementation-c2",
+      "kind": "code",
+      "criterion": "CI-01-verified-implementation",
+      "title": "Admit only current Product workload and source scope through existing short-lived grants and durable jobs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py",
+        "modules/gateway/src/internal/connector_work_authority.py"
+      ],
+      "note": "Previous completed status retained. Workload admission and the existing R1 retirement repair are unchanged.",
+      "planStep": {
+        "id": "delegation",
+        "title": "Keep collection running safely without a human session"
+      },
+      "commits": [
+        "e2ab3e6",
+        "d242063"
+      ],
+      "started_at": "2026-11-24T14:43:51.305Z",
+      "finished_at": "2026-11-24T14:53:04.502Z",
+      "run_id": "orch:a45b669e-79d5-5947-8da1-752f32bb520d",
+      "attempt": 1,
+      "checkpoint_note": "Previous completed status retained. Workload admission and the existing R1 retirement repair are unchanged."
+    },
+    {
+      "id": "CI-01-verified-implementation-t2",
+      "kind": "test",
+      "criterion": "CI-01-verified-implementation",
+      "title": "Run Gateway integration cases for renewed workload admission, denied cross-Product or stale scope, and replay",
+      "status": "done",
+      "covers": [
+        "CI-01-verified-implementation-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_insights_policy.py",
+        "modules/gateway/tests/products/test_connector_context_routes.py"
+      ],
+      "note": "Previous completed status and its 139-passed/3-skipped evidence retained. The current policy suite was rerun; that earlier entire focused command is not claimed rerun.",
+      "planStep": {
+        "id": "delegation",
+        "title": "Keep collection running safely without a human session"
+      },
+      "started_at": "2026-11-24T14:53:04.502Z",
+      "finished_at": "2026-11-24T14:53:04.502Z",
+      "run_id": "orch:a45b669e-79d5-5947-8da1-752f32bb520d",
+      "attempt": 1,
+      "checkpoint_note": "Previous completed status and its 139-passed/3-skipped evidence retained. The current policy suite was rerun; that earlier entire focused command is not claimed rerun."
+    },
+    {
+      "id": "CI-01-verified-implementation-c3",
+      "kind": "code",
+      "criterion": "CI-01-verified-implementation",
+      "title": "Show policy settings and missing setup in the existing Product profile",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsightsPolicy.tsx",
+        "modules/gateway/frontend/src/pages/products/ProductProfileSections.tsx",
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx",
+        "modules/gateway/frontend/src/services/products.ts"
+      ],
+      "note": "Previous completed status retained. No frontend source changes were needed.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show owners whether collection is enabled and ready"
+      },
+      "commits": [
+        "325570a",
+        "829c1fa",
+        "6d6c079",
+        "5079ecd",
+        "c6edf0b"
+      ],
+      "started_at": "2026-11-24T14:53:04.502Z",
+      "finished_at": "2026-11-24T16:15:31.334Z",
+      "run_id": "orch:a45b669e-79d5-5947-8da1-752f32bb520d",
+      "attempt": 1,
+      "checkpoint_note": "Previous completed status retained. No frontend source changes were needed."
+    },
+    {
+      "id": "CI-01-verified-implementation-t3",
+      "kind": "test",
+      "criterion": "CI-01-verified-implementation",
+      "title": "Run Product profile checks and applicable pinned Gateway CI lint, format, build, and test commands",
+      "status": "done",
+      "covers": [
+        "CI-01-verified-implementation-c3"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductProfileSections.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductEdit.test.tsx"
+      ],
+      "note": "Fresh checks pass with Node 22.23.5: npm ci; npm run lint; npx vitest run --reporter=verbose --maxWorkers=4; npx tsc --noEmit; npm run build. Vitest: 337 files and 5,297 tests passed. From modules/gateway, Ruff 0.9.6 commands pass: ruff check src/ tests/ pricing_policy/ deployment_evidence/; ruff format --check src/ tests/ pricing_policy/ deployment_evidence/. Gateway wheel build passes using uv 0",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show owners whether collection is enabled and ready"
+      },
+      "commits": [
+        "829c1fa",
+        "5079ecd",
+        "c6edf0b"
+      ],
+      "started_at": "2026-11-24T16:15:31.334Z",
+      "finished_at": "2026-11-24T16:15:31.334Z",
+      "run_id": "orch:a45b669e-79d5-5947-8da1-752f32bb520d",
+      "attempt": 1,
+      "checkpoint_note": "Fresh checks pass with Node 22.23.5: npm ci; npm run lint; npx vitest run --reporter=verbose --maxWorkers=4; npx tsc --noEmit; npm run build. Vitest: 337 files and 5,297 tests passed. From modules/gateway, Ruff 0.9.6 commands pass: ruff check src/ tests/ pricing_policy/ deployment_evidence/; ruff format --check src/ tests/ pricing_policy/ deployment_evidence/. Gateway wheel build passes using uv 0"
+    },
+    {
+      "id": "R1-retire-stale-policy-jobs",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Retire stale-policy jobs before returning an empty pickup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py"
+      ],
+      "note": "Previous inspected repair retained unchanged. This batch does not reopen or alter the ownership, retirement or selection logic.",
+      "planStep": {
+        "id": "delegation",
+        "title": "Keep collection running safely without a human session"
+      },
+      "started_at": "2026-11-24T17:25:17.216Z",
+      "finished_at": "2026-11-24T17:25:17.216Z",
+      "run_id": "d5dd7170-4ccf-51a4-8a8c-4f039bcdb064",
+      "attempt": 1,
+      "checkpoint_note": "Previous inspected repair retained unchanged. This batch does not reopen or alter the ownership, retirement or selection logic."
+    },
+    {
+      "id": "R1-verify-policy-pickup-progress",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Prevent stale-policy work from blocking newer authorized jobs",
+      "status": "done",
+      "covers": [
+        "R1-retire-stale-policy-jobs"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_insights_policy.py"
+      ],
+      "note": "All eight existing retirement regressions pass again within the 15-case policy suite, without skips.",
+      "planStep": {
+        "id": "delegation",
+        "title": "Keep collection running safely without a human session"
+      },
+      "started_at": "2026-11-24T17:25:17.216Z",
+      "finished_at": "2026-11-24T17:25:17.216Z",
+      "run_id": "d5dd7170-4ccf-51a4-8a8c-4f039bcdb064",
+      "attempt": 1,
+      "checkpoint_note": "All eight existing retirement regressions pass again within the 15-case policy suite, without skips."
+    },
+    {
+      "id": "CI-redaction-uuid-collision",
+      "kind": "test",
+      "criterion": "required-checks/Test shard 2",
+      "title": "Make source-redaction tests independent of unrelated UUIDs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i08_downstream.py"
+      ],
+      "note": "Mechanical repair: deterministic UUID collision reproduced two failures, then both passed with complete source-ID assertions. Preserved revision and structural redaction checks and strengthened the pre-revocation source assertion. Full failed-shard command, from modules/gateway with the pinned Python environment and test-only AWS settings: pytest tests/ -q --tb=short -m 'not live_only and not chat",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Keep source-redaction checks precise and reproducible"
+      },
+      "started_at": "2026-11-24T19:00:04.982Z",
+      "finished_at": "2026-11-24T19:00:04.982Z",
+      "run_id": "d5dd7170-4ccf-51a4-8a8c-4f039bcdb064",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: deterministic UUID collision reproduced two failures, then both passed with complete source-ID assertions. Preserved revision and structural redaction checks and strengthened the pre-revocation source assertion. Full failed-shard command, from modules/gateway with the pinned Python environment and test-only AWS settings: pytest tests/ -q --tb=short -m 'not live_only and not chat"
+    }
+  ]
+}

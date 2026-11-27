@@ -379,3 +379,82 @@ def test_original_policy_replacement_prevents_any_write(prepared, monkeypatch):
     with pytest.raises(Refusal, match="projection changed"):
         extension.apply_locked(installer, value, digest(value))
     assert not writes
+
+
+def target_arguments(f):
+    candidate = json.loads(f.env["lifecycle_foundations"]["policy_json"])
+    tenant = candidate["tenants"][f.env["org_id"]]
+    account = "000000000003"
+    tenant["permitted_target_accounts"].append(account)
+    tenant["credential_references"][account] = {
+        "credential_id": "30000000-0000-4000-8000-000000000003",
+        "credential_service": "aws",
+        "credential_label": "registered-cluster",
+    }
+    return candidate, {
+        **f.arguments,
+        "target_account": account,
+        "policy_json": json.dumps(candidate),
+    }
+
+
+def test_target_account_extension_preserves_existing_policies_and_fences(prepared):
+    f = prepared
+    candidate, arguments = target_arguments(f)
+    value = extension.plan(f.env, f.lock, f.before, **arguments)
+    assert value["target_account"] == arguments["target_account"]
+    assert json.loads(value["new_configmap"]["data"]["lifecycle.json"]) == candidate
+    assert (
+        candidate["workspace_policies"]
+        == json.loads(f.env["lifecycle_foundations"]["policy_json"])[
+            "workspace_policies"
+        ]
+    )
+    changes = extension.replacements(value["before"], value["after"])
+    assert len([row for row in changes if row["op"] == "replace"]) == 3
+    assert value["before"]["worker_config"] == value["after"]["worker_config"]
+    assert value["before"]["binding"] == value["after"]["binding"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "region",
+        "mode",
+        "old-reference",
+        "workspace",
+        "second-account",
+        "non-product",
+        "wrong-service",
+        "unknown-field",
+    ],
+)
+def test_target_extension_cannot_change_other_scope(prepared, fault):
+    f = prepared
+    candidate, arguments = target_arguments(f)
+    tenant = candidate["tenants"][f.env["org_id"]]
+    reference = tenant["credential_references"][arguments["target_account"]]
+    if fault == "region":
+        tenant["permitted_regions"].append("eu-west-1")
+    elif fault == "mode":
+        tenant["permitted_modes"].append("adopt")
+    elif fault == "old-reference":
+        for key in tenant["credential_references"]:
+            if key != arguments["target_account"]:
+                tenant["credential_references"][key]["credential_label"] = "changed"
+                break
+    elif fault == "workspace":
+        candidate["workspace_policies"][f.env["org_id"]][OLD_WORKSPACE][
+            "workspace_defaults"
+        ] = {"changed": True}
+    elif fault == "second-account":
+        tenant["permitted_target_accounts"].append("000000000004")
+    elif fault == "non-product":
+        reference["credential_id"] = "spda1:30000000-0000-5000-8000-000000000003"
+    elif fault == "wrong-service":
+        reference["credential_service"] = "github"
+    else:
+        reference["unreviewed"] = True
+    arguments["policy_json"] = json.dumps(candidate)
+    with pytest.raises((Refusal, ValueError)):
+        extension.plan(f.env, f.lock, f.before, **arguments)

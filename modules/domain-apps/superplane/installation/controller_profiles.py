@@ -1,16 +1,32 @@
 """Explicit serving policy projection; no workload or credential defaults."""
 
 import ipaddress
+import importlib.util
 import json
 import re
+from functools import lru_cache
 from urllib.parse import urlsplit
 
-from .config import digest, require
+from .config import MODULE, digest, require
+
+
+@lru_cache(maxsize=1)
+def registered_contract():
+    """Load the pure shared validator from this checkout in a bare installer."""
+    source = MODULE / "contracts/superplane_contracts/registered_profiles.py"
+    spec = importlib.util.spec_from_file_location(
+        "_installed_registration_contract", source
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.valid_profile
+
 
 DIRECTORY = "/etc/superplane/controller-profiles"
 FILENAME = "profiles.json"
 PATH = DIRECTORY + "/" + FILENAME
-MAX_POLICY_BYTES = 65536  # Below Linux's single argv/environment string limit.
+MAX_POLICY_BYTES = 262144  # Match the API's mounted policy reader.
+POLICY_ENV_CHUNK_BYTES = 65536  # Below Linux's per-string exec limit.
 # Reject unexpected input before it can enter a rendered manifest or receipt.
 # The pinned image remains authoritative for field values and plan semantics.
 PROFILE_FIELDS = {
@@ -121,7 +137,7 @@ def valid_registration_binding(binding):
         )
         and endpoint.scheme == "https"
         and endpoint.hostname
-        and endpoint.netloc == endpoint.hostname
+        and endpoint.netloc.lower() == endpoint.hostname
         and not endpoint.username
         and not endpoint.password
         and endpoint.path in {"", "/"}
@@ -162,6 +178,27 @@ def policy(env):
         "registered profiles must be a bounded installation policy",
     )
     for profile_id, profile in registered.items():
+        if (
+            isinstance(profile, dict)
+            and isinstance(profile.get("plan"), dict)
+            and (
+                profile["plan"].get("provider") == "nebius"
+                or profile["plan"].get("bootstrap_mode") == "skypilot-hybrid"
+            )
+        ):
+            require(
+                isinstance(profile_id, str)
+                and re.fullmatch(r"[a-z][a-z0-9-]{0,62}", profile_id)
+                and registered_contract()(profile),
+                "registered "
+                + (
+                    "Nebius"
+                    if profile["plan"].get("provider") == "nebius"
+                    else "AWS hybrid"
+                )
+                + " profile must bind an exact shared capacity contract to one Product target",
+            )
+            continue
         require(
             isinstance(profile_id, str)
             and re.fullmatch(r"[a-z][a-z0-9-]{0,62}", profile_id)
@@ -188,9 +225,13 @@ def policy(env):
             and profile["plan"]["physical_gpus"] <= 8
             and profile["plan"]["max_runtime_seconds"] <= 86400
             and isinstance(profile["plan"].get("model_options"), dict)
-            and bool(profile["plan"]["model_options"])
             and isinstance(profile["plan"].get("workload"), dict)
             and bool(profile["plan"]["workload"])
+            and (
+                not profile["plan"]["model_options"]
+                if profile["plan"]["workload"].get("kind") == "batch"
+                else bool(profile["plan"]["model_options"])
+            )
             and (
                 bool(profile["plan"].get("regions"))
                 or isinstance(profile["plan"].get("region"), str)
@@ -394,9 +435,31 @@ def policy(env):
     encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     require(
         len(encoded.encode()) <= MAX_POLICY_BYTES,
-        "controller_profiles exceeds the installer transport bound (64 KiB)",
+        "controller_profiles exceeds the API policy bound (256 KiB)",
     )
     return encoded
+
+
+def policy_environment(encoded):
+    """Transport supported policies without one oversized process environment value."""
+    require(
+        len(encoded.encode()) <= MAX_POLICY_BYTES, "Profile policy exceeds API bound"
+    )
+    if len(encoded.encode()) <= POLICY_ENV_CHUNK_BYTES:
+        return {"SUPERPLANE_INSTALLATION_PROFILES": encoded}
+    # policy() emits ASCII JSON, including escaped non-ASCII field values.
+    require(encoded.isascii(), "Profile transport requires canonical ASCII JSON")
+    chunks = [
+        encoded[i : i + POLICY_ENV_CHUNK_BYTES]
+        for i in range(0, len(encoded), POLICY_ENV_CHUNK_BYTES)
+    ]
+    return {
+        "SUPERPLANE_INSTALLATION_PROFILE_CHUNKS": str(len(chunks)),
+        **{
+            f"SUPERPLANE_INSTALLATION_PROFILE_{i}": value
+            for i, value in enumerate(chunks)
+        },
+    }
 
 
 def validate_profiles(env, *, control_plane_only):
@@ -477,6 +540,12 @@ from superplane_executor.deployment_plan import BATCH_FIELDS,build_deployment_pr
 path=os.environ.get("SUPERPLANE_CONTROLLER_PROFILES_FILE")
 if path:
     with Path(path).open("rb") as source: raw=source.read(262145)
+elif "SUPERPLANE_INSTALLATION_PROFILE_CHUNKS" in os.environ:
+    count=int(os.environ["SUPERPLANE_INSTALLATION_PROFILE_CHUNKS"])
+    assert 1<=count<=4
+    chunks=[os.environ["SUPERPLANE_INSTALLATION_PROFILE_"+str(i)].encode() for i in range(count)]
+    assert all(0<len(chunk)<=65536 for chunk in chunks)
+    raw=b"".join(chunks)
 else: raw=os.environ["SUPERPLANE_INSTALLATION_PROFILES"].encode()
 assert len(raw)<=262144
 document=json.loads(raw)

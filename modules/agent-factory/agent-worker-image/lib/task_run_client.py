@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 import json
+import math
 import os
 import re
 import threading
@@ -41,6 +42,9 @@ _ACTIONS = frozenset(
         "model",
         "cyber",
         "tool-authorize",
+        "supervisor-operation",
+        "l5-setup-read",
+        "l5-setup-operation",
         "repository-source",
         "repository-publication",
         "repository-completion",
@@ -55,6 +59,14 @@ _ACTIONS = frozenset(
 
 class TaskRunClientUnavailable(TaskRunClientError):
     """Transport failure with an unknown durable operation outcome."""
+
+
+class TaskSupervisorConflict(TaskRunClientError):
+    """A known supervisor refusal, not a lost or successful operation response."""
+
+    def __init__(self, *, engine_busy: bool = False):
+        self.code = "supervisor_engine_busy" if engine_busy else "supervisor_conflict"
+        super().__init__(self.code)
 
 
 def _decode_segment(value: str) -> dict:
@@ -181,9 +193,14 @@ class TaskRunClient:
         workload_token: str | None = None,
         tool_endpoint: str | None = None,
         gateway_tool: bool = False,
+        setup_timeout: float | None = None,
     ) -> dict:
         if action not in _ACTIONS:
             raise TaskRunClientError("unsupported task operation")
+        if setup_timeout is not None and (
+            action != "l5-setup-operation" or not math.isfinite(setup_timeout) or not 0 < setup_timeout <= 90
+        ):
+            raise TaskRunClientError("invalid setup operation timeout")
         expected_status = 200
         if action == "artifact":
             # Uploads create immutable evidence; named operations read existing
@@ -236,12 +253,26 @@ class TaskRunClient:
                     url,
                     data=data,
                     headers=dict(request.headers),
-                    timeout=self._timeout,
+                    timeout=self._timeout if setup_timeout is None else (min(5, setup_timeout), setup_timeout),
                     allow_redirects=False,
                     stream=True,
                 ) as response:
                     if response.status_code >= 500:
                         raise TaskRunClientUnavailable(f"task {action} outcome unavailable (HTTP {response.status_code})")
+                    if action == "supervisor-operation" and response.status_code == 409:
+                        # This endpoint rolls back its transaction on lock contention.
+                        # Only that exact refusal permits retry after fresh inspection.
+                        # Other conflicts stay non-retryable; never echo arbitrary
+                        # server content into the child or confuse a 5xx with refusal.
+                        raw = response.raw.read(4097, decode_content=True)
+                        try:
+                            conflict = json.loads(raw) if len(raw) <= 4096 else None
+                        except (ValueError, UnicodeDecodeError):
+                            conflict = None
+                        engine_busy = isinstance(conflict, dict) and conflict.get("detail") == (
+                            "Engine is updating this flow; inspect again before requesting recovery"
+                        )
+                        raise TaskSupervisorConflict(engine_busy=engine_busy)
                     provider_pending = response.status_code == 202 and action in _PENDING_OPERATIONS
                     if response.status_code != expected_status and not (gateway_tool and response.status_code == 202) and not provider_pending:
                         raise TaskRunClientError("task service refused operation")
@@ -510,6 +541,32 @@ class TaskRunClient:
         self._publication_tool = publication_tool
 
     def tool(self, name: str, body: dict) -> dict:
+        if name in {"flow_supervisor.inspect", "flow_supervisor.steer", "flow_supervisor.preview", "flow_supervisor.recover"}:
+            from lib.task_tool_artifacts import publish_tool_result
+
+            try:
+                result = self._post("supervisor-operation", body, run_bound=True)
+            except TaskSupervisorConflict as error:
+                return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                        "operation_id": body["operation_id"], "operation_status": "rejected", "error_code": error.code,
+                        "result": {"status": "refused", "code": error.code,
+                                   "message": "Supervisor operation conflicted with current engine state. Inspect again; no success is confirmed.",
+                                   "retry_after_inspection": error.code == "supervisor_engine_busy"}}
+            return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                    "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
+                    "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
+        if name in {"l5_setup.inspect", "l5_setup.execute"}:
+            from lib.task_tool_artifacts import publish_tool_result
+
+            if name == "l5_setup.execute" and body["payload"].get("action") == "run":
+                from lib.task_setup_execution import run_setup
+
+                result = run_setup(self, body, clock=self._clock)
+            else:
+                result = self._post("l5-setup-read" if name == "l5_setup.inspect" else "l5-setup-operation", body, run_bound=True)
+            return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                    "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
+                    "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
         builtins = {"task_artifacts.list": "list", "task_artifacts.read": "read_range",
                     "task_board.read": "board_read", "task_board.update": "board_update"}
         if name in builtins:

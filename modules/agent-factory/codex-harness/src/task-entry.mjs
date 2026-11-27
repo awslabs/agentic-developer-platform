@@ -9,6 +9,7 @@ import { planningPersona, planningContract, parsePlanning, planningReport, plann
 import { taskHarness, parseTaskReport, TaskReportError } from './task-adapter.js';
 import { runAdmittedSession } from './session.js';
 import { TaskTools } from './task-tools.js';
+import { SetupTask } from './task-setup.mjs';
 import { ResponsesBridgeError } from './responses-proxy.js';
 import { ToolOutcomeError } from './tool-server.js';
 import { startTelemetry, activeTraceparent, observeOperation } from './telemetry.js';
@@ -40,19 +41,22 @@ async function run() {
   bridge.progress('Validated the task and persona bindings.', 'evidence_inventory');
   const amendments = [];
   const planner = planningPersona(start.persona);
+  const setup = start.persona === 'agent-task-gpt-l5-service-setup' ? new SetupTask(start, tools) : undefined;
   let previousArtifact;
   let clarifications = 0;
   let operations = 0;
   let analysisStarted = false;
   const definition = JSON.parse(snapshot.definition);
-  const personaTurns = modelInputTransport ? (definition.taskBoardMaxTurns ?? definition.limits.maxTurns) : definition.limits.maxTurns;
+  const hasTaskBoard = tools.some(tool => tool.permission === 'task_board.read');
+  const personaTurns = hasTaskBoard ? (definition.taskBoardMaxTurns ?? definition.limits.maxTurns) : definition.limits.maxTurns;
   const maxOperations = Math.min(start.limits.max_turns, policy.limits.maxTurns, personaTurns);
-  const taskTools = tools.length ? new TaskTools(tools, bridge, maxOperations, repository?.capabilities ?? [], modelInputTransport ? 256 : 64) : undefined;
+  const taskTools = tools.length ? new TaskTools(tools, bridge, maxOperations, repository?.capabilities ?? [], modelInputTransport ? 256 : 64,
+    setup ? (permission, args, content) => setup.observe(permission, args, content) : undefined) : undefined;
   let repair = false;
   let previous;
   let reportFailure;
-  const input = { ...taskModelInput(start, modelInputTransport),
-    ...(modelInputTransport ? { work_plan: "Begin by reading the admitted Task board through task_board.read. Follow its acceptance criteria and dependencies. Retrieve referenced evidence through task_artifacts.read and continue until next_offset is null; a digest or excerpt is not proof of review. Before repository.write or repository.commit, report the relevant items in_progress through task_board.update. Before validation.run, report the items being checked as validating. These progress milestones are required: if a tool returns task_board_update_required, no operation ran; update the board and make a new tool call. Keep each work item current with observed activity; batch related items in one atomic update when changes overlap. After a failed check, return affected items to in_progress for repair or mark them blocked. Mark done only after checking the item's criteria with actual attached result evidence. Account for every item before the final report, and report blocked items honestly; only the host verifies overall completion. The complete evidence remains attached; never silently omit criteria or patch tails." } : {}) };
+  const input = { ...taskModelInput(start, hasTaskBoard),
+    ...(hasTaskBoard ? { work_plan: "Begin by reading the admitted Task board through task_board.read. Follow its acceptance criteria and dependencies. Retrieve referenced evidence through task_artifacts.read and continue until next_offset is null; a digest or excerpt is not proof of review. Before repository.write or repository.commit, report the relevant items in_progress through task_board.update. Before validation.run, report the items being checked as validating. These progress milestones are required: if a tool returns task_board_update_required, no operation ran; update the board and make a new tool call. Keep each work item current with observed activity; batch related items in one atomic update when changes overlap. After a failed check, return affected items to in_progress for repair or mark them blocked. Mark done only after checking the item's criteria with actual attached result evidence. Account for every item before the final report, and report blocked items honestly; only the host verifies overall completion. The complete evidence remains attached; never silently omit criteria or patch tails." } : {}) };
   const outputContract = {
     instruction: 'Return only one JSON object, without Markdown fences or extra fields. Report only observed results; address unmet requirements in uncertainties. Each finding.evidence_refs is an array of ref STRINGS. Top-level evidence_refs is an array of exact objects from the supplied evidence list. Do not invent provenance or use URLs as ref IDs. Confidence, if included, must be low, medium or high, never numeric.',
     shape: { summary: 'nonempty string, at most 4000 characters', findings: [{ statement: 'nonempty string, at most 2000 characters', evidence_refs: ['existing ref string'], confidence: 'high' }], uncertainties: ['nonempty string, at most 1000 characters'], recommendations: ['nonempty string, at most 1000 characters'], evidence_refs: [{ ref: 'instructions', source: 'instructions' }] },
@@ -65,8 +69,8 @@ async function run() {
     const evidence = await runAdmittedSession({
       ...(repository ? { repository: repository.binding } : {}),
       runId: start.invocation_id, snapshot, policy, source: { kind: 'task-api', taskId: start.task_id, generation: start.generation },
-      prompt: JSON.stringify({ task: input, amendments, evidence_refs: [...bridge.evidence.values()], output_contract: planner ? planningContract(planner) : outputContract, previous_artifact: previousArtifact,
-        ...(repair ? { correction: planner ? reportFailure : 'Previous output failed the report schema or cited unsupported evidence. Produce a corrected grounded report. Use the current evidence list and exact report shape.', failure_code: reportFailure, previous_output: previous } : {}) }),
+      prompt: JSON.stringify({ task: input, amendments, evidence_refs: [...bridge.evidence.values()], output_contract: setup ? setup.contract() : planner ? planningContract(planner) : outputContract, previous_artifact: previousArtifact,
+        ...(repair ? { correction: setup ? 'Complete the required discovery and authorized execution using tools, then return the typed setup document with exact evidence IDs.' : planner ? reportFailure : 'Previous output failed the report schema or cited unsupported evidence. Produce a corrected grounded report. Use the current evidence list and exact report shape.', failure_code: reportFailure, previous_output: previous } : {}) }),
       modelInputTransport,
       maxOutputTokens: start.limits.max_output_tokens_per_turn, maxResponseBytes: 48000, signal: bridge.controller.signal,
     }, {
@@ -101,7 +105,10 @@ async function run() {
     }
     let report;
     try {
-      if (planner) {
+      if (setup) {
+        report = setup.report(evidence.response);
+        parseTaskReport(JSON.stringify(report), bridge.evidence, assertInvestigatorReport);
+      } else if (planner) {
         const planned = parsePlanning(evidence.response, planner, new Set(bridge.evidence.keys()), previousArtifact);
         previousArtifact = planned.artifact;
         if (planned.clarification && clarifications < 3 && operations < maxOperations) {

@@ -1,0 +1,259 @@
+{
+  "version": 2,
+  "issue": 10450,
+  "updated_at": "2026-11-25T00:30:07.447Z",
+  "node_address": "adp-10182-continuous/epic-10182/w1/CI-03",
+  "flow_id": "7619e76c-a31b-4a27-aa09-be9ae8656f09",
+  "scope_hash": "ddd5311c05115c96f6662f15cb6a1be93a332a18e4f7286bff2a712d54dc37f3",
+  "plan": [
+    {
+      "id": "native-flow",
+      "title": "Continuously admit authorized native delivery and usage facts",
+      "status": "done",
+      "taskIds": [
+        "CI-03-verified-implementation-c1",
+        "CI-03-verified-implementation-c-wire",
+        "CI-03-verified-implementation-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "replay",
+      "title": "Resume interrupted admissions without duplicating facts",
+      "status": "done",
+      "taskIds": [
+        "CI-03-verified-implementation-c2",
+        "CI-03-verified-implementation-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "isolation",
+      "title": "Keep unauthorized scopes out while healthy Products continue",
+      "status": "done",
+      "taskIds": [
+        "CI-03-verified-implementation-c3",
+        "CI-03-verified-implementation-t3"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "handoff",
+      "title": "Verify the complete change and hand it to review",
+      "status": "done",
+      "taskIds": [
+        "CI-03-verified-implementation-t4"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "CI-03-verified-implementation-c1",
+      "kind": "code",
+      "criterion": "CI-03-verified-implementation",
+      "title": "Wire native delivery and usage source pages into the installed controller",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/native_refresh.py"
+      ],
+      "note": "Existing implementation preserved; native controller regressions passed.",
+      "planStep": {
+        "id": "native-flow",
+        "title": "Continuously admit authorized native delivery and usage facts"
+      },
+      "commits": [
+        "77f3e87",
+        "f1ae915"
+      ],
+      "started_at": "2026-11-24T23:26:28.907Z",
+      "finished_at": "2026-11-24T23:55:59.350Z",
+      "run_id": "orch:31f3c663-b1f5-5435-b28c-a1354cae06ce",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; native controller regressions passed."
+    },
+    {
+      "id": "CI-03-verified-implementation-c-wire",
+      "kind": "code",
+      "criterion": "CI-03-verified-implementation",
+      "title": "Connect source-to-admission mapping and publish path without replacing source exporters",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/adapters/native_lineage.py"
+      ],
+      "note": "Earlier record-type repair preserved; real Gateway serialization-to-admission regression passed.",
+      "planStep": {
+        "id": "native-flow",
+        "title": "Continuously admit authorized native delivery and usage facts"
+      },
+      "commits": [
+        "7b74375",
+        "0e88ae4"
+      ],
+      "started_at": "2026-11-24T23:55:59.350Z",
+      "finished_at": "2026-11-24T23:55:59.350Z",
+      "run_id": "orch:31f3c663-b1f5-5435-b28c-a1354cae06ce",
+      "attempt": 1,
+      "checkpoint_note": "Earlier record-type repair preserved; real Gateway serialization-to-admission regression passed."
+    },
+    {
+      "id": "CI-03-verified-implementation-t1",
+      "kind": "test",
+      "criterion": "CI-03-verified-implementation",
+      "title": "Run automatic integration fixture for completed and retried runs, reviews, usage and adjustments",
+      "status": "done",
+      "covers": [
+        "CI-03-verified-implementation-c1",
+        "CI-03-verified-implementation-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_native_refresh.py",
+        "modules/gateway/tests/internal/test_native_source_admission.py"
+      ],
+      "note": "SCN-CONT-01 and the Gateway export regression passed on the repaired tree.",
+      "planStep": {
+        "id": "native-flow",
+        "title": "Continuously admit authorized native delivery and usage facts"
+      },
+      "commits": [
+        "07cdab5",
+        "753758e",
+        "534fe4d"
+      ],
+      "started_at": "2026-11-24T23:55:59.350Z",
+      "finished_at": "2026-11-24T23:55:59.350Z",
+      "run_id": "orch:31f3c663-b1f5-5435-b28c-a1354cae06ce",
+      "attempt": 1,
+      "checkpoint_note": "SCN-CONT-01 and the Gateway export regression passed on the repaired tree."
+    },
+    {
+      "id": "CI-03-verified-implementation-c2",
+      "kind": "code",
+      "criterion": "CI-03-verified-implementation",
+      "title": "Acknowledge source cursors only after durable admission so interrupted ticks replay safely",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/native_refresh.py",
+        "modules/insights/emitter/usage_adapter.py",
+        "modules/insights/scripts/publish_ci_evidence.py"
+      ],
+      "note": "R4 repaired: recover and verify committed native/usage receipts before attempting expired-session uploads. Existing pending checkpoints and cursor ordering remain unchanged.",
+      "planStep": {
+        "id": "replay",
+        "title": "Resume interrupted admissions without duplicating facts"
+      },
+      "started_at": "2026-11-24T23:55:59.350Z",
+      "finished_at": "2026-11-24T23:55:59.350Z",
+      "run_id": "orch:31f3c663-b1f5-5435-b28c-a1354cae06ce",
+      "attempt": 1,
+      "checkpoint_note": "R4 repaired: recover and verify committed native/usage receipts before attempting expired-session uploads. Existing pending checkpoints and cursor ordering remain unchanged."
+    },
+    {
+      "id": "CI-03-verified-implementation-t2",
+      "kind": "test",
+      "criterion": "CI-03-verified-implementation",
+      "title": "Run crash-barrier integration fixture for replay and separate correction revision",
+      "status": "done",
+      "covers": [
+        "CI-03-verified-implementation-c2"
+      ],
+      "files": [
+        "modules/insights/tests/test_native_refresh.py"
+      ],
+      "note": "Added passing regressions for restart beyond 900 seconds, recovery without re-upload, subsequent adjustment ingestion, mismatched receipts, and revoked authority.",
+      "planStep": {
+        "id": "replay",
+        "title": "Resume interrupted admissions without duplicating facts"
+      },
+      "started_at": "2026-11-24T23:55:59.350Z",
+      "finished_at": "2026-11-24T23:55:59.350Z",
+      "run_id": "orch:31f3c663-b1f5-5435-b28c-a1354cae06ce",
+      "attempt": 1,
+      "checkpoint_note": "Added passing regressions for restart beyond 900 seconds, recovery without re-upload, subsequent adjustment ingestion, mismatched receipts, and revoked authority."
+    },
+    {
+      "id": "CI-03-verified-implementation-c3",
+      "kind": "code",
+      "criterion": "CI-03-verified-implementation",
+      "title": "Reject revoked or cross-Project source pages without stopping other Product ticks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/native_refresh.py"
+      ],
+      "note": "Existing scope checks and HTTPX failure isolation preserved.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep unauthorized scopes out while healthy Products continue"
+      },
+      "started_at": "2026-11-24T23:55:59.350Z",
+      "finished_at": "2026-11-24T23:55:59.350Z",
+      "run_id": "orch:31f3c663-b1f5-5435-b28c-a1354cae06ce",
+      "attempt": 1,
+      "checkpoint_note": "Existing scope checks and HTTPX failure isolation preserved."
+    },
+    {
+      "id": "CI-03-verified-implementation-t3",
+      "kind": "test",
+      "criterion": "CI-03-verified-implementation",
+      "title": "Run A/B scope integration fixture for delegation revocation and Project mismatch",
+      "status": "done",
+      "covers": [
+        "CI-03-verified-implementation-c3"
+      ],
+      "files": [
+        "modules/insights/tests/test_native_refresh.py"
+      ],
+      "note": "SCN-CONT-03, HTTPX isolation, and current-authority receipt-recovery checks passed.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep unauthorized scopes out while healthy Products continue"
+      },
+      "commits": [
+        "a77d92a"
+      ],
+      "started_at": "2026-11-24T23:55:59.350Z",
+      "finished_at": "2026-11-24T23:55:59.350Z",
+      "run_id": "orch:31f3c663-b1f5-5435-b28c-a1354cae06ce",
+      "attempt": 1,
+      "checkpoint_note": "SCN-CONT-03, HTTPX isolation, and current-authority receipt-recovery checks passed."
+    },
+    {
+      "id": "CI-03-verified-implementation-t4",
+      "kind": "test",
+      "criterion": "CI-03-verified-implementation",
+      "title": "Run complete applicable locally executable CI checks and publish ready PR",
+      "status": "done",
+      "covers": [
+        "CI-03-verified-implementation-c1",
+        "CI-03-verified-implementation-c-wire",
+        "CI-03-verified-implementation-c2",
+        "CI-03-verified-implementation-c3"
+      ],
+      "files": [
+        ".github/workflows/insights-ci.yml"
+      ],
+      "note": "Prior handoff completion preserved. Final repair passed the 416-test Insights runner and affected regressions; broad hosted qualification and repair publication remain controller-owned. No workflows changed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify the complete change and hand it to review"
+      },
+      "commits": [
+        "0efab2e",
+        "6fcd26c"
+      ],
+      "started_at": "2026-11-24T23:55:59.350Z",
+      "finished_at": "2026-11-24T23:55:59.350Z",
+      "run_id": "orch:31f3c663-b1f5-5435-b28c-a1354cae06ce",
+      "attempt": 1,
+      "checkpoint_note": "Prior handoff completion preserved. Final repair passed the 416-test Insights runner and affected regressions; broad hosted qualification and repair publication remain controller-owned. No workflows changed."
+    }
+  ]
+}

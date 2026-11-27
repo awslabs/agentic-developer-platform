@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Observed deployment evidence source envelope, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "tenant_id", "project_id", "source_connection_id", "source_revision", "policy_revision", "produced_at", "deployment_id", "attempt_id", "service", "environment", "receipt"],
+  "properties": {
+    "schema_version": {"const": "deployment-evidence-v1"},
+    "kind": {"const": "deployment"},
+    "tenant_id": {"$ref": "#/$defs/text"},
+    "project_id": {"$ref": "#/$defs/text"},
+    "product_id": {"$ref": "#/$defs/text"},
+    "source_connection_id": {"$ref": "#/$defs/text"},
+    "source_revision": {"$ref": "#/$defs/text"},
+    "source_native_id": {"$ref": "#/$defs/text"},
+    "source_repository_url": {"type": ["string", "null"]},
+    "policy_revision": {"$ref": "#/$defs/text"},
+    "produced_at": {"$ref": "#/$defs/time"},
+    "deployment_id": {"$ref": "#/$defs/text"},
+    "attempt_id": {"$ref": "#/$defs/text"},
+    "service": {"anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
+    "environment": {"anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
+    "actual_revision": {"type": ["string", "null"]},
+    "native_item_b64": {"type": "string", "minLength": 1},
+    "native_kind": {"enum": ["gateway", "argocd", "github", "gitlab"]},
+    "native_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "native_status_id": {"type": ["string", "null"]},
+    "native_job_id": {"type": ["string", "null"]},
+    "source_commit": {"type": ["string", "null"]},
+    "classification": {"enum": ["development", "staging", "production", null]},
+    "started_at": {"anyOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]},
+    "finished_at": {"anyOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]},
+    "gitops_revision": {"type": ["string", "null"]},
+    "requested_image_tag": {"type": ["string", "null"]},
+    "build_ref": {"anyOf": [{"$ref": "#/$defs/qualified_ref"}, {"type": "null"}]},
+    "commit_ref": {"anyOf": [{"$ref": "#/$defs/qualified_ref"}, {"type": "null"}]},
+    "predecessor_revision": {"type": ["string", "null"]},
+    "claimed_status": {"type": ["string", "null"]},
+    "claimed_artifact_digest": {"type": ["string", "null"]},
+    "receipt": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["version_id", "sha256", "observer", "payload"],
+      "properties": {
+        "version_id": {"$ref": "#/$defs/text"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "observer": {"$ref": "#/$defs/text"},
+        "payload": {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "observed_at"],
+          "properties": {
+            "status": {"$ref": "#/$defs/text"},
+            "observed_at": {"anyOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]},
+            "artifact_digest": {"anyOf": [{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, {"type": "null"}]}
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "time": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "qualified_ref": {
+      "type": "object", "additionalProperties": false,
+      "required": ["tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"],
+      "properties": {
+        "tenant_id": {"$ref": "#/$defs/text"},
+        "project_id": {"$ref": "#/$defs/text"},
+        "source_connection_id": {"$ref": "#/$defs/text"},
+        "record_type": {"$ref": "#/$defs/text"},
+        "record_id": {"$ref": "#/$defs/text"},
+        "record_revision": {"allOf": [{"$ref": "#/$defs/text"}, {"not": {"enum": ["latest", "null"]}}]}
+      }
+    }
+  }
+}

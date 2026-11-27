@@ -71,6 +71,45 @@ def test_intersection_permission_returns_only_scoped_snapshot(authority):
     assert "run_credential" not in str(result)
 
 
+def test_prepared_setup_tool_still_requires_the_protected_grant_and_live_persona_policy(authority):
+    a = authority
+    a.task.update(
+        persona="agent-task-l5-setup", input_payload={"inputs": {"l5_setup": {"discovery": {"version": 1}}}}, tool_grants=["l5_setup.inspect"]
+    )
+    a.grant["tool_grants"] = ["l5_setup.inspect"]
+    a.task["grant_digest"] = _protected_grant_digest(a.grant)
+    a.policy.update(allowed_personas=["agent-task-l5-setup"], allowed_tools=[])
+    assert check(a, "l5_setup.inspect")["task"]["persona"] == "agent-task-l5-setup"
+    a.task["tool_grants"] = []
+    with pytest.raises(HTTPException):
+        check(a, "l5_setup.inspect")
+    a.task["tool_grants"] = ["l5_setup.inspect"]
+    a.policy["status"] = "revoked"
+    with pytest.raises(HTTPException):
+        check(a, "l5_setup.inspect")
+
+
+@pytest.mark.parametrize("revocation", ["grant", "binding", "policy", "cancel"])
+def test_supervisor_intrinsic_tools_remain_bound_to_task_authority(authority, revocation):
+    a = authority
+    permission = "flow_supervisor.inspect"
+    a.task.update(persona="agent-task-flow-supervisor", input_payload={"inputs": {"supervisor_check_id": "check"}}, tool_grants=[permission])
+    a.grant["tool_grants"] = [permission]
+    a.task["grant_digest"] = _protected_grant_digest(a.grant)
+    a.policy.update(allowed_personas=["agent-task-flow-supervisor"], allowed_tools=[])
+    assert check(a, permission)["task"]["persona"] == "agent-task-flow-supervisor"
+    if revocation == "grant":
+        a.task["tool_grants"] = []
+    elif revocation == "binding":
+        a.task["input_payload"] = {"inputs": {}}
+    elif revocation == "policy":
+        a.policy["status"] = "revoked"
+    else:
+        a.task["state"] = "cancel_requested"
+    with pytest.raises(HTTPException):
+        check(a, permission)
+
+
 @pytest.mark.parametrize("layer", ["live", "frozen", "persona", "identity", "deadline", "status"])
 def test_each_authority_layer_is_required(authority, layer):
     if layer == "live":

@@ -403,7 +403,8 @@ def test_api_workflow_validates_base_before_trusted_build(
     authorization = next(
         i
         for i, step in enumerate(steps)
-        if step.get("uses") == "./.github/actions/trusted-build"
+        if step.get("uses") == "./.github/actions/aws-workflow-config"
+        and step.get("with", {}).get("profile") == "superplane-build"
     )
     assert validation < authorization
     environment_file = tmp_path / "github-env"

@@ -1,0 +1,68 @@
+name: Agent Context DNS Repair
+run-name: Context DNS repair ${{ inputs.plan_sha256 }}
+on:
+  workflow_dispatch:
+    inputs:
+      source_revision:
+        description: Reviewed main source for the DNS-only repair
+        type: string
+        required: true
+      plan_sha256:
+        description: Digest of the private DNS repair plan
+        type: string
+        required: true
+concurrency:
+  group: agent-context-deploy
+  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  repair:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: arc-runner-deploy
+    environment: adp-context-deploy-dev
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_revision }}
+          fetch-depth: 0
+      - name: Verify source belongs to reviewed main history
+        env:
+          SOURCE: ${{ inputs.source_revision }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin main "$GITHUB_SHA" "$WORKFLOW_REVISION"
+          git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$SOURCE" origin/main
+          git show "$WORKFLOW_REVISION:.github/workflows/agent-context-dns-repair.yml" | cmp - .github/workflows/agent-context-dns-repair.yml
+      - name: Establish Context deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Prepare repair tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dns-repair-venv"
+          "$RUNNER_TEMP/dns-repair-venv/bin/pip" install 'boto3==1.43.102' 'PyYAML==6.0.3'
+          aws eks update-kubeconfig --name adp-dev-eks-cluster --region us-east-1
+      - name: Apply exact DNS repair
+        env:
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          ADP_CONTEXT_ACTIVATION_LEDGER_URI: ${{ vars.ADP_CONTEXT_ACTIVATION_LEDGER_URI }}
+        run: |
+          "$RUNNER_TEMP/dns-repair-venv/bin/python" modules/agent-context/scripts/repair-ingestion-dns.py \
+            --sha256 "$PLAN_SHA256" --proof "$RUNNER_TEMP/context-dns-repair.json"
+      - name: Retain repair proof
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: context-dns-repair
+          path: ${{ runner.temp }}/context-dns-repair.json
+          if-no-files-found: warn

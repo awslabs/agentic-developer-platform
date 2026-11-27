@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto';
 
 /** Keep host-verified Product bytes in the model's data channel, never its instructions. */
-export function taskModelInput(start, modelInputTransport) {
-  const artifacts = modelInputTransport
+export function taskModelInput(start, stageArtifacts) {
+  const artifacts = stageArtifacts
     ? (start.artifacts ?? []).map(({ content, ...artifact }) => ({ ...artifact,
       byte_length: Buffer.byteLength(content), content_sha256: createHash('sha256').update(content).digest('hex') }))
     : start.artifacts ?? [];
   const input = { instructions: start.instructions, inputs: start.inputs ?? {},
     acceptance_criteria: start.acceptance_criteria ?? [], artifacts };
   const binding = input.inputs.product_context;
-  if (modelInputTransport && binding && typeof binding === 'object') {
+  if (stageArtifacts && binding && typeof binding === 'object') {
     const artifact = (start.artifacts ?? []).find(value => value.artifact_id === binding.artifact_id);
     if (!artifact || artifact.content_type !== 'application/json'
       || Buffer.byteLength(artifact.content) > 65536
@@ -38,7 +38,7 @@ export function registerProductCitations(evidence, start) {
   const binding = start.inputs?.product_context;
   if (!binding || typeof binding !== 'object') return;
   // Reuse the identity/digest checks for both inline and staged model inputs.
-  const input = taskModelInput(start, { version: 1 });
+  const input = taskModelInput(start, true);
   const value = JSON.parse(input.quoted_product_evidence.content);
   const claims = value.content.evidence;
   if (!Array.isArray(claims)) throw new Error('Invalid Product evidence claims');

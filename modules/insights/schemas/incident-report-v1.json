@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Source-owned causal deployment incident report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "source_system",
+    "source_scope",
+    "subject_sha",
+    "run_id",
+    "run_attempt",
+    "job_id",
+    "environment",
+    "observed_at",
+    "coverage",
+    "incidents"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "incident-report/1.0"
+    },
+    "source_system": {
+      "enum": [
+        "github",
+        "gitlab"
+      ]
+    },
+    "source_scope": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "subject_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "run_attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "job_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "environment": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end",
+        "complete"
+      ],
+      "properties": {
+        "start": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      }
+    },
+    "incidents": {
+      "type": "array",
+      "maxItems": 9998,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "incident_id",
+          "started_at",
+          "restored_at",
+          "caused_by_deployment_ref"
+        ],
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "restored_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "caused_by_deployment_ref": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tenant_id",
+              "project_id",
+              "source_connection_id",
+              "record_type",
+              "record_id",
+              "record_revision"
+            ],
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "project_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "source_connection_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "record_type": {
+                "const": "deployment_attempt"
+              },
+              "record_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "record_revision": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

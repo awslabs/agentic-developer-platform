@@ -16,7 +16,10 @@ from .paid_worker import COMPONENT, WORKER
 
 
 def enabled(env):
-    return env.get("paid_worker", {}).get("mode") == "native-lifecycle"
+    return env.get("paid_worker", {}).get("mode") in {
+        "native-lifecycle",
+        "native-controller",
+    }
 
 
 def expected_binding(env, lock):
@@ -99,33 +102,34 @@ def project_api(env, lock, docs):
                 "readOnly": True,
             }
         )
-        container["env"].append(
-            {
-                "name": "SUPERPLANE_LIFECYCLE_CONFIG_FILE",
-                "value": "/run/lifecycle-policy/lifecycle.json",
-            }
-        )
-        pod["volumes"].append(
-            {
-                "name": "lifecycle-policy",
-                "configMap": {
-                    "name": env["paid_worker"]["lifecycle_policy_configmap"],
-                    "defaultMode": 0o440,
-                },
-            }
-        )
-        container["volumeMounts"].append(
-            {
-                "name": "lifecycle-policy",
-                "mountPath": "/run/lifecycle-policy",
-                "readOnly": True,
-            }
-        )
-        doc["spec"]["template"].setdefault("metadata", {}).setdefault(
-            "annotations", {}
-        )["adp.aws-e.io/lifecycle-policy-sha256"] = env["paid_worker"][
-            "lifecycle_policy_sha256"
-        ]
+        if env["paid_worker"]["mode"] == "native-lifecycle":
+            container["env"].append(
+                {
+                    "name": "SUPERPLANE_LIFECYCLE_CONFIG_FILE",
+                    "value": "/run/lifecycle-policy/lifecycle.json",
+                }
+            )
+            pod["volumes"].append(
+                {
+                    "name": "lifecycle-policy",
+                    "configMap": {
+                        "name": env["paid_worker"]["lifecycle_policy_configmap"],
+                        "defaultMode": 0o440,
+                    },
+                }
+            )
+            container["volumeMounts"].append(
+                {
+                    "name": "lifecycle-policy",
+                    "mountPath": "/run/lifecycle-policy",
+                    "readOnly": True,
+                }
+            )
+            doc["spec"]["template"].setdefault("metadata", {}).setdefault(
+                "annotations", {}
+            )["adp.aws-e.io/lifecycle-policy-sha256"] = env["paid_worker"][
+                "lifecycle_policy_sha256"
+            ]
 
 
 def worker_documents(installer, *, active=False):
@@ -164,7 +168,9 @@ def worker_documents(installer, *, active=False):
                 from . import native_egress
 
                 if native_egress.enabled(installer.env):
-                    doc["spec"]["egress"] = native_egress.rules(installer.env)
+                    doc["spec"]["egress"] = native_egress.rules(
+                        getattr(installer, "network_environment", installer.env)
+                    )
                     continue
                 doc["spec"]["egress"] = [
                     {
@@ -263,53 +269,58 @@ def installed_snapshot(installer, *, active=False):
             key: meta[key] for key in ("uid", "resourceVersion")
         }
     config = env["paid_worker"]
-    policy = installer.json(
-        installer.kube(
-            "get",
-            "configmap",
-            config["lifecycle_policy_configmap"],
-            "-n",
-            env["namespace"],
-            "-o",
-            "json",
+    if config["mode"] == "native-lifecycle":
+        policy = installer.json(
+            installer.kube(
+                "get",
+                "configmap",
+                config["lifecycle_policy_configmap"],
+                "-n",
+                env["namespace"],
+                "-o",
+                "json",
+            )
         )
-    )
-    claim = installer.json(
-        installer.kube(
-            "get",
-            "pvc",
-            config["lifecycle_state_claim"],
-            "-n",
-            env["namespace"],
-            "-o",
-            "json",
+        claim = installer.json(
+            installer.kube(
+                "get",
+                "pvc",
+                config["lifecycle_state_claim"],
+                "-n",
+                env["namespace"],
+                "-o",
+                "json",
+            )
         )
-    )
-    require(
-        hashlib.sha256(
-            policy.get("data", {}).get("lifecycle.json", "").encode()
-        ).hexdigest()
-        == config["lifecycle_policy_sha256"],
-        "installed lifecycle policy differs from reviewed digest",
-    )
-    require(
-        claim.get("status", {}).get("phase") == "Bound",
-        "lifecycle state storage is not bound",
-    )
-    for name, value in (("policy", policy), ("state", claim)):
-        meta = value["metadata"]
         require(
-            meta.get("namespace") == env["namespace"]
-            and not meta.get("deletionTimestamp")
-            and meta.get("uid")
-            and meta.get("resourceVersion"),
-            "lifecycle dependency identity unavailable",
+            hashlib.sha256(
+                policy.get("data", {}).get("lifecycle.json", "").encode()
+            ).hexdigest()
+            == config["lifecycle_policy_sha256"],
+            "installed lifecycle policy differs from reviewed digest",
         )
-        observed[name] = {key: meta[key] for key in ("uid", "resourceVersion")}
+        require(
+            claim.get("status", {}).get("phase") == "Bound",
+            "lifecycle state storage is not bound",
+        )
+        for name, value in (("policy", policy), ("state", claim)):
+            meta = value["metadata"]
+            require(
+                meta.get("namespace") == env["namespace"]
+                and not meta.get("deletionTimestamp")
+                and meta.get("uid")
+                and meta.get("resourceVersion"),
+                "lifecycle dependency identity unavailable",
+            )
+            observed[name] = {key: meta[key] for key in ("uid", "resourceVersion")}
     cluster = installer.json(
         installer.aws("eks", "describe-cluster", "--name", env["cluster"])
     )["cluster"]
     names = [config["database_secret"]]
+    if config["mode"] == "native-controller":
+        names.extend(
+            config[key] for key in ("workspace_credentials_secret", "provider_secret")
+        )
     names.append(
         env["api_adapters"]["dispatcher"]["operation_database_secret_ref"]["name"]
     )
@@ -346,7 +357,12 @@ def proof(installer, state):
             "-c",
             PROOF_PROGRAM,
             data=json.dumps(
-                {"domain": "superplane", "org_id": env["org_id"], "state": state}
+                {
+                    "domain": "superplane",
+                    "org_id": env["org_id"],
+                    "state": state,
+                    "worker_mode": env["paid_worker"]["mode"],
+                }
             ),
         )
     )
@@ -385,6 +401,7 @@ def validate_proof(installer, value, state):
         and value.get("org_id") == env["org_id"]
         and value.get("adp_org_id") == env["adp_org_id"]
         and value.get("domain_schema") == env["database"]["schema"]
+        and value.get("worker_mode") == env["paid_worker"]["mode"]
         and all(
             value.get(k) == v for k, v in expected_binding(env, installer.lock).items()
         )
@@ -421,7 +438,11 @@ def activate(installer):
     from .native_egress_probe import verify_network
 
     verify_network(installer)
-    installer.apply(worker_documents(installer, active=True))
+    from .activation_write import apply
+
+    apply(
+        installer, worker_documents(installer), worker_documents(installer, active=True)
+    )
     installed_snapshot(installer, active=True)
     executable = proof(installer, "executable")
     require(
@@ -432,7 +453,11 @@ def activate(installer):
 
 
 def pause(installer):
-    installer.apply(worker_documents(installer))
+    from .activation_write import apply
+
+    apply(
+        installer, worker_documents(installer, active=True), worker_documents(installer)
+    )
 
 
 def quiescence_job(installer):

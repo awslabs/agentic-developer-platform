@@ -22,6 +22,19 @@ MAX_ARCHIVE_BYTES = 4 * 1024**3
 MAX_ARCHIVE_FILES = 200000
 
 
+def input_artifacts(plan):
+    names = (
+        "python",
+        "nodeadm",
+        "crictl",
+        *(("hybrid_source", "hybrid_modules") if plan["version"] == 3 else ()),
+    )
+    values = [plan["upstream"][name] for name in names]
+    if len({value["file"] for value in values}) != len(values):
+        raise image.ImageRefused("upstream artifact filenames must be distinct")
+    return values
+
+
 def aws(region, *args):
     return json.loads(
         subprocess.check_output(["aws", "--region", region, *args, "--output", "json"])
@@ -214,15 +227,14 @@ def prepare(args):
         "source-attestation.json": (attestation, plan["source_attestation_sha256"]),
         "plan.json": (staged_plan, args.plan_sha256),
     }
-    for name, value in plan["upstream"].items():
-        if name in {"python", "nodeadm", "crictl"}:
-            path = Path(args.inputs) / value["file"]
-            if image.file_sha(path) != value["sha256"]:
-                raise image.ImageRefused("upstream archive digest differs")
-            files["inputs/" + value["file"]] = (
-                freeze(path, output / "frozen-inputs" / value["file"], value["sha256"]),
-                value["sha256"],
-            )
+    for value in input_artifacts(plan):
+        path = Path(args.inputs) / value["file"]
+        if image.file_sha(path) != value["sha256"]:
+            raise image.ImageRefused("upstream archive digest differs")
+        files["inputs/" + value["file"]] = (
+            freeze(path, output / "frozen-inputs" / value["file"], value["sha256"]),
+            value["sha256"],
+        )
     for name, path in (
         ("packer", Path(args.packer)),
         ("amazon_plugin", Path(args.amazon_plugin)),
@@ -293,6 +305,16 @@ def receive(args):
         download(args.region, value, root / "download" / name, args.bucket)
     staged = root / "download"
     plan, _ = approved_plan(staged / "plan.json", envelope["approved_plan_sha256"])
+    expected_files = {
+        "source.zip",
+        "source-attestation.json",
+        "plan.json",
+        "packer",
+        "amazon_plugin",
+        *("inputs/" + value["file"] for value in input_artifacts(plan)),
+    }
+    if set(envelope["objects"]) != expected_files:
+        raise image.ImageRefused("exact approved upstream input inventory required")
     allowed = json.loads(args.constraints)
     expected = {
         "account_id": plan["account_id"],

@@ -321,6 +321,11 @@ async def resolve_context(
         response.status_code = 200
         response.headers["Cache-Control"] = "no-store"
         return {"context_version": 1, "handle": current.id, "expires_at": _aware(current.expires_at).isoformat()}
+    # Adding the root during the first page would change dependency_versions
+    # after the collector has pinned its context and correctly fence that run.
+    from src.internal.connector_story_policy import register_story_source
+
+    await register_story_source(db, delegation.tenant_id, body.project_id, cell.id, body.operation_id, grant.source_selections[0])
     context = ConnectorOperationContext(
         tenant_id=delegation.tenant_id,
         project_id=body.project_id,

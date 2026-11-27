@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from .source import check, envelope, reference
+from . import incident_evidence
 
 
 def normalize(document, *, tenant_id, project_id, source_connection_id):
@@ -23,6 +24,24 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
     run_id = f'{document["run_id"]}/{document["run_attempt"]}'
     revision = f'{subject}/{run_id}'
     report = document["report"]
+    details = document.get("report_details")
+    if details:
+        descriptor = details["descriptor"]
+        if descriptor is not None and any(descriptor[key] != report[key] for key in (
+                "artifact_id", "version_id", "sha256")):
+            raise ValueError("report descriptor does not match source evidence")
+        if descriptor is None and "unsupported_report" not in details["gaps"]:
+            raise ValueError("missing typed report descriptor")
+        unavailable = set(details["gaps"]) - {"coverage_denominator_unknown"}
+        if unavailable and (results or document.get("coverage") is not None or not document.get("evidence_only")):
+            raise ValueError("unavailable report cannot contain measured results")
+        run_id += f'/{details["job_id"]}'
+        revision += f'/{details["job_id"]}/{report["version_id"]}/{report["sha256"]}'
+    evidence_only = document.get("evidence_only", False)
+    if evidence_only and results:
+        raise ValueError("non-test evidence cannot claim test outcomes")
+    if not selection and not evidence_only:
+        raise ValueError("test evidence requires an explicit selection")
     snapshot = {"artifact_id": f'{run_id}/selection', "version_id": revision,
                 "sha256": hashlib.sha256(json.dumps(selection, separators=(",", ":")).encode()).hexdigest()}
     run = {**envelope(document, "test_run", run_id, revision),
@@ -31,12 +50,12 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
            "started_at": None, "ended_at": document["produced_at"],
            "selection_status": "complete", "catalog_snapshot": None,
            "requirements_snapshot": None, "selection_snapshot": snapshot}
-    records = [run]
-    for test_id in selection:
+    records = [] if evidence_only else [run]
+    for test_id in ([] if evidence_only else selection):
         definition = {**envelope(document, "test_definition", test_id, subject),
                       "event_time": document["test_source_time"], "ingested_at": document["test_source_time"],
-                      "name": test_id, "source_path": test_id.split(".")[0],
-                      "selector": test_id, "framework": "unittest", "layer": "check",
+                      "name": test_id, "source_path": f'artifact:{report["artifact_id"]}' if details else test_id.split(".")[0],
+                      "selector": test_id, "framework": details["tool"]["name"] if details else "unittest", "layer": "check",
                       "source_revision": subject}
         planned = {**envelope(document, "run_test", f'{run_id}/{test_id}', revision),
                    "run_ref": reference(run), "test_ref": reference(definition),
@@ -51,11 +70,20 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
                             "ended_at": document["produced_at"], "duration_ms": None,
                             "failure_category": None, "artifact_refs": [report]})
 
-    records.append({**envelope(document, "source_evidence", run_id, revision),
+    evidence_id = f'{run_id}/{report["artifact_id"]}' if details else run_id
+    records.append({**envelope(document, "source_evidence", evidence_id, revision),
                     "schema_version": "source-evidence-v1", "subject_sha": subject,
                     "report": report, "coverage": coverage,
                     "fixture_results": document.get("fixture_results", []),
                     "deployment": document.get("deployment"), "incident": document.get("incident")})
+    if details:
+        records[-1]["report_details"] = details
+    for record in records:
+        record.update({key: document[key] for key in ("source_system", "source_scope") if key in document})
+    incident_records = incident_evidence.records(document, records[-1])
+    if incident_records:
+        records[-1]["incident_source_document"] = document
+        records.extend(incident_records)
     return records
 
 
@@ -75,6 +103,8 @@ def query(records, subject_sha, *, tenant_id, project_id):
     completed = {tuple(reference(item["run_test_ref"]).values()) for item in results}
     unrun = [item for item in planned if tuple(reference(item).values()) not in completed]
     gaps = []
+    for item in evidence:
+        gaps.extend(item.get("report_details", {}).get("gaps", []))
     if not evidence:
         gaps.append("ci_producer_missing")
     elif any(item["coverage"] is None for item in evidence):

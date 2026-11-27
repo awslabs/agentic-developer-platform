@@ -39,24 +39,11 @@ class InsightsCiContractTest(unittest.TestCase):
         paths = pull_request_paths("gateway-ci.yml")
         self.assertFalse(any(fnmatch.fnmatch("modules/insights/emitter/service.py", path) for path in paths))
 
-    def test_optional_only_changes_do_not_deploy_ordinary_insights(self):
+    def test_deployment_requires_explicit_dispatch_and_never_runs_on_merge(self):
         source = (ROOT / ".github/workflows/insights-deploy.yml").read_text()
-        match = re.search(r"(?m)^  push:\s*\n(?P<body>(?:    .*\n|\n)*)", source)
-        self.assertIsNotNone(match)
-        paths = re.findall(r"(?m)^      - ['\"]([^'\"]+)['\"]", match.group("body"))
-
-        def triggers(path):
-            selected = False
-            for pattern in paths:
-                if fnmatch.fnmatchcase(path, pattern.lstrip("!")):
-                    selected = not pattern.startswith("!")
-            return selected
-
-        self.assertTrue(triggers("modules/insights/platform/main.tf"))
-        self.assertTrue(triggers("modules/insights/emitter/service.py"))
-        self.assertTrue(triggers(".github/workflows/insights-deploy.yml"))
-        self.assertFalse(triggers("modules/insights/poc/devlake/mode.py"))
-        self.assertFalse(triggers("modules/insights/tests/devlake_poc/test_s02_intent.py"))
+        self.assertIsNone(re.search(r"(?m)^  (push|pull_request|workflow_run):", source))
+        self.assertIn("  workflow_dispatch:", source)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", source)
 
     def test_schema_design_changes_trigger_insights_ci(self):
         paths = pull_request_paths("insights-ci.yml")
@@ -80,6 +67,87 @@ class InsightsCiContractTest(unittest.TestCase):
                 self.assertIsNotNone(match)
                 for command in commands:
                     self.assertIn(command, match.group("body"))
+
+    def test_history_scenarios_fail_ci_if_missing_or_skipped(self):
+        workflow = (ROOT / ".github/workflows/insights-ci.yml").read_text()
+        self.assertIn('scripts/check-required-history-tests.py "$RUNNER_TEMP/insights-tests.json"', workflow)
+        spec = importlib.util.spec_from_file_location("history_check", ROOT / "modules/insights/scripts/check-required-history-tests.py")
+        history_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(history_check)
+        selection = ["test_story_trace_dataset.StoryTraceDatasetTest." + name
+                     for name in history_check.REQUIRED]
+        selection += ["test_story_trace_integration.StoryTraceIntegrationTest." + name
+                      for name in history_check.REQUIRED_TRACE.values()]
+        selection += ["test_publication_refresh.CommittedIndexTest." + name
+                      for names in history_check.REQUIRED_REFRESH.values() for name in names]
+        selection += ["test_jira_snapshot.JiraSnapshotTest." + name
+                      for names in history_check.REQUIRED_JIRA.values() for name in names]
+        selection += sorted(history_check.REQUIRED_DORA)
+        report = {"selection": selection,
+                  "results": [{"test_id": test_id, "outcome": "passed"} for test_id in selection]}
+        history_check.check(report)
+        with self.assertRaisesRegex(ValueError, "required history scenarios"):
+            history_check.check({**report, "selection": selection[1:]})
+        with self.assertRaisesRegex(ValueError, "required history scenarios"):
+            history_check.check({**report, "results": [*report["results"][1:],
+                                             {"test_id": selection[0], "outcome": "skipped"}]})
+        for scenario in history_check.REQUIRED_TRACE.values():
+            test_id = "test_story_trace_integration.StoryTraceIntegrationTest." + scenario
+            with self.subTest(scenario=scenario):
+                with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                    history_check.check({**report, "selection": [item for item in selection if item != test_id]})
+                with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                    history_check.check({**report, "results": [item for item in report["results"]
+                                         if item["test_id"] != test_id] + [{"test_id": test_id, "outcome": "skipped"}]})
+        for scenario, names in history_check.REQUIRED_REFRESH.items():
+            for name in names:
+                test_id = "test_publication_refresh.CommittedIndexTest." + name
+                with self.subTest(scenario=scenario, name=name):
+                    with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                        history_check.check({**report, "selection": [item for item in selection if item != test_id]})
+                    with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                        history_check.check({**report, "results": [item for item in report["results"]
+                                             if item["test_id"] != test_id] +
+                                             [{"test_id": test_id, "outcome": "skipped"}]})
+
+        for scenario, names in history_check.REQUIRED_JIRA.items():
+            for name in names:
+                test_id = "test_jira_snapshot.JiraSnapshotTest." + name
+                with self.subTest(scenario=scenario, name=name):
+                    with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                        history_check.check({**report, "selection": [item for item in selection if item != test_id]})
+                    with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                        history_check.check({**report, "results": [item for item in report["results"]
+                                             if item["test_id"] != test_id] +
+                                             [{"test_id": test_id, "outcome": "skipped"}]})
+
+        for test_id in history_check.REQUIRED_DORA:
+            with self.subTest(dora_scenario=test_id):
+                with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                    history_check.check({**report, "selection": [item for item in selection if item != test_id]})
+                with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                    history_check.check({**report, "results": [item for item in report["results"]
+                        if item["test_id"] != test_id] + [{"test_id": test_id, "outcome": "skipped"}]})
+
+    def test_jira_go_scenarios_fail_ci_if_missing_or_skipped(self):
+        spec = importlib.util.spec_from_file_location(
+            "collection_check", ROOT / "modules/insights/poc/devlake/scripts/check_collection_contracts.py")
+        collection_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(collection_check)
+        for expected in collection_check.JIRA_CASES.values():
+            cases = [{"Action": "pass", "Test": name} for name in expected]
+            passed = "\n".join(json.dumps(case) for case in cases)
+            collection_check.require_jira_cases(passed, expected)
+            missing = "\n".join(json.dumps(case) for case in cases[1:])
+            with self.assertRaisesRegex(ValueError, "required Jira Go scenarios"):
+                collection_check.require_jira_cases(missing, expected)
+            skipped = "\n".join(json.dumps({**case, "Action": "skip"}) if index == 0 else json.dumps(case)
+                                for index, case in enumerate(cases))
+            with self.assertRaisesRegex(ValueError, "required Jira Go scenarios"):
+                collection_check.require_jira_cases(skipped, expected)
+            subtest_skip = passed + "\n" + json.dumps({"Action": "skip", "Test": cases[0]["Test"] + "/denial"})
+            with self.assertRaisesRegex(ValueError, "required Jira Go scenarios"):
+                collection_check.require_jira_cases(subtest_skip, expected)
 
     def test_image_build_uses_cloud_free_transport_on_arc(self):
         source = (ROOT / ".github/workflows/insights-ci.yml").read_text()

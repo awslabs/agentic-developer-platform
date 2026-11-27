@@ -1,10 +1,22 @@
 # Installed native node transport
 
 These are fixed SSM Command documents for the opt-in native bootstrap contract.
+The Contract parameter uses SSM's `minChars=1` and `maxChars=16384` with a
+base64-character allowlist. SSM rejects a counted regex repetition of 16384;
+the separate length fields preserve the same bound using supported syntax.
+See the [SSM parameter schema](https://docs.aws.amazon.com/systems-manager/latest/userguide/documents-syntax-data-elements-parameters.html).
 `bootstrap-document.json` is SuperplaneNativeBootstrapV1, version 1 (SHA256
-`02e65ce48a37bd18b64550493fcbeb1cdbcab7f57e667469e60779989417e7a2`).
+`713251aa8f03460574adb4b714ffad49257647ba9f8f4a5a64d20c7ace2103c5`).
 `probe-document.json` is SuperplaneNodeProbeV1, version 1 (SHA256
-`41756cc3ea53232d1f22bff56ab5de5e07e9e22fd3a9b8ad6ca372723e0842ef`).
+`f2ac395dc4b1d64cf3b4b52a829a4f68dc1f6c58909028d1e08e1e62ad8cd3fe`).
+The cross-region `hybrid-bootstrap-document-v2.json` is
+SuperplaneHybridBootstrapV2, version 1 (SHA256
+`36a0e401175a04a25458adba47c9c58bf7d3359b00e1859ce38465406704136e`).
+The earlier V1 document is not selected: synchronous SSM execution can be
+interrupted when hybrid nodeadm restarts the SSM agent. V2 starts a bounded
+transient systemd unit on the original node and returns after queueing it; the
+command journal never retries an ambiguous send, and only observed node readiness
+constitutes success. The unit survives an SSM-agent restart, not a host reboot.
 Preserve their exact bytes. No generic shell document or supplied executable is
 accepted. The bootstrap command permits three preflight attempts inside 60 seconds,
 then one nodeadm invocation with AWS_MAX_ATTEMPTS=3, all within the original
@@ -20,6 +32,33 @@ and not writable by group/other. The system binaries, CNI binaries and all dynam
 loader/library dependencies must also be recorded by the reviewed image manifest.
 All installed paths and their ancestors are checked. This intentionally requires
 a prepared image; arbitrary AMIs cannot opt in by supplying a hash.
+
+The hybrid image additionally needs `hybrid-bootstrap-v1`,
+`hybrid_bootstrap_runner.py`, `hybrid_secret_reader.py`,
+`hybrid_secret_contract.py`, and a root-owned regular `/usr/bin/aws` with its
+complete dependencies and hash in the approved manifest. The native
+`/usr/bin/nodeadm` cannot register hybrid nodes. Prepare a separate root-owned
+`/usr/bin/superplane-hybrid-nodeadm` from the reviewed `aws/eks-hybrid` commit
+`ab5348b9ea98bb07f93097f07b9db48688486713`, include it in the installed
+file closure and bind its exact SHA256 and source commit in the approved hybrid
+descriptor. The runner refuses an absent or changed binary before reading the
+activation secret. Producer plan version 3 compiles and installs the hybrid
+binary and wrappers, includes `/usr/bin/aws` and `/usr/bin/systemd-run` in the
+measured closure and refuses either if absent. The compiler image, offline Go
+modules and built binary SHA256 are bound to the approved producer plan.
+The upstream hybrid init also checks installed components and resolves a regional
+artifact manifest. A reviewed image must pin those artifacts and prove the
+private-region bootstrap path before the remote-launch refusal can be removed.
+No runtime `latest` download or package installation is permitted. The fixed
+hybrid runner checks
+the original instance, retrieves only its operation-owned SecureString from the
+target EKS region using its EC2 instance profile, and runs nodeadm with the
+activation code in a private memory-only file descriptor. Neither the SkyPilot
+task, command contract, invocation output nor journal contains the code.
+Effective IAM must restrict the instance role to its exact parameter prefix and
+KMS key; do not enable remote execution without checking these prerequisites.
+This source and offline fixtures do not establish a prepared live image, effective
+IAM, or successful remote GPU joining.
 
 The canonical root-owned `/opt/superplane/node-runtime/manifest.json` has exactly
 `version: 1`, `runtime`, `files`, and `trees`. `runtime` is the approved descriptor's

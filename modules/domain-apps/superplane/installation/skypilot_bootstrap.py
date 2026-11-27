@@ -12,6 +12,23 @@ from pathlib import Path
 import sys
 
 
+EMPTY_AWS_CONFIG = "/skypilot-bootstrap/empty-aws-config"
+
+
+def validate_credential_files():
+    paths = [
+        os.environ.get(key)
+        for key in ("AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE")
+    ]
+    if paths == ["/dev/null", "/dev/null"]:
+        return  # Compatibility with previously installed management-only pods.
+    if paths != [EMPTY_AWS_CONFIG, EMPTY_AWS_CONFIG]:
+        raise RuntimeError("provider credential files must be disabled")
+    path = Path(EMPTY_AWS_CONFIG)
+    if not path.is_file() or path.stat().st_size != 0 or os.access(path, os.W_OK):
+        raise RuntimeError("provider credential config must be empty and read-only")
+
+
 def provider_identity():
     """Attest the backend's own constrained credential source, never the proxy's."""
     path = Path("/provider-identity/identity.json")
@@ -27,11 +44,7 @@ def provider_identity():
     }
     if any(os.environ.get(key) for key in forbidden):
         raise RuntimeError("alternate provider credential sources refused")
-    if any(
-        os.environ.get(key) != "/dev/null"
-        for key in ("AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE")
-    ):
-        raise RuntimeError("provider credential files must be disabled")
+    validate_credential_files()
     from botocore.client import BaseClient
 
     if not getattr(BaseClient._make_api_call, "_superplane_guard", False):
@@ -65,6 +78,16 @@ def provider_identity():
             value["regional_binding_guard"] = 1
         if getattr(BaseClient._make_api_call, "_superplane_gpu_limit", False):
             value["capacity_constraints"] = ["physical_gpu_limit"]
+        if getattr(BaseClient._make_api_call, "_superplane_spot_guard", False):
+            value["spot_guard"] = 1
+        if getattr(BaseClient._make_api_call, "_superplane_native_placement", False):
+            try:
+                from sky.provision.aws import adp_fallback_cleanup
+            except ImportError:
+                adp_fallback_cleanup = None
+
+            if getattr(adp_fallback_cleanup, "NATIVE_SECURITY_GROUPS", False) is True:
+                value["native_placement_guard"] = 1
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value))
     temporary.chmod(0o644)

@@ -1,0 +1,413 @@
+{
+  "version": 2,
+  "issue": 10330,
+  "updated_at": "2026-11-25T03:48:01.681Z",
+  "node_address": "adp-10182-continuous/epic-10182/w2/CI-11",
+  "flow_id": "7619e76c-a31b-4a27-aa09-be9ae8656f09",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep published story evidence correct after integrating the newer base",
+      "status": "done",
+      "taskIds": [
+        "CI-11-verified-implementation-c1",
+        "CI-11-verified-implementation-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P2",
+      "title": "Keep the authorized Product trace usable after integrating the newer base",
+      "status": "done",
+      "taskIds": [
+        "CI-11-verified-implementation-c-wire",
+        "CI-11-verified-implementation-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P3",
+      "title": "Make healthy, delayed and unconfigured feeds distinguishable",
+      "status": "done",
+      "taskIds": [
+        "CI-11-verified-implementation-c2",
+        "CI-11-verified-implementation-t3"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Keep Events and story reads current, bounded and private",
+      "status": "done",
+      "taskIds": [
+        "CI-11-verified-implementation-c3",
+        "CI-11-verified-implementation-t4"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "RP1",
+      "title": "Correct feed status using authoritative collection receipts",
+      "status": "done",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R3",
+        "R1-R3-tests",
+        "R4",
+        "R4-tests"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "RP2",
+      "title": "Keep the stale-edit regression reliable in CI",
+      "status": "done",
+      "taskIds": [
+        "CI-stale-edit-test"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "CI-11-verified-implementation-c1",
+      "kind": "code",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Reconcile Insights publication, runtime and scenario discovery with the current base",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/server.py",
+        "modules/insights/datasets/publisher.py"
+      ],
+      "note": "Prior completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep published story evidence correct after integrating the newer base"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
+    },
+    {
+      "id": "CI-11-verified-implementation-t1",
+      "kind": "test",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Run Insights historical, recovery, security and scenario-discovery tests",
+      "status": "done",
+      "covers": [
+        "CI-11-verified-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_story_trace_integration.py"
+      ],
+      "note": "Prior completion and supplied CI evidence retained; not rerun in this bounded repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep published story evidence correct after integrating the newer base"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and supplied CI evidence retained; not rerun in this bounded repair."
+    },
+    {
+      "id": "CI-11-verified-implementation-c-wire",
+      "kind": "code",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Preserve Product trace rendering and read-route integration with the current base",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx"
+      ],
+      "note": "Prior completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep the authorized Product trace usable after integrating the newer base"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
+    },
+    {
+      "id": "CI-11-verified-implementation-t2",
+      "kind": "test",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Run Product rendering and Gateway authorization regressions",
+      "status": "done",
+      "covers": [
+        "CI-11-verified-implementation-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior completion and supplied CI evidence retained; frontend tests were not repeated.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep the authorized Product trace usable after integrating the newer base"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and supplied CI evidence retained; frontend tests were not repeated."
+    },
+    {
+      "id": "CI-11-verified-implementation-c2",
+      "kind": "code",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Expose authorized, distinct per-feed coverage and freshness states",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/status.py",
+        "modules/gateway/frontend/src/pages/products/ProductInsightEvents.tsx"
+      ],
+      "note": "Prior completion retained; R4 aligns Jira publication status with the newer base contract.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make healthy, delayed and unconfigured feeds distinguishable"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; R4 aligns Jira publication status with the newer base contract."
+    },
+    {
+      "id": "CI-11-verified-implementation-t3",
+      "kind": "test",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Prove SCN-CONT-01 feed states and corrective actions through the API and Product view",
+      "status": "done",
+      "covers": [
+        "CI-11-verified-implementation-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_continuous_feed_status.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsightEvents.test.tsx"
+      ],
+      "note": "Prior UI evidence retained. All 17 mounted feed-status cases pass on the repaired tree.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make healthy, delayed and unconfigured feeds distinguishable"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior UI evidence retained. All 17 mounted feed-status cases pass on the repaired tree."
+    },
+    {
+      "id": "CI-11-verified-implementation-c3",
+      "kind": "code",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Preserve fresh Events and trace completeness under current authorization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/events.py"
+      ],
+      "note": "Prior completion retained; controller-prepared base changes were not modified.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep Events and story reads current, bounded and private"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; controller-prepared base changes were not modified."
+    },
+    {
+      "id": "CI-11-verified-implementation-t4",
+      "kind": "test",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Prove SCN-CONT-02/03 freshness and revocation, then run applicable final CI checks",
+      "status": "done",
+      "covers": [
+        "CI-11-verified-implementation-c3"
+      ],
+      "files": [
+        "modules/insights/tests/test_events.py",
+        "modules/gateway/tests/insights/test_events_route.py"
+      ],
+      "note": "Prior completion retained. Events-route tests pass within the 35-test selection; final-head hosted CI remains controller-owned.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep Events and story reads current, bounded and private"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Events-route tests pass within the 35-test selection; final-head hosted CI remains controller-owned."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Determine remaining backfill from the successful receipt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/status.py"
+      ],
+      "note": "Prior repair retained; existing regression passes.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; existing regression passes."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Honor feeds whose collection contract requires no publication",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/status.py"
+      ],
+      "note": "Prior repair retained. Genuine no-publication Jira cases explicitly set all three publication flags false and pass.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Genuine no-publication Jira cases explicitly set all three publication flags false and pass."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Measure freshness from the validated collection-window end",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/status.py"
+      ],
+      "note": "Prior repair retained; existing window and freshness regressions pass.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; existing window and freshness regressions pass."
+    },
+    {
+      "id": "R1-R3-tests",
+      "kind": "test",
+      "criterion": "AC-05, AC-07",
+      "title": "Verify corrected feed states, watermarks and access boundaries",
+      "status": "done",
+      "covers": [
+        "R1",
+        "R2",
+        "R3"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_continuous_feed_status.py"
+      ],
+      "note": "Existing regressions pass again, including no-publication, authorization, feature-off, continuation and watermark behavior.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Existing regressions pass again, including no-publication, authorization, feature-off, continuation and watermark behavior."
+    },
+    {
+      "id": "CI-stale-edit-test",
+      "kind": "test",
+      "criterion": "Gateway frontend CI",
+      "title": "Keep the stale-edit regression within its existing timeout",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/ProductServices.test.tsx"
+      ],
+      "note": "Prior repair and supplied green frontend CI evidence retained; unchanged and not rerun this turn.",
+      "planStep": {
+        "id": "RP2",
+        "title": "Keep the stale-edit regression reliable in CI"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and supplied green frontend CI evidence retained; unchanged and not rerun this turn."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Honor the Jira publication requirement added by the current base",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/status.py"
+      ],
+      "note": "Includes jira_publication_required in the existing calculation, matching collection-job readback and completion handling. Repair remains uncommitted.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Includes jira_publication_required in the existing calculation, matching collection-job readback and completion handling. Repair remains uncommitted."
+    },
+    {
+      "id": "R4-tests",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Verify Jira transitions from publication pending to current",
+      "status": "done",
+      "covers": [
+        "R4"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_continuous_feed_status.py"
+      ],
+      "note": "Regression failed before the fix. From modules/gateway, `pytest tests/products/test_continuous_feed_status.py tests/insights/test_events_route.py tests/insights/test_publication_route.py -q --tb=short --timeout=60 -o addopts=` passes 35 tests. Full `ruff check src/ tests/ pricing_policy/ deployment_evidence/` and matching `ruff format --check` pass.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Regression failed before the fix. From modules/gateway, `pytest tests/products/test_continuous_feed_status.py tests/insights/test_events_route.py tests/insights/test_publication_route.py -q --tb=short --timeout=60 -o addopts=` passes 35 tests. Full `ruff check src/ tests/ pricing_policy/ deployment_evidence/` and matching `ruff format --check` pass."
+    }
+  ]
+}

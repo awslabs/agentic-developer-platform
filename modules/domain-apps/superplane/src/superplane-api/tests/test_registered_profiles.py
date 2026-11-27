@@ -288,7 +288,14 @@ async def test_operation_probe_reads_registered_target_before_worker_inspection(
             } <= set(query.compile().params.values())
             return Result()
 
-    def admitted(*, credential=None, account_id=None, provider="aws", service="aws"):
+    def admitted(
+        *,
+        credential=None,
+        account_id=None,
+        provider="aws",
+        service="aws",
+        profile_id=None,
+    ):
         request = OperationRequest(
             action="provision",
             idempotency_key="registered-probe",
@@ -298,6 +305,7 @@ async def test_operation_probe_reads_registered_target_before_worker_inspection(
                 "credential_label": "product",
                 "provider": provider,
                 "provider_account_id": account_id or selected["aws_account_id"],
+                **({"registered_profile_id": profile_id} if profile_id else {}),
             },
         )
         return encode_payload(request), payload_digest(request)
@@ -367,6 +375,7 @@ async def test_operation_probe_reads_registered_target_before_worker_inspection(
         admitted(credential="another-connection"),
         admitted(service="gcp"),
         admitted(provider="gcp"),
+        admitted(profile_id="uninstalled-region-profile"),
         (operation.request_payload, "0" * 64),
     ):
         operation.request_payload, operation.plan_digest = payload, digest
@@ -484,9 +493,9 @@ def test_reusable_selector_resolves_only_the_bound_product_and_connection(tmp_pa
         ]
     profiles["second-model"] = profiles["spot-model"]
     path.write_text(render_registered_profiles("org-a", "adp-a", profiles))
-    assert not probe_registered_profiles(path, "org-a", "adp-a", selected, checks)[
-        "available"
-    ]
+    assert probe_registered_profiles(path, "org-a", "adp-a", selected, checks)[
+        "profiles"
+    ] == ["second-model", "spot-model"]
 
 
 def test_missing_runtime_or_consent_never_reports_provisioning(tmp_path):
@@ -602,7 +611,7 @@ async def test_execution_probe_requires_fresh_trusted_checks(tmp_path):
     assert not (await probe(unavailable))["available"]
 
 
-def test_disabled_and_ambiguous_profiles_refuse(tmp_path):
+def test_disabled_profiles_refuse_and_candidates_require_explicit_selection(tmp_path):
     selected = binding()
     path = tmp_path / "profiles.json"
     checks = dict.fromkeys(RUNTIME_CHECKS, True)
@@ -620,9 +629,14 @@ def test_disabled_and_ambiguous_profiles_refuse(tmp_path):
         )
     )
     result = probe_registered_profiles(path, "org-a", "adp-a", selected, checks)
-    assert not result["available"]
-    assert result["profiles"] == []
-    assert "unambiguous_profile" in result["missing"]
+    assert result["available"]
+    assert result["profiles"] == ["first", "second"]
+    assert probe_registered_profiles(
+        path, "org-a", "adp-a", selected, checks, profile_id="second"
+    )["profiles"] == ["second"]
+    assert not probe_registered_profiles(
+        path, "org-a", "adp-a", selected, checks, profile_id="uninstalled"
+    )["available"]
 
 
 @pytest.mark.parametrize("change", [{"spot": False}, {"max_cost_micros": 0}, {}])

@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/agent-context-ci.yml'
       - '.github/workflows/agent-context-deploy.yml'
+      - '.github/workflows/agent-context-declaration-recovery.yml'
+      - '.github/workflows/agent-context-dns-repair.yml'
       - '.github/workflows/agent-context-images-build.yml'
       - '.github/workflows/agent-context-verb-ops.yml'
       - '.github/workflows/agent-context-verify-dispatch.yml'
@@ -50,6 +52,8 @@ on:
     paths:
       - '.github/workflows/agent-context-ci.yml'
       - '.github/workflows/agent-context-deploy.yml'
+      - '.github/workflows/agent-context-declaration-recovery.yml'
+      - '.github/workflows/agent-context-dns-repair.yml'
       - '.github/workflows/agent-context-images-build.yml'
       - '.github/workflows/agent-context-verb-ops.yml'
       - '.github/workflows/agent-context-verify-dispatch.yml'

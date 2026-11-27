@@ -1,0 +1,64 @@
+name: AWS workflow configuration
+description: Use the existing protected OIDC role and read deployment settings from SSM.
+inputs:
+  profile:
+    description: superplane-build, superplane-deploy, superplane-infra, or checks
+    required: true
+  environment:
+    description: Existing protected deployment environment
+    required: true
+  region:
+    description: AWS bootstrap region; configuration must agree with it
+    default: us-east-1
+  account_id:
+    description: Optional explicit target for runners in a different AWS account
+    default: ''
+outputs:
+  parameter:
+    value: ${{ steps.config.outputs.parameter }}
+    description: Canonical AWS configuration parameter
+  version:
+    value: ${{ steps.config.outputs.version }}
+    description: Observed SSM version
+runs:
+  using: composite
+  steps:
+    - name: Discover AWS account and existing role address
+      id: target
+      shell: bash
+      env:
+        CONFIG_PROFILE: ${{ inputs.profile }}
+        CONFIG_ENVIRONMENT: ${{ inputs.environment }}
+        CONFIG_REGION: ${{ inputs.region }}
+        CONFIG_ACCOUNT: ${{ inputs.account_id }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/aws_workflow_config.py" bootstrap \
+          --profile "$CONFIG_PROFILE" --environment "$CONFIG_ENVIRONMENT" \
+          --region "$CONFIG_REGION" --account-id "$CONFIG_ACCOUNT"
+    - uses: ./.github/actions/trusted-build
+      if: inputs.profile == 'superplane-build'
+      with:
+        role_arn: ${{ steps.target.outputs.role_arn }}
+        region: ${{ steps.target.outputs.region }}
+    - uses: ./.github/actions/trusted-deployment
+      if: inputs.profile == 'superplane-deploy' || inputs.profile == 'superplane-infra'
+      with:
+        role_arn: ${{ steps.target.outputs.role_arn }}
+        region: ${{ steps.target.outputs.region }}
+    - uses: ./.github/actions/trusted-checks
+      if: inputs.profile == 'checks'
+      with:
+        role_arn: ${{ steps.target.outputs.role_arn }}
+        region: ${{ steps.target.outputs.region }}
+    - name: Read AWS-owned configuration
+      id: config
+      shell: bash
+      env:
+        CONFIG_PROFILE: ${{ inputs.profile }}
+        CONFIG_ENVIRONMENT: ${{ inputs.environment }}
+        CONFIG_REGION: ${{ steps.target.outputs.region }}
+        CONFIG_ACCOUNT: ${{ steps.target.outputs.account_id }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/aws_workflow_config.py" read \
+          --profile "$CONFIG_PROFILE" --environment "$CONFIG_ENVIRONMENT" \
+          --region "$CONFIG_REGION" --account-id "$CONFIG_ACCOUNT"

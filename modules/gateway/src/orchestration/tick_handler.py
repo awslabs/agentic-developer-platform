@@ -659,6 +659,15 @@ async def _run_locked(factory) -> TickReport:
             completion_report = {"completed": 0, "errors": 1}
         setattr(report, "completion_report", completion_report)
 
+        try:
+            from .supervisor_schedule import wake_stalled_supervisors
+
+            async with factory() as supervisor_session:
+                await wake_stalled_supervisors(supervisor_session)
+                await supervisor_session.commit()
+        except Exception:
+            logger.exception("flow supervision unavailable; delivery decisions remain committed")
+
         setattr(report, _STALL_REPORT_ATTR, stall_report)
         setattr(report, _DISPATCH_REPORT_ATTR, dispatch_report)
         setattr(report, _ENGINE_COMMAND_REPORT_ATTR, engine_command_report)

@@ -2,10 +2,13 @@ package worker
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"strconv"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
 	"github.com/apache/devlake/core/models/common"
+	"github.com/apache/devlake/core/models/domainlayer/devops"
 )
 
 type nativeDomainRow interface {
@@ -58,11 +61,69 @@ func nativeItemsForOrigins(source collection.Source, nativeID uint64, records []
 		}
 		item, err := collection.NativeDomainBatchItem(source, nativeID, record.Revision, row,
 			record.Payload, policyVersion, "devlake-pinned", "schema-v2")
-		if err != nil || seen[item.Key] {
+		if err != nil {
+			return nil, collection.ErrIncomplete
+		}
+		if err := qualifyGithubAttempt(source, nativeID, record, &item); err != nil || seen[item.Key] {
 			return nil, collection.ErrIncomplete
 		}
 		seen[item.Key] = true
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+func qualifyGithubAttempt(source collection.Source, nativeID uint64, record collection.NativeRecord, item *collection.BatchItem) error {
+	if source.Tool != "github" {
+		return nil
+	}
+	var raw struct {
+		ID         json.Number `json:"id"`
+		RunID      json.Number `json:"run_id"`
+		RunAttempt int         `json:"run_attempt"`
+	}
+	if json.Unmarshal(record.Payload, &raw) != nil || raw.RunAttempt < 1 || raw.RunAttempt > 5 {
+		return collection.ErrIncomplete
+	}
+	runID := raw.ID.String()
+	if record.Key.Kind == "workflow_job" {
+		runID = raw.RunID.String()
+	}
+	if parsed, err := strconv.ParseUint(runID, 10, 63); err != nil || parsed == 0 || strconv.FormatUint(parsed, 10) != runID {
+		return collection.ErrIncomplete
+	}
+	if parsed, err := strconv.ParseUint(raw.ID.String(), 10, 63); err != nil || parsed == 0 || strconv.FormatUint(parsed, 10) != raw.ID.String() {
+		return collection.ErrIncomplete
+	}
+	attempt := strconv.Itoa(raw.RunAttempt)
+	var expected string
+	switch record.Key.Kind {
+	case "workflow_run":
+		if item.Key.Kind != "cicd_pipelines" || record.Key.NativeID != runID+":"+attempt {
+			return collection.ErrIncomplete
+		}
+		expected = fmt.Sprintf("github:GithubRun:%d:%s:%s", nativeID, source.Scope, runID)
+	case "workflow_job":
+		if item.Key.Kind != "cicd_tasks" || record.Key.NativeID != runID+":"+attempt+":"+raw.ID.String() {
+			return collection.ErrIncomplete
+		}
+		expected = fmt.Sprintf("github:GithubJob:%d:%s:%s", nativeID, runID, raw.ID.String())
+		var normalized devops.CICDTask
+		if json.Unmarshal(item.NormalizedBytes, &normalized) != nil ||
+			normalized.PipelineId != fmt.Sprintf("github:GithubRun:%d:%s:%s", nativeID, source.Scope, runID) {
+			return collection.ErrIncomplete
+		}
+	default:
+		return collection.ErrIncomplete
+	}
+	if item.Key.NativeID != expected {
+		return collection.ErrIncomplete
+	}
+	if record.Key.Kind == "workflow_run" {
+		item.Key.NativeID = fmt.Sprintf("github:GithubRun:%s:%s:%s:%s", source.ConnectionID, source.Scope, runID, attempt)
+	} else {
+		item.Key.NativeID = fmt.Sprintf("github:GithubJob:%s:%s:%s:%s:%s", source.ConnectionID, source.Scope, runID, attempt, raw.ID.String())
+	}
+	item.FieldMapVersion = "github-actions-v1"
+	return nil
 }

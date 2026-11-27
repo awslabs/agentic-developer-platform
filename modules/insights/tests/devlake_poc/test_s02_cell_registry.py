@@ -41,6 +41,17 @@ class CellRegistryTest(unittest.TestCase):
                                                   "realm_revision", "database_ref", "role_ref", "object_prefix",
                                                   "consumer", "audience")} | {"state": "active", "routing_revision": 1}
 
+    def test_realm_bootstrap_never_widens_or_overwrites_existing_policy(self):
+        for changes in ({"audience": "shared"}, {"realm_revision": 2}):
+            reader = mock.Mock()
+            with self.assertRaisesRegex(ValueError, "initial realm must be private"):
+                self.registry.initialize_private_realm({**self.config, **changes}, read=reader)
+            reader.assert_not_called()
+        for observed in ("", json.dumps({"id": self.config["realm_id"], "revision": 1,
+                                        "descriptor_digest": "foreign-policy"})):
+            with self.assertRaisesRegex(ValueError, "conflicts"):
+                self.registry.initialize_private_realm(self.config, read=lambda *_: observed)
+
     def test_registers_only_after_registered_worker_and_iam_roles_and_reads_back(self):
         calls = []
 

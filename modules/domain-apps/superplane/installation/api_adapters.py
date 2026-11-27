@@ -23,7 +23,10 @@ def validate(env):
     if "api_adapters" not in env:
         return
     adapters = env["api_adapters"]
-    lifecycle = env.get("paid_worker", {}).get("mode") == "native-lifecycle"
+    native = env.get("paid_worker", {}).get("mode") in {
+        "native-lifecycle",
+        "native-controller",
+    }
     closed(adapters, {"vault", "dispatcher", "verification"}, "api_adapters")
     vault, dispatcher, control = (
         adapters[k] for k in ("vault", "dispatcher", "verification")
@@ -69,7 +72,7 @@ def validate(env):
     closed(
         dispatcher,
         {"endpoint", "region", "role_arn", "api_id", "stage"}
-        | ({"operation_database_secret_ref"} if lifecycle else set()),
+        | ({"operation_database_secret_ref"} if native else set()),
         "api_adapters.dispatcher",
     )
     require(
@@ -95,7 +98,7 @@ def validate(env):
         vault["url"] == expected,
         "Evidence endpoint must match the selected producer API",
     )
-    if lifecycle:
+    if native:
         ref = dispatcher["operation_database_secret_ref"]
         closed(ref, {"name", "key"}, "dispatcher.operation_database_secret_ref")
         require(
@@ -117,9 +120,7 @@ def validate(env):
         "dispatcher requires an existing role in the target account",
     )
     if control == {"mode": "organization-bootstrap"}:
-        require(
-            lifecycle, "organization bootstrap control requires native lifecycle mode"
-        )
+        require(native, "organization bootstrap control requires a native worker mode")
         return
     closed(
         control,
@@ -156,6 +157,7 @@ def project(env, docs, *, active=False):
     vault, producer = adapters["vault"], adapters["dispatcher"]
     values = {
         "ADP_GATEWAY_INTERNAL_URL": vault["url"],
+        "ADP_GATEWAY_PUBLIC_URL": env["origin"].rstrip("/") + "/api",
         "ADP_GATEWAY_EVIDENCE_AUTH": vault["auth"],
         "SUPERPLANE_OPERATION_GATEWAY_URL": producer["endpoint"],
         "SUPERPLANE_OPERATION_GATEWAY_REGION": producer["region"],
@@ -165,7 +167,10 @@ def project(env, docs, *, active=False):
         "AWS_EC2_METADATA_DISABLED": "true",
         "AWS_STS_REGIONAL_ENDPOINTS": "regional",
     }
-    if env.get("paid_worker", {}).get("mode") == "native-lifecycle":
+    if env.get("paid_worker", {}).get("mode") in {
+        "native-lifecycle",
+        "native-controller",
+    }:
         values["SUPERPLANE_OPERATION_DB_SCHEMA"] = env["paid_worker"][
             "operation_schema"
         ]
@@ -272,6 +277,18 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
     allowed.add(prefix + "recover-settled-bootstrap")
     original_fifteen = set(allowed)
     allowed.add(prefix + "recover-interrupted-planning")
+    original_sixteen = set(allowed)
+    allowed.update(
+        {
+            prefix + "issue-admission",
+            prefix + "serving-result",
+            prefix.removesuffix("controller-execution/") + "credential-assume-role",
+        }
+    )
+    from .management_workspace import iam_statements
+
+    management_statements = iam_statements(env)
+    observed_management = []
     observed = set()
     for document in documents:
         statements = document.get("Statement", [])
@@ -280,6 +297,9 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
         require(isinstance(statements, list), "API role policy statement is invalid")
         for statement in statements:
             if statement.get("Effect") == "Deny":
+                continue
+            if statement in management_statements:
+                observed_management.append(statement)
                 continue
             action = statement.get("Action")
             resources = statement.get("Resource")
@@ -298,8 +318,14 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
             )
             observed.update(resources)
     require(
+        observed_management == management_statements
+        or (legacy_routes and not observed_management),
+        "API management authority differs from the exact installed actors",
+    )
+    require(
         observed
         in (
+            allowed if management_statements else set(),
             original_three,
             original_six,
             original_seven,
@@ -310,6 +336,7 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
             original_thirteen,
             original_fourteen,
             original_fifteen,
+            original_sixteen,
         )
         if legacy_routes
         else observed == allowed,

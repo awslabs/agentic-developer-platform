@@ -86,6 +86,10 @@ async def resolve_task_model(
     )
     # This transport has no implicit CLI-class default. Enrollment must record
     # an explicit administrator-selected model for the Task persona.
+    if preference is None and persona == "agent-task-flow-supervisor":
+        from src.shared.models.persona_models import PersonaPlatformDefault
+
+        preference = await db.get(PersonaPlatformDefault, persona)
     if preference is None:
         raise ModelPolicyError("task_model_selection_missing")
     model_id = preference.canonical_model_id

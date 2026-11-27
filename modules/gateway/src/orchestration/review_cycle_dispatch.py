@@ -46,13 +46,14 @@ from .startup_recovery import attested_review_startup, is_retryable_bootstrap_fa
 ACTOR = "system:review-cycle"
 
 
-def failed_review(raw):
+def failed_review(raw, *, owner_recovery=False):
     """A terminal failed reviewer continuation may retry within its remaining stage allowance.
 
     This covers the review itself and the reviewer-owned repair the engine hands
     an open defect to (#7482): a reviewer that pushed its repair and then could
     not publish the verdict has exited failed on the same lane, and the bounded
-    retry is the recovery, not a human.
+    retry is the recovery, not a human. Operator-aborted runs qualify only for
+    an explicit owner recovery, verified before dispatch and claim transfer.
     """
     return bool(
         raw
@@ -60,7 +61,10 @@ def failed_review(raw):
         and raw.get("orchestration_continuation_action") in ({"S": "review"}, {"S": "repair"})
         and raw.get("orchestration_continuation_receipt")
         and raw.get("status") == {"S": "completed"}
-        and raw.get("terminal_outcome") in ({"S": "failed"}, {"S": "budget_stopped"})
+        and (
+            raw.get("terminal_outcome") in ({"S": "failed"}, {"S": "budget_stopped"})
+            or (owner_recovery and raw.get("terminal_outcome") == {"S": "aborted"})
+        )
     )
 
 
@@ -441,7 +445,7 @@ class ReviewCycleServices:
 
         return await recovery_snapshot(session, context, node, binding, self, dispatches)
 
-    async def facts(self, session, context, node, binding, dispatches, *, budget_recovery_verified=False):
+    async def facts(self, session, context, node, binding, dispatches, *, owner_recovery_verified=False):
         active = continuation_run_id(dispatches[-1].operation_key) if dispatches else attempt_run_id(node.id, node.attempts)
         raw, grant, inputs, _, meter = await self.authorize(session, context, node, binding, active, Action.REVIEW)
         status = raw.get("status", {}).get("S")
@@ -486,8 +490,8 @@ class ReviewCycleServices:
                 await session.commit()
         current_classification = (dispatches[-1].detail or {}).get("startup_classification") if bootstrap_failed and history else None
         bootstrap_failures = prior_failures + 1 if current_classification is not None else 0
-        review_failed = bool(dispatches) and failed_review(raw)
-        if review_failed and not budget_recovery_verified:
+        review_failed = bool(dispatches) and failed_review(raw, owner_recovery=owner_recovery_verified)
+        if review_failed and not owner_recovery_verified:
             await require_budget_recovery(session, node=node, active_run_id=active, raw=raw, policy=inputs.policy)
         if (status in {"cancelled", "revoked"} and not bootstrap_failed) or (
             status == "completed" and raw.get("terminal_outcome") != {"S": "complete"} and not bootstrap_failed and not review_failed
@@ -872,7 +876,9 @@ class ReviewCycleServices:
                     raise CycleBlockedError("reviewer_model_override_unsupported")
                 recovered_configuration = await verify_reviewer_configuration(session, recovered, org_id=node.org_id, user_id=principal)
             bootstrap_retry = detail.get("bootstrap_retry_of") == detail["active_run_id"] and is_retryable_bootstrap_failure(raw)
-            review_retry = detail.get("review_retry_of") == detail["active_run_id"] and failed_review(raw)
+            review_retry = detail.get("review_retry_of") == detail["active_run_id"] and failed_review(
+                raw, owner_recovery=bool(detail.get("protected_recovery_decision_id"))
+            )
             retained_recovery = False
             released_review_retry = False
             if recovery_id:

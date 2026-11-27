@@ -38,6 +38,28 @@ func pipelineItem(t *testing.T, source Source, id, originalStatus, originalResul
 	return item
 }
 
+func TestGithubNativePipelineKeepsRawStatusAndAttemptEvidence(t *testing.T) {
+	source := expandedSource("github", "native-installation")
+	source.Scope = "42"
+	row := &devops.CICDPipeline{DomainEntity: domainlayer.DomainEntity{Id: "github:GithubRun:1:42:91"},
+		OriginalStatus: "COMPLETED", OriginalResult: "SKIPPED", Status: "DONE"}
+	row.RawDataOrigin = common.RawDataOrigin{RawDataTable: "_raw_github_api_runs",
+		RawDataParams: `{"ConnectionId":1,"Name":"42"}`, RawDataId: 3}
+	raw := json.RawMessage(`{"id":91,"run_attempt":2,"status":"completed","conclusion":"skipped"}`)
+	item, err := NativeDomainBatchItem(source, 1, "attempt-2", row, raw, "policy-1", "github-actions-v1", "schema-v2")
+	if err != nil || item.Key.Kind != "cicd_pipelines" || !bytes.Equal(item.NativeBytes, raw) ||
+		item.RawDataOrigin.RawDataId != 3 || !validItemPayload(item) {
+		t.Fatalf("native run evidence or source values lost: %+v %v", item, err)
+	}
+	if _, err := PrepareSourceBatch("123e4567-e89b-42d3-a456-426614174002", "cell", 2, []BatchItem{item}, []Source{source}); err != nil {
+		t.Fatalf("scoped native run rejected: %v", err)
+	}
+	item.RawDataOrigin.RawDataTable = "_raw_gitlab_api_pipeline_details"
+	if validItemPayload(item) {
+		t.Fatal("foreign raw table accepted as GitHub run")
+	}
+}
+
 func TestNativeRowsSealAndExportExactOriginalValuesAndRawOrigin(t *testing.T) {
 	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
 	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")

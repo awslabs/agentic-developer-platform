@@ -68,6 +68,7 @@ jobs:
           npm test -- --runInBand --runTestsByPath
           src/codex-developer-reporting.test.ts
           src/reporting-text.test.ts
+          src/superplane-foreground.test.ts
           src/components/checkRunStreamer.test.ts
           src/components/checkRunStreamer.token-rotation.test.ts
           src/github-comments.test.ts

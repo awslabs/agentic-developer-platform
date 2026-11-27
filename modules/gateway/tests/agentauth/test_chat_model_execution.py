@@ -65,6 +65,7 @@ class Price:
 
 @pytest.fixture
 async def model(client, runtime, monkeypatch):
+    monkeypatch.setattr(chat_model, "require_chat_scope", AsyncMock())
     monkeypatch.setattr("src.products.work_scope.attach_session_run", AsyncMock(return_value=None))
     run_hash = hashlib.sha256(b"run-user").hexdigest()
     pod = VerifiedPod(
@@ -865,3 +866,46 @@ async def test_ephemeral_assistant_reads_same_owner_memory_through_mounted_gatew
     assert b"Use concise answers" in chat_model_execution.quote_request.await_args.args[0]
     model.service.usage_writer.assert_awaited_once()
     assert model.launch.session_run_id is None
+
+
+@pytest.mark.parametrize("scope_decision", ["allow", "clarify", "redirect", "malformed"])
+@pytest.mark.parametrize("reasoning", [False, True])
+async def test_real_scope_gate_accounts_once_before_answer_or_tools(model, monkeypatch, scope_decision, reasoning):
+    from src.agentauth.chat_scope_guard import PREFIX, require_chat_scope
+
+    monkeypatch.setattr(chat_model, "require_chat_scope", require_chat_scope)
+    monkeypatch.setattr("src.agentauth.chat_scope_guard.selected_product", AsyncMock(return_value=None))
+    classifier = deepcopy(model.provider.return_value)
+    classifier["content"] = [{"type": "text", "text": json.dumps({"decision": scope_decision})}]
+    if reasoning:
+        classifier["content"].insert(0, {"type": "thinking", "thinking": "private classifier reasoning", "signature": "signed"})
+    model.provider.side_effect = [classifier, deepcopy(model.provider.return_value)]
+    first = await invoke(model)
+    expected_status = 200 if scope_decision == "allow" else 503 if scope_decision == "malformed" else 403
+    assert first.status_code == expected_status, first.text
+    assert "private classifier reasoning" not in first.text
+    if scope_decision in {"clarify", "redirect"}:
+        assert first.json()["detail"] == {"error": "chat_scope_" + scope_decision}
+    else:
+        assert '{"decision"' not in first.text
+    if scope_decision == "malformed":
+        failure = first.json()["detail"]
+        assert failure["error"] == "chat_scope_unavailable" and failure["reason"] == "invalid_decision"
+        assert failure["operation_id"].startswith(PREFIX)
+        assert model.service.journal._read("run-user", failure["operation_id"])["reservation_status"] == "settled"
+    calls = 2 if scope_decision == "allow" else 1
+    assert model.provider.await_count == model.service.usage_writer.await_count == calls
+    first_request = model.provider.await_args_list[0].kwargs["request"]
+    assert first_request["max_tokens"] == 1024 and "tools" not in first_request
+    assert "current_user" in first_request["messages"][0]["content"]
+    again = await invoke(model)
+    assert again.status_code == expected_status
+    assert model.provider.await_count == calls
+    assert (
+        model.service.journal._read("run-user", "call-1") is not None
+        if scope_decision == "allow"
+        else model.service.journal._read("run-user", "call-1") is None
+    )
+    collision = await invoke(model, operation_id=PREFIX + "spoof")
+    assert collision.status_code == 404
+    assert model.provider.await_count == calls

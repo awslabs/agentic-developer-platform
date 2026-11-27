@@ -56,6 +56,19 @@ class ConfigurationPopulationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": True}, 'well_architected')
 
+    def test_automatic_remediation_is_opt_in_and_security_only(self):
+        settings, _ = populate_settings(self.profile, self.profile_ref, self.sources, {})
+        self.assertIsNot(settings.get("continuum_auto_remediate"), True)
+        for value in (True, False):
+            settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_remediate": value})
+            self.assertIs(settings["continuum_auto_remediate"], value)
+            self.assertNotIn("continuum_auto_remediate", inherited)
+        for value in ("true", 1, None):
+            with self.assertRaises(ValueError):
+                populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_remediate": value})
+        with self.assertRaises(ValueError):
+            populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_remediate": True}, 'well_architected')
+
     def test_delivery_mode_is_security_only_and_cannot_change_native_selection(self):
         for value in ('pull_request', 'auto_merge'):
             settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {'continuum_delivery_mode': value})

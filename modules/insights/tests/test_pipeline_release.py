@@ -43,6 +43,25 @@ def fixture():
 
 
 class ProductJourneyTests(unittest.TestCase):
+    def test_github_only_oracle_checks_attempt_provenance_and_preserves_legacy_contract(self):
+        evidence = fixture()
+        row = copy.deepcopy(evidence["dataset_rows"][0])
+        row.update(provider="github", native_id="github:GithubRun:example-connection:42:91:2",
+                   status="DONE", result="FAILURE", original_status="completed", original_result="failure")
+        row["source_ref"].update(record_id=row["native_id"], run_id="91", run_attempt=2)
+        evidence["provider_oracle"].update(expected_rows=[copy.deepcopy(row)], missing_fields=[])
+        evidence["dataset_rows"] = [copy.deepcopy(row)]
+        evidence["browser_observation"].update(visible_rows=[copy.deepcopy(row)], unavailable_fields={})
+        evidence["api_pages"][0]["items"] = [copy.deepcopy(row)]
+        evidence["api_pages"][0]["coverage"]["sources"] = [{
+            **evidence["api_pages"][0]["coverage"]["sources"][0], "provider": "github",
+            "connection_id": "example-connection", "scope": "42", "binding_id": "github-binding"}]
+        self.assertEqual([check["status"] for check in release.verify_product_journey(evidence)],
+                         ["pass", "pass", "pass"])
+        evidence["api_pages"][0]["items"][0]["source_ref"]["run_attempt"] = 1
+        with self.assertRaisesRegex(ValueError, "attempt provenance"):
+            release.verify_product_journey(evidence)
+
     def test_independent_oracle_matches_all_observations(self):
         self.assertEqual([check["status"] for check in release.verify_product_journey(fixture())],
                          ["pass", "pass", "pass"])

@@ -404,6 +404,24 @@ export interface SharedProfilePatch {
 }
 export const getSharedProductProfile = (productId: string) =>
   apiClient.get<SharedProductProfile>(`/v1/products/${encodeURIComponent(productId)}/profile`);
+
+export interface InsightsFeedSelection {
+  feed: 'github' | 'gitlab' | 'jira'; binding_id: string; binding_generation: number;
+  mode?: 'repository.story_history.v1' | 'pipeline.runs.v1' | 'backlog.issue_snapshot.v1';
+}
+export interface InsightsPolicy {
+  product_id: string; project_id: string; enabled: boolean; revision: number;
+  feeds: InsightsFeedSelection[]; interval_seconds: number;
+  setup_gaps: { binding_id: string; reason: string }[];
+  sources: (InsightsFeedSelection & { status: string })[];
+}
+const insightsPolicyPath = (productId: string, projectId: string) =>
+  `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/insights-policy`;
+export const getInsightsPolicy = (productId: string, projectId: string) =>
+  apiClient.get<InsightsPolicy>(insightsPolicyPath(productId, projectId));
+export const putInsightsPolicy = (productId: string, projectId: string, policy: Pick<InsightsPolicy, 'enabled' | 'feeds' | 'interval_seconds'> & { expected_revision: number }) =>
+  apiClient.request<InsightsPolicy>(insightsPolicyPath(productId, projectId), { method: 'PUT', body: policy });
+
 export const updateSharedProductProfile = (productId: string, revision: number, patch: SharedProfilePatch, receipt = productReceipt()) =>
   apiClient.request<ProductProfile>(`/v1/products/${encodeURIComponent(productId)}/profile`, {
     method: 'PATCH', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) }, body: { profile_configuration: patch },

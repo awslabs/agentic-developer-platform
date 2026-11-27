@@ -3,6 +3,7 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from src.agentauth.grants import AUTHORITY_GITHUB_EVENT
 from src.products.models import Product, ProductProjectBinding, Project, ProjectRun
 from src.shared.identity.product_scope import product_member, product_visibility_scope
 from src.shared.models.vault import UserCredential
@@ -126,8 +127,21 @@ async def worker_product_scope(db, *, grant, invocation_id):
     if grant is None or not invocation_id:
         raise HTTPException(403, detail={"error": "product_run_required"})
     run = await db.get(ProjectRun, (grant.tenant_id, invocation_id), populate_existing=True)
-    if run is None or run.owner_user_id != grant.authority.human_id or run.flow_id != grant.flow_id:
+    if run is None or run.owner_user_id != grant.authority.human_id or not _run_matches_grant(run, grant):
         raise HTTPException(403, detail={"error": "product_run_required"})
     await require_product_member(db, user_id=run.owner_user_id, org_id=run.tenant_id, product_id=run.product_id)
     await current_project(db, org_id=run.tenant_id, product_id=run.product_id, project_id=run.project_id)
     return run
+
+
+def _run_matches_grant(run, grant):
+    # Standalone GitHub admissions have no orchestration flow. Their protected
+    # EXEC/GRANT uses the event correlation, recorded as the run's parent instead.
+    # Resolve that existing representation without changing immutable attribution.
+    if getattr(grant.authority, "kind", None) == AUTHORITY_GITHUB_EVENT and run.flow_id is None:
+        return (
+            bool(grant.flow_id)
+            and run.parent_run_id == grant.flow_id == grant.authority.reference_id
+            and grant.authority.org_id == grant.tenant_id == run.tenant_id
+        )
+    return run.flow_id == grant.flow_id

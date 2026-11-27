@@ -51,10 +51,14 @@ class PlanProgress(Enum):
     COMPLETE = "complete"
     PREFIX = "prefix"
     UNKNOWN = "unknown"
+    RESOLVED_FAILURE = "resolved_failure"
+    # All submitted effects have known outcomes, including failure/absence.
+    # Missing steps are not completed; inventory must independently establish
+    # ownership and absence before release. Never a continuation or success.
 
 
 async def confirmed_plan_progress(connection, operation_id):
-    """Check digest, complete descriptors and a contiguous confirmed prefix.
+    """Check exact descriptors for a successful prefix or resolved failed subset.
 
     Callers making a write must hold the operation row and lease locks throughout
     this check and the write. Provider uncertainty never authorizes another call.
@@ -93,7 +97,8 @@ async def confirmed_plan_progress(connection, operation_id):
         return PlanProgress.PREFIX
     if not calls or len(calls) > len(steps):
         return PlanProgress.UNKNOWN
-    expected = dict(zip(keys[: len(calls)], steps[: len(calls)]))
+    expected = dict(zip(keys, steps))
+    failed = False
     for call in calls:
         step = expected.get(call["idempotency_key"])
         if (
@@ -103,11 +108,26 @@ async def confirmed_plan_progress(connection, operation_id):
             # this must compare the decoded enum. A raw equality test here read every
             # call that returned any detail as unconfirmed, which is fail-closed for
             # this function but makes a finished plan permanently unfinishable.
-            or stored_outcome(call["outcome"]) != "succeeded"
+            or stored_outcome(call["outcome"]) not in {"succeeded", "failed", "absent"}
             or (call["org_id"], call["workspace_id"])
             != (record.org_id, record.workspace_id)
             or (call["provider"], call["operation_kind"], call["target"])
             != (step.provider, step.operation_kind, step.target)
         ):
             return PlanProgress.UNKNOWN
+        failed = failed or (
+            stored_outcome(call["outcome"]) in {"failed", "absent"}
+            and call_effect(step.operation_kind, provider=step.provider)
+            is not CallEffect.OBSERVES
+        )
+    if failed:
+        # Every actual effect is resolved against the original descriptors. Missing
+        # steps remain missing: this is never successful completion or permission
+        # to continue. Inventory must still prove complete owned absence before
+        # releasing anything, and its seal fences all later creating calls.
+        return PlanProgress.RESOLVED_FAILURE
+    if any(stored_outcome(call["outcome"]) != "succeeded" for call in calls):
+        return PlanProgress.UNKNOWN
+    if {call["idempotency_key"] for call in calls} != set(keys[: len(calls)]):
+        return PlanProgress.UNKNOWN
     return PlanProgress.COMPLETE if len(calls) == len(steps) else PlanProgress.PREFIX

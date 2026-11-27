@@ -167,7 +167,8 @@ async def test_pipeline_policy_revocation_conceals_history(test_client, db_sessi
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("managed", [False, True])
-async def test_unicode_sources_match_real_published_history(test_client, db_session, member, monkeypatch, history_selection, managed):
+@pytest.mark.parametrize("selection", ["single", "same_provider", "pair", "legacy"])
+async def test_unicode_sources_match_real_published_history(test_client, db_session, member, monkeypatch, history_selection, managed, selection):
     modules = Path(__file__).resolve().parents[3]
     monkeypatch.syspath_prepend(str(modules))
     monkeypatch.syspath_prepend(str(modules / "insights" / "tests"))
@@ -182,7 +183,12 @@ async def test_unicode_sources_match_real_published_history(test_client, db_sess
         root.identity_hash = descriptor_digest(root.identity)
     connection_id = bindings[0].credential_id or bindings[0].managed_gitlab_product_id
     bindings[1].native_id = "équipe/<&>\u2028\u2029/build"
+    if selection == "same_provider":
+        bindings[1].provider = "gitlab"
+        bindings[1].kind = "repository"
     await db_session.commit()
+    if selection == "single":
+        bindings = bindings[:1]
     sources = [
         publisher._source_key(
             {
@@ -205,6 +211,11 @@ async def test_unicode_sources_match_real_published_history(test_client, db_sess
     ):
         exported = exported.replace(json.dumps(original), json.dumps(replacement))
     exported = json.loads(exported)
+    source_bindings = {
+        source: {"id": binding.id, "generation": binding.generation, "revision": binding.revision}
+        for source, binding in zip(sources, bindings, strict=True)
+    }
+    exported["page"]["items"][0]["observation"]["binding"] = source_bindings[sources[0]]
     descriptor = exported["policies"][0]
     descriptor["observation_sha256"] = hashlib.sha256(publisher._go_json(exported["page"]["items"][0]["observation"])).hexdigest()
     descriptor["descriptor_sha256"] = ""
@@ -219,6 +230,7 @@ async def test_unicode_sources_match_real_published_history(test_client, db_sess
         window=WINDOW,
         observed_at=WINDOW["end"],
         source_keys=sources,
+        source_bindings=source_bindings if selection != "legacy" else None,
     )
     publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
     publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
@@ -250,11 +262,62 @@ async def test_unicode_sources_match_real_published_history(test_client, db_sess
             return httpx.Response(200, json=result)
 
     monkeypatch.setattr(routes.httpx, "AsyncClient", lambda **options: WorkerClient())
-    response = await test_client.get(f"/engineering-insights/v1/projects/{project_id}/pipelines", params={"product_id": product_id, **WINDOW})
+    params = [("product_id", product_id), *WINDOW.items()]
+    if selection != "legacy":
+        params.extend(("binding_id", binding.id) for binding in reversed(bindings))
+    response = await test_client.get(f"/engineering-insights/v1/projects/{project_id}/pipelines", params=params)
     assert response.status_code == 200, response.text
     assert sent_sources == sorted(sources)
     assert response.json()["coverage"]["status"] == "complete"
     assert [item["native_id"] for item in response.json()["items"]] == ["7"]
+    for source in response.json()["coverage"]["sources"]:
+        binding = next(binding for binding in bindings if binding.id == source["binding_id"])
+        assert source["binding_generation"] == (None if selection == "legacy" else binding.generation)
+        assert source["binding_revision"] == (None if selection == "legacy" else binding.revision)
+        assert source["input_receipts"] == ([] if selection == "legacy" else [{"content_digest": "b" * 64, "batch_id": exported["page"]["batch_id"]}])
+    if not managed:
+        normalized = response.json()
+        normalized["dataset_version"] = "0" * 64
+        encoded = json.dumps(normalized)
+        for original, replacement in (
+            (member.org_id, "tenant"),
+            (product_id, "product"),
+            (project_id, "project"),
+            *((binding.id, f"binding-{index}") for index, binding in enumerate(bindings)),
+            *((binding.credential_id, f"connection-{index}") for index, binding in enumerate(bindings)),
+        ):
+            encoded = encoded.replace(original, replacement)
+        fixture_path = Path(__file__).resolve().parents[2] / "frontend/src/__tests__/fixtures/pipeline-history-asgi.json"
+        normalized = json.loads(encoded)
+        normalized["coverage"]["sources"].sort(key=lambda source: source["binding_id"])
+        assert normalized == json.loads(fixture_path.read_text())[selection]
+
+
+@pytest.mark.asyncio
+async def test_pipeline_history_uses_immutable_pins_and_rejects_foreign_metadata(db_session, member, history_selection):
+    product_id, project_id, bindings, _, _ = history_selection
+    sources = await routes.pipeline_sources(db_session, member, product_id, project_id)
+    pins = {
+        source: {"id": binding.id, "generation": binding.generation, "revision": binding.revision}
+        for source in sources
+        for binding in bindings
+        if json.loads(source)["Tool"] == binding.provider
+    }
+    receipts = [{"content_digest": "b" * 64, "batch_id": "123e4567-e89b-42d3-a456-426614174001"}]
+    coverage = {"sources": sources, "source_bindings": pins, "input_receipts": receipts}
+    bindings[0].revision += 1
+    await db_session.commit()
+    response = json.loads(await routes.pipeline_history_response(db_session, member, project_id, json.dumps({"coverage": coverage}).encode()))
+    assert all(source["binding_revision"] == 1 for source in response["coverage"]["sources"])
+    for corrupted in (
+        {**coverage, "source_bindings": {}},
+        {**coverage, "source_bindings": {**pins, sources[0]: {**pins[sources[0]], "id": "foreign-binding"}}},
+        {**coverage, "source_bindings": {**pins, sources[0]: {**pins[sources[0]], "revision": None}}},
+        {**coverage, "input_receipts": []},
+        {**coverage, "input_receipts": [{"content_digest": "forged", "batch_id": "batch"}]},
+    ):
+        with pytest.raises(ValueError):
+            await routes.pipeline_history_response(db_session, member, project_id, json.dumps({"coverage": corrupted}).encode())
 
 
 @pytest.fixture
@@ -464,11 +527,55 @@ async def test_refresh_preparation_states_are_read_only(test_client, db_session,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("selection", [("gitlab",), ("jenkins",), ("gitlab", "jenkins")])
+async def test_independent_preparation_writes_nothing(test_client, db_session, preparation_selection, selection):
+    product_id, project_id, bindings = preparation_selection
+    chosen = [binding for binding in reversed(bindings) if binding.provider in selection]
+    before = (
+        await db_session.scalar(select(func.count()).select_from(ConnectorCollectionGrant)),
+        await db_session.scalar(select(func.count()).select_from(ProductOperation)),
+    )
+    result = await test_client.get(
+        f"/engineering-insights/v1/projects/{project_id}/pipeline-sources",
+        params=[("product_id", product_id), *(("binding_id", binding.id) for binding in chosen)],
+    )
+    assert result.status_code == 200, result.text
+    assert [source["provider"] for source in result.json()["sources"]] == sorted(selection)
+    assert result.json()["refresh"]["state"] == "consent_required"
+    if len(selection) == 2:
+        fixture = json.loads((Path(__file__).resolve().parents[2] / "frontend/src/__tests__/fixtures/pipeline-preparation-asgi.json").read_text())
+        actual = result.json()
+        assert actual["profile_revision"] >= 1 and actual["generated_at"].endswith("Z")
+        assert all(source["binding_generation"] >= 1 and source["binding_revision"] >= 1 for source in actual["sources"])
+        normalized = {
+            **actual,
+            "product_id": "product",
+            "project_id": "project",
+            "profile_revision": 1,
+            "generated_at": fixture["generated_at"],
+            "sources": [
+                {**source, "binding_id": f"{source['provider']}-binding", "binding_generation": 1, "binding_revision": 1}
+                for source in actual["sources"]
+            ],
+        }
+        assert normalized == fixture
+    assert before == (
+        await db_session.scalar(select(func.count()).select_from(ConnectorCollectionGrant)),
+        await db_session.scalar(select(func.count()).select_from(ProductOperation)),
+    )
+
+
+@pytest.mark.asyncio
 async def test_preparation_rejects_invalid_selection_and_release_revocation(test_client, db_session, member, monkeypatch, preparation_selection):
     product_id, project_id, bindings = preparation_selection
     endpoint = f"/engineering-insights/v1/projects/{project_id}/pipeline-sources"
     params = [("product_id", product_id), *(("binding_id", binding.id) for binding in bindings)]
-    for invalid in (params[:2], params + [("sql", "SELECT * FROM secrets")], [("product_id", product_id), ("binding_id", bindings[0].id)] * 2):
+    for invalid in (
+        params[:1],
+        params + [("sql", "SELECT * FROM secrets")],
+        [("product_id", product_id), ("binding_id", bindings[0].id)] * 2,
+        [("product_id", product_id), *(("binding_id", f"extra-{index}") for index in range(21))],
+    ):
         result = await test_client.get(endpoint, params=invalid)
         assert result.status_code == 422
         assert result.headers["cache-control"] == "no-store"
@@ -488,10 +595,11 @@ async def test_preparation_rejects_invalid_selection_and_release_revocation(test
     )
     db_session.add(duplicate_provider)
     await db_session.commit()
-    invalid_pair = await test_client.get(
+    same_provider = await test_client.get(
         endpoint, params=[("product_id", product_id), ("binding_id", bindings[0].id), ("binding_id", duplicate_provider.id)]
     )
-    assert invalid_pair.status_code == 422 and invalid_pair.json()["error"]["code"] == "invalid_query"
+    assert same_provider.status_code == 200
+    assert {source["binding_id"] for source in same_provider.json()["sources"]} == {bindings[0].id, duplicate_provider.id}
     bindings[0].status = "revoked"
     await db_session.commit()
     revoked_binding = await test_client.get(endpoint, params=params)
@@ -515,6 +623,7 @@ async def test_preparation_rejects_invalid_selection_and_release_revocation(test
 
 @pytest.mark.asyncio
 async def test_pipeline_availability_preserves_empty_and_last_good(test_client, member, monkeypatch):
+    monkeypatch.setattr(routes, "pipeline_history_response", AsyncMock(side_effect=lambda db, actor, project, body: body))
     sources = [
         '{"CellID":"example-cell","TenantID":"example-tenant","ProjectID":"example-project","Tool":"gitlab","ConnectionID":"source","Scope":"job"}'
     ]
@@ -568,6 +677,7 @@ async def test_pipeline_availability_preserves_empty_and_last_good(test_client, 
 
 @pytest.mark.asyncio
 async def test_paged_pipeline_history(test_client, member, monkeypatch):
+    monkeypatch.setattr(routes, "pipeline_history_response", AsyncMock(side_effect=lambda db, actor, project, body: body))
     sources = [
         '{"CellID":"example-cell","TenantID":"example-tenant","ProjectID":"example-project",'
         '"Tool":"gitlab","ConnectionID":"example-source","Scope":"example-scope"}',
@@ -668,6 +778,117 @@ async def test_real_product_project_scope_conceals_unbound_and_missing_projects(
         )
     assert [response.status_code for response in responses] == [404, 404]
     assert responses[0].content == responses[1].content
+
+
+@pytest.mark.asyncio
+async def test_history_selection_forwards_exact_sources_and_requires_unambiguous_default(
+    test_client, db_session, member, monkeypatch, history_selection
+):
+    product_id, project_id, bindings, _, _ = history_selection
+    extra = ProductSourceBinding(
+        tenant_id=member.org_id,
+        project_id=project_id,
+        credential_id=bindings[0].credential_id,
+        kind="repository",
+        provider="gitlab",
+        namespace="example",
+        native_id="another-repository",
+        desired={},
+        observed=bindings[0].observed,
+        status="healthy",
+    )
+    db_session.add(extra)
+    await db_session.commit()
+    endpoint = f"/engineering-insights/v1/projects/{project_id}/pipelines"
+    window = {"product_id": product_id, "start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z"}
+    calls = []
+
+    class WorkerClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *unused):
+            return None
+
+        async def get(self, *unused, **options):
+            selected = [value for key, value in options["params"] if key == "source"]
+            calls.append(selected)
+            return httpx.Response(
+                200,
+                json={
+                    "schema_version": "pipeline-history/1.0",
+                    "product_id": product_id,
+                    "project_id": project_id,
+                    "window": {"start": window["start"], "end": window["end"]},
+                    "coverage": {"status": "complete", "sources": selected},
+                    "items": [],
+                },
+            )
+
+    monkeypatch.setattr(routes.httpx, "AsyncClient", lambda **options: WorkerClient())
+    ambiguous = await test_client.get(endpoint, params=window)
+    assert (ambiguous.status_code, ambiguous.json()["error"]["code"]) == (409, "pipeline_selection_required")
+    assert calls == []
+    for selected_bindings in ([bindings[1]], [bindings[0], extra], [extra, bindings[1], bindings[0]]):
+        params = [*window.items(), *(("binding_id", binding.id) for binding in selected_bindings)]
+        response = await test_client.get(endpoint, params=params)
+        assert response.status_code == 200, response.text
+        expected = await routes.pipeline_sources(
+            db_session, member, product_id, project_id, binding_ids=[binding.id for binding in selected_bindings]
+        )
+        assert calls[-1] == sorted(expected)
+        assert {source["binding_id"] for source in response.json()["coverage"]["sources"]} == {binding.id for binding in selected_bindings}
+    for selection, expected in (
+        (["foreign-binding"], 404),
+        ([bindings[0].id, bindings[0].id], 422),
+        ([f"extra-{index}" for index in range(21)], 422),
+    ):
+        before = len(calls)
+        response = await test_client.get(endpoint, params=[*window.items(), *(("binding_id", identifier) for identifier in selection)])
+        assert response.status_code == expected
+        assert len(calls) == before
+    await db_session.delete(extra)
+    await db_session.commit()
+    legacy = await test_client.get(endpoint, params=window)
+    assert legacy.status_code == 200, legacy.text
+    assert len(calls[-1]) == 2
+
+
+@pytest.mark.asyncio
+async def test_history_rejects_foreign_rows_and_coverage_for_explicit_selection(test_client, db_session, member, monkeypatch, history_selection):
+    product_id, project_id, bindings, _, root = history_selection
+    selected = [bindings[1].id]
+    sources = await routes.pipeline_sources(db_session, member, product_id, project_id, binding_ids=selected)
+    assert sources is not None
+    endpoint = f"/engineering-insights/v1/projects/{project_id}/pipelines"
+    params = {"product_id": product_id, "start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z", "binding_id": selected[0]}
+    body = {
+        "schema_version": "pipeline-history/1.0",
+        "product_id": product_id,
+        "project_id": project_id,
+        "window": {"start": params["start"], "end": params["end"]},
+        "coverage": {"status": "complete", "sources": sources},
+        "items": [],
+    }
+
+    class WorkerClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *unused):
+            return None
+
+        async def get(self, *unused, **options):
+            return httpx.Response(200, json=body)
+
+    monkeypatch.setattr(routes.httpx, "AsyncClient", lambda **options: WorkerClient())
+    body["coverage"]["sources"] = await routes.pipeline_sources(db_session, member, product_id, project_id)
+    mismatched = await test_client.get(endpoint, params=params)
+    assert mismatched.status_code == 404 and "items" not in mismatched.json()
+    body["coverage"]["sources"] = sources
+    body["items"] = [{"provider": "gitlab", "source_ref": root.identity}]
+    foreign = await test_client.get(endpoint, params=params)
+    assert foreign.status_code == 404 and "items" not in foreign.json()
 
 
 @pytest.mark.asyncio

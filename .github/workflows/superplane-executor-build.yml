@@ -50,12 +50,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    env:
-      ACCOUNT_ID: ${{ inputs.account_id || vars.ADP_ACCOUNT_ID }}
-      AWS_REGION: ${{ inputs.region || vars.ADP_DEPLOY_REGION }}
-      PROJECT_NAME: ${{ inputs.project_name || vars.ADP_SUPERPLANE_EXECUTOR_PROJECT }}
-      STATE_BUCKET: ${{ inputs.state_bucket || vars.ADP_STATE_BUCKET }}
-      PYTHON_IMAGE: ${{ inputs.python_image || vars.ADP_SUPERPLANE_PYTHON_IMAGE }}
     steps:
       - name: Refuse an untrusted ref
         run: |
@@ -64,6 +58,39 @@ jobs:
             echo "::error::This workflow requires reviewed main."
             exit 1
           fi
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Establish reviewed build dispatcher identity
+        uses: ./.github/actions/aws-workflow-config
+        with:
+          profile: superplane-build
+          environment: dev
+          region: ${{ inputs.region || 'us-east-1' }}
+          account_id: ${{ inputs.account_id }}
+      - name: Resolve AWS deployment settings
+        env:
+          CONFIG_EXPORT_KEYS: ACCOUNT_ID,AWS_REGION,PROJECT_NAME,STATE_BUCKET,PYTHON_IMAGE
+          CONFIG_ACCOUNT_ID: ${{ inputs.account_id || env.ADP_ACCOUNT_ID }}
+          CONFIG_AWS_REGION: ${{ inputs.region || env.ADP_DEPLOY_REGION }}
+          CONFIG_PROJECT_NAME: ${{ inputs.project_name || env.ADP_SUPERPLANE_EXECUTOR_PROJECT }}
+          CONFIG_STATE_BUCKET: ${{ inputs.state_bucket || env.ADP_STATE_BUCKET }}
+          CONFIG_PYTHON_IMAGE: ${{ inputs.python_image || env.ADP_SUPERPLANE_EXECUTOR_PYTHON_IMAGE || env.ADP_SUPERPLANE_PYTHON_IMAGE }}
+        run: |
+          python3 - <<'PYCONFIG'
+          import os
+          values = {k: os.environ["CONFIG_" + k] for k in os.environ["CONFIG_EXPORT_KEYS"].split(",")}
+          if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in values.values()):
+              raise ValueError("Deployment settings must be single-line values")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.writelines(f"{k}={v}\n" for k, v in values.items())
+          PYCONFIG
 
       - name: Require existing scoped build configuration
         shell: bash
@@ -77,20 +104,6 @@ jobs:
             echo '::error::Existing dev build configuration is missing or invalid' >&2
             exit 1
           }
-
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-
-      - name: Establish reviewed build dispatcher identity
-        uses: ./.github/actions/trusted-build
-        with:
-          role_arn: ${{ vars.ADP_BUILD_ROLE_ARN }}
-          region: ${{ env.AWS_REGION }}
 
       - name: Validate release inputs and existing build target
         shell: bash

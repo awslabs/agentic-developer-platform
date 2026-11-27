@@ -12,6 +12,12 @@
 .product-workspace button:disabled { cursor: not-allowed; opacity: .5; }
 .product-tabs button { padding: 0 0 14px; color: var(--product-muted); white-space: nowrap; border-bottom: 2px solid transparent; }
 .product-tabs button[aria-current] { color: #193d84; border-bottom-color: #245ac4; }
+.insights-events-scroll { overflow-x: auto; }
+.insights-events-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.insights-events-table th, .insights-events-table td { padding: 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--product-line); }
+.insights-events-table th { color: var(--product-muted); font-weight: 600; white-space: nowrap; }
+.insights-events-table td:nth-child(-n+2) { min-width: 160px; }
+.insights-events-table details { min-width: 200px; max-width: 500px; overflow-wrap: anywhere; }
 .product-content-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 22px; align-items: start; }
 /* Surface, border, radius and shadow come from the shared blueprint-card style. */
 .product-card { padding: 24px; min-width: 0; }

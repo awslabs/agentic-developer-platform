@@ -19,14 +19,18 @@ def test_insights_source_selects_only_its_own_release(path):
     assert components_for_paths([path, "modules/gateway/src/api.py"]) == ("gateway-backend", "insights")
 
 
-def test_manifest_reserves_insights_adapter_without_approving_unknown_target():
+def test_manifest_reserves_insights_adapter_without_approving_prepared_target():
     manifest = load_packaged_manifest()
     entry = next(entry for entry in manifest.entries if entry.entry_id == "adp-dev-insights")
     assert entry.status is EntryStatus.UNRESOLVED
     assert entry.workflow.path == ".github/workflows/insights-deploy.yml"
     assert entry.verification_adapter == "insights-health-verification"
     assert ADAPTERS[entry.verification_adapter] == frozenset({"insights"})
-    assert entry.connection_id is None and entry.resource_id is None
+    assert entry.connection_id == manifest.entry("adp-dev-gateway").connection_id
+    assert entry.resource_kind == "eks-namespace"
+    assert entry.resource_id.endswith("/adp-insights")
+    assert entry.artifact_revision is None
+    assert entry.workflow.check_inputs({"image": "unreviewed-image"}) is not None
 
 
 def test_insights_release_accepts_hashed_infrastructure_but_not_false_health():

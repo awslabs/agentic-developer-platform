@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from '@/App';
+import { HttpResponse, http } from 'msw';
+import { server } from '@/mocks/server';
 import { fetchFeatures } from '@/services/features';
 import { createProduct, getProduct, listProducts, listProductScopes, getOnboarding, startOnboarding, listSourceBindings, type ProductProfile } from '@/services/products';
 import * as l5 from '@/services/l5Services';
@@ -213,7 +215,12 @@ describe('production Product routes', () => {
     }
     await userEvent.click(sections.getByRole('link', { name: 'Setup' }));
     expect(screen.queryByRole('navigation', { name: 'Product services' })).not.toBeInTheDocument();
-    if (id === 'security') expect(screen.getByRole('option', { name: 'Penetration testing — Coming soon' })).toBeDisabled();
+    if (id === 'security') {
+      for (const capability of ['Code vulnerabilities', 'Threat modeling', 'Code scanning']) {
+        expect(screen.getByRole('region', { name: `${capability} setup` })).toBeVisible();
+      }
+      expect(screen.queryByText(/Penetration testing/)).not.toBeInTheDocument();
+    }
     if (id === 'finops') expect(within(screen.getByRole('article', { name: 'Cost inquiry' })).getByText('Not available yet')).toBeVisible();
     assertNoRuns();
   });
@@ -255,5 +262,24 @@ describe('production Product routes', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Product unavailable or you do not have access');
     expect(screen.queryByRole('navigation', { name: 'Choose a Product service' })).not.toBeInTheDocument();
     for (const [, , read] of services) expect(read).not.toHaveBeenCalled();
+  });
+
+  it('opens the optional AI Superplane tab using the current Product and project', async () => {
+    vi.mocked(fetchFeatures).mockResolvedValue({ product_profile: true, superplane: true } as Awaited<ReturnType<typeof fetchFeatures>>);
+    vi.mocked(getProduct).mockResolvedValue(profile);
+    server.use(http.get('/api/superplane/v1/workspaces', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      expect(params.get('product_id')).toBe('product-1');
+      expect(params.get('project_id')).toBe('project-1');
+      return HttpResponse.json({ product_id: 'product-1', project_id: 'project-1', workspaces: [], total: 0 });
+    }));
+    await renderApp('/products/product-1/projects/project-1/superplane');
+    expect(await screen.findByRole('heading', { name: 'AI Superplane' })).toBeVisible();
+    expect(await screen.findByText('No workspaces yet.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'AI Superplane', exact: true })).toHaveAttribute('aria-current', 'page');
+    await userEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+    expect(screen.getByLabelText('Workspace name')).toBeVisible();
+    expect(screen.queryByLabelText('AWS account')).not.toBeInTheDocument();
+    assertNoRuns();
   });
 });

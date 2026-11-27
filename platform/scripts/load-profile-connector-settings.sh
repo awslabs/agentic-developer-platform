@@ -19,6 +19,9 @@ load_profile_connector_settings() {
   if [[ "$FEATURE_DEVLAKE_CONNECTORS_ENABLED" == "true" ]]; then
     CONNECTOR_PROFILE_DISCOVERY_URL=$("$settings_reader" "/adp/${settings_environment}/gateway/connector-profile-discovery-url" "")
     CONNECTOR_PROFILE_DISCOVERY_CONSUMER=$("$settings_reader" "/adp/${settings_environment}/gateway/connector-profile-discovery-consumer" "")
+    # Collection through registered native bindings does not need the optional
+    # profile-discovery service. If selected, its URL and consumer remain a pair.
+    [[ -z "$CONNECTOR_PROFILE_DISCOVERY_URL" && -z "$CONNECTOR_PROFILE_DISCOVERY_CONSUMER" ]] && return 0
     [[ "$CONNECTOR_PROFILE_DISCOVERY_URL" =~ ^http://connector-api\.[a-z0-9-]+\.svc\.cluster\.local:8080/v1/profile-discovery$ &&
        "$CONNECTOR_PROFILE_DISCOVERY_CONSUMER" =~ ^[A-Za-z0-9_-]{1,128}$ ]] || { echo "Invalid selected connector profile discovery binding" >&2; return 1; }
   fi

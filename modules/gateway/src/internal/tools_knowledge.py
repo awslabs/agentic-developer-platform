@@ -422,6 +422,65 @@ def require_read_admission(operation, arguments, claims=None):
         raise HTTPException(404, "knowledge tool unavailable")
 
 
+async def discover_catalogue(runtime, binding, request_id):
+    """Refresh only metadata through signed Door transport and protected publication.
+
+    Shared by the IAM mediator and ordinary authenticated tool admission. This
+    never calls a content tool and never consumes caller-supplied schemas.
+    """
+    base = door_config(runtime)
+    target = urlsplit(base)
+    if target.hostname not in {
+        "context-mcp",
+        "context-mcp.agent-context",
+        "context-mcp.agent-context.svc",
+        "context-mcp.agent-context.svc.cluster.local",
+    } or target.port not in {None, 80, 443, 5100}:
+        raise ValueError("private Door transport unavailable")
+    body = canonical({"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": {}})
+    assertion = sign_door_catalogue(body=body, env=runtime.env)
+    response = await forward_door(
+        "POST",
+        base + "/mcp/",
+        {
+            "x-adp-door-catalogue": assertion,
+            "content-type": "application/json",
+            "accept": "application/json, text/event-stream",
+        },
+        body,
+    )
+    answer = decode_response(response, request_id)
+    result = answer.get("result")
+    if not isinstance(result, dict) or result.get("nextCursor") or result.get("isError") is True or "error" in answer:
+        raise ValueError("knowledge discovery unavailable")
+    tools = validate_tools(result.get("tools"))
+    if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
+        tools = [
+            {
+                **tool,
+                "description": tool["description"] + "; Product view=map needs product_id (no target or asset_id)",
+                "inputSchema": {
+                    **tool["inputSchema"],
+                    "properties": {**tool["inputSchema"]["properties"], "view": {"type": "string", "enum": ["map"]}},
+                    "required": [field for field in tool["inputSchema"].get("required", []) if field != "target"],
+                },
+            }
+            if tool["name"] == "understand"
+            else tool
+            for tool in tools
+        ]
+        from src.internal.tools_context_configuration import DESCRIPTORS
+        from src.internal.tools_product_explain import DESCRIPTOR
+        from src.internal.tools_product_trace import DESCRIPTOR as TRACE_DESCRIPTOR
+
+        tools = validate_tools([*tools, *DESCRIPTORS, DESCRIPTOR, TRACE_DESCRIPTOR])
+    if await asyncio.to_thread(current_binding, metadata_only=True) != binding:
+        raise ValueError("knowledge deployment changed")
+    if binding["target_status"] == "READY" and os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID"):
+        await asyncio.to_thread(publish_catalogue, binding=binding, tools=tools, client=runtime.store.client, table_name=runtime.store.table)
+    return tools
+
+
 async def _serve(request: Request, packet: dict, runtime):
     method, request_id = packet["method"], packet.get("id")
     binding = await asyncio.to_thread(current_binding, metadata_only=method != "tools/call")
@@ -454,47 +513,7 @@ async def _serve(request: Request, packet: dict, runtime):
     } or target.port not in {None, 80, 443, 5100}:
         raise ValueError("private Door transport unavailable")
     if method == "tools/list" and params == {}:
-        body = canonical({"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": {}})
-        assertion = sign_door_catalogue(body=body, env=runtime.env)
-        response = await forward_door(
-            "POST",
-            base + "/mcp/",
-            {
-                "x-adp-door-catalogue": assertion,
-                "content-type": "application/json",
-                "accept": "application/json, text/event-stream",
-            },
-            body,
-        )
-        answer = decode_response(response, request_id)
-        result = answer.get("result")
-        if not isinstance(result, dict) or result.get("nextCursor") or result.get("isError") is True or "error" in answer:
-            raise ValueError("knowledge discovery unavailable")
-        tools = validate_tools(result.get("tools"))
-        if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
-            tools = [
-                {
-                    **tool,
-                    "description": tool["description"] + "; Product view=map needs product_id (no target or asset_id)",
-                    "inputSchema": {
-                        **tool["inputSchema"],
-                        "properties": {**tool["inputSchema"]["properties"], "view": {"type": "string", "enum": ["map"]}},
-                        "required": [field for field in tool["inputSchema"].get("required", []) if field != "target"],
-                    },
-                }
-                if tool["name"] == "understand"
-                else tool
-                for tool in tools
-            ]
-            from src.internal.tools_context_configuration import DESCRIPTORS
-            from src.internal.tools_product_explain import DESCRIPTOR
-            from src.internal.tools_product_trace import DESCRIPTOR as TRACE_DESCRIPTOR
-
-            tools = validate_tools([*tools, *DESCRIPTORS, DESCRIPTOR, TRACE_DESCRIPTOR])
-        if await asyncio.to_thread(current_binding, metadata_only=True) != binding:
-            raise ValueError("knowledge deployment changed")
-        if binding["target_status"] == "READY" and os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID"):
-            await asyncio.to_thread(publish_catalogue, binding=binding, tools=tools, client=runtime.store.client, table_name=runtime.store.table)
+        tools = await discover_catalogue(runtime, binding, request_id)
         # The interceptor injects this transport proof after authorization. It
         # is stripped from the public catalogue and never forwarded to Door.
         transported = [

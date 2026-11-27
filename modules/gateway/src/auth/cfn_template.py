@@ -35,6 +35,7 @@ _DEFAULT_TEMPLATE_KEY_V2 = "cfn-templates/aws_role_v2.yaml"
 #: principal. Anything else is treated as the legacy read-only v1 shape.
 ROUTING_TEMPLATE_VERSION = "v2"
 PRODUCT_TEMPLATE_VERSION = "product-v1"
+SUPERPLANE_TEMPLATE_VERSION = "superplane-v1"
 
 
 def _template_bucket() -> str:
@@ -48,6 +49,8 @@ def _template_key(template_version: str = "v1") -> str:
     Each version keeps its own env override so an operator can pin one without
     silently repointing the other.
     """
+    if template_version == SUPERPLANE_TEMPLATE_VERSION:
+        return "cfn-templates/aws_role_superplane_v1.yaml"
     if template_version == PRODUCT_TEMPLATE_VERSION:
         return "cfn-templates/aws_role_product_v1.yaml"
     if template_version == ROUTING_TEMPLATE_VERSION:
@@ -148,6 +151,7 @@ def build_launch_url(
     product_id: str | None = None,
     tenant_id: str | None = None,
     permission_tier: str = "read-only",
+    superplane_target: dict[str, str] | None = None,
 ) -> str:
     """Build a CloudFormation Quick-Create URL pointing at the pre-signed template.
 
@@ -174,10 +178,22 @@ def build_launch_url(
     # v2 has no UserSessionTag parameter (that pin is exactly what it drops), and
     # CloudFormation errors on a parameter the template does not declare — so the
     # key must be omitted, not blanked.
-    if template_version == PRODUCT_TEMPLATE_VERSION:
+    if template_version in (PRODUCT_TEMPLATE_VERSION, SUPERPLANE_TEMPLATE_VERSION):
         if not product_id or not tenant_id:
             raise ValueError("Product role setup requires product and tenant identity")
-        params.update(param_ProductId=product_id, param_TenantId=tenant_id, param_AccessLevel=permission_tier)
+        params.update(param_ProductId=product_id, param_TenantId=tenant_id)
+        if template_version == SUPERPLANE_TEMPLATE_VERSION:
+            if not superplane_target:
+                raise ValueError("Superplane setup requires a saved target")
+            for field, parameter in {
+                "cluster_name": "ClusterName",
+                "vpc_id": "VpcId",
+                "cluster_security_group_id": "ClusterSecurityGroupId",
+                "connection_name": "ConnectionName",
+            }.items():
+                params[f"param_{parameter}"] = superplane_target[field]
+        else:
+            params["param_AccessLevel"] = permission_tier
     elif template_version != ROUTING_TEMPLATE_VERSION:
         params["param_UserSessionTag"] = user_id
 

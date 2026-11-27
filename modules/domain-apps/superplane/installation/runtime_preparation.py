@@ -508,7 +508,10 @@ def compose(request, reviewed, env, lock, operator):
                 "org_id": env["adp_org_id"],
                 "scope": "internal",
                 "role_arn": dispatcher["role_arn"],
-                "credential_scopes": ["domain:operation-producer"],
+                "credential_scopes": [
+                    "domain:operation-producer",
+                    "credential:assume-role",
+                ],
             },
             {
                 "agent_id": operator["worker_registry_id"],

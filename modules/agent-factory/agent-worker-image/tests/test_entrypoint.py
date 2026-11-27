@@ -2209,6 +2209,7 @@ class TestBedrockViaGateway:
 
     @pytest.mark.parametrize("port", [None, "8181"])
     @pytest.mark.parametrize("protected", [False, True])
+    @pytest.mark.parametrize("with_repository_context", [False, True])
     @patch("entrypoint._stop_sigv4_proxy")
     @patch("entrypoint._start_sigv4_proxy")
     @patch("entrypoint._receive_one_message")
@@ -2237,6 +2238,7 @@ class TestBedrockViaGateway:
         tmp_path,
         protected,
         port,
+        with_repository_context,
     ):
         """With ADP_BEDROCK_VIA=gateway + proxy healthy, sets ANTHROPIC_BEDROCK_BASE_URL."""
         from entrypoint import main
@@ -2270,9 +2272,21 @@ class TestBedrockViaGateway:
 
         recovery = {"previous_run_id": "orch:prior", "previous_attempt": 1} if protected else None
         monkeypatch.setenv("ADP_DEVELOPER_RECOVERY_CONTEXT", "stale prior task")
+        monkeypatch.setenv("ADP_REPOSITORY_CONTEXT", "stale prior repository")
+        dispatched = {**SAMPLE_ENVELOPE, "model_resolved": selected_model,
+                      "orchestration": {"developer_recovery": recovery}}
+        if with_repository_context:
+            dispatched["persona"] = "superplane-operator"
+            dispatched["source_ref"] = {**SAMPLE_ENVELOPE["source_ref"], "provider_repository_id": 15}
+            dispatched["repository_context"] = {
+                "schema_version": 1, "status": "resolved", "choices": [],
+                "source": {"provider": "github", "instance": "https://github.com", "repository_id": 15,
+                           "repository": SAMPLE_ENVELOPE["source_ref"]["repo"], "issue": 42},
+                "product": {"id": "product-a", "name": "Product"}, "project": {"id": "project-a", "name": "Project"},
+                "superplane": {"status": "resolved", "workspaces": [{"id": "workspace-a", "name": "Workspace"}], "selected_workspace_id": "workspace-a"},
+            }
         mock_receive_msg.return_value = (
-            json.dumps({**SAMPLE_ENVELOPE, "model_resolved": selected_model,
-                        "orchestration": {"developer_recovery": recovery}}),
+            json.dumps(dispatched),
             "receipt-gw1",
         )
         mock_vault = MagicMock()
@@ -2308,6 +2322,10 @@ class TestBedrockViaGateway:
         assert agent_env["CLAUDE_CODE_SKIP_BEDROCK_AUTH"] == "1"
         assert agent_env["ANTHROPIC_MODEL"] == selected_model
         assert agent_env["ADP_DEVELOPER_RECOVERY_CONTEXT"] == (json.dumps(recovery) if recovery else "")
+        if with_repository_context:
+            assert json.loads(agent_env["ADP_REPOSITORY_CONTEXT"]) == dispatched["repository_context"]
+        else:
+            assert agent_env["ADP_REPOSITORY_CONTEXT"] == ""
         # Must NOT have ANTHROPIC_BASE_URL (that routes to the broken translator)
         assert "ANTHROPIC_BASE_URL" not in agent_env
         if protected:

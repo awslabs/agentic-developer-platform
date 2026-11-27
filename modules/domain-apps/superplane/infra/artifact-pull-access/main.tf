@@ -6,6 +6,16 @@ terraform {
   }
 }
 
+variable "repository_name" {
+  description = "Existing app-owned artifact repository; this root owns only its pull policy."
+  type        = string
+  default     = "adp-superplane-skypilot"
+  validation {
+    condition     = can(regex("^adp-superplane-[a-z0-9-]+$", var.repository_name))
+    error_message = "Select an existing Superplane artifact repository."
+  }
+}
+
 variable "source_registry" {
   description = "Independently verified source account and selected policy operator."
   type = object({
@@ -70,7 +80,7 @@ data "aws_iam_role" "source_operator" {
   name = element(reverse(split("/", var.source_registry.operator_role_arn)), 0)
 }
 data "aws_ecr_repository" "skypilot" {
-  name = "adp-superplane-skypilot"
+  name = var.repository_name
 }
 data "aws_caller_identity" "consumer" {
   provider = aws.consumer
@@ -85,7 +95,7 @@ data "aws_iam_role" "node" {
 }
 
 locals {
-  repository_arn = "arn:aws:ecr:${var.source_registry.region}:${var.source_registry.account_id}:repository/adp-superplane-skypilot"
+  repository_arn = "arn:aws:ecr:${var.source_registry.region}:${var.source_registry.account_id}:repository/${var.repository_name}"
 }
 
 # The existing control-plane state retains the repository, images, lifecycle

@@ -3,12 +3,13 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ProductArchitecture } from '@/components/knowledge/ProductArchitecture';
-import { getProductMap, getProductContextConfiguration, listProductGuides, type ProductContextConfigurationView } from '@/services/knowledge';
+import { getProductMap, listArchitectureViews, getProductContextConfiguration, listProductGuides, type ProductContextConfigurationView } from '@/services/knowledge';
 
-vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), getProductContextConfiguration: vi.fn(), listProductGuides: vi.fn() }));
+vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), listArchitectureViews: vi.fn(), getProductContextConfiguration: vi.fn(), listProductGuides: vi.fn() }));
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(listArchitectureViews).mockResolvedValue([]);
   vi.mocked(getProductMap).mockResolvedValue({ schema_version: 1, product_id: 'product', groups: [], components: [], edges: [],
     coverage: { status: 'partial', omissions: ['no_current_publications'], source_count: 0, analyzed_revisions: [], max_nodes: 200, truncated: false } });
 });
@@ -44,4 +45,15 @@ it('opens guides from Architecture and keeps Chat bound to the same Product', as
   expect(await screen.findByText(/Guides are off for this Product/)).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Explore Product architecture' })).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Ask about this Product' })).toHaveAttribute('href', '/chat?product=product&project=project');
+});
+
+it('opens a saved repository selection and reports missing current indexes', async () => {
+  vi.mocked(getProductContextConfiguration).mockResolvedValue({ product_id: 'product', can_configure: false,
+    availability: { structure: true }, effective: { capabilities: { structure: true } } } as ProductContextConfigurationView);
+  vi.mocked(listArchitectureViews).mockResolvedValue([{ id: 'saved', product_id: 'product', name: 'Backend', source_ids: ['source-a'], created_at: '2026-01-01T00:00:00Z' }]);
+  render(<MemoryRouter><ProductArchitecture productId="product" projectId="project" /></MemoryRouter>);
+  await screen.findByRole('option', { name: 'Backend' });
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Saved architecture view' }), 'saved');
+  expect(await screen.findByText(/Some saved repositories are no longer available/)).toBeVisible();
+  expect(screen.queryByRole('group', { name: 'Repository architecture diagram' })).not.toBeInTheDocument();
 });

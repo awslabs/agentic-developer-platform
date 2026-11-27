@@ -67,7 +67,7 @@ async def test_list_and_detail_share_cluster_observation_and_account():
         )
         db.add(workspace)
         await db.commit()
-        listing = await list_workspaces(None, "workspaces", org_id, db)
+        listing = await list_workspaces(None, view="workspaces", org_id=org_id, db=db)
         row = next(w for w in listing.workspaces if w.id == workspace.id)
         assert row.cluster_health == "Healthy" and row.last_heartbeat is not None
         assert row.account_id == "123456789012" and row.cluster_region == "us-east-1"
@@ -80,6 +80,6 @@ async def test_list_and_detail_share_cluster_observation_and_account():
         # Even a corrupt cross-tenant FK cannot leak the other cluster's reading.
         workspace.cluster_id = foreign.id
         await db.commit()
-        listing = await list_workspaces(None, "workspaces", org_id, db)
+        listing = await list_workspaces(None, view="workspaces", org_id=org_id, db=db)
         row = next(w for w in listing.workspaces if w.id == workspace.id)
         assert row.cluster_name is None and row.last_heartbeat is None

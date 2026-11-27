@@ -38,6 +38,7 @@ from src.auth.l5_schedule_scope import schedule_product_scope, schedule_worker_i
 from src.auth.product_aws_authority import credential_owner_access, product_session_tags
 from src.internal.sts_assume_service import assume_role
 from src.l5_readiness import profile_input_gaps
+from src.l5_security_source_modes import assessment_exclusions
 from src.l5_service_identity import worker_id
 from src.products.l5_admission_capture import GatewayAdmissionSourceClient
 from src.products.models import Product, ProductProjectBinding, Project
@@ -312,7 +313,7 @@ async def current_selection(backend, receipt):
         "visibility": settings["visibility"],
         "classification": settings["classification"],
         "causal_origin": "schedule",
-        "exclusions": settings.get("exclusions", []),
+        "exclusions": assessment_exclusions(settings, capability),
         "monitoring_policy": effective_monitoring(settings),
         "max_bytes": 1024 * 1024 * 1024 if capability in {"code_review", "vulnerability_remediation"} else 6 * 1024 * 1024,
         "max_files": 100000 if capability in {"code_review", "vulnerability_remediation"} else 1000,

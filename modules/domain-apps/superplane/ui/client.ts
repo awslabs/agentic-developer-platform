@@ -135,6 +135,7 @@ export function classify(error: unknown, endpoint: EndpointName): Unavailable {
   const shape = (error ?? {}) as ErrorShape;
   const status = typeof shape.status === 'number' ? shape.status : undefined;
   const message =
+    (endpoint === 'registerExistingCluster' && isRecord(shape.detail) && typeof shape.detail.message === 'string' && shape.detail.message) ||
     (typeof shape.message === 'string' && shape.message) ||
     (typeof shape.error === 'string' && shape.error) ||
     '';
@@ -464,8 +465,27 @@ export function parseConnection(raw: unknown): ProviderConnection | null {
 // The onboarding operations.
 // ---------------------------------------------------------------------------
 
-export function listWorkspaces(guard: ScopeGuard): Promise<Outcome<WorkspaceListResponse>> {
-  return call(guard, 'listWorkspaces', {}, undefined, parseWorkspaceList);
+export function listWorkspaces(guard: ScopeGuard, product?: { product_id: string; project_id: string }): Promise<Outcome<WorkspaceListResponse>> {
+  return call(guard, 'listWorkspaces', {}, undefined, raw => {
+    if (product && (!isRecord(raw) || raw.product_id !== product.product_id || raw.project_id !== product.project_id)) return null;
+    return parseWorkspaceList(raw);
+  }, product);
+}
+
+export interface ManagementWorkspaceRequest {
+  operation_id: string;
+  name: string;
+  product_id: string;
+  project_id: string;
+  placement: 'management';
+}
+
+export function createManagementWorkspace(guard: ScopeGuard, body: ManagementWorkspaceRequest) {
+  return call(guard, 'registerExistingCluster', {}, body, raw => {
+    if (!isRecord(raw) || raw.operation_id !== body.operation_id ||
+        typeof raw.workspace_id !== 'string' || typeof raw.status !== 'string') return null;
+    return { workspaceId: raw.workspace_id, status: raw.status };
+  });
 }
 
 export function getWorkspace(

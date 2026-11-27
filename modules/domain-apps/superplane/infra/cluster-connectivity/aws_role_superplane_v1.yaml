@@ -1,0 +1,338 @@
+# Long-form intrinsics keep this template readable by standard YAML tooling.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Scoped target-side Lattice setup for an existing Superplane EKS cluster
+Parameters:
+  Nickname:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9+=,.@_-]{1,54}'
+  ExternalId:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '[A-Za-z0-9_+=,.@:/-]+'
+  GatewayRolePrincipal:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_+=,.@:/-]+'
+  GatewayAccountId:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_+=,.@:/-]+'
+  ProductId:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_+=,.@:/-]+'
+  TenantId:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_+=,.@:/-]+'
+  ClusterName:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9][A-Za-z0-9_-]{0,99}'
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  ClusterSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  ConnectionName:
+    Type: String
+    AllowedPattern: '[a-z][a-z0-9-]{1,38}[a-z0-9]'
+  SkyPilotOidcIssuer:
+    Type: String
+    Default: ''
+    AllowedPattern: (^$|^oidc\.eks\.[a-z0-9-]+\.amazonaws\.com/id/[A-F0-9]{32}$)
+    Description: Optional existing OIDC issuer trusted only for the installed SkyPilot service account; omit https://.
+  SkyPilotNamespace:
+    Type: String
+    Default: skypilot
+    AllowedPattern: '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+Resources:
+  ProductRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName:
+        Fn::Sub: ADP-Agent-${Nickname}
+      AssumeRolePolicyDocument:
+        Fn::If:
+        - SkyPilotEnabled
+        - Fn::Sub: |
+            {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Principal": {
+                    "AWS": "arn:${AWS::Partition}:iam::${GatewayAccountId}:root"
+                  },
+                  "Action": "sts:AssumeRole",
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:PrincipalArn": "${GatewayRolePrincipal}",
+                      "sts:ExternalId": "${ExternalId}",
+                      "aws:RequestTag/adp:tenant_id": "${TenantId}",
+                      "aws:RequestTag/adp:product_id": "${ProductId}"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Principal": {
+                    "AWS": "arn:${AWS::Partition}:iam::${GatewayAccountId}:root"
+                  },
+                  "Action": "sts:TagSession",
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:PrincipalArn": "${GatewayRolePrincipal}",
+                      "aws:RequestTag/adp:tenant_id": "${TenantId}",
+                      "aws:RequestTag/adp:product_id": "${ProductId}"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Principal": {
+                    "Federated": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/${SkyPilotOidcIssuer}"
+                  },
+                  "Action": "sts:AssumeRoleWithWebIdentity",
+                  "Condition": {
+                    "StringEquals": {
+                      "${SkyPilotOidcIssuer}:aud": "sts.amazonaws.com",
+                      "${SkyPilotOidcIssuer}:sub": "system:serviceaccount:${SkyPilotNamespace}:skypilot-api"
+                    }
+                  }
+                }
+              ]
+            }
+        - Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Principal:
+              AWS:
+                Fn::Sub: arn:${AWS::Partition}:iam::${GatewayAccountId}:root
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:PrincipalArn:
+                  Ref: GatewayRolePrincipal
+                sts:ExternalId:
+                  Ref: ExternalId
+                aws:RequestTag/adp:tenant_id:
+                  Ref: TenantId
+                aws:RequestTag/adp:product_id:
+                  Ref: ProductId
+          - Effect: Allow
+            Principal:
+              AWS:
+                Fn::Sub: arn:${AWS::Partition}:iam::${GatewayAccountId}:root
+            Action: sts:TagSession
+            Condition:
+              StringEquals:
+                aws:PrincipalArn:
+                  Ref: GatewayRolePrincipal
+                aws:RequestTag/adp:tenant_id:
+                  Ref: TenantId
+                aws:RequestTag/adp:product_id:
+                  Ref: ProductId
+      Policies:
+      - PolicyName: SuperplaneTargetConnectivity
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: DescribeSelectedCluster
+            Effect: Allow
+            Action: eks:DescribeCluster
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
+          - Sid: RegionalNetworkReads
+            Effect: Allow
+            Action:
+            - ec2:DescribeVpcs
+            - ec2:DescribeVpcAttribute
+            - ec2:DescribeSubnets
+            - ec2:DescribeSecurityGroups
+            - ec2:DescribeSecurityGroupRules
+            - ec2:DescribeNetworkInterfaces
+            - vpc-lattice:GetResourceGateway
+            - vpc-lattice:GetResourceConfiguration
+            - vpc-lattice:ListTagsForResource
+            - ram:GetResourceShares
+            - ram:GetResourceShareAssociations
+            - ram:ListResources
+            - ram:ListPrincipals
+            - ram:ListResourceSharePermissions
+            Resource: '*'
+            Condition:
+              StringEquals:
+                aws:RequestedRegion:
+                  Ref: AWS::Region
+          - Sid: CreateGatewayInSelectedVpc
+            Effect: Allow
+            Action: vpc-lattice:CreateResourceGateway
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:vpc-lattice:${AWS::Region}:${AWS::AccountId}:resourcegateway/*
+            Condition:
+              StringEquals:
+                vpc-lattice:VpcId:
+                  Ref: VpcId
+                aws:RequestTag/ManagedBy: superplane-cluster-connectivity
+                aws:RequestTag/Connection:
+                  Ref: ConnectionName
+          - Sid: CreateTaggedLatticeAndShare
+            Effect: Allow
+            Action:
+            - vpc-lattice:CreateResourceConfiguration
+            - ram:CreateResourceShare
+            Resource: '*'
+            Condition:
+              StringEquals:
+                aws:RequestedRegion:
+                  Ref: AWS::Region
+                aws:RequestTag/ManagedBy: superplane-cluster-connectivity
+                aws:RequestTag/Connection:
+                  Ref: ConnectionName
+              ForAllValues:StringEquals:
+                ram:RequestedPrincipals:
+                - Ref: GatewayAccountId
+              ForAllValues:ArnLike:
+                ram:RequestedResourceArns:
+                - Fn::Sub: arn:${AWS::Partition}:vpc-lattice:${AWS::Region}:${AWS::AccountId}:resourceconfiguration/*
+          - Sid: ManageTaggedLattice
+            Effect: Allow
+            Action:
+            - vpc-lattice:UpdateResourceGateway
+            - vpc-lattice:DeleteResourceGateway
+            - vpc-lattice:UpdateResourceConfiguration
+            - vpc-lattice:DeleteResourceConfiguration
+            - vpc-lattice:PutResourcePolicy
+            - vpc-lattice:GetResourcePolicy
+            - vpc-lattice:DeleteResourcePolicy
+            Resource:
+            - Fn::Sub: arn:${AWS::Partition}:vpc-lattice:${AWS::Region}:${AWS::AccountId}:resourcegateway/*
+            - Fn::Sub: arn:${AWS::Partition}:vpc-lattice:${AWS::Region}:${AWS::AccountId}:resourceconfiguration/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/ManagedBy: superplane-cluster-connectivity
+                aws:ResourceTag/Connection:
+                  Ref: ConnectionName
+          - Sid: ManageTaggedShares
+            Effect: Allow
+            Action:
+            - ram:UpdateResourceShare
+            - ram:DeleteResourceShare
+            - ram:AssociateResourceShare
+            - ram:DisassociateResourceShare
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ram:${AWS::Region}:${AWS::AccountId}:resource-share/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/ManagedBy: superplane-cluster-connectivity
+                aws:ResourceTag/Connection:
+                  Ref: ConnectionName
+              ForAllValues:StringEquals:
+                ram:RequestedPrincipals:
+                - Ref: GatewayAccountId
+              ForAllValues:ArnLike:
+                ram:RequestedResourceArns:
+                - Fn::Sub: arn:${AWS::Partition}:vpc-lattice:${AWS::Region}:${AWS::AccountId}:resourceconfiguration/*
+          - Sid: TagLatticeAtCreation
+            Effect: Allow
+            Action: vpc-lattice:TagResource
+            Resource:
+            - Fn::Sub: arn:${AWS::Partition}:vpc-lattice:${AWS::Region}:${AWS::AccountId}:resourcegateway/*
+            - Fn::Sub: arn:${AWS::Partition}:vpc-lattice:${AWS::Region}:${AWS::AccountId}:resourceconfiguration/*
+            Condition:
+              StringEquals:
+                vpc-lattice:CreateAction:
+                - CreateResourceGateway
+                - CreateResourceConfiguration
+                aws:RequestTag/ManagedBy: superplane-cluster-connectivity
+                aws:RequestTag/Connection:
+                  Ref: ConnectionName
+          - Sid: TagNamedShare
+            Effect: Allow
+            Action: ram:TagResource
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ram:${AWS::Region}:${AWS::AccountId}:resource-share/*
+            Condition:
+              StringEquals:
+                ram:ResourceShareName:
+                  Ref: ConnectionName
+                aws:RequestTag/ManagedBy: superplane-cluster-connectivity
+                aws:RequestTag/Connection:
+                  Ref: ConnectionName
+              StringEqualsIfExists:
+                aws:ResourceTag/ManagedBy: superplane-cluster-connectivity
+                aws:ResourceTag/Connection:
+                  Ref: ConnectionName
+          - Sid: CreateSecurityGroupInSelectedVpc
+            Effect: Allow
+            Action: ec2:CreateSecurityGroup
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/${VpcId}
+          - Sid: CreateTaggedSecurityGroup
+            Effect: Allow
+            Action: ec2:CreateSecurityGroup
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*
+            Condition:
+              StringEquals:
+                aws:RequestTag/ManagedBy: superplane-cluster-connectivity
+                aws:RequestTag/Connection:
+                  Ref: ConnectionName
+          - Sid: CreateTaggedNetworkRules
+            Effect: Allow
+            Action:
+            - ec2:AuthorizeSecurityGroupIngress
+            - ec2:AuthorizeSecurityGroupEgress
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group-rule/*
+            Condition:
+              StringEquals:
+                aws:RequestTag/ManagedBy: superplane-cluster-connectivity
+                aws:RequestTag/Connection:
+                  Ref: ConnectionName
+          - Sid: TagCreatedNetworkResources
+            Effect: Allow
+            Action: ec2:CreateTags
+            Resource:
+            - Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*
+            - Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group-rule/*
+            Condition:
+              StringEquals:
+                ec2:CreateAction:
+                - CreateSecurityGroup
+                - AuthorizeSecurityGroupIngress
+                - AuthorizeSecurityGroupEgress
+          - Sid: ManageTaggedGatewayGroup
+            Effect: Allow
+            Action:
+            - ec2:DeleteSecurityGroup
+            - ec2:AuthorizeSecurityGroupEgress
+            - ec2:RevokeSecurityGroupEgress
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/ManagedBy: superplane-cluster-connectivity
+                aws:ResourceTag/Connection:
+                  Ref: ConnectionName
+          - Sid: ClusterIngress
+            Effect: Allow
+            Action:
+            - ec2:AuthorizeSecurityGroupIngress
+            - ec2:RevokeSecurityGroupIngress
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${ClusterSecurityGroupId}
+      Tags:
+      - Key: adp:product_id
+        Value:
+          Ref: ProductId
+      - Key: adp:tenant_id
+        Value:
+          Ref: TenantId
+Outputs:
+  RoleArn:
+    Value:
+      Fn::GetAtt:
+      - ProductRole
+      - Arn
+Conditions:
+  SkyPilotEnabled:
+    Fn::Not:
+    - Fn::Equals:
+      - Ref: SkyPilotOidcIssuer
+      - ''

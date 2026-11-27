@@ -7,6 +7,7 @@ mutation. SDK clients are region-explicit and every call revalidates authority.
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 from urllib.parse import urlsplit
 
@@ -14,6 +15,37 @@ from harness_jobs.identity import OperationRefused
 
 from .network_journal import NetworkJournal, NetworkPending
 from .network_plan import canonical
+
+
+def require_hybrid_ranges(cluster, remote):
+    configured = cluster.get("remoteNetworkConfig")
+    if not isinstance(configured, dict):
+        raise OperationRefused("EKS hybrid network ranges unavailable")
+    for key, expected in (
+        ("remoteNodeNetworks", remote["node_cidr"]),
+        ("remotePodNetworks", remote["pod_cidr"]),
+    ):
+        ranges = configured.get(key)
+        try:
+            if not isinstance(ranges, list) or not 1 <= len(ranges) <= 32:
+                raise ValueError("invalid remote networks")
+            cidrs = []
+            for network in ranges:
+                if (
+                    not isinstance(network, dict)
+                    or set(network) != {"cidrs"}
+                    or not isinstance(network["cidrs"], list)
+                    or not 1 <= len(network["cidrs"]) <= 32
+                ):
+                    raise ValueError("invalid remote network")
+                for cidr in network["cidrs"]:
+                    if not isinstance(cidr, str):
+                        raise ValueError("invalid CIDR")
+                    cidrs.append(str(ipaddress.IPv4Network(cidr)))
+            if len(set(cidrs)) != len(cidrs) or expected not in cidrs:
+                raise ValueError("unapproved remote network")
+        except (TypeError, ValueError):
+            raise OperationRefused("EKS hybrid network ranges differ from approval")
 
 
 class Network:
@@ -246,6 +278,7 @@ class Network:
             not in {vpc.get("clusterSecurityGroupId"), *vpc.get("securityGroupIds", [])}
         ):
             raise OperationRefused("private EKS network differs from approved cluster")
+        require_hybrid_ranges(cluster, remote["network"])
         await self.dns(region, remote["dns"])
 
     async def dns(self, region, config):

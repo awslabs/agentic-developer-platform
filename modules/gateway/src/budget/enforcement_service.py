@@ -1254,7 +1254,14 @@ class BudgetEnforcementService:
         context._run_scope_reservations = scopes
         context._budget_admission_targets = [*targets, *scopes]
         store = self._get_reservations()
-        if not store.enabled or not await store.observe(request_id, targets + scopes):
+        # Turning off cap checks must not discard a trustworthy request ceiling.
+        # A missing/expired quote still creates an explicitly unknown observation.
+        maximum = None
+        if context._policy_quote is not None and await self._confirm_policy_quote(context) is None:
+            maximum = context._policy_quote.maximum_cost_usd
+        observed = store.enabled and await store.observe(request_id, targets + scopes, maximum_usd=maximum)
+        context._budget_observation_bounded = bool(observed and maximum is not None)
+        if not observed:
             # Persist missing observation so a later ON cannot trust stale totals.
             # This records no amount and changes no existing reservation.
             key = flow_key(binding.tenant_id, binding.flow_id) if binding and binding.flow_id else "global"
@@ -1417,6 +1424,11 @@ class BudgetEnforcementService:
         already stopped.
         """
         if not context._budget_enforcement_enabled and (not usage_known or (context._policy_flow_target is not None and actual_cost_usd is None)):
+            if context._budget_observation_bounded:
+                # The entire provider ceiling was retained atomically at admission.
+                # Keep it on cancellation, upstream error or missing final usage;
+                # a subsequent trusted receipt can replace it with the actual cost.
+                return
             # Preserve all unbounded markers. No missing receipt becomes $0.
             async with self._get_session(accounting=True) as session:
                 if await session.get(BudgetAccountingGap, request_id) is None:

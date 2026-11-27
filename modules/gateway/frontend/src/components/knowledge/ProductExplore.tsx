@@ -7,10 +7,11 @@ import { sourceLabel } from './sourceLabel';
 import { IndexedAt } from './IndexedAt';
 import { ProductComponentTrace } from './ProductComponentTrace';
 import { AssetTypeIcon } from './AssetTypeIcon';
-import { getProductMap, type ProductMap } from '@/services/knowledge';
+import { ArchitectureDiagram } from './ArchitectureDiagram';
+import { getProductMap, saveArchitectureView, type ProductMap } from '@/services/knowledge';
 
-export function ProductExplore({ productId, emptyState, refreshKey = 0, onRefresh }: {
-  productId: string; emptyState?: ReactNode; refreshKey?: number; onRefresh?: () => void;
+export function ProductExplore({ productId, emptyState, refreshKey = 0, onRefresh, sourceIds, onSaved }: {
+  productId: string; emptyState?: ReactNode; refreshKey?: number; onRefresh?: () => void; sourceIds?: string[]; onSaved?: () => void;
 }) {
   const [map, setMap] = useState<ProductMap | null>(null);
   const [repository, setRepository] = useState('');
@@ -18,12 +19,19 @@ export function ProductExplore({ productId, emptyState, refreshKey = 0, onRefres
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [saveName, setSaveName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState('');
+  const [saveRequest, setSaveRequest] = useState<{ key: string; id: string } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     setMap(null);
     setRepository('');
     setSelection(null);
+    setSaveStatus('');
+    setSaveName('');
+    setSaveRequest(null);
     setLoading(true);
     setError(false);
     void getProductMap(productId, controller.signal)
@@ -33,8 +41,32 @@ export function ProductExplore({ productId, emptyState, refreshKey = 0, onRefres
     return () => controller.abort();
   }, [productId, revision, refreshKey]);
 
-  const activeMap = map?.product_id === productId ? map : null;
+  const currentMap = map?.product_id === productId ? map : null;
+  const activeMap = currentMap && sourceIds ? {
+    ...currentMap,
+    groups: currentMap.groups.filter(group => sourceIds.includes(group.source_id)),
+    components: currentMap.components.filter(node => sourceIds.includes(node.source_id)),
+    edges: currentMap.edges.filter(edge => sourceIds.includes(edge.source_id)),
+  } : currentMap;
+  const diagram = activeMap && repository ? {
+    ...activeMap, groups: activeMap.groups.filter(group => group.id === repository),
+    components: activeMap.components.filter(node => node.group_id === repository),
+    edges: activeMap.edges.filter(edge => activeMap.components.some(node => node.group_id === repository && node.id === edge.from_id)
+      && activeMap.components.some(node => node.group_id === repository && node.id === edge.to_id)),
+  } : activeMap;
+  const save = async () => {
+    if (!diagram?.components.length || !saveName.trim()) return;
+    const sources = diagram.groups.map(group => group.source_id).sort();
+    const key = JSON.stringify([productId, saveName.trim(), sources]);
+    const id = saveRequest?.key === key ? saveRequest.id : crypto.randomUUID();
+    setSaveRequest({ key, id }); setSaving(true); setSaveStatus('');
+    try { await saveArchitectureView(productId, id, saveName.trim(), sources); setSaveStatus('Saved under Product Architecture. This view follows the latest authorized index.'); onSaved?.(); }
+    catch { setSaveStatus('The view could not be saved. Refresh the map and try again.'); }
+    finally { setSaving(false); }
+  };
   const selected = activeMap?.components.find(component => component.id === selection && (!repository || component.group_id === repository));
+  const selectedCalls = activeMap?.edges.filter(edge => edge.from_id === selected?.id || (selected?.type === 'file' &&
+    activeMap.components.some(node => node.id === edge.from_id && node.source_id === selected.source_id && node.file === selected.file))) ?? [];
   const groups = activeMap?.groups.filter(group => !repository || group.id === repository) ?? [];
   return <section aria-label="Explore Product architecture" className="mb-6">
     <Card>
@@ -59,8 +91,17 @@ export function ProductExplore({ productId, emptyState, refreshKey = 0, onRefres
             {activeMap.groups.map(group => <option key={group.id} value={group.id}>{sourceLabel(group.name)}</option>)}
           </select>
         </label>}
+        {sourceIds && sourceIds.some(id => !currentMap?.groups.some(group => group.source_id === id)) &&
+          <p role="status">Some saved repositories are no longer available in the current index.</p>}
+        {diagram && <ArchitectureDiagram map={diagram} selected={selection} onSelect={setSelection} />}
+        {!!diagram?.components.length && <form className="my-3 flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void save(); }}>
+          <input aria-label="Architecture view name" placeholder="View name" maxLength={120} value={saveName} disabled={saving}
+            onChange={event => setSaveName(event.target.value)} className="rounded border px-3 py-2 dark:bg-gray-900" />
+          <Button type="submit" variant="secondary" disabled={saving || !saveName.trim()}>{saving ? 'Saving…' : 'Save view'}</Button>
+        </form>}
+        {saveStatus && <p role="status" className="mb-3 text-sm">{saveStatus}</p>}
         <div className="grid min-w-0 gap-4 md:grid-cols-2">
-          <div aria-label="Architecture components">
+          <div aria-label="Architecture components" className="max-h-80 overflow-y-auto">
             {groups.map(group => <div key={group.id} className="mt-4">
               <h4 className="flex items-center gap-2 font-semibold"><AssetTypeIcon type="repo" /> {sourceLabel(group.name)}</h4>
               <details className="text-sm"><summary className="cursor-pointer">Indexed revision</summary><p className="break-all">{group.analyzed_revision}</p></details>
@@ -83,13 +124,13 @@ export function ProductExplore({ productId, emptyState, refreshKey = 0, onRefres
               </li>)}</ol>
               </details>
               <h5 className="mt-3 font-semibold">Calls from this component</h5>
-              <ul>{activeMap.edges.filter(edge => edge.from_id === selected.id).map(edge => {
+              <ul>{selectedCalls.map(edge => {
                 const related = activeMap.components.find(component => component.id === edge.to_id);
                 return related && <li key={edge.id}><Button type="button" variant="ghost" onClick={() => setSelection(related.id)}>
                   Follow call to {related.name}</Button></li>;
               })}</ul>
-              {!activeMap.edges.some(edge => edge.from_id === selected.id) && <p>No outgoing calls are shown in this map.</p>}
-              <ProductComponentTrace key={selected.id} productId={productId} target={selected.record_id} sourceId={selected.source_id} revision={selected.analyzed_revision} />
+              {!selectedCalls.length && <p>No outgoing calls are shown in this map.</p>}
+              {selected.type !== 'file' && <ProductComponentTrace key={selected.id} productId={productId} target={selected.record_id} sourceId={selected.source_id} revision={selected.analyzed_revision} />}
             </article> : activeMap.components.length > 0 && <p>Select a component to inspect its responsibility, evidence and supported calls.</p>}
           </div>
         </div>

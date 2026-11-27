@@ -84,6 +84,17 @@ def test_distinct_installer_and_runtime_credential_authority(environment, releas
     assert "credential-registration-database" not in json.dumps(deployment)
     assert "readinessProbe" in pod["containers"][0]
     job = registration_job(env, lock, str(uuid4()))
+    assert (
+        job["spec"]["template"]["metadata"]["annotations"][
+            "karpenter.sh/do-not-disrupt"
+        ]
+        == "true"
+    )
+    assert "karpenter.sh/do-not-disrupt" not in rendered[-1]["spec"]["template"][
+        "metadata"
+    ].get("annotations", {})
+    assert job["spec"]["activeDeadlineSeconds"] == 600
+    assert job["spec"]["backoffLimit"] == 0
     installer = job["spec"]["template"]["spec"]
     assert installer["containers"][0]["args"] == ["--register"]
     assert (

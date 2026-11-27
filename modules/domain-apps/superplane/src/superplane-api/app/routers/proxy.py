@@ -1,6 +1,8 @@
 """Workspace observations and governed controller deployment operations."""
 
 import uuid
+import asyncio
+from pydantic import BaseModel, ConfigDict, Field
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.routing import APIRoute
@@ -11,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_session
 from app.middleware.auth import get_current_org
 from app.models.deployment import Deployment
+from app.models.workspace import Workspace
 from app.schemas.proxy import (
     CancelWorkloadRequest,
     CreateBatchRequest,
@@ -23,6 +26,8 @@ from app.schemas.proxy import (
     NodeInfo,
     NodeListResponse,
 )
+import logging
+
 from app.services import deployment_operations
 from app.services.provisioning import ProvisioningRefused, ProvisioningUnavailable
 from app.services.workspace_namespace import (
@@ -37,6 +42,9 @@ from app.services.proxy import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 class DeploymentRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
@@ -49,6 +57,14 @@ class DeploymentRoute(APIRoute):
                 OperationRefused,
                 NamespaceResolutionError,
             ) as error:
+                reason = " ".join(str(error)[:2000].split())
+                logger.warning(
+                    "Deployment request refused: method=%s path=%s type=%s reason=%s",
+                    request.method,
+                    request.url.path,
+                    type(error).__name__,
+                    "".join(char for char in reason if char.isprintable()),
+                )
                 raise HTTPException(409, str(error)) from None
             except ProvisioningUnavailable as error:
                 raise HTTPException(503, str(error)) from None
@@ -63,6 +79,21 @@ router = APIRouter(prefix="/workspaces", tags=["proxy"], route_class=DeploymentR
 
 def _handle_proxy_error(exc):
     return HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+async def workload_destination(db, org_id, workspace_id):
+    """Read governed workload state against its validated registered target."""
+    workspace = await db.scalar(
+        select(Workspace).where(
+            Workspace.id == workspace_id, Workspace.org_id == org_id
+        )
+    )
+    if workspace is not None and workspace.status == "registered":
+        from app.services.registered_dispatch import registered_destination
+
+        destination, _ = await registered_destination(db, org_id, workspace_id)
+        return destination[0], destination[1]
+    return await get_workspace_cluster(workspace_id, org_id, db)
 
 
 @router.get("/{workspace_id}/nodes", response_model=NodeListResponse)
@@ -136,7 +167,7 @@ async def list_deployments(
     db: AsyncSession = Depends(get_session),
     request: Request = None,
 ):
-    workspace, _ = await get_workspace_cluster(workspace_id, org_id, db)
+    workspace, _ = await workload_destination(db, org_id, workspace_id)
     namespace = resolve_workspace_namespace(workspace)
     records = (
         await db.scalars(
@@ -269,7 +300,7 @@ async def list_batch(
     org_id: uuid.UUID = Depends(get_current_org),
     db: AsyncSession = Depends(get_session),
 ):
-    workspace, _ = await get_workspace_cluster(workspace_id, org_id, db)
+    workspace, _ = await workload_destination(db, org_id, workspace_id)
     namespace = resolve_workspace_namespace(workspace)
     rows = (
         await db.scalars(
@@ -304,7 +335,7 @@ async def get_batch(
     org_id: uuid.UUID = Depends(get_current_org),
     db: AsyncSession = Depends(get_session),
 ):
-    workspace, cluster = await get_workspace_cluster(workspace_id, org_id, db)
+    workspace, cluster = await workload_destination(db, org_id, workspace_id)
     intent = await deployment_operations.intent_for(
         db, org_id, workspace_id, job_id, workload_kind="batch"
     )
@@ -451,6 +482,21 @@ async def get_batch_result(
     return await read(request, db, org_id, workspace_id, job_id)
 
 
+@router.get("/{workspace_id}/deployments/{dep_id}/result")
+async def get_serving_result(
+    workspace_id: uuid.UUID,
+    dep_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    org_id: uuid.UUID = Depends(get_current_org),
+    db: AsyncSession = Depends(get_session),
+):
+    from app.services.serving_results import read
+
+    response.headers["Cache-Control"] = "no-store"
+    return await read(request, db, org_id, workspace_id, dep_id)
+
+
 @router.get("/{workspace_id}/batch-jobs/{job_id}/accounting")
 async def batch_accounting(
     workspace_id: uuid.UUID,
@@ -479,3 +525,50 @@ async def serving_accounting(
 
     response.headers["Cache-Control"] = "no-store"
     return await accounting(request, db, org_id, workspace_id, dep_id, kind="serving")
+
+
+class DirectCapacityAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: str = Field(
+        pattern=r"^(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-(?:0|[1-9][0-9]*))$"
+    )
+
+
+async def direct_capacity_response(
+    request, db, org_id, workspace_id, dep_id, action=None
+):
+    from app.services.direct_execution import execute
+
+    try:
+        async with asyncio.timeout(25):
+            return await execute(request, db, org_id, workspace_id, dep_id, action)
+    except TimeoutError:
+        raise HTTPException(
+            503,
+            "capacity request timed out; observe its original operation before retrying",
+        ) from None
+
+
+@router.post("/{workspace_id}/deployments/{dep_id}/execution")
+async def direct_capacity_action(
+    workspace_id: uuid.UUID,
+    dep_id: uuid.UUID,
+    body: DirectCapacityAction,
+    request: Request,
+    org_id: uuid.UUID = Depends(get_current_org),
+    db: AsyncSession = Depends(get_session),
+):
+    return await direct_capacity_response(
+        request, db, org_id, workspace_id, dep_id, body.action
+    )
+
+
+@router.get("/{workspace_id}/deployments/{dep_id}/execution")
+async def direct_capacity_observation(
+    workspace_id: uuid.UUID,
+    dep_id: uuid.UUID,
+    request: Request,
+    org_id: uuid.UUID = Depends(get_current_org),
+    db: AsyncSession = Depends(get_session),
+):
+    return await direct_capacity_response(request, db, org_id, workspace_id, dep_id)

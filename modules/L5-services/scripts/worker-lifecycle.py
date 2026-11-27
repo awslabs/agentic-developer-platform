@@ -345,7 +345,7 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
     return {"roles": roles, "queues": queues}
 
 def auxiliary_names(environment, service):
-    return tuple(f"adp-{environment}-l5-devops-{kind}" for kind in ("native", "readback")) if service == "devops" else ()
+    return tuple(f"adp-{environment}-l5-devops-{kind}" for kind in ("native", "readback", "alarms")) if service == "devops" else ()
 
 
 def auxiliary_state(names, primary, account):
@@ -385,6 +385,10 @@ def auxiliary_state(names, primary, account):
             {"Effect": "Deny", "Action": network, "Resource": "*",
              "Condition": {"ArnEquals": {"lambda:SourceFunctionArn": arn}}},
         ]}
+        if name.endswith("-alarms"):
+            expected["Statement"][3]["Resource"] = f"arn:aws:execute-api:{region}:{account}:{gateway_id}/*/POST/internal/v1/l5/devops/alarm-admissions"
+            expected["Statement"].append({"Effect": "Allow", "Action": ["sqs:SendMessage"],
+                "Resource": f"arn:aws:sqs:{region}:{account}:{name}-failures"})
         if aws("iam", "get-role-policy", "--role-name", name, "--policy-name", name).get("PolicyDocument") != expected:
             raise ValueError("DevOps event policy differs from its reviewed module")
         rule = aws("events", "describe-rule", "--name", name)

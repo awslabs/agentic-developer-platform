@@ -95,8 +95,15 @@ def operation_handoff(
     budget_usd,
     deadline_utc,
     retention,
+    workload_kind="serving",
 ):
     """Keep operation limits beside, not inside, a SkyPilot task."""
+    if workload_kind not in {"serving", "batch"}:
+        raise InvalidRequest("workload kind must be serving or batch")
+    if workload_kind == "serving":
+        validate_model_requirements(requirements)
+    elif requirements is not None:
+        raise InvalidRequest("batch handoff must not include model assumptions")
     if not all(
         isinstance(value, str) and value.strip() for value in (workspace, target)
     ):
@@ -121,32 +128,65 @@ def operation_handoff(
         raise InvalidRequest("retention must be retain or cleanup")
     resources = task["resources"]
     choices = resources.get("any_of", [resources])
-    if not resources["use_spot"] or any(
-        choice.get("cloud") != "aws" or not choice.get("region") for choice in choices
-    ):
-        raise InvalidRequest("operation handoff requires AWS Spot and allowed regions")
-    regions = list(dict.fromkeys(choice["region"] for choice in choices))
-    return {
+    provider = choices[0].get("cloud") if choices else None
+    aws = (
+        provider == "aws"
+        and type(resources["use_spot"]) is bool
+        and all(
+            choice.get("cloud") == "aws"
+            and (
+                "region" not in choice
+                or re.fullmatch(r"[a-z]{2}-[a-z]+-\d", choice["region"])
+            )
+            for choice in choices
+        )
+    )
+    nebius = (
+        provider == "nebius"
+        and type(resources["use_spot"]) is bool
+        and all(
+            choice.get("cloud") == "nebius"
+            and re.fullmatch(r"[a-z]{2}-[a-z]+\d", choice.get("region", ""))
+            for choice in choices
+        )
+        and len({choice["region"] for choice in choices}) == 1
+    )
+    if not (aws or nebius):
+        raise InvalidRequest(
+            "operation handoff requires an explicit AWS purchase mode, "
+            "or one explicitly selected Nebius region"
+        )
+    regions = list(
+        dict.fromkeys(choice["region"] for choice in choices if "region" in choice)
+    )
+    if regions and any("region" not in choice for choice in choices):
+        raise InvalidRequest("Do not mix unrestricted and region-restricted choices")
+    handoff = {
         "status": "planned-not-submitted",
         "task": task,
-        "model_requirements": requirements,
-        "sizing": model_sizing(**requirements),
         "operation": {
             "workspace": workspace,
             "target": target,
             "eks_region": eks_region,
-            "provider": "aws",
-            "spot": True,
+            "provider": provider,
+            "spot": resources["use_spot"],
             "allowed_regions": regions,
             "budget_usd": str(budget),
             "deadline_utc": deadline_utc,
             "retention": retention,
             "join_path_by_region": {
-                region: "native" if region == eks_region else "hybrid"
+                region: "native"
+                if provider == "aws" and region == eks_region
+                else "hybrid"
                 for region in regions
             },
         },
     }
+    if workload_kind == "serving":
+        handoff.update(
+            model_requirements=requirements, sizing=model_sizing(**requirements)
+        )
+    return handoff
 
 
 def capacity_task(
@@ -224,9 +264,17 @@ def capacity_task(
             raise InvalidRequest("regions must be distinct AWS regions")
     if model_requirements is not None:
         validate_model_requirements(model_requirements)
-        if clouds not in (["aws"], ("aws",)) or not spot or not (region or regions):
+        aws_model = tuple(clouds) == ("aws",)
+        nebius_model = (
+            tuple(clouds) == ("nebius",)
+            and isinstance(region, str)
+            and re.fullmatch(r"[a-z]{2}-[a-z]+\d", region)
+            and not regions
+        )
+        if not (aws_model or nebius_model):
             raise InvalidRequest(
-                "model planning requires AWS, allowed regions and Spot"
+                "model planning requires AWS with an explicit purchase mode, "
+                "or one explicitly selected Nebius region"
             )
         sizing = model_sizing(**model_requirements)
         if set(sizing["minimum_gpu_count"]) != {
@@ -276,6 +324,9 @@ def main(argv=None):
     parser.add_argument("--cloud", dest="clouds", action="append", default=[])
     parser.add_argument("--region", action="append", dest="regions", default=[])
     parser.add_argument("--model-requirements", type=argparse.FileType("r"))
+    parser.add_argument(
+        "--workload-kind", choices=("serving", "batch"), default="serving"
+    )
     parser.add_argument("--handoff-output", type=Path)
     parser.add_argument("--workspace")
     parser.add_argument("--target")
@@ -289,6 +340,8 @@ def main(argv=None):
     parser.add_argument("--spot", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.workload_kind == "batch" and args.model_requirements is not None:
+            raise InvalidRequest("batch handoff must not include model assumptions")
         model_requirements = (
             validate_model_requirements(json.load(args.model_requirements))
             if args.model_requirements
@@ -327,13 +380,12 @@ def main(argv=None):
             args.retention,
         )
         if any(field is not None for field in operation_fields):
-            if (
-                any(field is None for field in operation_fields)
-                or model_requirements is None
-            ):
+            if any(field is None for field in operation_fields):
                 raise InvalidRequest(
-                    "handoff requires model assumptions, output, workspace, target, EKS region, budget, deadline and retention"
+                    "handoff requires output, workspace, target, EKS region, budget, deadline and retention"
                 )
+            if args.workload_kind == "serving" and model_requirements is None:
+                raise InvalidRequest("serving handoff requires model assumptions")
             handoff = operation_handoff(
                 task,
                 model_requirements,
@@ -343,6 +395,7 @@ def main(argv=None):
                 budget_usd=args.budget_usd,
                 deadline_utc=args.deadline_utc,
                 retention=args.retention,
+                workload_kind=args.workload_kind,
             )
             args.handoff_output.write_text(json.dumps(handoff, indent=2) + "\n")
     except (InvalidRequest, ValueError, TypeError) as exc:

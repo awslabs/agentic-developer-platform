@@ -1,6 +1,8 @@
 """Authority-free live transport proof before enabling native operation delivery."""
 
+import base64
 import json
+import ssl
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -18,16 +20,47 @@ for host in v['https']:
         assert addresses and {item[4][0] for item in addresses}==set(expected), 'private service DNS differs from reviewed endpoint interfaces'
     else:
         assert addresses and all(ipaddress.ip_address(item[4][0]).is_global for item in addresses), 'public service DNS resolved outside allowed public IPv4'
+    context=ssl.create_default_context(cadata=v.get('https_ca',{}).get(host))
     with socket.create_connection(addresses[0][4],timeout=10) as transport:
-        with ssl.create_default_context().wrap_socket(transport,server_hostname=host):
+        with context.wrap_socket(transport,server_hostname=host):
             pass
 addresses=socket.getaddrinfo(v['database_host'],5432,family=socket.AF_INET,type=socket.SOCK_STREAM)
 assert addresses and {item[4][0] for item in addresses}=={v['database_ip']}, 'database DNS differs from reviewed private peer'
-for host,port in [v['gateway'],[v['database_host'],5432]]:
+for host,port in [v['gateway'],[v['database_host'],5432], *v.get('tcp',[])]:
     with socket.create_connection((host,port),timeout=10):
         pass
 print(json.dumps({'version':1,'reachable':True,'recipe_sha256':v['recipe_sha256']}))
 """
+
+
+def workspace_ca(env):
+    """Select one reviewed target CA; never add it to other service trust."""
+    endpoint = env["paid_worker"]["egress"]["workspace"]["endpoint"]
+    tenant = (
+        env.get("controller_profiles", {}).get("tenants", {}).get(env["org_id"], {})
+    )
+    profiles = [
+        profile
+        for workspace in tenant.get("workspaces", {}).values()
+        for profile in workspace.values()
+    ] + [profile["plan"] for profile in tenant.get("registered_profiles", {}).values()]
+    selected = [
+        profile.get("certificate_authority")
+        for profile in profiles
+        if profile.get("endpoint") == endpoint
+    ]
+    require(
+        selected
+        and all(isinstance(ca, str) and ca for ca in selected)
+        and len(set(selected)) == 1,
+        "Workspace probe requires one exact profile CA",
+    )
+    try:
+        pem = base64.b64decode(selected[0], validate=True).decode("ascii")
+        ssl.create_default_context(cadata=pem)
+    except (ValueError, TypeError, UnicodeError, ssl.SSLError):
+        require(False, "Workspace probe profile CA is invalid")
+    return pem
 
 
 def verified_private_hosts(installer):
@@ -108,7 +141,7 @@ def verify_network(installer):
     if not native_egress.enabled(env):
         return None
     worker = env["paid_worker"]
-    rule_set = native_egress.rules(env)
+    rule_set = native_egress.rules(getattr(installer, "network_environment", env))
     private_hosts = verified_private_hosts(installer)
     response = installer.json(
         installer.aws(
@@ -163,6 +196,15 @@ def verify_network(installer):
         "database_ip": worker["egress"]["database"]["cidr"].split("/")[0],
         "recipe_sha256": digest(rule_set),
     }
+    if worker["mode"] == "native-controller":
+        workspace = worker["egress"]["workspace"]
+        host = urlsplit(workspace["endpoint"]).hostname
+        targets["https"] = sorted({*targets["https"], host})
+        private_hosts[host] = workspace["ipv4_addresses"]
+        targets["https_ca"] = {host: workspace_ca(env)}
+        targets["tcp"] = [
+            [f"skypilot-api.{env['skypilot_namespace']}.svc.cluster.local", 46580]
+        ]
     if private_hosts:
         targets["private_https"] = private_hosts
     name = "superplane-network-probe-" + uuid4().hex[:12]

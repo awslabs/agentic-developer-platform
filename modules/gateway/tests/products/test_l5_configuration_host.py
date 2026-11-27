@@ -2401,7 +2401,7 @@ async def test_devops_policy_read_and_select_content_addressed_observation(
 @pytest.mark.parametrize(
     "mutation,code",
     [
-        ("expired", "access_policy_expired"),
+        ("expired", "resource_revalidation_failed"),
         ("partial", "access_policy_unverified"),
         ("tampered", "access_policy_unverified"),
         ("revoked", "not_found"),
@@ -2420,6 +2420,10 @@ async def test_devops_policy_rejects_invalid_current_authority(
 ):
     from src import l5_devops_access_policy
 
+    # Expiry now requires fresh AWS proof. A failed readback must still reject
+    # access; other invalid authority must reject before attempting that read.
+    readback = AsyncMock(side_effect=HTTPException(409, detail={"code": "resource_revalidation_failed"}))
+    monkeypatch.setattr("src.l5_devops_resource_revalidation.revalidate", readback)
     scope, operation_id = retained_devops_access_policy
     receipt = await db_session.get(DevopsSpaceIntent, (l5_owner.org_id, operation_id))
     observation = {**receipt.resource_observation}
@@ -2456,6 +2460,7 @@ async def test_devops_policy_rejects_invalid_current_authority(
     )
     assert response.status_code in {404, 409}, response.text
     assert response.json()["detail"]["code"] == code
+    assert readback.await_count == (1 if mutation == "expired" else 0)
 
 
 @pytest.mark.asyncio

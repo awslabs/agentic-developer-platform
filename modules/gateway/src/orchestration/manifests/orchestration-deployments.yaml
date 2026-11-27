@@ -257,24 +257,27 @@ entries:
   - entry_id: adp-dev-insights
     status: unresolved
     unresolved_reason: >-
-      Platform owner must verify the dev environment connection, cluster and
-      adp-insights namespace by readback, configure the protected deployment
-      environment and runner permissions, then approve an exact service image
-      and matching workflow revision. Until services run with ready pods, D3
-      deliberately refuses an infra-only release. Prod needs a separate approval.
-    connection_id: ~
+      The dev-platform connection and adp-insights namespace were verified.
+      Complete the optional Insights deployment identity and workload IAM
+      admission, verify protected workflow configuration, then approve exact
+      service image inputs before enabling this target. The accepted flow must
+      include this connection. Ready workloads and release evidence remain
+      required; infrastructure alone does not establish live acceptance.
+    connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
     component_selectors:
       - insights
-    resource_kind: ~
-    resource_id: ~
+    resource_kind: eks-namespace
+    resource_id: adp-dev-eks-cluster/adp-insights
     workflow:
       path: .github/workflows/insights-deploy.yml
-      definition_revision: 42904b64f819bc528bc5f81d3a02f3f1f9bf3953
+      definition_revision: dbba9958c7e9248ff7bbfef621a960a15ebba017
+      correlation_input: adp_correlation
       allowed_inputs:
         environment:
           - dev
         stage:
           - emitter
+          - worker
           - distiller
         mode:
           - apply

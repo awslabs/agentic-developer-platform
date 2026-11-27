@@ -68,3 +68,43 @@ async def test_project_holds_remain_persistent_and_need_project_receipt():
         assert await client.hget(target.key(), "__settled__") == "7.25:1000000000000000"
         assert await client.hget(target.key(), "retained:other") == before["retained:other"]
         assert await store.snapshot(target) is None
+
+
+async def test_off_mode_ceiling_survives_missing_finalization_and_ignores_spending_caps():
+    from dataclasses import replace
+
+    async with fakeredis.aioredis.FakeRedis(decode_responses=True) as client:
+        now = [1000]
+        store = ReservationStore(None, 86400, client=client, clock=lambda: now[0])
+        flow = ReservationTarget("tenant", "flow", "flow:one:models", "run", "lifetime", Decimal(1), require_initialization=True)
+        project = project_target("tenant", "project")
+        await store.reserve("__initialized__", Decimal(0), [replace(flow, require_initialization=False)])
+        await store.initialize_project_meter(project, Decimal(7))
+        assert await store.observe("failed", [flow, project], maximum_usd=Decimal(30))
+        assert (await store.snapshot(flow)).total_usd == 30  # Off allows exposure above the cap.
+        assert (await store.snapshot(project)).total_usd == 37
+        before = {t.key(): await client.hgetall(t.key()) for t in [flow, project]}
+        # No finalizer ran. Passing the usual pending deadline cannot erase the bound.
+        now[0] += 3601
+        assert (await store.snapshot(flow)).total_usd == 30
+        assert (await store.snapshot(project)).total_usd == 37
+        assert not await store.observe("failed", [flow, project], maximum_usd=Decimal(1))
+        assert {t.key(): await client.hgetall(t.key()) for t in [flow, project]} == before
+        # Restoring enforcement uses the retained ceiling and refuses further spend.
+        assert not (await store.reserve("next", Decimal(1), [flow])).admitted
+        await store.reconcile("failed", Decimal(".25"), [flow])
+        await store.release_project_receipt("failed", Decimal(".25"), project)
+        assert (await store.snapshot(flow)).total_usd == Decimal(".25")
+        assert (await store.snapshot(project)).total_usd == Decimal("7.25")
+        assert await client.ttl(project.key()) == -1
+
+
+@pytest.mark.parametrize("maximum", [Decimal(0), Decimal(-1), Decimal("NaN"), Decimal("Infinity")])
+async def test_invalid_off_mode_ceiling_cannot_create_accounting(maximum):
+    async with fakeredis.aioredis.FakeRedis(decode_responses=True) as client:
+        store = ReservationStore(None, 120, client=client)
+        target = project_target("tenant", "project")
+        await store.initialize_project_meter(target, Decimal(7))
+        before = await client.hgetall(target.key())
+        assert not await store.observe("invalid", [target], maximum_usd=maximum)
+        assert await client.hgetall(target.key()) == before

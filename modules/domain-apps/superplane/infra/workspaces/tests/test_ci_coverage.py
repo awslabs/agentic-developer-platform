@@ -214,9 +214,15 @@ def test_no_suite_uses_syntax_the_pinned_terraform_cannot_load(
     """Suites still pinned to 1.9.8 may not use constructs it rejects at init."""
     offenders: list[str] = []
     for root_module in ROOT_MODULES:
-        # This leg uses verified 1.14.0 plan-time mocks for prevent_destroy
-        # resources. The version assertion below guards this sole exception.
-        if root_module.name == "control-plane":
+        # Control-plane needs plan-time mocks; connectivity and its execution
+        # prerequisites need Terraform >= 1.10. These use the 1.14.0 pin below.
+        if root_module.name in {
+            "control-plane",
+            "cluster-connectivity",
+            "execution-prerequisites",
+            "management-credentials",
+            "management-hybrid",
+        }:
             continue
         for suite in sorted(root_module.glob("tests/*.tftest.hcl")):
             for number, line in enumerate(
@@ -253,11 +259,11 @@ def test_the_pinned_terraform_version_is_still_what_this_guard_assumes() -> None
     versions = re.findall(r"terraform_version:\s*(.+)", tests_job.group(1))
 
     assert versions == [
-        "${{ matrix.name == 'control-plane' && '1.14.0' || '1.9.8' }}"
+        "${{ (matrix.name == 'control-plane' || matrix.name == 'cluster-connectivity' || matrix.name == 'execution-prerequisites' || matrix.name == 'management-credentials' || matrix.name == 'management-hybrid') && '1.14.0' || '1.9.8' }}"
     ], (
         f"{PLAN_LANE.name} changed its per-module Terraform pins: {versions}.\n\n"
         f"`PINNED_TERRAFORM_INCOMPATIBILITIES` in this file lists constructs banned BECAUSE "
-        f"1.9.8 rejects them at init; only control-plane uses 1.14.0 plan mocks. "
+        f"1.9.8 rejects them at init; control-plane, cluster-connectivity, execution-prerequisites and management roots use 1.14.0. "
         f"If a pin moved, re-check each entry against the new "
         f"version and delete the ones it supports — keeping a ban whose reason has expired is "
         f"how a test suite accumulates rules nobody can justify. If the pin moved to a version "

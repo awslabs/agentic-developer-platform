@@ -80,3 +80,25 @@ These sources confirm `ssm:resourceTag/${TagKey}` on SendCommand instance resour
 and the absence of resource-level scopes on the four message-channel actions and
 command-invocation/managed-instance inventory reads. Source/static policy checks
 are not live IAM or prepared-image acceptance.
+
+## Cross-region hybrid prerequisite (not a rollout)
+
+For a cross-region GPU placement, install the exact
+`hybrid-bootstrap-document-v2.json` as `SuperplaneHybridBootstrapV2` version 1 in
+the **GPU** region. The fixed command targets the original, operation-owned EC2
+instance in that region; the activation and SecureString parameter belong in
+the **EKS** region. Prepare an image with the pinned hybrid SSM credential
+provider and the reviewed manifest/reader described above, then require its
+digest in the approved operation descriptor. The registration-only path never
+creates activations, secrets or networking.
+
+The existing authorized provider role needs bounded activation creation,
+description and deletion in the EKS region and SecureString write/read-metadata/
+delete on only operation-owned parameters with the approved KMS key. The EC2
+instance profile needs read/decrypt on only its operation-scoped SecureString;
+it cannot create, overwrite or list unrelated secrets. The SSM command role
+needs only the exact reviewed document and tenant-tagged original EC2 instances.
+Review effective boundaries/SCPs, EKS HYBRID_LINUX access, endpoint DNS and
+TCP 443 return paths; the policy renderer and full provider/journal integration
+must be complete before enabling cross-region launch. No live installation or
+cloud mutation is performed by this source checkpoint.

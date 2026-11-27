@@ -1,6 +1,15 @@
 """Select one original lifecycle admission without replacing current workspace state."""
 
-from app.adapters.bootstrap_observer import lifecycle_admission, publish_lifecycle
+from harness_jobs.identity import decode_payload
+
+from app.adapters.bootstrap_observer import (
+    lifecycle_admission,
+    publish_lifecycle,
+    cancelled_controller_admission,
+    publish_cancelled_controller,
+    publish_failed_prejoin,
+    validate_prejoin,
+)
 from app.services.operation_approvals import ApprovalDenied, ApprovalService
 
 
@@ -9,7 +18,7 @@ class LifecycleObservationService(ApprovalService):
         super().__init__(sessions)
         self.composition = composition
 
-    async def original(self, workspace_id, operation_id):
+    async def original(self, workspace_id, operation_id, *, cancelled_controller=False):
         principal = await self._principal(workspace_id)
         async with self.composition.operation_connect() as db:
             row = await db.fetchrow(
@@ -27,7 +36,19 @@ class LifecycleObservationService(ApprovalService):
                 "only the original requester can observe this admission"
             )
         original = dict(row)
-        lifecycle_admission(original)
+        from superplane_executor.aws_prejoin_recovery import selected
+
+        if original["cancel_requested_at"] is None and selected(
+            decode_payload(original["request_payload"]).parameters
+        ):
+            await validate_prejoin(self.composition.dispatcher, original)
+            return principal, original
+        if cancelled_controller and decode_payload(
+            original["request_payload"]
+        ).parameters.get("controller_deployment_id"):
+            cancelled_controller_admission(original)
+        else:
+            lifecycle_admission(original)
         return principal, original
 
     async def observe(
@@ -39,7 +60,35 @@ class LifecycleObservationService(ApprovalService):
         expected_fence,
         observation_continuation=None,
     ):
-        _, original = await self.original(workspace_id, operation_id)
+        _, original = await self.original(
+            workspace_id, operation_id, cancelled_controller=True
+        )
+        from superplane_executor.aws_prejoin_recovery import selected
+
+        if original["cancel_requested_at"] is None and selected(
+            decode_payload(original["request_payload"]).parameters
+        ):
+            if observation_continuation is not None:
+                raise ApprovalDenied("prejoin observation does not accept continuation")
+            return await publish_failed_prejoin(
+                self.composition.dispatcher,
+                original,
+                expected_version=expected_version,
+                expected_fence=expected_fence,
+            )
+        if decode_payload(original["request_payload"]).parameters.get(
+            "controller_deployment_id"
+        ):
+            if observation_continuation is not None:
+                raise ApprovalDenied(
+                    "cancelled controller observation does not accept continuation"
+                )
+            return await publish_cancelled_controller(
+                self.composition.dispatcher,
+                original,
+                expected_version=expected_version,
+                expected_fence=expected_fence,
+            )
         # The publisher re-reads the exact operation and expired lease. Existing
         # domain registration permits noncurrent partial-apply preparations only
         # through their immutable original source linkage. Gateway independently

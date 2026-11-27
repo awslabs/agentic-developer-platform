@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import model_serializer, BaseModel, ConfigDict, Field, model_validator
 
 
 class CreateWorkspaceRequest(BaseModel):
@@ -158,6 +158,16 @@ class WorkspaceListResponse(BaseModel):
 
     workspaces: list[WorkspaceResponse]
     total: int
+    product_id: str | None = None
+    project_id: str | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_scope(self, handler):
+        data = handler(self)
+        if self.product_id is None:
+            data.pop("product_id", None)
+            data.pop("project_id", None)
+        return data
 
 
 class EligibleClusterResponse(BaseModel):

@@ -23,8 +23,10 @@ issue still requires live evidence. Keep all original AC/SCN IDs and native
 parents; a construction-node pass does not accept live criteria or close the epic.
 
 [L5 Services CI](../../../.github/workflows/l5-services-ci.yml) supplies the
-`L5 contract and module tests` check from the first story. It runs on every PR,
-so changing a file outside the planned map cannot silently remove this evidence.
+`L5 contract and module tests` check from the first story. It runs on PRs changing
+`modules/L5-services/`, the L5 contracts, or the CI workflow itself. Other PRs use
+their relevant host CI. If a delivery evaluation requires L5 evidence for a
+change outside these paths, run the workflow manually at the evaluated revision.
 Initially it verifies the existing specification examples. SA01 adds its contract
 tests; SA02 supplies the package's offline `dev` dependencies; later stories add
 their real module suites. Live tests use the separate protected qualification

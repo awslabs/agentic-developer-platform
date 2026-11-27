@@ -144,6 +144,14 @@ resource "kubernetes_cluster_role_v1" "namespaces" {
     resource_names = sort(tolist(var.preflight_namespaces))
     verbs          = ["delete"]
   }
+  # The cluster owner installs the rendered management issuer grant. The
+  # installer only verifies these exact objects and skips matching definitions.
+  rule {
+    api_groups     = ["rbac.authorization.k8s.io"]
+    resources      = ["clusterroles", "clusterrolebindings"]
+    resource_names = ["superplane-management-allocation-nodes"]
+    verbs          = ["get"]
+  }
 }
 
 # Kubernetes RBAC cannot constrain CREATE using resourceNames. This admission

@@ -21,7 +21,8 @@ export async function runStandaloneReview(
   }
   const github = supplied?.github ?? (runtime.provider === "gitlab"
     ? new GitlabReviewClient(envelope.repository, envelope.pull_request.number)
-    : new GitHubClient(envelope.repository, runtime.getGitHubToken ?? (async () => runtime.githubToken)));
+    : new GitHubClient(envelope.repository, runtime.getGitHubToken ?? (async () => runtime.githubToken),
+      { signal: runtime.observer?.control?.signal }));
   const expected = envelope.pull_request.expected_head_sha;
   const number = envelope.pull_request.number;
   const initial = await github.getPullRequest(number);

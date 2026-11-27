@@ -7,6 +7,7 @@ locals {
     data.aws_ssm_parameter.gateway_apigw_invoke_url.value
   )
   work_claim_admission_arn = "arn:aws:execute-api:${var.aws_region}:${local.account_id}:${local.work_claim_gateway[0]}/${local.work_claim_gateway[2]}/POST/internal/v1/agent/work/admit"
+  repository_context_arn   = "arn:aws:execute-api:${var.aws_region}:${local.account_id}:${local.work_claim_gateway[0]}/${local.work_claim_gateway[2]}/POST/internal/v1/agent/work/repository-context"
 }
 
 resource "aws_iam_role_policy" "lambda_work_claim_admission" {
@@ -18,7 +19,7 @@ resource "aws_iam_role_policy" "lambda_work_claim_admission" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["execute-api:Invoke"]
-      Resource = [local.work_claim_admission_arn]
+      Resource = [local.work_claim_admission_arn, local.repository_context_arn]
     }]
   })
 

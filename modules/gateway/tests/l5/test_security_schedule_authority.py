@@ -379,7 +379,8 @@ def _install_provider(monkeypatch, client):
 async def test_each_capability_uses_its_own_binding_and_its_own_owner_consent(monkeypatch):
     """Two bindings with one consent each: neither grant may mask the other."""
     consents = [_consent("consent-threat", binding_id="binding-threat"), _consent("consent-code", binding_id="binding-code")]
-    environment = _environment(monkeypatch, consents=consents)
+    settings = _settings(exclusions=["modules", "ARCHITECTURE.md"])
+    environment = _environment(monkeypatch, consents=consents, settings=settings)
     backend = Namespace(db=environment.db, actor=environment.actor)
 
     _, _, binding, _, parent, verified = await l5_security_schedule.current_selection(backend, _threat_tick())
@@ -387,10 +388,12 @@ async def test_each_capability_uses_its_own_binding_and_its_own_owner_consent(mo
     assert (verified["delegation_id"], verified["binding_generation"]) == ("consent-threat", 4)
     assert verified["source_refs"] == [DOCUMENT] and verified["trigger"]["capability"] == "threat_model"
     assert verified["causal_origin"] == "schedule" and verified["binding_id"] == "binding-threat"
+    assert verified["exclusions"] == []
 
     _, _, review, _, review_parent, review_verified = await l5_security_schedule.current_selection(backend, _review_tick())
     assert (review.binding_id, review_parent.id) == ("binding-code", "consent-code")
     assert review_verified["source_refs"] == [COMMIT] and review_verified["binding_id"] == "binding-code"
+    assert review_verified["exclusions"] == settings["exclusions"] == ["modules", "ARCHITECTURE.md"]
     assert environment.requested == [("consent-threat", "product:read"), ("consent-code", "product:read")]
 
 

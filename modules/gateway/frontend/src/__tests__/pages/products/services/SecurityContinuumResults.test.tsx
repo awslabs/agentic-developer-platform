@@ -33,8 +33,8 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 async function start() {
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
-  await waitFor(() => expect(screen.getByRole('button',{name:'Repair and verify'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button',{name:'Repair and verify'}));
+  await waitFor(() => expect(screen.getByRole('button',{name:'Apply remediation with ADP'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button',{name:'Apply remediation with ADP'}));
   await screen.findByText('Applying the repair, running checks, and opening a pull request');
 }
 
@@ -159,8 +159,9 @@ it.each(['resolved', 'rejected'])('requires confirmed defaults for a new repair 
   vi.mocked(api.getContinuumRemediationAttempts).mockRejectedValue({ status: 404 });
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} productAutoRescan />);
   await waitFor(() => expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(1));
-  const start = screen.getByRole('button', { name: 'Repair and verify' });
+  const start = screen.getByRole('button', { name: 'Apply remediation with ADP' });
   expect(start).toBeDisabled();
+  expect(screen.getByText('Review and start this repair').closest('details')).not.toHaveAttribute('open');
   expect(revealDetails(screen.getByText('Loading saved repair settings…'))).toBeVisible();
   fireEvent.click(start);
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
@@ -168,7 +169,10 @@ it.each(['resolved', 'rejected'])('requires confirmed defaults for a new repair 
     if (outcome === 'resolved') pending.resolve(defaults);
     else pending.reject({ status: 503 });
   });
-  if (outcome === 'resolved') expect(start).toBeEnabled();
+  if (outcome === 'resolved') {
+    expect(start).toBeEnabled();
+    expect(screen.getByText('Review and start this repair').closest('details')).toHaveAttribute('open');
+  }
   else {
     expect(start).toBeDisabled();
     expect(screen.getByRole('alert')).toHaveTextContent('Repair settings or saved progress could not be loaded');
@@ -189,10 +193,10 @@ it.each(['history unavailable', 'status forbidden'])('reports %s before defaults
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveTextContent('Repair settings or saved progress could not be loaded');
   expect(screen.queryByText('Loading saved repair settings…')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Repair and verify' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Apply remediation with ADP' })).toBeDisabled();
   await act(async () => pending.resolve(defaults));
   expect(revealDetails(alert)).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Repair and verify' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Apply remediation with ADP' })).toBeDisabled();
   expect(readTaskEvents).not.toHaveBeenCalled();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
@@ -234,8 +238,8 @@ it('hands a new repair to the server and observes independent validation without
   vi.mocked(api.verifyContinuumRemediation).mockResolvedValue(saved);
   vi.useFakeTimers();
   await act(async () => { render(<SecurityContinuumResults productId="product" projectId="project" result={result} />); });
-  expect(screen.getByRole('button', { name: 'Repair and verify' })).toBeEnabled();
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Repair and verify' })); });
+  expect(screen.getByRole('button', { name: 'Apply remediation with ADP' })).toBeEnabled();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Apply remediation with ADP' })); });
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved,
     continuation: { ...saved.continuation!, stage: 'waiting_validation' } });
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
@@ -399,7 +403,7 @@ it('puts the saved repair and persistent Task board first, with unused proposal 
   expect(revealDetails(within(saved).getByRole('button', { name: 'Refresh repair status' }))).toBeVisible();
   for (const proposal of unused) {
     expect(within(proposal).getByText('Review and start this repair').closest('details')).not.toHaveAttribute('open');
-    expect(within(proposal).getByRole('button', { name: 'Repair and verify', hidden: true })).not.toBeVisible();
+    expect(within(proposal).getByRole('button', { name: 'Apply remediation with ADP', hidden: true })).not.toBeVisible();
   }
   await waitFor(() => expect(readTaskEvents).toHaveBeenCalledTimes(1));
   const [, , signal, send] = vi.mocked(readTaskEvents).mock.calls[0];
@@ -413,7 +417,7 @@ it('puts the saved repair and persistent Task board first, with unused proposal 
   expect(readTaskEvents).toHaveBeenCalledTimes(1);
   expect(signal.aborted).toBe(false);
   fireEvent.click(within(unused[0]).getByText('Review and start this repair'));
-  expect(revealDetails(within(unused[0]).getByRole('button', { name: 'Repair and open PR' }))).toBeVisible();
+  expect(revealDetails(within(unused[0]).getByRole('button', { name: 'Apply remediation with ADP' }))).toBeVisible();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
@@ -435,7 +439,7 @@ it('keeps an unconfirmed proposal read visible beside a saved repair', async () 
   expect(revealDetails(alert)).toBeVisible();
   const unconfirmed = alert.closest('article')!;
   expect(within(unconfirmed).getByText('Review and start this repair').closest('details')).toHaveAttribute('open');
-  expect(within(unconfirmed).getByRole('button', { name: 'Repair and verify' })).toBeDisabled();
+  expect(within(unconfirmed).getByRole('button', { name: 'Apply remediation with ADP' })).toBeDisabled();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
 });
 
@@ -467,8 +471,8 @@ it.each([false, undefined])('shows Task progress and finishes without a paid res
   vi.mocked(api.prepareContinuumRemediation).mockResolvedValue({...receipt, auto_rescan: false});
   vi.mocked(api.verifyContinuumRemediation).mockResolvedValue({...receipt, auto_rescan: false, task_id: 'task', state: 'task_pending'});
   const view = render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
-  await waitFor(() => expect(screen.getByRole('button', {name: 'Repair and open PR'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', {name: 'Repair and open PR'}));
+  await waitFor(() => expect(screen.getByRole('button', {name: 'Apply remediation with ADP'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', {name: 'Apply remediation with ADP'}));
   await screen.findByRole('region', {name: 'Remediation activity'});
   await waitFor(() => expect(readTaskEvents).toHaveBeenCalled());
   expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
@@ -511,9 +515,9 @@ it('does not enroll a saved repair in a rescan when the product default later be
 
 it('uses a newly saved product choice while the same result remains open', async () => {
   const view = render(<SecurityContinuumResults productId="product" projectId="project" result={result} productAutoRescan={false} />);
-  await waitFor(() => expect(screen.getByRole('button', {name: 'Repair and open PR'})).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole('button', {name: 'Apply remediation with ADP'})).toBeEnabled());
   view.rerender(<SecurityContinuumResults productId="product" projectId="project" result={result} productAutoRescan />);
-  fireEvent.click(screen.getByRole('button', {name: 'Repair and verify'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Apply remediation with ADP'}));
   await waitFor(() => expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
     ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],true,'pull_request',true,undefined,undefined));
   expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
@@ -604,8 +608,8 @@ describe('Continuum repair workflow', () => {
   it('retains oversized patches without starting an unsupported Task', async () => {
     vi.mocked(api.prepareContinuumRemediation).mockResolvedValue({...receipt,state:'delivery_limit_exceeded'});
     render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
-    await waitFor(() => expect(screen.getByRole('button',{name:'Repair and verify'})).toBeEnabled());
-    fireEvent.click(screen.getByRole('button',{name:'Repair and verify'}));
+    await waitFor(() => expect(screen.getByRole('button',{name:'Apply remediation with ADP'})).toBeEnabled());
+    fireEvent.click(screen.getByRole('button',{name:'Apply remediation with ADP'}));
     expect(await screen.findByRole('alert')).toHaveTextContent('selected fixes exceed the repair input limit');
     expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
   });
@@ -613,7 +617,7 @@ describe('Continuum repair workflow', () => {
     vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({status:403});
     render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
     await screen.findByRole('alert');
-    expect(screen.getByRole('button',{name:'Repair and verify'})).toBeDisabled();
+    expect(screen.getByRole('button',{name:'Apply remediation with ADP'})).toBeDisabled();
     expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
   });
   it('does not retry an unknown candidate run or claim the finding is fixed', async () => {
@@ -638,8 +642,8 @@ it('stops an unfinished handoff after navigation without submitting a stale Task
   let complete!: (value: SecurityRemediationReceipt) => void;
   vi.mocked(api.prepareContinuumRemediation).mockImplementation(() => new Promise(resolve => { complete = resolve; }));
   const view = render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
-  await waitFor(() => expect(screen.getByRole('button',{name:'Repair and verify'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button',{name:'Repair and verify'}));
+  await waitFor(() => expect(screen.getByRole('button',{name:'Apply remediation with ADP'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button',{name:'Apply remediation with ADP'}));
   await waitFor(() => expect(api.prepareContinuumRemediation).toHaveBeenCalled());
   view.unmount();
   await act(async () => complete({...receipt,auto_rescan:true}));
@@ -693,8 +697,8 @@ it.each([false, true])('delivers one repair Task with automatic merge and rescan
   vi.mocked(api.prepareContinuumRemediation).mockResolvedValue(retained);
   vi.mocked(api.verifyContinuumRemediation).mockResolvedValue({...retained, task_id: 'task', state: 'task_pending'});
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
-  await waitFor(() => expect(screen.getByRole('button', {name: 'Repair and merge'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', {name: 'Repair and merge'}));
+  await waitFor(() => expect(screen.getByRole('button', {name: 'Apply remediation with ADP'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', {name: 'Apply remediation with ADP'}));
   await screen.findByRole('region', {name: 'Remediation activity'});
   expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
   expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
@@ -741,7 +745,7 @@ it('explains missing repository merge permission before starting a Task', async 
   vi.mocked(api.getContinuumRemediationContext).mockResolvedValue({...context, delivery_mode:'auto_merge', auto_merge_allowed:false});
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Automatic merge is not enabled');
-  expect(screen.getByRole('button', {name:'Repair and merge'})).toBeDisabled();
+  expect(screen.getByRole('button', {name:'Apply remediation with ADP'})).toBeDisabled();
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
 });
 

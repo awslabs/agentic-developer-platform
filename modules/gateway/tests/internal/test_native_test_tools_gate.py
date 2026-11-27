@@ -63,6 +63,12 @@ def body(action):
 @pytest.mark.parametrize("state", ["active", "revoked"])
 def test_designated_identity_without_headers_refuses_every_tool_action(native_tools, monkeypatch, action, identity, state):
     f = native_tools
+    from src.internal import tools_discovery
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("native designation reached ordinary metadata refresh")
+
+    monkeypatch.setattr(tools_discovery, "refresh_knowledge_metadata", forbidden)
     f.designate(state=state)
     headers = HEADERS
     if identity == "bearer":

@@ -1,6 +1,8 @@
 [
   "_deploy-eks.yml",
   "agent-context-deploy.yml",
+  "agent-context-declaration-recovery.yml",
+  "agent-context-dns-repair.yml",
   "agent-context-infra-apply.yml",
   "agent-context-infra-destroy.yml",
   "agent-context-infra-plan.yml",
@@ -36,6 +38,7 @@
   "gitlab-flow-configuration.yml",
   "gitlab-infra-apply.yml",
   "gitlab-infra-destroy.yml",
+  "insights-deploy.yml",
   "platform-deploy-mgmt-infra-apply.yml",
   "platform-deploy-mgmt-verify.yml",
   "platform-infra-apply.yml",

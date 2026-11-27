@@ -64,15 +64,13 @@ func PrepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 	if !validEvidenceSources(sources) {
 		return PreparedBatch{}, ErrBatch
 	}
-	tools := make(map[string]bool, len(sources))
 	keys := make([]string, 0, len(sources))
 	bindings := make(map[string]ObservationBinding, len(sources))
 	for _, source := range sources {
 		if source.CellID != cellID || source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID ||
-			tools[source.Tool] || !supportedEvidenceTool(source.Tool) {
+			!supportedEvidenceTool(source.Tool) {
 			return PreparedBatch{}, ErrBatch
 		}
-		tools[source.Tool] = true
 		keys = append(keys, SourceCheckpointKey(source))
 		bindings[SourceCheckpointKey(source)] = ObservationBinding{source.BindingID, source.BindingGeneration, source.BindingRevision}
 	}
@@ -87,10 +85,21 @@ func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 	prepared := PreparedBatch{BatchID: batchID, CellID: cellID, Generation: generation}
 	prepared.SourceKeys = append([]string(nil), sourceKeys...)
 	sort.Strings(prepared.SourceKeys)
+	baseKeys := make(map[string]bool, len(prepared.SourceKeys))
 	for index, sourceKey := range prepared.SourceKeys {
 		if !validSourceKey(sourceKey, cellID) || index > 0 && sourceKey == prepared.SourceKeys[index-1] {
 			return PreparedBatch{}, ErrBatch
 		}
+		var source Source
+		if json.Unmarshal([]byte(sourceKey), &source) != nil {
+			return PreparedBatch{}, ErrBatch
+		}
+		source.FeedMode = ""
+		base := SourceCheckpointKey(source)
+		if baseKeys[base] {
+			return PreparedBatch{}, ErrBatch
+		}
+		baseKeys[base] = true
 	}
 	if len(bindings) > 0 {
 		if len(bindings) != len(prepared.SourceKeys) {
@@ -117,12 +126,12 @@ func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 		if len(sourceKeys) > 0 {
 			key := SourceCheckpointKey(Source{CellID: item.Key.CellID, TenantID: item.Key.TenantID,
 				ProjectID: item.Key.ProjectID, Tool: item.Key.Tool, ConnectionID: item.Key.ConnectionID, Scope: item.Key.Scope})
-			if !containsSourceKey(prepared.SourceKeys, key) {
+			if !baseKeys[key] {
 				return PreparedBatch{}, ErrBatch
 			}
 		}
 		seen[item.Key] = true
-		if expandedEvidenceTool(item.Key.Tool) && len(item.Links) != 0 {
+		if (expandedEvidenceTool(item.Key.Tool) || nativeGithubPipeline(item)) && len(item.Links) != 0 {
 			return PreparedBatch{}, ErrBatch
 		}
 		links := make(map[EvidenceLink]bool, len(item.Links))
@@ -195,7 +204,13 @@ func validItemPayload(item BatchItem) bool {
 		return item.NativeConnectionID == 0 && (item.RemovalReason == "policy_excluded" || item.RemovalReason == "absent_in_complete_source") &&
 			item.Revision == "" && len(item.NativeBytes) == 0 && len(item.NormalizedBytes) == 0 && len(item.Links) == 0 && item.RawDataOrigin == nil
 	}
-	if expandedEvidenceTool(item.Key.Tool) {
+	if item.Key.Kind == "deployment_observation" {
+		return (item.Key.Tool == "github" || item.Key.Tool == "gitlab") &&
+			item.RawDataOrigin == nil && item.NativeConnectionID == 0 && len(item.Links) == 0 &&
+			item.FieldMapVersion == "repository-deployments/1" && item.Revision != "" &&
+			len(item.NativeBytes) > 0 && len(item.NormalizedBytes) > 0
+	}
+	if expandedEvidenceTool(item.Key.Tool) || nativeGithubPipeline(item) {
 		origin := item.RawDataOrigin
 		if origin == nil || origin.RawDataId == 0 || origin.RawDataParams == "" ||
 			!strings.HasPrefix(origin.RawDataTable, "_raw_"+item.Key.Tool+"_") {
@@ -212,10 +227,24 @@ func validItemPayload(item BatchItem) bool {
 	return item.Revision != "" && len(item.NativeBytes) > 0 && len(item.NormalizedBytes) > 0
 }
 
+func nativeGithubPipeline(item BatchItem) bool {
+	return item.Key.Tool == "github" && (item.Key.Kind == "cicd_pipelines" || item.Key.Kind == "cicd_tasks")
+}
+
 func validSourceKey(encoded, cellID string) bool {
 	var source Source
 	if json.Unmarshal([]byte(encoded), &source) != nil || SourceCheckpointKey(source) != encoded || source.CellID != cellID {
 		return false
+	}
+	if source.FeedMode != "" {
+		if source.BindingGeneration < 1 ||
+			source.Tool == "jira" && source.FeedMode != "backlog.issue_snapshot.v1" ||
+			(source.Tool == "github" || source.Tool == "gitlab") &&
+				source.FeedMode != "repository.story_history.v1" && source.FeedMode != "pipeline.runs.v1" &&
+				source.FeedMode != "repository.deployments.v1" ||
+			source.Tool != "jira" && source.Tool != "github" && source.Tool != "gitlab" {
+			return false
+		}
 	}
 	return source.TenantID != "" && source.ProjectID != "" && supportedEvidenceTool(source.Tool) &&
 		source.ConnectionID != "" && source.Scope != ""
@@ -235,15 +264,23 @@ func expandedEvidenceTool(tool string) bool {
 }
 
 func validEvidenceSources(sources []Source) bool {
-	if len(sources) == 0 || len(sources) > 9 {
+	if len(sources) == 0 || len(sources) > 20 {
 		return false
 	}
+	tools := make(map[string]bool, len(sources))
+	keys := make(map[string]bool, len(sources))
 	for _, source := range sources {
-		if expandedEvidenceTool(source.Tool) {
-			return true
+		if !supportedEvidenceTool(source.Tool) || tools[source.Tool] && source.Tool != "gitlab" && source.Tool != "jenkins" {
+			return false
 		}
+		key := SourceCheckpointKey(source)
+		if source.ConnectionID != "" && source.Scope != "" && keys[key] {
+			return false
+		}
+		tools[source.Tool] = true
+		keys[key] = true
 	}
-	return len(sources) == 2
+	return true
 }
 
 func supportedEvidenceTool(tool string) bool {

@@ -206,8 +206,6 @@ jobs:
       RELEASE_SELECTED: ${{ needs.select-release.outputs.components }}
       RELEASE_OUTCOMES: >-
         {"api":"${{ needs.build-api.result }}","controller":"${{ needs.build-controller.result }}","monitor":"${{ needs.build-monitor.result }}","executor":"${{ needs.build-executor.result }}","paid-worker":"${{ needs.build-paid-worker.result }}","skypilot":"${{ needs.build-skypilot.result }}"}
-      RELEASE_ACCOUNT: ${{ vars.ADP_ACCOUNT_ID }}
-      RELEASE_REGION: ${{ vars.ADP_DEPLOY_REGION }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -221,10 +219,25 @@ jobs:
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
           git merge-base --is-ancestor HEAD FETCH_HEAD
       - name: Establish protected build identity
-        uses: ./.github/actions/trusted-build
+        uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_BUILD_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION }}
+          profile: superplane-build
+          environment: dev
+      - name: Resolve AWS deployment settings
+        env:
+          CONFIG_EXPORT_KEYS: RELEASE_ACCOUNT,RELEASE_REGION
+          CONFIG_RELEASE_ACCOUNT: ${{ env.ADP_ACCOUNT_ID }}
+          CONFIG_RELEASE_REGION: ${{ env.ADP_DEPLOY_REGION }}
+        run: |
+          python3 - <<'PYCONFIG'
+          import os
+          values = {k: os.environ["CONFIG_" + k] for k in os.environ["CONFIG_EXPORT_KEYS"].split(",")}
+          if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in values.values()):
+              raise ValueError("Deployment settings must be single-line values")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.writelines(f"{k}={v}\n" for k, v in values.items())
+          PYCONFIG
+
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -298,8 +311,6 @@ jobs:
       artifact_id: ${{ steps.delivery-upload.outputs.artifact-id }}
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_ACCOUNT: ${{ vars.ADP_ACCOUNT_ID }}
-      RELEASE_REGION: ${{ vars.ADP_DEPLOY_REGION }}
       RELEASE_SOURCE: ${{ needs.select-release.outputs.source_sha }}
       RELEASE_LOCK_SHA256: ${{ needs.release-artifact.outputs.lock_sha256 }}
       RELEASE_ATTEMPT: ${{ github.run_attempt }}
@@ -316,10 +327,25 @@ jobs:
           set -euo pipefail
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
           git merge-base --is-ancestor HEAD FETCH_HEAD
-      - uses: ./.github/actions/trusted-deployment
+      - uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION }}
+          profile: superplane-deploy
+          environment: ${{ inputs.environment || 'dev' }}
+      - name: Resolve AWS deployment settings
+        env:
+          CONFIG_EXPORT_KEYS: RELEASE_ACCOUNT,RELEASE_REGION
+          CONFIG_RELEASE_ACCOUNT: ${{ env.ADP_ACCOUNT_ID }}
+          CONFIG_RELEASE_REGION: ${{ env.ADP_DEPLOY_REGION }}
+        run: |
+          python3 - <<'PYCONFIG'
+          import os
+          values = {k: os.environ["CONFIG_" + k] for k in os.environ["CONFIG_EXPORT_KEYS"].split(",")}
+          if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in values.values()):
+              raise ValueError("Deployment settings must be single-line values")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.writelines(f"{k}={v}\n" for k, v in values.items())
+          PYCONFIG
+
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -366,9 +392,6 @@ jobs:
     outputs:
       artifact_id: ${{ steps.preflight-upload.outputs.artifact-id }}
     env:
-      RELEASE_ACCOUNT: ${{ vars.ADP_ACCOUNT_ID }}
-      RELEASE_REGION: ${{ vars.ADP_DEPLOY_REGION }}
-      RELEASE_ENV_URI: ${{ vars.SUPERPLANE_DEV_INSTALL_ENV_S3_URI }}
       RELEASE_SOURCE: ${{ needs.select-release.outputs.source_sha }}
       RELEASE_LOCK_SHA256: ${{ needs.release-artifact.outputs.lock_sha256 }}
       RELEASE_ATTEMPT: ${{ github.run_attempt }}
@@ -384,10 +407,26 @@ jobs:
           set -euo pipefail
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
           git merge-base --is-ancestor HEAD FETCH_HEAD
-      - uses: ./.github/actions/trusted-deployment
+      - uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION }}
+          profile: superplane-deploy
+          environment: ${{ inputs.environment || 'dev' }}
+      - name: Resolve AWS deployment settings
+        env:
+          CONFIG_EXPORT_KEYS: RELEASE_ACCOUNT,RELEASE_REGION,RELEASE_ENV_URI
+          CONFIG_RELEASE_ACCOUNT: ${{ env.ADP_ACCOUNT_ID }}
+          CONFIG_RELEASE_REGION: ${{ env.ADP_DEPLOY_REGION }}
+          CONFIG_RELEASE_ENV_URI: ${{ env.SUPERPLANE_DEV_INSTALL_ENV_S3_URI }}
+        run: |
+          python3 - <<'PYCONFIG'
+          import os
+          values = {k: os.environ["CONFIG_" + k] for k in os.environ["CONFIG_EXPORT_KEYS"].split(",")}
+          if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in values.values()):
+              raise ValueError("Deployment settings must be single-line values")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.writelines(f"{k}={v}\n" for k, v in values.items())
+          PYCONFIG
+
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -435,9 +474,6 @@ jobs:
       contents: read
       id-token: write
     env:
-      RELEASE_ACCOUNT: ${{ vars.ADP_ACCOUNT_ID }}
-      RELEASE_REGION: ${{ vars.ADP_DEPLOY_REGION }}
-      RELEASE_ENV_URI: ${{ vars.SUPERPLANE_DEV_INSTALL_ENV_S3_URI }}
       RELEASE_SOURCE: ${{ needs.select-release.outputs.source_sha }}
       RELEASE_LOCK_SHA256: ${{ needs.release-artifact.outputs.lock_sha256 }}
       RELEASE_ATTEMPT: ${{ github.run_attempt }}
@@ -454,10 +490,26 @@ jobs:
           set -euo pipefail
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
           git merge-base --is-ancestor HEAD FETCH_HEAD
-      - uses: ./.github/actions/trusted-deployment
+      - uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION }}
+          profile: superplane-deploy
+          environment: ${{ inputs.environment || 'dev' }}
+      - name: Resolve AWS deployment settings
+        env:
+          CONFIG_EXPORT_KEYS: RELEASE_ACCOUNT,RELEASE_REGION,RELEASE_ENV_URI
+          CONFIG_RELEASE_ACCOUNT: ${{ env.ADP_ACCOUNT_ID }}
+          CONFIG_RELEASE_REGION: ${{ env.ADP_DEPLOY_REGION }}
+          CONFIG_RELEASE_ENV_URI: ${{ env.SUPERPLANE_DEV_INSTALL_ENV_S3_URI }}
+        run: |
+          python3 - <<'PYCONFIG'
+          import os
+          values = {k: os.environ["CONFIG_" + k] for k in os.environ["CONFIG_EXPORT_KEYS"].split(",")}
+          if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in values.values()):
+              raise ValueError("Deployment settings must be single-line values")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.writelines(f"{k}={v}\n" for k, v in values.items())
+          PYCONFIG
+
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -521,10 +573,10 @@ jobs:
           git merge-base --is-ancestor HEAD FETCH_HEAD
 
       - name: Establish trusted deployment identity
-        uses: ./.github/actions/trusted-deployment
+        uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          profile: superplane-deploy
+          environment: ${{ inputs.environment || 'dev' }}
 
       - name: Verify reviewed runner tools
         run: |

@@ -113,6 +113,15 @@ variable "additional_private_subnet_ids_by_az" {
   default     = {}
 }
 
+variable "eks_remote_network_config" {
+  description = "Optional remote node/Pod CIDRs. Null retains the exact existing cluster's networks through capacity_existing_cluster; fresh installs omit them. Explicit empty sets remove remote networks."
+  type = object({
+    remote_node_cidrs = set(string)
+    remote_pod_cidrs  = optional(set(string), [])
+  })
+  default = null
+}
+
 variable "eks_cluster_version" {
   description = "Kubernetes version for the EKS cluster"
   type        = string
@@ -297,6 +306,13 @@ variable "gateway_customer_role_arns" {
     condition     = alltrue([for arn in var.gateway_customer_role_arns : can(regex("^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))])
     error_message = "Customer role approvals must be exact IAM role ARNs without wildcards."
   }
+}
+
+variable "agent_runtime_build_base_repositories" {
+  description = "Exact same-account worker build artifact repositories. Default empty; customer builds produce the source-locked artifacts locally."
+  type        = list(string)
+  default     = []
+  nullable    = false
 }
 
 variable "enable_gitlab_runner_build" {

@@ -51,22 +51,43 @@ def apply(target, document, expected, candidate, dry_run=False):
     print(run(*args), end='')
 
 
-def main():
-    expected, candidate = os.environ['INGESTION_EXPECTED_IMAGE'], os.environ['INGESTION_IMAGE']
-    prefix = os.environ['ECR_REGISTRY'] + '/adp-' + os.environ['ENVIRONMENT'] + '-agent-context-ingestion@'
-    for image in (expected, candidate):
-        if not image.startswith(prefix) or not re.fullmatch(r'sha256:[0-9a-f]{64}', image[len(prefix):]):
+def expected_images(common, by_target, prefix):
+    """Require the operator's exact pre-read; never infer expected live images."""
+    if bool(common) == bool(by_target):
+        raise ValueError('Select one common expected image or one exact per-target image map')
+    if common:
+        expected = {target[1]: common for target in TARGETS}
+    else:
+        def unique(pairs):
+            value = dict(pairs)
+            if len(value) != len(pairs):
+                raise ValueError('Duplicate expected-image target')
+            return value
+        expected = json.loads(by_target, object_pairs_hook=unique)
+    if not isinstance(expected, dict) or set(expected) != {target[1] for target in TARGETS}:
+        raise ValueError('Expected-image map must name exactly the three ingestion targets')
+    for image in expected.values():
+        if not isinstance(image, str) or not image.startswith(prefix) or not re.fullmatch(r'sha256:[0-9a-f]{64}', image[len(prefix):]):
             raise ValueError('Exact environment ingestion repository digests required')
+    return expected
+
+
+def main():
+    common, candidate = os.environ.get('INGESTION_EXPECTED_IMAGE', ''), os.environ['INGESTION_IMAGE']
+    prefix = os.environ['ECR_REGISTRY'] + '/adp-' + os.environ['ENVIRONMENT'] + '-agent-context-ingestion@'
+    expected = expected_images(common, os.environ.get('INGESTION_EXPECTED_IMAGES', ''), prefix)
+    if not candidate.startswith(prefix) or not re.fullmatch(r'sha256:[0-9a-f]{64}', candidate[len(prefix):]):
+        raise ValueError('Exact environment ingestion repository digests required')
     before = [get(*t[:2]) for t in TARGETS]
     # Validate every target before any mutation.
     for t, d in zip(TARGETS, before):
-        apply(t, d, expected, candidate, dry_run=True)
+        apply(t, d, expected[t[1]], candidate, dry_run=True)
     changed = []
     try:
         for t, d in zip(TARGETS, before):
             # A failed client response does not prove the server rejected the patch.
             changed.append(t)
-            apply(t, d, expected, candidate)
+            apply(t, d, expected[t[1]], candidate)
         for t, d in zip(TARGETS, before):
             after = get(*t[:2])
             desired = copy.deepcopy(d)
@@ -76,7 +97,8 @@ def main():
             if after['spec'] != desired['spec']:
                 raise RuntimeError('Unexpected concurrent template change')
         Path('ingestion-promotion-receipt.json').write_text(json.dumps({
-            'previous': expected, 'candidate': candidate, 'targets': [t[1] for t in TARGETS],
+            'previous': common or None, 'previous_by_target': expected,
+            'candidate': candidate, 'targets': [t[1] for t in TARGETS],
             'other_spec_preserved': True, 'scaledjob_rollout': 'gradual',
             'running_jobs_modified': False, 'end_to_end_task_canary': False,
         }, indent=2) + '\n')
@@ -85,9 +107,9 @@ def main():
         for t in reversed(changed):
             try:
                 current = get(*t[:2])
-                if value_at(current, t[2]) == expected:
+                if value_at(current, t[2]) == expected[t[1]]:
                     continue
-                apply(t, current, candidate, expected)
+                apply(t, current, candidate, expected[t[1]])
             except Exception as exc:
                 errors.append(str(exc))
         if errors:

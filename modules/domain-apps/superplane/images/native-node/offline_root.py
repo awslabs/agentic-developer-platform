@@ -286,11 +286,12 @@ def elf64(path):
     return header.startswith(b"\x7fELF\x02\x01") and header[18:20] == b"\x3e\x00"
 
 
-def closure(root, extra_files, aliases):
+def closure(root, extra_files, aliases, *, hybrid=False):
     seeds = (
         set(image.runner.REQUIRED_FILES)
         | {"/bin/sh", "/usr/bin/env"}
         | set(extra_files)
+        | (set(image.runner.HYBRID_FILES) if hybrid else set())
     )
     trees = ("/opt/superplane/node-runtime", "/opt/cni/bin")
     for tree in trees:
@@ -375,6 +376,22 @@ def closure(root, extra_files, aliases):
     }
 
 
+def verify_hybrid_installation(root):
+    try:
+        path = root
+        for component in PurePosixPath(image.runner.HYBRID_TRACKER_PATH).parts[1:]:
+            path = path / component
+            if path.is_symlink():
+                raise image.ImageRefused("installed hybrid tracker is an alias")
+            secure_entry(path)
+        with path.open("rb") as source:
+            content = source.read(4097)
+    except OSError:
+        raise image.ImageRefused("installed hybrid components unavailable") from None
+    if not image.runner.valid_hybrid_tracker(content):
+        raise image.ImageRefused("installed hybrid components unavailable")
+
+
 def prepare_target(plan, stage, root, evidence):
     refuse_enrollment(root)
     aliases = []
@@ -386,7 +403,7 @@ def prepare_target(plan, stage, root, evidence):
     install_tree(stage / "python", root, "/opt/superplane/node-runtime")
     install_tree(stage / "binaries", root, "/usr/bin")
     install_tree(stage / "cni", root, "/opt/cni/bin")
-    for name in image.SOURCE_FILES:
+    for name in image.producer_source_files(plan):
         destination = (
             root
             / (
@@ -403,7 +420,11 @@ def prepare_target(plan, stage, root, evidence):
         destination.chmod(0o755 if "node-command/" in name else 0o644)
     ensure_directory(root, "/var/lib/superplane")
     mask_target(root)
-    measured = closure(root, plan["extra_runtime_files"], aliases)
+    measured = closure(
+        root, plan["extra_runtime_files"], aliases, hybrid=plan["version"] == 3
+    )
+    if plan["version"] == 3:
+        verify_hybrid_installation(root)
     manifest = {"version": 1, "runtime": plan["runtime"], **measured}
     raw = image.runner.canonical(manifest).encode()
     if len(raw) > 65536:
@@ -417,6 +438,12 @@ def prepare_target(plan, stage, root, evidence):
         ),
         "probe_wrapper_sha256": image.file_sha(runtime / "node_probe_runner.py"),
     }
+    if plan["version"] == 3:
+        descriptor["hybrid_artifacts"] = {
+            "nodeadm_commit": image.runner.HYBRID_NODEADM_COMMIT,
+            "nodeadm_sha256": measured["files"][image.runner.HYBRID_NODEADM_PATH],
+            "wrapper_sha256": image.file_sha(runtime / "hybrid_bootstrap_runner.py"),
+        }
     image.runner.validate_runtime_manifest(descriptor["runtime_manifest"])
     if len(image.runner.canonical(descriptor)) > 2000:
         raise image.ImageRefused("generated descriptor exceeds operation bound")
@@ -425,12 +452,22 @@ def prepare_target(plan, stage, root, evidence):
     for purpose, wrapper in (
         ("node-bootstrap", "node_bootstrap_runner.py"),
         ("node-api-dns-tls", "node_probe_runner.py"),
+        *(
+            (("hybrid-bootstrap", "hybrid_bootstrap_runner.py"),)
+            if plan["version"] == 3
+            else ()
+        ),
     ):
         contract = {
             "purpose": purpose,
             "runtime_manifest": descriptor["runtime_manifest"],
             "wrapper_sha256": image.file_sha(runtime / wrapper),
         }
+        if purpose == "hybrid-bootstrap":
+            contract.update(
+                hybrid_nodeadm_commit=image.runner.HYBRID_NODEADM_COMMIT,
+                hybrid_nodeadm_sha256=descriptor["hybrid_artifacts"]["nodeadm_sha256"],
+            )
         command(
             [
                 "chroot",
@@ -440,9 +477,15 @@ def prepare_target(plan, stage, root, evidence):
                 "-B",
                 "-S",
                 "-c",
-                "import sys,json;sys.path.insert(0,'/opt/superplane/node-runtime');import node_runner,node_bootstrap_runner,node_probe_runner;node_runner.verify_installation(json.loads(sys.argv[1]),sys.argv[2])",
+                "import sys,json;sys.path.insert(0,'/opt/superplane/node-runtime');"
+                "import node_runner,node_bootstrap_runner,node_probe_runner;"
+                "c=json.loads(sys.argv[1]);node_runner.verify_installation(c,sys.argv[2]);"
+                "(__import__('hybrid_bootstrap_runner'),__import__('hybrid_secret_reader'),"
+                "__import__('hybrid_secret_contract'),node_runner.verify_hybrid_runtime(c))"
+                " if sys.argv[3]=='hybrid-bootstrap' else None",
                 image.runner.canonical(contract),
                 "/opt/superplane/node-runtime/" + wrapper,
+                purpose,
             ],
             env=image.runner.clean_environment(),
         )

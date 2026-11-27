@@ -1,0 +1,78 @@
+# Optional target-cluster prerequisite for registered native and hybrid GPU capacity.
+# Both paths require the original allocation label; HyperPod selectors are unchanged.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: superplane-registered-nvidia-device-plugin
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/managed-by: superplane-registered-gpu
+spec:
+  selector:
+    matchLabels:
+      app: superplane-registered-nvidia-device-plugin
+  template:
+    metadata:
+      labels:
+        app: superplane-registered-nvidia-device-plugin
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: superplane.ai/capacity
+                    operator: Exists
+                  - key: node.kubernetes.io/instance-type
+                    operator: In
+                    values: [g4dn.xlarge]
+              - matchExpressions:
+                  - key: superplane.ai/capacity
+                    operator: Exists
+                  - key: eks.amazonaws.com/compute-type
+                    operator: In
+                    values: [hybrid]
+      tolerations:
+        - key: superplane.ai/capacity
+          operator: Exists
+          effect: NoSchedule
+        - key: eks.amazonaws.com/compute-type
+          operator: Equal
+          value: hybrid
+          effect: NoSchedule
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: nvidia-device-plugin
+          # NVIDIA v0.16.1, independently resolved Linux/amd64 manifest.
+          image: nvcr.io/nvidia/k8s-device-plugin@sha256:720a6524aaf3f1ad74b4a7e9ef40e8318a8b86de49ef2fb11b7a0cdc6f7b8112
+          env:
+            - name: FAIL_ON_INIT_ERROR
+              value: "true"
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: all
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: compute,utility
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: device-plugin
+              mountPath: /var/lib/kubelet/device-plugins
+      volumes:
+        - name: device-plugin
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+            type: Directory

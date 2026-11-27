@@ -298,10 +298,12 @@ def operation_result(receipt, request_id):
     return {"content": [{"type": "text", "text": json.dumps(result, sort_keys=True)}], "isError": not succeeded}
 
 
-def submit_operation(record, *, recover=False):
+def submit_operation(record, *, recover=False, explicit_retry=False):
     if record["tool"] in native_handoff.PRIVATE_TOOLS:
         return private_operation(record, action="status" if recover else "submit")
-    if recover and record.get("status") == "rejected":
+    retry_rejected = (recover and explicit_retry and record.get("status") == "rejected"
+                      and not record.get("execution_id"))
+    if recover and record.get("status") == "rejected" and not retry_rejected:
         return operation_result({"status": "rejected", "message": "Original operation was rejected before dispatch"},
                                 record["request_id"])
     try:
@@ -317,8 +319,13 @@ def submit_operation(record, *, recover=False):
                 "Original login, deployment or run binding is missing or changed; restore it before recovery. "
                 "Do not submit this operation under a new ID."}, record["request_id"])
         wire_request_id = bound_request_id(record, binding)
-        if not recover:
+        if not recover or retry_rejected:
             record["binding"] = binding
+            if retry_rejected:
+                # Fence uncertainty before sending. The original ID/input still
+                # pass the facade's normal admission and idempotency checks.
+                record["status"] = "unknown"
+                record["rejected_retry_count"] = record.get("rejected_retry_count", 0) + 1
             store_operation(record)
         if reading_receipt:
             execution_id = str(UUID(record["execution_id"]))
@@ -327,7 +334,7 @@ def submit_operation(record, *, recover=False):
                 f"/agent/tools/executions/{execution_id}/operations/{wire_request_id}?{query}", context=context
             )
         else:
-            receipt = gateway_request("/agent/tools/operations/recover" if recover else "/agent/tools/call", {
+            receipt = gateway_request("/agent/tools/operations/recover" if recover and not retry_rejected else "/agent/tools/call", {
                 "tool": record["tool"], "arguments": record["arguments"],
                 "execution_id": record.get("execution_id"), "request_id": wire_request_id,
                 **({"ttl_seconds": record["ttl_seconds"]} if "ttl_seconds" in record else {}),
@@ -336,7 +343,7 @@ def submit_operation(record, *, recover=False):
             raise ToolError("Gateway returned an invalid operation receipt")
     except ToolError as exc:
         # A failed read cannot prove that the uncertain original never dispatched.
-        status = ("rejected" if not recover and isinstance(exc, GatewayHTTPError)
+        status = ("rejected" if (not recover or retry_rejected) and isinstance(exc, GatewayHTTPError)
                   and exc.status in {400, 403, 404, 409, 422} else "unknown")
         record["status"] = status
         store_operation(record)
@@ -659,7 +666,7 @@ def handle(message):
                                         record["request_id"])
             if record["tool"] == "l5___submit_run":
                 return l5_run_operation(record)
-            return submit_operation(record, recover=True)
+            return submit_operation(record, recover=True, explicit_retry="tool" in arguments)
         if tool in {"adp___operation_status", "adp___artifact_read", "adp___execution_close"}:
             return lifecycle_call(tool, arguments)
         validate_arguments(tool, arguments)

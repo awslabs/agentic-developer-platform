@@ -172,6 +172,8 @@ func TestPostgresWorkerEntryPoint(test *testing.T) {
 					}
 				case "pull_request":
 					payload = []byte(fmt.Sprintf(`[{"id":8,"title":"PR","state":"closed","url":"https://api.github.com/repos/fixture/repo/pulls/1","created_at":%q,"updated_at":%q,"merged_at":%q}]`, now.Add(-time.Hour).Format(time.RFC3339), now.Format(time.RFC3339), now.Format(time.RFC3339)))
+				case "workflow_run":
+					payload = []byte(`{"workflow_runs":[]}`)
 				}
 			} else if kind == "board" {
 				payload = []byte(`{"id":91,"name":"board"}`)
@@ -255,7 +257,7 @@ func TestPostgresWorkerEntryPoint(test *testing.T) {
 	invoke(1)
 	mode = ""
 	first := invoke(0)
-	if !finished || first.Items != 5 || pageReads != 5 {
+	if !finished || first.Items != 5 || pageReads != 6 {
 		test.Fatalf("incomplete run: %+v pages %d finished %t", first, pageReads, finished)
 	}
 	batch, err := collection.LoadSealedBatch(test.Context(), reader, "fixture-cell", first.BatchID)

@@ -86,11 +86,11 @@ def suggested_workload(items):
     }
 
 
-async def target(backend, product_id, project_id, binding_id):
+async def target(backend, product_id, project_id, binding_id, *, require_disabled=True):
     service = DevopsService(backend)
     configuration, version = await service.current(product_id, project_id)
     if (
-        version.settings.get("enabled")
+        (require_disabled and version.settings.get("enabled"))
         or version.settings.get("capabilities") != ["investigation"]
         or not await current_resource_environment(backend.db, tenant_id=configuration.tenant_id, project_id=project_id, settings=version.settings)
     ):
@@ -146,7 +146,9 @@ async def prepare(backend, product_id, project_id, binding_id, body, if_match):
 
 
 async def discover(backend, product_id, project_id, binding_id):
-    service, configuration, version, binding = await target(backend, product_id, project_id, binding_id)
+    # Discovery is read-only and also supports preparing changes to active setup.
+    # prepare() still requires a disabled configuration before changing selection.
+    service, configuration, version, binding = await target(backend, product_id, project_id, binding_id, require_disabled=False)
     expiry = datetime.now(UTC) + timedelta(minutes=5)
     provider = await service.selected_provider(
         binding,

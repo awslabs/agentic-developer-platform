@@ -185,6 +185,25 @@ class ProductSourceBinding(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
+class ProductInsightsPolicy(Base):
+    __tablename__ = "product_insights_policies"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        CheckConstraint("revision >= 1"),
+        CheckConstraint("interval_seconds BETWEEN 300 AND 900"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    product_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    feeds: Mapped[list] = mapped_column(ProfileJSON, nullable=False, default=list)
+    interval_seconds: Mapped[int] = mapped_column(BigInteger, nullable=False, default=600, server_default="600")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 class ConnectorPolicyRealm(Base):
     __tablename__ = "connector_policy_realms"
     __table_args__ = (
@@ -233,6 +252,8 @@ class ConnectorCell(Base):
     role_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     object_prefix: Mapped[str] = mapped_column(String(512), nullable=False)
     workload_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Null retains legacy single-workload cells; an operator may bind a distinct controller.
+    insights_controller_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     audience: Mapped[str] = mapped_column(String(255), nullable=False)
     routing_revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     state: Mapped[str] = mapped_column(String(16), nullable=False, default="active", server_default="active")
@@ -470,4 +491,22 @@ class ProductSourceSnapshot(Base):
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     retain_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ProductArchitectureView(Base):
+    """A named selection of repositories, resolved against current authorized indexes."""
+
+    __tablename__ = "product_architecture_views"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),
+        Index("ix_product_architecture_views_product", "tenant_id", "product_id", "created_at"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    product_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_ids: Mapped[list] = mapped_column(ProfileJSON, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

@@ -186,8 +186,9 @@ def closed_execution(pod, expected):
     """An image digest does not pin code/resolvers hidden by injected mounts.
 
     The generated batch template already disables API-token automount. This
-    probe has no volume, environment, sidecar or hook contract; none may be
-    introduced by admission and then used as evidence of the approved code.
+    probe permits only its generated username environment, with no volume,
+    sidecar or hook contract. Admission must not change that execution surface
+    and then use it as evidence of the approved code.
     Kubernetes defaults unrelated to execution (e.g. scheduling metadata and
     imagePullSecrets) do not need an exception to these checks.
     """
@@ -221,9 +222,10 @@ def closed_execution(pod, expected):
                 container.get(key, [] if key == "args" else None) != original[key]
                 for key in ("name", "image", "command", "args", "securityContext")
             )
+            or container.get("env", []) != original.get("env", [])
             or any(
                 container.get(key, []) != []
-                for key in ("env", "envFrom", "volumeMounts", "volumeDevices")
+                for key in ("envFrom", "volumeMounts", "volumeDevices")
             )
             or any(
                 container.get(key) is not None

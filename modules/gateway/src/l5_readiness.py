@@ -149,7 +149,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
                 row.kind == "repository"
                 and row.status == "healthy"
                 and row.unlinked_at is None
-                and (row.installation_id or row.credential_id) == source.get("source_connection_id")
+                and (row.installation_id or row.credential_id or row.managed_gitlab_product_id) == source.get("source_connection_id")
                 and (row.observed or {}).get("source_revision") == source.get("record_revision")
                 for row in rows
                 if row.native_id == source.get("record_id")

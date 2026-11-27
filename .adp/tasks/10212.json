@@ -1,54 +1,69 @@
 {
   "version": 2,
   "issue": 10212,
-  "updated_at": "2026-11-21T10:11:13.829Z",
-  "node_address": "adp-insights-unified-7295/epic-10182/w2/evidence-catalog",
-  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
-  "scope_hash": "5c763495611467b8dfeef8dbd572b24375bbff0e387e7a063c440d5f14a81638",
+  "updated_at": "2026-11-24T21:52:51.375Z",
+  "node_address": "adp-10182-continuous/epic-10182/w1/CI-10",
+  "flow_id": "7619e76c-a31b-4a27-aa09-be9ae8656f09",
+  "scope_hash": "e3892543f0d742cb10e441c8eae75dd22e903b5e3c02b1f7be8c465c3cc434d3",
   "plan": [
     {
-      "id": "catalog",
-      "title": "Publish one complete, verifiable view of admitted evidence",
+      "id": "durable",
+      "title": "Make committed admissions discoverable without exposing unfinished work",
       "status": "done",
       "taskIds": [
-        "AC-01-c1",
-        "AC-01-c-wire",
-        "AC-01-t1"
+        "CI-10-i1",
+        "CI-10-c1",
+        "CI-10-t1"
       ],
       "completed": 3,
       "total": 3
     },
     {
-      "id": "slots",
-      "title": "Refresh daily only when currently authorized",
+      "id": "refresh",
+      "title": "Automatically publish complete versions while retaining history",
       "status": "done",
       "taskIds": [
-        "AC-02-c1",
-        "AC-02-c-wire",
-        "AC-02-t1",
-        "AC-02-t2"
+        "CI-10-c2",
+        "CI-10-c-wire",
+        "CI-10-t2",
+        "CI-10-t3",
+        "CI-10-i2",
+        "CI-10-t6"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "guard",
+      "title": "Prevent revoked or stale work from becoming visible",
+      "status": "done",
+      "taskIds": [
+        "CI-10-c3",
+        "CI-10-t4",
+        "CI-10-t5"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "review-repairs",
+      "title": "Recover pending work without regressing revisions or disclosing denied scopes",
+      "status": "done",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R3",
+        "review-regressions"
       ],
       "completed": 4,
       "total": 4
     },
     {
-      "id": "recovery",
-      "title": "Keep the last complete view across failures and replay",
+      "id": "frontend-ci",
+      "title": "Keep multi-provider profile tests reliable under CI load",
       "status": "done",
       "taskIds": [
-        "AC-03-c1",
-        "AC-03-t1",
-        "AC-03-t2"
-      ],
-      "completed": 3,
-      "total": 3
-    },
-    {
-      "id": "ci-repair",
-      "title": "Restore reliable required CI without reducing coverage",
-      "status": "done",
-      "taskIds": [
-        "required-checks-failed-repair"
+        "frontend-ci-repair"
       ],
       "completed": 1,
       "total": 1
@@ -56,268 +71,559 @@
   ],
   "tasks": [
     {
-      "id": "AC-01-c1",
-      "kind": "code",
-      "criterion": "aws-e/adp#10212:AC-01:implementation",
-      "title": "Publish a general immutable dataset manifest from admitted batches",
+      "id": "CI-10-i1",
+      "kind": "infra",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Reconcile pending base merge without losing catalog or history behavior",
       "status": "done",
-      "covers": [],
-      "files": [
-        "modules/insights/datasets/catalog.py",
-        "modules/insights/datasets/publisher.py",
-        "modules/insights/schemas/dataset-manifest-v2.json"
+      "covers": [
+        "CI-10-c1"
       ],
-      "note": "Prior completed implementation and regression evidence retained; unchanged by this CI repair.",
+      "files": [
+        "modules/insights/datasets/publisher.py",
+        "modules/insights/datasets/story_trace.py"
+      ],
+      "note": "Prior completion retained. Controller-prepared base changes remain untouched by this repair.",
       "planStep": {
-        "id": "catalog",
-        "title": "Publish one complete, verifiable view of admitted evidence"
+        "id": "durable",
+        "title": "Make committed admissions discoverable without exposing unfinished work"
       },
       "commits": [
-        "9ceb043"
+        "f439369",
+        "2cc56f3",
+        "63b0249",
+        "94e96b4",
+        "8866608",
+        "92157d5",
+        "d480c30",
+        "44a3aa6",
+        "46b924a",
+        "41fc09e",
+        "a05f7c6",
+        "516efe1",
+        "0cc34f8",
+        "5079ecd",
+        "c6edf0b",
+        "6cfa7f7",
+        "cb87f99",
+        "366144d",
+        "ac9c078",
+        "82e09b2",
+        "3beaf14",
+        "a1cfb8c",
+        "f054f91",
+        "dc09a98",
+        "8377426",
+        "f511af0",
+        "ef92f39",
+        "497dc6b",
+        "bbb490c",
+        "e34b415",
+        "e228328",
+        "9aec48b",
+        "c7fb497",
+        "02bba91",
+        "ef017e5",
+        "1a86b76",
+        "20fa7c1",
+        "ec242b4",
+        "fd3c1b9",
+        "09908c2",
+        "16b3dfa",
+        "ac59779",
+        "ed8e439",
+        "47ac5b3",
+        "e451e06",
+        "01c3864",
+        "5419655",
+        "5621e30",
+        "098b73d",
+        "8862c96",
+        "d47b493",
+        "e79ac71",
+        "2f2a57a",
+        "c20e85b",
+        "9394eb6",
+        "e590a1a",
+        "417a3b6",
+        "0e4c30f",
+        "c355233",
+        "8797a7e",
+        "bc870d1",
+        "ac5aa47",
+        "591ef9d",
+        "5d8bf49",
+        "2301417",
+        "3238798",
+        "c35b494",
+        "eef9e90",
+        "615e48c",
+        "1d79a75",
+        "8053d2c",
+        "c410cd3",
+        "5d3028a",
+        "057dd8a",
+        "a19842a",
+        "45b24f5",
+        "3b7555c",
+        "3f33781",
+        "a8e5e32",
+        "4cb794f",
+        "edad288",
+        "2c443ab",
+        "a360f0c",
+        "332f0ff",
+        "f38132b",
+        "7439cce",
+        "d891d65",
+        "6030a3c",
+        "d4a9925",
+        "31564f4",
+        "d541781",
+        "df52387",
+        "c32cdaa",
+        "ed27c0d",
+        "f1a3789",
+        "c7a6081",
+        "fff3d09",
+        "24d5600",
+        "0899eec",
+        "a2bffb0",
+        "574c6bd",
+        "6bbd11b",
+        "bd21218",
+        "9bbc39f",
+        "5abc816",
+        "b8277f7",
+        "8d7c6d4",
+        "60f4ccf",
+        "d2ecc62",
+        "e28156d",
+        "8d436a7",
+        "cfb7979",
+        "75f0380",
+        "3b237ba",
+        "e0e1be4",
+        "36819e7",
+        "6b79452",
+        "ff23b57",
+        "425b906",
+        "13412a3",
+        "5b68c39",
+        "ff8d267",
+        "190b6c8",
+        "0774dde",
+        "5062d6b",
+        "f43b44c",
+        "0ab4728",
+        "0527997",
+        "aaf22fc",
+        "e1a6786",
+        "e7746d3",
+        "daa5deb",
+        "5724c1f",
+        "b325638",
+        "666065e",
+        "23a1c85"
       ],
-      "started_at": "2026-11-21T06:41:56.789Z",
-      "finished_at": "2026-11-21T06:44:33.093Z",
-      "run_id": "orch:3419bd00-9798-53da-8712-e2412d67ae11",
+      "started_at": "2026-11-24T19:51:20.624Z",
+      "finished_at": "2026-11-24T19:53:26.148Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
       "attempt": 1,
-      "checkpoint_note": "Prior completed implementation and regression evidence retained; unchanged by this CI repair."
+      "checkpoint_note": "Prior completion retained. Controller-prepared base changes remain untouched by this repair."
     },
     {
-      "id": "AC-01-c-wire",
+      "id": "CI-10-c1",
       "kind": "code",
-      "criterion": "aws-e/adp#10212:AC-01:implementation",
-      "title": "Connect catalog publication to the existing worker admission path",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Index committed admissions by Product and repair pending entries from manifests",
       "status": "done",
       "covers": [],
       "files": [
-        "modules/insights/worker/server.py",
+        "modules/insights/emitter/s3_admission.py"
+      ],
+      "note": "Prior completion retained; committed-only indexing and durable repair progress are unchanged.",
+      "planStep": {
+        "id": "durable",
+        "title": "Make committed admissions discoverable without exposing unfinished work"
+      },
+      "commits": [
+        "fc076f2"
+      ],
+      "started_at": "2026-11-24T19:53:26.148Z",
+      "finished_at": "2026-11-24T19:55:39.257Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; committed-only indexing and durable repair progress are unchanged."
+    },
+    {
+      "id": "CI-10-t1",
+      "kind": "test",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Verify committed-only indexed admissions, replay, and index-write recovery with isolated storage fixtures",
+      "status": "done",
+      "covers": [
+        "CI-10-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_publication_refresh.py"
+      ],
+      "note": "Prior passing evidence retained; not rerun for this frontend-only repair.",
+      "planStep": {
+        "id": "durable",
+        "title": "Make committed admissions discoverable without exposing unfinished work"
+      },
+      "commits": [
+        "3ef9ea0"
+      ],
+      "started_at": "2026-11-24T19:55:39.257Z",
+      "finished_at": "2026-11-24T19:55:39.257Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun for this frontend-only repair."
+    },
+    {
+      "id": "CI-10-c2",
+      "kind": "code",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Consume bounded pending pages and publish a complete newer dataset with history",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/publication_refresh.py",
+        "modules/insights/datasets/publisher.py"
+      ],
+      "note": "Prior completion retained; bounded publication and combined admission precedence are unchanged.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Automatically publish complete versions while retaining history"
+      },
+      "commits": [
+        "cdab40a"
+      ],
+      "started_at": "2026-11-24T19:55:39.257Z",
+      "finished_at": "2026-11-24T19:59:16.816Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; bounded publication and combined admission precedence are unchanged."
+    },
+    {
+      "id": "CI-10-c-wire",
+      "kind": "code",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Connect refresh consumption to the installed authorized worker path",
+      "status": "done",
+      "covers": [],
+      "files": [
         "modules/insights/worker/dataset_runtime.py",
-        "modules/insights/worker/Dockerfile",
-        "modules/insights/scripts/publish-emitter-image.py",
-        "modules/insights/platform/identity.tf"
+        "modules/insights/worker/Dockerfile"
       ],
-      "note": "Prior integration and packaging evidence retained. Supplied pre-repair Insights image CI passed; no local cold-start claim.",
+      "note": "Prior completion retained. Deployed recurring wake scheduling remains owned by CI-12.",
       "planStep": {
-        "id": "catalog",
-        "title": "Publish one complete, verifiable view of admitted evidence"
-      },
-      "started_at": "2026-11-21T06:44:33.093Z",
-      "finished_at": "2026-11-21T06:44:33.093Z",
-      "run_id": "orch:3419bd00-9798-53da-8712-e2412d67ae11",
-      "attempt": 1,
-      "checkpoint_note": "Prior integration and packaging evidence retained. Supplied pre-repair Insights image CI passed; no local cold-start claim."
-    },
-    {
-      "id": "AC-01-t1",
-      "kind": "test",
-      "criterion": "aws-e/adp#10212:AC-01:implementation",
-      "title": "Run two-batch object and pointer integration fixture SCN-01",
-      "status": "done",
-      "covers": [
-        "AC-01-c1",
-        "AC-01-c-wire"
-      ],
-      "files": [
-        "modules/insights/tests/test_catalog_contract.py"
-      ],
-      "note": "Prior SCN-01 and producer-regression results from the 242-test Insights suite retained; affected implementation is unchanged.",
-      "planStep": {
-        "id": "catalog",
-        "title": "Publish one complete, verifiable view of admitted evidence"
-      },
-      "started_at": "2026-11-21T06:44:33.093Z",
-      "finished_at": "2026-11-21T06:44:33.093Z",
-      "run_id": "orch:3419bd00-9798-53da-8712-e2412d67ae11",
-      "attempt": 1,
-      "checkpoint_note": "Prior SCN-01 and producer-regression results from the 242-test Insights suite retained; affected implementation is unchanged."
-    },
-    {
-      "id": "AC-02-c1",
-      "kind": "code",
-      "criterion": "aws-e/adp#10212:AC-02:implementation",
-      "title": "Record default-off daily slots and missed overlaps durably",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/insights/datasets/scheduler.py"
-      ],
-      "note": "Prior frozen-admission identity and recovery repairs retained unchanged.",
-      "planStep": {
-        "id": "slots",
-        "title": "Refresh daily only when currently authorized"
+        "id": "refresh",
+        "title": "Automatically publish complete versions while retaining history"
       },
       "commits": [
-        "8757f6e",
-        "c655e70",
-        "ef11de9"
+        "4a254c7"
       ],
-      "started_at": "2026-11-21T06:44:33.093Z",
-      "finished_at": "2026-11-21T06:46:20.036Z",
-      "run_id": "orch:3419bd00-9798-53da-8712-e2412d67ae11",
+      "started_at": "2026-11-24T19:59:16.816Z",
+      "finished_at": "2026-11-24T19:59:16.816Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
       "attempt": 1,
-      "checkpoint_note": "Prior frozen-admission identity and recovery repairs retained unchanged."
+      "checkpoint_note": "Prior completion retained. Deployed recurring wake scheduling remains owned by CI-12."
     },
     {
-      "id": "AC-02-c-wire",
+      "id": "CI-10-t2",
+      "kind": "test",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Verify automatic multipage publication and retained history through worker integration fixtures",
+      "status": "done",
+      "covers": [
+        "CI-10-c2",
+        "CI-10-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_publication_refresh.py"
+      ],
+      "note": "Prior passing 101-admission publication and retained-history evidence retained.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Automatically publish complete versions while retaining history"
+      },
+      "commits": [
+        "028ec66"
+      ],
+      "started_at": "2026-11-24T19:59:16.816Z",
+      "finished_at": "2026-11-24T19:59:16.816Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing 101-admission publication and retained-history evidence retained."
+    },
+    {
+      "id": "CI-10-t3",
+      "kind": "test",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Verify dataset-write and pointer-commit recovery without duplicate facts",
+      "status": "done",
+      "covers": [
+        "CI-10-c2",
+        "CI-10-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_publication_refresh.py"
+      ],
+      "note": "Prior passing crash/restart evidence retained; unchanged by this repair.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Automatically publish complete versions while retaining history"
+      },
+      "commits": [
+        "c673b3a"
+      ],
+      "started_at": "2026-11-24T19:59:16.816Z",
+      "finished_at": "2026-11-24T20:00:21.308Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing crash/restart evidence retained; unchanged by this repair."
+    },
+    {
+      "id": "CI-10-c3",
       "kind": "code",
-      "criterion": "aws-e/adp#10212:AC-02:implementation",
-      "title": "Connect enabled slots to native admitted jobs and current grants",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Preserve current source authorization and generation-safe publication under concurrency",
       "status": "done",
       "covers": [],
       "files": [
-        "modules/insights/worker/server.py",
-        "modules/insights/worker/schedule_runtime.py"
+        "modules/insights/datasets/publisher.py"
       ],
-      "note": "Prior actor-bound native admission implementation and validation retained; no live authorization changes.",
+      "note": "Prior completion retained; no authorization or publication behavior changed.",
       "planStep": {
-        "id": "slots",
-        "title": "Refresh daily only when currently authorized"
+        "id": "guard",
+        "title": "Prevent revoked or stale work from becoming visible"
       },
-      "started_at": "2026-11-21T06:46:20.036Z",
-      "finished_at": "2026-11-21T06:46:20.036Z",
-      "run_id": "orch:3419bd00-9798-53da-8712-e2412d67ae11",
+      "commits": [
+        "00dafa7"
+      ],
+      "started_at": "2026-11-24T20:00:21.308Z",
+      "finished_at": "2026-11-24T20:13:55.889Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
       "attempt": 1,
-      "checkpoint_note": "Prior actor-bound native admission implementation and validation retained; no live authorization changes."
+      "checkpoint_note": "Prior completion retained; no authorization or publication behavior changed."
     },
     {
-      "id": "AC-02-t1",
+      "id": "CI-10-t4",
       "kind": "test",
-      "criterion": "aws-e/adp#10212:AC-02:implementation",
-      "title": "Run disabled duplicate and overlap slot integration fixture SCN-02",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Reject revoked-source refresh and unauthorized pending-record reads",
       "status": "done",
       "covers": [
-        "AC-02-c1",
-        "AC-02-c-wire"
+        "CI-10-c3"
       ],
       "files": [
-        "modules/insights/tests/test_catalog_contract.py"
+        "modules/insights/tests/test_publication_refresh.py"
       ],
-      "note": "Prior SCN-02, lost-response, actor-isolation, profile-change and midnight-recovery results retained.",
+      "note": "Prior passing source-revocation and denied-scope storage-isolation evidence retained.",
       "planStep": {
-        "id": "slots",
-        "title": "Refresh daily only when currently authorized"
+        "id": "guard",
+        "title": "Prevent revoked or stale work from becoming visible"
       },
-      "started_at": "2026-11-21T06:46:20.036Z",
-      "finished_at": "2026-11-21T06:46:20.036Z",
-      "run_id": "orch:3419bd00-9798-53da-8712-e2412d67ae11",
+      "commits": [
+        "099bee1"
+      ],
+      "started_at": "2026-11-24T20:13:55.889Z",
+      "finished_at": "2026-11-24T20:13:55.889Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
       "attempt": 1,
-      "checkpoint_note": "Prior SCN-02, lost-response, actor-isolation, profile-change and midnight-recovery results retained."
+      "checkpoint_note": "Prior passing source-revocation and denied-scope storage-isolation evidence retained."
     },
     {
-      "id": "AC-02-t2",
+      "id": "CI-10-t5",
       "kind": "test",
-      "criterion": "aws-e/adp#10212:AC-02:implementation",
-      "title": "Reject revoked scheduled work in SCN-02",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Reject stale concurrent generation and enforce page, byte, and time bounds",
       "status": "done",
       "covers": [
-        "AC-02-c1",
-        "AC-02-c-wire"
+        "CI-10-c3"
       ],
       "files": [
-        "modules/insights/tests/test_catalog_contract.py"
+        "modules/insights/tests/test_publication_refresh.py",
+        "modules/insights/tests/test_ci_contract.py"
       ],
-      "note": "Prior revocation and native grant-rejection regression results retained.",
+      "note": "Prior passing stale-generation, resource-bound, and required-discovery evidence retained.",
       "planStep": {
-        "id": "slots",
-        "title": "Refresh daily only when currently authorized"
+        "id": "guard",
+        "title": "Prevent revoked or stale work from becoming visible"
       },
-      "started_at": "2026-11-21T06:46:20.036Z",
-      "finished_at": "2026-11-21T06:46:20.036Z",
-      "run_id": "orch:3419bd00-9798-53da-8712-e2412d67ae11",
+      "commits": [
+        "0a291a4"
+      ],
+      "started_at": "2026-11-24T20:13:55.889Z",
+      "finished_at": "2026-11-24T20:13:55.889Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
       "attempt": 1,
-      "checkpoint_note": "Prior revocation and native grant-rejection regression results retained."
+      "checkpoint_note": "Prior passing stale-generation, resource-bound, and required-discovery evidence retained."
     },
     {
-      "id": "AC-03-c1",
+      "id": "CI-10-i2",
+      "kind": "infra",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Include refresh source in the restricted worker image context",
+      "status": "done",
+      "covers": [
+        "CI-10-c-wire"
+      ],
+      "files": [
+        "modules/insights/scripts/publish-emitter-image.py"
+      ],
+      "note": "Prior completion retained. Final-revision image execution remains for hosted CI.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Automatically publish complete versions while retaining history"
+      },
+      "commits": [
+        "1b661fd"
+      ],
+      "started_at": "2026-11-24T20:13:55.889Z",
+      "finished_at": "2026-11-24T20:13:55.889Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Final-revision image execution remains for hosted CI."
+    },
+    {
+      "id": "CI-10-t6",
+      "kind": "test",
+      "criterion": "CI-10-verified-implementation",
+      "title": "Verify packaged refresh route and disabled authorization",
+      "status": "done",
+      "covers": [
+        "CI-10-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_worker_image.py"
+      ],
+      "note": "Prior passing packaging, route-inventory, and disabled-route fixture evidence retained.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Automatically publish complete versions while retaining history"
+      },
+      "commits": [
+        "e96d414"
+      ],
+      "started_at": "2026-11-24T20:13:55.889Z",
+      "finished_at": "2026-11-24T20:13:55.889Z",
+      "run_id": "orch:dda194fe-1170-5e63-835c-e135d012c082",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing packaging, route-inventory, and disabled-route fixture evidence retained."
+    },
+    {
+      "id": "R1",
       "kind": "code",
-      "criterion": "aws-e/adp#10212:AC-03:implementation",
-      "title": "Recover pending publication without regressing the visible generation",
+      "criterion": "AC-04, AC-05",
+      "title": "Persist bounded repair progress across wakes",
       "status": "done",
       "covers": [],
       "files": [
-        "modules/insights/datasets/publisher.py",
+        "modules/insights/emitter/s3_admission.py",
+        "modules/insights/worker/publication_refresh.py"
+      ],
+      "note": "Previously inspected repair in 560b2a7 retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Recover pending work without regressing revisions or disclosing denied scopes"
+      },
+      "started_at": "2026-11-24T21:07:13.234Z",
+      "finished_at": "2026-11-24T21:07:13.234Z",
+      "run_id": "10bf3be7-8fb2-5874-890f-7ebaaf03247d",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected repair in 560b2a7 retained unchanged."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-01, AC-04",
+      "title": "Preserve revision precedence across previous and newly discovered admissions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/publication_refresh.py"
+      ],
+      "note": "Previously inspected repair in 560b2a7 retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Recover pending work without regressing revisions or disclosing denied scopes"
+      },
+      "started_at": "2026-11-24T21:07:13.234Z",
+      "finished_at": "2026-11-24T21:07:13.234Z",
+      "run_id": "10bf3be7-8fb2-5874-890f-7ebaaf03247d",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected repair in 560b2a7 retained unchanged."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Authorize Product and Project access before refresh discovery",
+      "status": "done",
+      "covers": [],
+      "files": [
         "modules/insights/worker/dataset_runtime.py"
       ],
-      "note": "Prior exact-manifest authorization and generation-safe recovery repair retained unchanged.",
+      "note": "Previously inspected repair in 560b2a7 retained unchanged.",
       "planStep": {
-        "id": "recovery",
-        "title": "Keep the last complete view across failures and replay"
+        "id": "review-repairs",
+        "title": "Recover pending work without regressing revisions or disclosing denied scopes"
       },
-      "commits": [
-        "8380922"
-      ],
-      "started_at": "2026-11-21T06:46:20.036Z",
-      "finished_at": "2026-11-21T06:47:28.396Z",
-      "run_id": "orch:3419bd00-9798-53da-8712-e2412d67ae11",
+      "started_at": "2026-11-24T21:07:13.234Z",
+      "finished_at": "2026-11-24T21:07:13.234Z",
+      "run_id": "10bf3be7-8fb2-5874-890f-7ebaaf03247d",
       "attempt": 1,
-      "checkpoint_note": "Prior exact-manifest authorization and generation-safe recovery repair retained unchanged."
+      "checkpoint_note": "Previously inspected repair in 560b2a7 retained unchanged."
     },
     {
-      "id": "AC-03-t1",
+      "id": "review-regressions",
       "kind": "test",
-      "criterion": "aws-e/adp#10212:AC-03:implementation",
-      "title": "Run before-and-after pointer recovery fixture SCN-03",
+      "criterion": "AC-01, AC-04, AC-05, AC-06",
+      "title": "Verify all three repairs with deterministic regression fixtures",
       "status": "done",
       "covers": [
-        "AC-03-c1"
+        "R1",
+        "R2",
+        "R3"
       ],
       "files": [
-        "modules/insights/tests/test_catalog_contract.py"
+        "modules/insights/tests/test_publication_refresh.py"
       ],
-      "note": "Prior pointer-crash and revoked-source pending-recovery results retained.",
+      "note": "Prior evidence that all 16 refresh tests pass retained; these fixtures were not changed or reopened.",
       "planStep": {
-        "id": "recovery",
-        "title": "Keep the last complete view across failures and replay"
+        "id": "review-repairs",
+        "title": "Recover pending work without regressing revisions or disclosing denied scopes"
       },
-      "started_at": "2026-11-21T06:47:28.396Z",
-      "finished_at": "2026-11-21T06:47:28.396Z",
-      "run_id": "orch:3419bd00-9798-53da-8712-e2412d67ae11",
+      "started_at": "2026-11-24T21:07:13.234Z",
+      "finished_at": "2026-11-24T21:07:13.234Z",
+      "run_id": "10bf3be7-8fb2-5874-890f-7ebaaf03247d",
       "attempt": 1,
-      "checkpoint_note": "Prior pointer-crash and revoked-source pending-recovery results retained."
+      "checkpoint_note": "Prior evidence that all 16 refresh tests pass retained; these fixtures were not changed or reopened."
     },
     {
-      "id": "AC-03-t2",
+      "id": "frontend-ci-repair",
       "kind": "test",
-      "criterion": "aws-e/adp#10212:AC-03:implementation",
-      "title": "Reject stale replay and missing or corrupt objects in SCN-03",
-      "status": "done",
-      "covers": [
-        "AC-03-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_catalog_contract.py"
-      ],
-      "note": "Prior stale-generation, object-integrity, retained-history and disabled-publication results retained.",
-      "planStep": {
-        "id": "recovery",
-        "title": "Keep the last complete view across failures and replay"
-      },
-      "started_at": "2026-11-21T06:47:28.396Z",
-      "finished_at": "2026-11-21T06:47:28.396Z",
-      "run_id": "orch:3419bd00-9798-53da-8712-e2412d67ae11",
-      "attempt": 1,
-      "checkpoint_note": "Prior stale-generation, object-integrity, retained-history and disabled-publication results retained."
-    },
-    {
-      "id": "required-checks-failed-repair",
-      "kind": "test",
-      "criterion": "Repair the assigned Gateway shard 7 timeout failures without weakening checks",
-      "title": "Remove redundant migration setup and verify the failing shard",
+      "criterion": "Required Frontend Unit Tests check",
+      "title": "Make multi-provider link tests reliable without weakening behavior checks",
       "status": "done",
       "covers": [],
       "files": [
-        "modules/gateway/tests/migrations/test_049_bedrock_connection_grants.py",
-        "modules/gateway/tests/migrations/test_pricing_publication.py"
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductProfileSections.test.tsx"
       ],
-      "note": "Mechanical repair using the existing pg_head_url fixture. Commands ran from /work/repo/modules/gateway with PATH=/tmp/adp-gateway-venv/bin:$PATH. Focused: pytest tests/migrations/test_049_bedrock_connection_grants.py tests/migrations/test_156_merge_wa_publication_retry.py tests/migrations/test_pricing_publication.py -q --tb=short --timeout=60 --durations=10 — 17 passed. Full shard: workers=$(pytho",
+      "note": "Replaced character-by-character URL entry with scoped user-event paste interactions. All assertions and the timeout remain unchanged. Node 22 full Vitest run passes 5300 tests; both repaired cases finish around 1.6 seconds. The separate CI=true fixture run passes 20 tests. Frontend lint, type-check, release-mode build, and diff checks pass. Repair remains uncommitted for controller publication.",
       "planStep": {
-        "id": "ci-repair",
-        "title": "Restore reliable required CI without reducing coverage"
+        "id": "frontend-ci",
+        "title": "Keep multi-provider profile tests reliable under CI load"
       },
-      "started_at": "2026-11-21T10:11:13.829Z",
-      "finished_at": "2026-11-21T10:11:13.829Z",
-      "run_id": "62ec1977-0d42-564d-86cc-c024b0c50082",
+      "started_at": "2026-11-24T21:52:51.375Z",
+      "finished_at": "2026-11-24T21:52:51.375Z",
+      "run_id": "10bf3be7-8fb2-5874-890f-7ebaaf03247d",
       "attempt": 1,
-      "checkpoint_note": "Mechanical repair using the existing pg_head_url fixture. Commands ran from /work/repo/modules/gateway with PATH=/tmp/adp-gateway-venv/bin:$PATH. Focused: pytest tests/migrations/test_049_bedrock_connection_grants.py tests/migrations/test_156_merge_wa_publication_retry.py tests/migrations/test_pricing_publication.py -q --tb=short --timeout=60 --durations=10 — 17 passed. Full shard: workers=$(pytho"
+      "checkpoint_note": "Replaced character-by-character URL entry with scoped user-event paste interactions. All assertions and the timeout remain unchanged. Node 22 full Vitest run passes 5300 tests; both repaired cases finish around 1.6 seconds. The separate CI=true fixture run passes 20 tests. Frontend lint, type-check, release-mode build, and diff checks pass. Repair remains uncommitted for controller publication."
     }
   ]
 }

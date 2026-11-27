@@ -3,6 +3,8 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createScope, getProduct, linkScope, listProductScopes, listProjectBindings, listProjects, productPath, unlinkScope, updateProduct, updateProject, productReceipt, type GovernedProject, type ProductProfile } from '@/services/products';
 import { Button, Modal } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
+import { useFeatures } from '@/hooks/useFeatures';
+import { ProductWorkspaces } from '@superplane-ui/ProductWorkspaces';
 import ProductOnboarding from './ProductOnboarding';
 import ProductProfileSections from './ProductProfileSections';
 import ProductOrganization from './ProductOrganization';
@@ -42,6 +44,7 @@ export default function ProductOverview() {
   const tab = workspaceFromPath(location.pathname);
   const setTab = (value: ProductWorkspace) => { if (productId && projectId) navigate(workspacePath(productId, projectId, value)); };
   const { user } = useAuth();
+  const features = useFeatures();
   const key = productDraftKey(user?.id, user?.orgId, `${productId}:${projectId}`);
   const bindingKey = productDraftKey(user?.id, user?.orgId, `binding:${productId}`);
   const projectKey = productDraftKey(user?.id, user?.orgId, `project:${productId}:${projectId}`);
@@ -424,10 +427,11 @@ export default function ProductOverview() {
 
       </header>
       <nav aria-label="Product workspace" className="product-tabs">
-        {productWorkspaces.map(([value, label]) =>
+        {productWorkspaces.filter(([value]) => value !== 'superplane' || features.superplane).map(([value, label]) =>
           <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{label}</button>)}
       </nav>
       {tab === 'knowledge' && productId && <Knowledge productId={productId} projectId={projectId} />}
+      {tab === 'superplane' && features.superplane && productId && projectId && <ProductWorkspaces key={key} productId={productId} projectId={projectId} />}
       {tab === 'architecture' && productId && projectId && <ProductArchitecture key={productId} productId={productId} projectId={projectId} />}
       <div hidden={tab !== 'budget'} className="space-y-5">
         {tab === 'budget' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}
@@ -443,7 +447,7 @@ export default function ProductOverview() {
       {tab === 'insights' && productId && projectId && <ProductInsights key={key} productId={productId} projectId={projectId} />}
       {!activeService && (tab === 'release' || tab === 'operate') && productId && projectId && <ProductLifecycle workspace={tab} productId={productId} projectId={projectId} />}
       {tab === 'agents' && !activeService && productId && projectId && <ProductAgents productId={productId} projectId={projectId} />}
-      {activeService && productId && projectId && <section className="blueprint-card product-card product-agent-detail">
+      {activeService && productId && projectId && <section className={`product-agent-detail${activeService === 'security' || activeService === 'devops' ? '' : ' blueprint-card product-card'}`}>
         <Link className="product-action-link" to={workspacePath(productId, projectId, tab)}>← Back to {tab === 'release' ? 'Release' : tab === 'operate' ? 'Operate' : 'Agents'}</Link>
         <h2>{agentNames[activeService]}</h2>
         <CompactServiceJourney capability={new URLSearchParams(location.search).get('capability')} onNavigate={hash => navigate({ pathname: location.pathname, search: location.search, hash })}><ProductServices key={`${server.tenant_id}:${productId}:${projectId}:${activeService}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} activeService={activeService} compact /></CompactServiceJourney>
@@ -457,7 +461,7 @@ export default function ProductOverview() {
           productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId}
           variant="guided" onSaved={refresh} onEditInformation={() => { setEditingDetails(true); navigate({ hash: '#product-details' }); }}
           onOpenFinancials={() => navigate(workspacePath(productId, projectId, 'budget') + '#financial-planning')} />}
-        {productId && projectId && <ProductProfileSections key={productId} productId={productId} projectId={projectId} revision={server.revision} projects={scopeNames} productProfile={server} onSaved={refresh}>
+        {productId && projectId && <ProductProfileSections key={productId} productId={productId} projectId={projectId} revision={server.revision} projects={scopeNames} productProfile={server} isOwner={isOwner} onSaved={refresh}>
         <section id="product-details" className="blueprint-card product-card space-y-5" aria-label="Product details and team">
           <div className="product-section-heading"><h2>Product details &amp; team</h2>
             <Button variant="secondary" aria-expanded={editingDetails} aria-controls="product-details-editor" onClick={() => setEditingDetails(value => !value)}>{editingDetails ? 'Close details editor' : 'Edit information'}</Button>

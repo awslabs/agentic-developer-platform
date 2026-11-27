@@ -1,7 +1,8 @@
 """Terraform-owned, conditional registration of one exact protected domain pair.
 
 Only this fixed producer/worker recipe is accepted. This is not a general registry
-writer. It never updates, restores, deletes or expands an existing registration.
+writer. The only update is the exact active legacy producer to the maintained
+issue-agent broker capability. It never restores, deletes or adopts authority.
 """
 
 import hashlib
@@ -54,7 +55,7 @@ def principal(arn, account):
     return arn
 
 
-def records(document):
+def records(document, *, legacy_producer=False):
     require(
         isinstance(document, dict)
         and set(document)
@@ -103,7 +104,9 @@ def records(document):
     for kind, scopes, expected_name in (
         (
             "producer",
-            ["domain:operation-producer"],
+            ["domain:operation-producer"]
+            if legacy_producer
+            else ["domain:operation-producer", "credential:assume-role"],
             f"adp-{environment}-superplane-api-producer",
         ),
         (
@@ -141,6 +144,8 @@ def records(document):
             "kind": kind,
             **entry,
         }
+        if kind == "producer" and not legacy_producer:
+            identity["credential_scopes"] = scopes
         item = {
             "agent_id": {"S": entry["agent_id"]},
             "role_arn": {"S": entry["role_arn"]},
@@ -179,6 +184,7 @@ def same_item(left, right):
 
 def register(document, session, *, check_only=False):
     desired = records(document)
+    legacy = records(document, legacy_producer=True)
     sts = session.client("sts", region_name=document["region"])
     caller = sts.get_caller_identity()
     require(
@@ -201,11 +207,11 @@ def register(document, session, *, check_only=False):
     ddb = session.client("dynamodb", region_name=document["region"])
     table = document["registry_table"]
     existing = []
-    for item in desired:
+    for item, predecessor in zip(desired, legacy):
         key = {"agent_id": item["agent_id"]}
         old = ddb.get_item(TableName=table, Key=key, ConsistentRead=True).get("Item")
         require(
-            old is None or same_item(old, item),
+            old is None or same_item(old, item) or same_item(old, predecessor),
             "registry identity exists with different owner, status or authority",
         )
         # The maintained IAM authentication resolves this index. Refuse ambiguous
@@ -219,7 +225,10 @@ def register(document, session, *, check_only=False):
         )
         require(
             not response.get("LastEvaluatedKey")
-            and all(same_item(row, item) for row in response.get("Items", []))
+            and all(
+                same_item(row, item) or same_item(row, predecessor)
+                for row in response.get("Items", [])
+            )
             and len(response.get("Items", [])) <= 1,
             "role already has another registry mapping",
         )
@@ -228,6 +237,48 @@ def register(document, session, *, check_only=False):
         all(existing) or not any(existing),
         "partial or conflicting registration pair requires owner reconciliation",
     )
+    upgrade = bool(existing[0]) and not same_item(existing[0], desired[0])
+    if upgrade and not check_only:
+        # Compare every maintained predecessor field, including live status,
+        # organization, immutable role ID and scopes. Update only two fields:
+        # concurrent unrelated attributes are preserved and rejected at readback.
+        transaction = []
+        for index, predecessor in enumerate(legacy):
+            names = {f"#f{n}": name for n, name in enumerate(predecessor)}
+            values = {f":v{n}": value for n, value in enumerate(predecessor.values())}
+            condition = " AND ".join(f"#f{n} = :v{n}" for n in range(len(predecessor)))
+            operation = {
+                "TableName": table,
+                "Key": {"agent_id": predecessor["agent_id"]},
+                "ConditionExpression": condition,
+                "ExpressionAttributeNames": names,
+                "ExpressionAttributeValues": values,
+            }
+            if index == 0:
+                names.update(
+                    {
+                        "#scopes": "credential_scopes",
+                        "#revision": "registration_revision",
+                    }
+                )
+                values.update(
+                    {
+                        ":scopes": desired[0]["credential_scopes"],
+                        ":revision": desired[0]["registration_revision"],
+                    }
+                )
+                operation["UpdateExpression"] = (
+                    "SET #scopes = :scopes, #revision = :revision"
+                )
+                transaction.append({"Update": operation})
+            else:
+                transaction.append({"ConditionCheck": operation})
+        ddb.transact_write_items(
+            ClientRequestToken=hashlib.sha256(
+                ("upgrade:" + canonical(desired)).encode()
+            ).hexdigest()[:36],
+            TransactItems=transaction,
+        )
     if not any(existing) and not check_only:
         # One atomic conditional write. A lost reply is reconciled by the same
         # consistent reads on retry, not by unconditional PutItem or a new ID.
@@ -246,6 +297,7 @@ def register(document, session, *, check_only=False):
                 for item in desired
             ],
         )
+    if not check_only:
         for item in desired:
             observed = ddb.get_item(
                 TableName=table, Key={"agent_id": item["agent_id"]}, ConsistentRead=True
@@ -256,7 +308,11 @@ def register(document, session, *, check_only=False):
             )
     return {
         "version": 1,
-        "state": "verified" if all(existing) or not check_only else "absent",
+        "state": (
+            "upgrade-required" if upgrade else "verified" if all(existing) else "absent"
+        )
+        if check_only
+        else "verified",
         "registration_revisions": [
             item["registration_revision"]["S"] for item in desired
         ],

@@ -1,0 +1,275 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "NativeSkyDiscovery",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeInstances",
+        "ec2:DescribeImages",
+        "ec2:DescribeInstanceTypes",
+        "ec2:DescribeInstanceTypeOfferings",
+        "ec2:DescribeSpotPriceHistory",
+        "ec2:DescribeAvailabilityZones",
+        "ec2:DescribeRegions",
+        "ec2:DescribeKeyPairs",
+        "ec2:DescribeVolumes",
+        "ec2:DescribeTags",
+        "ec2:DescribeSpotInstanceRequests",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeInternetGateways",
+        "ec2:DescribeAddresses",
+        "ec2:DescribeVpcs",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeNetworkInterfaces"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "NativeSkyPublisherImages",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*::image/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:Owner": ${image_owner_ids},
+          "ec2:RootDeviceType": "ebs"
+        },
+        "Bool": {
+          "ec2:Public": "true"
+        }
+      }
+    },
+    {
+      "Sid": "NativeAccountSubnets",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*:${account_id}:subnet/*"
+    },
+    {
+      "Sid": "NativeSkySecurityGroups",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*:${account_id}:security-group/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:ResourceTag/skypilot": "true"
+        }
+      }
+    },
+    {
+      "Sid": "NativeTaggedSpotInstances",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*:${account_id}:instance/*",
+      "Condition": {
+        "StringLike": {
+          "aws:RequestTag/superplane-capacity": "sp-*"
+        },
+        "StringEquals": {
+          "ec2:InstanceMarketType": ["spot", "on-demand"],
+          "ec2:MetadataHttpTokens": "required",
+          "ec2:InstanceProfile": "${node_profile_arn}"
+        }
+      }
+    },
+    {
+      "Sid": "NativeTaggedEncryptedVolumes",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*:${account_id}:volume/*",
+      "Condition": {
+        "StringLike": {
+          "aws:RequestTag/superplane-capacity": "sp-*"
+        },
+        "Bool": {
+          "ec2:Encrypted": "true"
+        }
+      }
+    },
+    {
+      "Sid": "NativeTaggedInterfacesAndSpot",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": [
+        "arn:aws:ec2:*:${account_id}:network-interface/*",
+        "arn:aws:ec2:*:${account_id}:spot-instances-request/*"
+      ],
+      "Condition": {
+        "StringLike": {
+          "aws:RequestTag/superplane-capacity": "sp-*"
+        }
+      }
+    },
+    {
+      "Sid": "NativeAtomicAllocationTags",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": [
+        "arn:aws:ec2:*:${account_id}:instance/*",
+        "arn:aws:ec2:*:${account_id}:volume/*",
+        "arn:aws:ec2:*:${account_id}:network-interface/*",
+        "arn:aws:ec2:*:${account_id}:spot-instances-request/*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "ec2:CreateAction": "RunInstances"
+        },
+        "StringLike": {
+          "aws:RequestTag/superplane-capacity": "sp-*"
+        }
+      }
+    },
+    {
+      "Sid": "NativeSkyGroupCreation",
+      "Effect": "Allow",
+      "Action": "ec2:CreateSecurityGroup",
+      "Resource": "arn:aws:ec2:*:${account_id}:security-group/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/skypilot": "true"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "skypilot"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "NativeSkyGroupInAccountVpc",
+      "Effect": "Allow",
+      "Action": "ec2:CreateSecurityGroup",
+      "Resource": "arn:aws:ec2:*:${account_id}:vpc/*"
+    },
+    {
+      "Sid": "NativeSkyGroupCreationTag",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "arn:aws:ec2:*:${account_id}:security-group/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:CreateAction": "CreateSecurityGroup",
+          "aws:RequestTag/skypilot": "true"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "skypilot"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "NativeSkyGroupRules",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupEgress"
+      ],
+      "Resource": "arn:aws:ec2:*:${account_id}:security-group/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:ResourceTag/skypilot": "true"
+        }
+      }
+    },
+    {
+      "Sid": "NativeOwnedHeadTags",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "arn:aws:ec2:*:${account_id}:instance/*",
+      "Condition": {
+        "StringLike": {
+          "ec2:ResourceTag/superplane-capacity": "sp-*"
+        },
+        "StringEquals": {
+          "aws:RequestTag/superplane-capacity": "$${aws:ResourceTag/superplane-capacity}"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "Name",
+            "ray-cluster-name",
+            "ray-node-type",
+            "skypilot-cluster-name",
+            "skypilot-user",
+            "skypilot-head-node",
+            "superplane-placement",
+            "superplane-profile",
+            "superplane-max-gpus-per-node",
+            "superplane-capacity",
+            "superplane-account",
+            "superplane-disk-gb",
+            "superplane-spot-only",
+            "superplane-node-count",
+            "superplane-org",
+            "superplane-workspace",
+            "superplane-operation",
+            "superplane-allocation"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "NativeOwnedTermination",
+      "Effect": "Allow",
+      "Action": "ec2:TerminateInstances",
+      "Resource": "arn:aws:ec2:*:${account_id}:instance/*",
+      "Condition": {
+        "StringLike": {
+          "ec2:ResourceTag/superplane-capacity": "sp-*"
+        }
+      }
+    },
+    {
+      "Sid": "NativeOwnedVolumeCleanup",
+      "Effect": "Allow",
+      "Action": "ec2:DeleteVolume",
+      "Resource": "arn:aws:ec2:*:${account_id}:volume/*",
+      "Condition": {
+        "StringLike": {
+          "ec2:ResourceTag/superplane-capacity": "sp-*"
+        }
+      }
+    },
+    {
+      "Sid": "NativeOwnedInterfaceCleanup",
+      "Effect": "Allow",
+      "Action": "ec2:DeleteNetworkInterface",
+      "Resource": "arn:aws:ec2:*:${account_id}:network-interface/*",
+      "Condition": {
+        "StringLike": {
+          "ec2:ResourceTag/superplane-capacity": "sp-*"
+        }
+      }
+    },
+    {
+      "Sid": "NativeOwnedSpotCleanup",
+      "Effect": "Allow",
+      "Action": "ec2:CancelSpotInstanceRequests",
+      "Resource": "arn:aws:ec2:*:${account_id}:spot-instances-request/*",
+      "Condition": {
+        "StringLike": {
+          "ec2:ResourceTag/superplane-capacity": "sp-*"
+        }
+      }
+    },
+    {
+      "Sid": "ExistingNodeProfileRead",
+      "Effect": "Allow",
+      "Action": "iam:GetInstanceProfile",
+      "Resource": "${node_profile_arn}"
+    },
+    {
+      "Sid": "ExistingNodeRolePass",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "${node_role_arn}",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "ec2.amazonaws.com"
+        }
+      }
+    }
+  ]
+}

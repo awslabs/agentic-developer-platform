@@ -22,12 +22,14 @@ dependencies = [
 [project.optional-dependencies]
 live = [
     "kubernetes>=29.0",
+    "oauthlib>=4.0.1,<5",
 ]
 lint = [
     "shellcheck-py>=0.9",
 ]
 all = [
     "kubernetes>=29.0",
+    "oauthlib>=4.0.1,<5",
     "shellcheck-py>=0.9",
 ]
 

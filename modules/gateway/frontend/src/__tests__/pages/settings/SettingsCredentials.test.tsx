@@ -3,10 +3,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import SettingsCredentials from '@/pages/settings/SettingsCredentials';
-import { deleteCredential, listCredentials } from '@/services/credentials';
+import { deleteCredential, listCredentials, registerNebiusCredential, setCredentialAgentConsent } from '@/services/credentials';
 
 vi.mock('@/services/credentials', () => ({
-  listCredentials: vi.fn(), deleteCredential: vi.fn(),
+  listCredentials: vi.fn(), deleteCredential: vi.fn(), registerNebiusCredential: vi.fn(),
   extractCredentialError: (error: Error) => error.message,
   getToolsConsent: vi.fn(), setCredentialAgentConsent: vi.fn(), setToolsConsent: vi.fn(),
 }));
@@ -57,6 +57,24 @@ describe('Credentials and service connections', () => {
     expect(screen.queryByText('AgentCore OAuth')).not.toBeInTheDocument();
     expect(screen.queryByText(/Remove your old PAT when ready/)).not.toBeInTheDocument();
     expect(deleteCredential).not.toHaveBeenCalled();
+  });
+
+  it('adds a Nebius credential to the existing list without granting agent access', async () => {
+    vi.mocked(registerNebiusCredential).mockImplementation(async operationId => ({
+      ...pat, id: operationId, service: 'nebius', label: 'gpu-cloud', credential_type: 'bearer',
+    }));
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: '+ Add Nebius compute credentials' }));
+    await userEvent.type(screen.getByLabelText('Credential label'), 'gpu-cloud');
+    await userEvent.type(screen.getByLabelText('Nebius tenant ID'), 'tenant-example');
+    await userEvent.selectOptions(screen.getByLabelText('Credential type'), 'bearer');
+    await userEvent.type(screen.getByLabelText('IAM access token'), 'fixture-token');
+    await userEvent.click(screen.getByRole('button', { name: 'Store compute credentials' }));
+    await screen.findByText(/Nebius credential stored/);
+    expect(screen.getByRole('checkbox', { name: 'Available to agents: gpu-cloud' })).not.toBeChecked();
+    expect(setCredentialAgentConsent).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('IAM access token')).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('fixture-token');
   });
 
   it('removes only the explicitly selected credential', async () => {

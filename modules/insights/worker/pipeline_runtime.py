@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import threading
 import time
 from functools import partial
@@ -27,7 +28,7 @@ def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener
     authority = GatewayAuthority(gateway_url, opener=bounded_open)
     try:
         token, actor = authority.authenticate(authorization)
-        if actor["org_id"] != parameters["tenant_id"] or len(parameters["sources"]) != 2:
+        if actor["org_id"] != parameters["tenant_id"] or not 1 <= len(parameters["sources"]) <= 20:
             raise reader.ReadError(404, "not_found")
 
         def current():
@@ -39,7 +40,8 @@ def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener
                         set(selection) != {"CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope"}
                         or selection["TenantID"] != parameters["tenant_id"]
                         or selection["ProjectID"] != parameters["project_id"]
-                        or selection["Tool"] not in ("gitlab", "jenkins")
+                        or selection["Tool"] not in ("gitlab", "jenkins", "github")
+                        or selection["Tool"] == "github" and not re.fullmatch(r"[1-9][0-9]*", selection["Scope"])
                         or not authority.grant(
                             token, actor, parameters["tenant_id"], parameters["project_id"],
                             parameters["product_id"], selection["ConnectionID"],
@@ -50,7 +52,7 @@ def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener
                     selections.append(selection)
                 except (KeyError, TypeError, ValueError):
                     return False
-            return {item["Tool"] for item in selections} == {"gitlab", "jenkins"} and len({item["CellID"] for item in selections}) == 1
+            return len({(item["Tool"], item["ConnectionID"], item["Scope"]) for item in selections}) == len(selections) and len({item["CellID"] for item in selections}) == 1
 
         return reader.PipelineReader(storage, bucket, secret).read(
             **parameters, viewer_id=actor["user_id"], authorized=current
@@ -65,7 +67,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
     reader.query_limits()
     origin = urlsplit(gateway_url)
     if (
-        origin.scheme != "https"
+        (origin.scheme != "https" and gateway_url != "http://bedrockgateway.adp-gateway.svc.cluster.local")
         or not origin.netloc
         or origin.username
         or origin.password
@@ -163,7 +165,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
             if (
                 scope["tenant_id"] != tenant_id
                 or not scope["receipt"]["batch_id"]
-                or len(scope["source_keys"]) != 2
+                or not 1 <= len(scope["source_keys"]) <= 20
             ):
                 raise PermissionError("publication scope changed")
             payload = bytearray()
@@ -211,6 +213,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
                 window=scope["window"],
                 observed_at=scope["window"]["end"],
                 source_keys=scope["source_keys"],
+                source_bindings=scope["source_bindings"],
             )
             pending, _ = publisher._document(
                 storage,

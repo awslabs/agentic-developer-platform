@@ -33,6 +33,8 @@ CAPABILITIES = Literal[
     "tests.run",
     "artifacts.publish",
     "agents.delegate",
+    "setup.inspect",
+    "setup.execute",
     "aws.assume",
     "aws.mutate",
     "actions.read",
@@ -281,7 +283,7 @@ def validate_harness(value, *, persona, model_binding, limits):
         from src.tasks.board_tools import TASK_BOARD_TOOLS
 
         present_board_tools = set(permissions) & set(TASK_BOARD_TOOLS)
-        if (present_board_tools and present_board_tools != set(TASK_BOARD_TOOLS)) or input_transport != bool(present_board_tools):
+        if present_board_tools and (present_board_tools != set(TASK_BOARD_TOOLS) or not input_transport):
             raise TaskHarnessError("Task board tools require the complete qualified input contract")
         if input_transport != (model_binding["request_shape_version"] == TASK_MODEL_INPUT_REQUEST_SHAPE):
             raise TaskHarnessError("model input transport is not qualified")
@@ -296,7 +298,9 @@ def validate_harness(value, *, persona, model_binding, limits):
         raise TaskHarnessError("invalid protected task harness") from error
 
 
-def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grants=(), env=None, task_board=False, repository_binding=None):
+def freeze_harness(
+    *, persona, model_binding, limits, service_policy, tool_grants=(), env=None, task_board=False, repository_binding=None, setup_tools=()
+):
     """Called before reservations/admission; authority comes only from server config."""
     if model_binding["transport"] != "openai_responses":
         return None
@@ -361,14 +365,23 @@ def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grant
         if set(tool_grants) != {tool.permission for tool in tools}:
             raise TaskHarnessError("admitted tool lacks reviewed implementation schema")
         permitted = set(service_policy.get("allowed_tools", [])) | (set(TASK_BOARD_TOOLS) if task_board else set())
+        # Setup authority was verified against the exact owner-prepared draft
+        # before admission; neither catalogue nor caller text grants these tools.
+        from src.agentauth.task_setup_policy import SETUP_PERSONAS
+
+        if set(setup_tools) - {"l5_setup.inspect", "l5_setup.execute"} or setup_tools and persona not in SETUP_PERSONAS:
+            raise TaskHarnessError("invalid prepared setup authority")
+        permitted |= set(setup_tools)
         if not set(tool_grants).issubset(permitted):
             raise TaskHarnessError("tool lacks principal authority")
         for layer in layers.values():
             layer.extend(sorted({tool.capability for tool in tools} - set(layer)))
-        from src.agentauth.task_model_input import TASK_MODEL_INPUT_POLICY
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_POLICY, TASK_MODEL_INPUT_REQUEST_SHAPE
 
         value = {
-            **({"model_input_transport": TASK_MODEL_INPUT_POLICY} if task_board else {}),
+            **(
+                {"model_input_transport": TASK_MODEL_INPUT_POLICY} if model_binding["request_shape_version"] == TASK_MODEL_INPUT_REQUEST_SHAPE else {}
+            ),
             **({"tools": [tool.model_dump() for tool in tools]} if tools else {}),
             "snapshot": snapshot.model_dump(),
             "policy": {

@@ -13,6 +13,9 @@ answer them.
    [lineage contracts](../../docs/engineering-insights/lineage-schema.md): the
    underlying module boundaries, storage approach and versioned evidence model.
 
+The [native delivery lineage export](native-lineage-export.md) describes the
+bounded source and default-off emitter; it does not establish live availability.
+
 The catalogues are a product/design proposal grounded in the repository and
 current measurement guidance. They do not claim that all these views, collectors
 or contracts are deployed. Delivery remains tracked under

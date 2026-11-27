@@ -115,6 +115,102 @@ def verify_nodeadm_source(source):
             )
 
 
+def build_hybrid(plan, archives, stage, binaries):
+    hybrid = plan["upstream"]
+    source = stage / "hybrid-source"
+    modules = stage / "hybrid-modules"
+    cache = stage / "hybrid-build-cache"
+    cache.mkdir()
+    (cache / "tmp").mkdir()
+    unpack_regular(archives["hybrid_source"], hybrid["hybrid_source"]["prefix"], source)
+    unpack_regular(
+        archives["hybrid_modules"], hybrid["hybrid_modules"]["prefix"], modules
+    )
+    for name, expected in {
+        "go.mod": "65d4ec7555bb8043996658c25980f54b8422cde164774611538fe4e6360352aa",
+        "go.sum": "f4ffb43dbf0968382e8ce718783287824310e930ca1584aed3a34cbfc075e967",
+    }.items():
+        path = source / name
+        if path.is_symlink() or not path.is_file() or image.file_sha(path) != expected:
+            raise image.ImageRefused("hybrid source dependency manifest differs")
+    output = source / "_bin/superplane-hybrid-nodeadm"
+    output.parent.mkdir()
+    command(["docker", "pull", "--platform", "linux/amd64", hybrid["hybrid_go_image"]])
+    command(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--platform",
+            "linux/amd64",
+            "--network",
+            "none",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:rw,nosuid,nodev,size=2g",
+            "--mount",
+            "type=bind,source=" + str(source) + ",target=/src",
+            "--mount",
+            "type=bind,source=" + str(modules) + ",target=/modules,readonly",
+            "--mount",
+            "type=bind,source=" + str(cache) + ",target=/cache",
+            "--workdir",
+            "/src",
+            "--env",
+            "GOTOOLCHAIN=local",
+            "--env",
+            "CGO_ENABLED=0",
+            "--env",
+            "GOOS=linux",
+            "--env",
+            "GOARCH=amd64",
+            "--env",
+            "GOPROXY=file:///modules",
+            "--env",
+            "GOSUMDB=off",
+            "--env",
+            "GOFLAGS=-mod=readonly",
+            "--env",
+            "GOCACHE=/cache/gocache",
+            "--env",
+            "GOPATH=/cache/gopath",
+            "--env",
+            "GOTMPDIR=/cache/tmp",
+            hybrid["hybrid_go_image"],
+            "go",
+            "build",
+            "-trimpath",
+            "-ldflags=-X github.com/aws/eks-hybrid/cmd/nodeadm/version.GitVersion="
+            + image.runner.HYBRID_NODEADM_COMMIT
+            + " -X github.com/aws/eks-hybrid/internal/aws.manifestUrl=https://hybrid-assets.eks.amazonaws.com/manifest.yaml"
+            + " -s -w -buildid=",
+            "-o",
+            "/src/_bin/superplane-hybrid-nodeadm",
+            "cmd/nodeadm/main.go",
+        ]
+    )
+    if output.is_symlink() or not output.is_file():
+        raise image.ImageRefused("pinned hybrid build did not produce a regular binary")
+    with output.open("rb") as binary:
+        header = binary.read(20)
+    if (
+        not header.startswith(b"\x7fELF\x02\x01")
+        or header[18:20] != b"\x3e\x00"
+        or image.file_sha(output) != hybrid["hybrid_nodeadm_sha256"]
+        or image.file_sha(output) == image.file_sha(binaries / "nodeadm")
+    ):
+        raise image.ImageRefused("built hybrid nodeadm differs from approved output")
+    shutil.copyfile(output, binaries / "superplane-hybrid-nodeadm")
+    (binaries / "superplane-hybrid-nodeadm").chmod(0o755)
+    return {
+        "source_commit": image.runner.HYBRID_NODEADM_COMMIT,
+        "source_sha256": hybrid["hybrid_source"]["sha256"],
+        "modules_sha256": hybrid["hybrid_modules"]["sha256"],
+        "go_image": hybrid["hybrid_go_image"],
+        "nodeadm_sha256": hybrid["hybrid_nodeadm_sha256"],
+    }
+
+
 def cni_sources(plan):
     """Return a validated copy; never rewrite an approved canonical input plan."""
     upstream = plan["upstream"]
@@ -122,7 +218,7 @@ def cni_sources(plan):
         raise image.ImageRefused("unsupported producer input")
     if plan["version"] == 1:
         sources = [{"image": upstream["cni_image"], "files": upstream["cni_files"]}]
-    elif plan["version"] == 2:
+    elif plan["version"] in {2, 3}:
         sources = upstream["cni_sources"]
         if not isinstance(sources, list) or not 1 <= len(sources) <= 2:
             raise image.ImageRefused("one or two explicit CNI sources required")
@@ -143,7 +239,7 @@ def cni_sources(plan):
             image.pattern(target, r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
             if ".." in PurePosixPath(original).parts:
                 raise image.ImageRefused("CNI image path escapes")
-            if plan["version"] == 2 and (
+            if plan["version"] in {2, 3} and (
                 str(PurePosixPath(original)) != original or original.startswith("//")
             ):
                 raise image.ImageRefused("canonical CNI image path required")
@@ -195,7 +291,12 @@ def assemble(plan, inputs, stage):
     # Verify every input before running the compiler or creating an output tree.
     archives = {
         key: pinned_archive(inputs, upstream[key])
-        for key in ("python", "nodeadm", "crictl")
+        for key in (
+            "python",
+            "nodeadm",
+            "crictl",
+            *(("hybrid_source", "hybrid_modules") if plan["version"] == 3 else ()),
+        )
     }
     stage.mkdir(mode=0o700)
     unpack_regular(archives["python"], upstream["python"]["prefix"], stage / "python")
@@ -253,6 +354,9 @@ def assemble(plan, inputs, stage):
             )
         shutil.copyfile(built, binaries / name)
         (binaries / name).chmod(0o755)
+    hybrid_provenance = (
+        build_hybrid(plan, archives, stage, binaries) if plan["version"] == 3 else None
+    )
     crictl = stage / "crictl-source/crictl"
     if not crictl.is_file() or crictl.is_symlink():
         raise image.ImageRefused("pinned crictl executable missing")
@@ -281,6 +385,7 @@ def assemble(plan, inputs, stage):
         "binaries": {path.name: image.file_sha(path) for path in binaries.iterdir()},
         "cni": {path.name: image.file_sha(path) for path in cni.iterdir()},
         "cni_sources": cni_provenance,
+        **({"hybrid": hybrid_provenance} if hybrid_provenance is not None else {}),
         "python_files": {
             str(path.relative_to(stage / "python")): image.file_sha(path)
             for path in (stage / "python").rglob("*")

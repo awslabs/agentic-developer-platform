@@ -129,7 +129,7 @@ describe('Security results', () => {
     vi.mocked(listSecurityResults).mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({ items: [partial] });
     mount();
     expect(await screen.findByText(/No Security results are visible.*does not establish a completed/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh Security results' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh findings' }));
     vi.mocked(listSecurityFindings).mockRejectedValueOnce({ status: 403 });
     await selectResult();
     expect(await screen.findByRole('alert')).toHaveTextContent('Result, findings or publication are unavailable');
@@ -258,7 +258,7 @@ describe('Security results', () => {
     mount(onAccessDenied); await selectResult();
     expect(await screen.findByText(/Reported finding count: 1/)).toBeInTheDocument();
     vi.mocked(listSecurityResults).mockRejectedValueOnce({ status: 403 });
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh Security results' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh findings' }));
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalled());
     expect(screen.queryByText(/Reported finding count:/)).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /result-one/ })).not.toBeInTheDocument();
@@ -318,7 +318,7 @@ describe('Security results', () => {
     mount();
     await userEvent.click(await screen.findByRole('button', { name: 'Load more results' }));
     expect(screen.getByRole('button', { name: 'Load more results' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh Security results' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh findings' }));
     await screen.findByRole('option', { name: /current-result/ });
     await act(async () => { finish({ items: [{ ...partial, result_id: 'old-result' }], next_cursor: 'obsolete' }); });
     expect(screen.queryByRole('option', { name: /old-result/ })).not.toBeInTheDocument();
@@ -386,7 +386,7 @@ describe('Security results', () => {
     expect(screen.getByLabelText('Security result detail')).toHaveTextContent('coverage complete');
     expect(screen.queryByLabelText('Result summary')).not.toBeInTheDocument();
     expect(screen.getByText(/Result result-one, revision/)).not.toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: /Review access to source.*Candidate threat.*high/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Review access to source.*high/ }));
     const detail = await screen.findByLabelText('Finding detail');
     expect(within(detail).getByRole('heading', { name: 'Recommended mitigation' })).toBeVisible();
     expect(within(detail).getByText('Review access')).toBeVisible();

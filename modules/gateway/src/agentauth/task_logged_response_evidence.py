@@ -7,10 +7,14 @@ import json
 import re
 from datetime import datetime
 
+from src.agentauth.task_logged_messages_recovery import validate_logged_messages
 from src.agentauth.task_logged_response_recovery import validate_logged_response
 
 
 class AwsLoggedResponseEvidence:
+    validate = staticmethod(validate_logged_response)
+    allow_inline_input = False
+
     def __init__(self, session, *, account, region, log_group, input_bucket, provider_request_id):
         if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", provider_request_id):
             raise ValueError("Exact provider request UUID is required")
@@ -54,6 +58,12 @@ class AwsLoggedResponseEvidence:
         event = json.loads(events[0]["message"])
         if event.get("requestId") != self.request_id:
             raise ValueError("Provider log request ID differs")
+        inline = event.get("input", {}).get("inputBodyJson")
+        if self.allow_inline_input and isinstance(inline, dict):
+            if len(json.dumps(inline).encode()) > 65536 or event["input"].get("inputBodyS3Path"):
+                raise ValueError("Logged inline request is oversized or ambiguous")
+            proof = self.validate(operation, grant, event, inline, account=self.account, region=self.region)
+            return {**proof, "provenance": {"log_group": self.log_group, "event_id": events[0]["eventId"], "input_source": "cloudwatch_inline"}}
         prefix = f"large-data/AWSLogs/{self.account}/BedrockModelInvocationLogs/{self.region}/"
         location = event.get("input", {}).get("inputBodyS3Path", "")
         bucket_prefix = "s3://" + self.input_bucket + "/"
@@ -74,7 +84,7 @@ class AwsLoggedResponseEvidence:
             raw = decoded.read(1048577)
         if len(raw) > 1048576:
             raise ValueError("Logged request decoded bound exceeded")
-        proof = validate_logged_response(operation, grant, event, json.loads(raw), account=self.account, region=self.region)
+        proof = self.validate(operation, grant, event, json.loads(raw), account=self.account, region=self.region)
         return {
             **proof,
             "provenance": {
@@ -85,3 +95,10 @@ class AwsLoggedResponseEvidence:
                 "input_version": response.get("VersionId"),
             },
         }
+
+
+class AwsLoggedMessagesEvidence(AwsLoggedResponseEvidence):
+    """The text contract accepts bounded inline input from the original AWS log."""
+
+    validate = staticmethod(validate_logged_messages)
+    allow_inline_input = True

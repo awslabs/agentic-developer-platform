@@ -15,6 +15,18 @@ variable "api_producer_role" {
   }
 }
 
+variable "management_workspace_actor_roles" {
+  description = "Optional installed same-account issuer/projector roles for management namespaces; role trust remains with their original owner."
+  type        = list(string)
+  default     = []
+  validation {
+    condition = length(var.management_workspace_actor_roles) <= 2 && alltrue([
+      for arn in var.management_workspace_actor_roles : can(regex("^arn:aws:iam::${var.account_id}:role/[A-Za-z0-9+=,.@_/-]+$", arn))
+    ])
+    error_message = "Management namespace access requires at most two exact same-account installed roles."
+  }
+}
+
 locals {
   api_producer_name = "${local.name_prefix}-api-producer"
   api_producer_trust = jsonencode({
@@ -31,13 +43,14 @@ locals {
   })
   api_producer_policy = var.api_producer_role == null ? null : jsonencode({
     Version = "2012-10-17"
-    Statement = [{
+    Statement = concat([{
       Effect = "Allow"
       Action = "execute-api:Invoke"
-      Resource = concat([for route in ["producer-readiness", "verify-run", "dispatch", "binding-proof", "current-identity", "current-identity/readiness"] :
+      Resource = concat([for route in ["producer-readiness", "issue-admission", "verify-run", "dispatch", "binding-proof", "current-identity", "current-identity/readiness", "serving-result"] :
         "arn:aws:execute-api:${var.aws_region}:${var.account_id}:${var.api_producer_role.api_id}/${var.api_producer_role.stage}/POST/internal/v1/controller-execution/${route}"
         ], [
         "arn:aws:execute-api:${var.aws_region}:${var.account_id}:${var.api_producer_role.api_id}/${var.api_producer_role.stage}/POST/internal/v1/credential-evidence",
+        "arn:aws:execute-api:${var.aws_region}:${var.account_id}:${var.api_producer_role.api_id}/${var.api_producer_role.stage}/POST/internal/v1/credential-assume-role",
         "arn:aws:execute-api:${var.aws_region}:${var.account_id}:${var.api_producer_role.api_id}/${var.api_producer_role.stage}/POST/internal/v1/controller-execution/recover-undispatched",
         "arn:aws:execute-api:${var.aws_region}:${var.account_id}:${var.api_producer_role.api_id}/${var.api_producer_role.stage}/POST/internal/v1/controller-execution/recover-uncredentialed",
         "arn:aws:execute-api:${var.aws_region}:${var.account_id}:${var.api_producer_role.api_id}/${var.api_producer_role.stage}/POST/internal/v1/controller-execution/recover-unstarted-planning",
@@ -48,7 +61,10 @@ locals {
         "arn:aws:execute-api:${var.aws_region}:${var.account_id}:${var.api_producer_role.api_id}/${var.api_producer_role.stage}/POST/internal/v1/controller-execution/recover-settled-bootstrap",
         "arn:aws:execute-api:${var.aws_region}:${var.account_id}:${var.api_producer_role.api_id}/${var.api_producer_role.stage}/POST/internal/v1/controller-execution/recover-interrupted-planning"
       ])
-    }]
+      }], length(var.management_workspace_actor_roles) == 0 ? [] : [
+      { Effect = "Allow", Action = "sts:AssumeRole", Resource = sort(distinct(var.management_workspace_actor_roles)) },
+      { Effect = "Allow", Action = "iam:GetRole", Resource = ["arn:aws:iam::${var.account_id}:role/${local.api_producer_name}"] }
+    ])
   })
 }
 
@@ -69,5 +85,16 @@ output "api_producer_role" {
   value = var.api_producer_role == null ? null : {
     arn     = aws_iam_role.api_producer[0].arn
     role_id = aws_iam_role.api_producer[0].unique_id
+  }
+}
+
+output "management_workspace_required_actor_trust" {
+  description = "Compose these exact statements into each existing actor role's original owning Terraform root; this state does not take ownership of those roles."
+  value = {
+    for arn in var.management_workspace_actor_roles : arn => {
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { AWS = "arn:aws:iam::${var.account_id}:role/${local.api_producer_name}" }
+    }
   }
 }

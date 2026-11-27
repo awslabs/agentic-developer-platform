@@ -22,6 +22,7 @@ from .receipt import RunReceipt
 from .result import ResultDetail
 from .run import Run
 from .setup import BindingOperation, SetupIntent, SetupResourceReceipt, SetupWork
+from .setup_draft import SetupDraft
 from .source_retention import SourceRetention
 from .triage import Triage
 from .security_remediation import SecurityRemediation
@@ -32,4 +33,4 @@ from .wa_reuse_authorization import WellArchitectedReuseAuthorization
 from .wa_qualification import WellArchitectedQualification
 from .wa_periodic import WAPeriodicCheckpoint, WATransportObservation
 
-__all__ = ("SecurityRemediationAttempt", "SecurityRemediation", "KnowledgeEffect", "KnowledgeOwnership", "WAPeriodicCheckpoint", "WATransportObservation", "EventObservation", "ScheduleState", "NativeEventReceipt", "NativeRunIdentity", "AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "CostCollection", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "GenerationCollection", "Publication", "PublicationRetryReceipt", "ProfileClaim", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupIntent", "SetupResourceReceipt", "SetupWork", "SourceRetention", "Triage", "WellArchitectedUsage", "WellArchitectedReuseAuthorization", "WellArchitectedQualification", "Work", "WorkerAttempt")
+__all__ = ("SecurityRemediationAttempt", "SecurityRemediation", "KnowledgeEffect", "KnowledgeOwnership", "WAPeriodicCheckpoint", "WATransportObservation", "EventObservation", "ScheduleState", "NativeEventReceipt", "NativeRunIdentity", "AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "CostCollection", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "GenerationCollection", "Publication", "PublicationRetryReceipt", "ProfileClaim", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupDraft", "SetupIntent", "SetupResourceReceipt", "SetupWork", "SourceRetention", "Triage", "WellArchitectedUsage", "WellArchitectedReuseAuthorization", "WellArchitectedQualification", "Work", "WorkerAttempt")

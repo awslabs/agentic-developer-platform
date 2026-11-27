@@ -58,7 +58,7 @@ def unseal_receipt(authority, ticket):
         raise deny() from None
 
 
-async def prepare_source(db, authority, gateway_db=None, *, source_revision=None):
+async def prepare_source(db, authority, gateway_db=None, *, source_revision=None, revision_pins=False):
     await admit_source(authority.asset_type, authority.source_ref, authority.tenant_id, authority.owner_sub, product_id=authority.product_id)
     result = {"github_token": None, "allowed_principals": []}
     if authority.asset_type != "repo":
@@ -84,8 +84,18 @@ async def prepare_source(db, authority, gateway_db=None, *, source_revision=None
         )
         return {**result, "source_provider": "gitlab", "source_ref": authority.source_ref, "source_revision": revision}
     if authority.product_source:
-        from src.knowledge.product_sources import source_token
+        from src.knowledge.product_sources import current_grant, pinned_revision, source_token
 
+        source = await current_grant(gateway_db, authority.tenant_id, authority.product_id, authority.product_source)
+        pinned = pinned_revision(source)
+        if pinned:
+            if source_revision is not None and source_revision != pinned:
+                raise deny()
+            # Older workers only honor native context-plan revisions. Never
+            # give a legacy default-branch clone authority for a pinned source.
+            if source_revision is None and not revision_pins:
+                raise HTTPException(409, detail={"code": "pinned_source_worker_upgrade_required"})
+            result["source_revision"] = pinned
         result["github_token"] = await source_token(gateway_db, authority)
         return result
     acl_token = ""
@@ -145,23 +155,30 @@ async def prepare_source(db, authority, gateway_db=None, *, source_revision=None
 
 @router.post("/ingestion-control")
 async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(get_agent_context_db), gateway_db: AsyncSession = Depends(get_db)):
-    authority = await authorize_ingestion(body.callback_grant, db, terminal=body.operation in {"ack", "understanding.admit", "bootstrap"})
-    if authority.product_source and body.operation != "ack":
+    authority = await authorize_ingestion(
+        body.callback_grant,
+        db,
+        terminal=body.operation
+        in {"ack", "understanding.admit", "understanding.begin", "understanding.page", "understanding.commit", "bootstrap", "parser.cancel"},
+    )
+    if authority.product_source and body.operation not in {"ack", "parser.cancel"}:
         from src.knowledge.product_sources import current_grant
 
         await current_grant(gateway_db, authority.tenant_id, authority.product_id, authority.product_source)
     from src.knowledge import product_storage
 
-    if authority.product_id and product_storage.configured() and body.operation != "ack":
+    if authority.product_id and product_storage.configured() and body.operation not in {"ack", "parser.cancel"}:
         await product_storage.require_service_product(gateway_db, authority.tenant_id, authority.product_id)
     if len(json.dumps(body.arguments)) > 8 * 1024 * 1024:
         raise HTTPException(413, "Ingestion command is too large")
     op, args = body.operation, body.arguments
     try:
-        if op != "bootstrap":
+        if op not in {"bootstrap", "parser.cancel"}:
             await repository(db, authority)
         if op == "bootstrap":
-            if set(args) != {"receipt_handle"}:
+            if set(args) not in ({"receipt_handle"}, {"receipt_handle", "revision_pins"}) or (
+                "revision_pins" in args and args["revision_pins"] is not True
+            ):
                 raise deny()
             context_plan = None
             if authority.product_id:
@@ -234,7 +251,13 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
             source = {}
             if not context_plan or not context_plan["completed"]:
                 source = (
-                    await prepare_source(db, authority, gateway_db, source_revision=context_plan.get("source_revision") if context_plan else None)
+                    await prepare_source(
+                        db,
+                        authority,
+                        gateway_db,
+                        source_revision=context_plan.get("source_revision") if context_plan else None,
+                        revision_pins=args.get("revision_pins", False),
+                    )
                     if authority.product_source
                     else await prepare_source(db, authority)
                 )
@@ -278,7 +301,11 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
                     AND EXISTS (SELECT 1 FROM index_runs WHERE id=CAST(:run AS uuid) AND status='complete')"""),
                     {"asset": authority.asset_id, "attempt": authority.attempt_id, "run": authority.run_id},
                 )
-        elif op == "understanding.admit":
+        elif op.startswith("parser."):
+            from src.knowledge.structural_parser_commands import command
+
+            result = await command(db, gateway_db, authority, op.removeprefix("parser."), args)
+        elif op in {"understanding.admit", "understanding.begin", "understanding.page", "understanding.commit"}:
             from src.knowledge.understanding_admission import admit
 
             plan = await db.scalar(
@@ -303,7 +330,14 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
                     or args.get("producer_version") != configuration["engines"][producer]
                 ):
                     raise deny()
-            result = await admit(db, authority, args)
+            if op == "understanding.admit":
+                result = await admit(db, authority, args)
+            else:
+                if not plan:
+                    raise deny()
+                from src.knowledge.understanding_pages import command
+
+                result = await command(db, authority, op.removeprefix("understanding."), args)
         elif op.startswith("object."):
             if authority.product_id and product_storage.configured():
                 storage = await product_storage.load_storage(db, authority.tenant_id, authority.product_id)

@@ -1,0 +1,882 @@
+{
+  "version": 2,
+  "issue": 10327,
+  "updated_at": "2026-11-23T04:48:23.712Z",
+  "node_address": "adp-10182/epic-10182/w1/tracker-history",
+  "flow_id": "4bc2b7b5-baa3-4296-8587-298e87050d26",
+  "scope_hash": "65f9903605028f1c6fbe1ce556e79bc3657516146d2a6718f7283518b204ee11",
+  "plan": [
+    {
+      "id": "history",
+      "title": "Retain exact story and review history from selected providers",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-c4",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5",
+        "AC-01-t6",
+        "AC-01-t7",
+        "AC-01-t8",
+        "aws-e-adp-10327-c1",
+        "aws-e-adp-10327-t1"
+      ],
+      "completed": 15,
+      "total": 15
+    },
+    {
+      "id": "isolation",
+      "title": "Prevent cross-project and unauthorized history effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "recovery",
+      "title": "Resume bounded collection without losing or duplicating history",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "review-repair",
+      "title": "Resolve the eight assigned current-PR defects",
+      "status": "done",
+      "taskIds": [
+        "review-repairs",
+        "review-repair-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "review-handoff",
+      "title": "Verify and publish the repaired revision through the controller",
+      "status": "open",
+      "taskIds": [
+        "review-publication-ci"
+      ],
+      "completed": 0,
+      "total": 1
+    },
+    {
+      "id": "review-followup-repair",
+      "title": "Resolve source isolation and pagination defects",
+      "status": "done",
+      "taskIds": [
+        "R9-repair",
+        "R10-repair",
+        "R9-R10-tests"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10327",
+      "title": "Collect bounded GitHub and GitLab story issue pages through selected broker contexts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/connector_source_broker.py"
+      ],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "commits": [
+        "0d371e9"
+      ],
+      "started_at": "2026-11-23T00:37:10.969Z",
+      "finished_at": "2026-11-23T00:41:47.610Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "aws-e/adp#10327",
+      "title": "Normalize native issues, events, reviews and merges with typed provenance and gaps",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "commits": [
+        "905735b"
+      ],
+      "started_at": "2026-11-23T00:41:47.610Z",
+      "finished_at": "2026-11-23T00:48:33.823Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "aws-e/adp#10327",
+      "title": "Extend locked schema and additive story-lineage admission without changing pipeline v1",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; SQL contracts were not rerun in this pass.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "commits": [
+        "f9341d7"
+      ],
+      "started_at": "2026-11-23T00:48:33.823Z",
+      "finished_at": "2026-11-23T00:53:51.456Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; SQL contracts were not rerun in this pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10327",
+      "title": "Wire native provider pages through the worker, sealed SQL and admission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "commits": [
+        "b15bf0b",
+        "bb3e967",
+        "2b18651"
+      ],
+      "started_at": "2026-11-23T00:53:51.456Z",
+      "finished_at": "2026-11-23T01:30:05.787Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Run provider and mounted-route issue-page fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completed evidence retained; no new full Gateway collection-suite pass claimed.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "started_at": "2026-11-23T00:41:47.610Z",
+      "finished_at": "2026-11-23T00:41:47.610Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed evidence retained; no new full Gateway collection-suite pass claimed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10327",
+      "title": "Reject foreign identities, forged kinds and stale grants before provider or sink effects",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; authority checks were not weakened.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent cross-project and unauthorized history effects"
+      },
+      "commits": [
+        "578fdc9"
+      ],
+      "started_at": "2026-11-23T01:30:05.787Z",
+      "finished_at": "2026-11-23T01:35:17.579Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; authority checks were not weakened."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10327",
+      "title": "Preserve source and grant checks across worker-to-admission handoff",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent cross-project and unauthorized history effects"
+      },
+      "commits": [
+        "c17aa7b"
+      ],
+      "started_at": "2026-11-23T01:35:17.579Z",
+      "finished_at": "2026-11-23T01:38:58.594Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Run A/B identity-collision fixtures and sink readback for scenario SCN-02",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior integrated SQL evidence retained; not rerun in this pass.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent cross-project and unauthorized history effects"
+      },
+      "commits": [
+        "4b5411e"
+      ],
+      "started_at": "2026-11-23T01:38:58.594Z",
+      "finished_at": "2026-11-23T01:45:47.004Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior integrated SQL evidence retained; not rerun in this pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Check denied, revoked and forged-kind routes with provider call counters",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completed evidence retained.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent cross-project and unauthorized history effects"
+      },
+      "started_at": "2026-11-23T01:35:17.579Z",
+      "finished_at": "2026-11-23T01:35:17.579Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed evidence retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10327",
+      "title": "Keep incomplete windows pending and make exact revision replay idempotent",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume bounded collection without losing or duplicating history"
+      },
+      "commits": [
+        "5444108",
+        "b407b32"
+      ],
+      "started_at": "2026-11-23T01:45:47.004Z",
+      "finished_at": "2026-11-23T01:50:27.571Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10327",
+      "title": "Carry durable cursor and receipt state through the existing collection path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; recovery behavior was not changed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume bounded collection without losing or duplicating history"
+      },
+      "commits": [
+        "d2e9ae3"
+      ],
+      "started_at": "2026-11-23T01:50:27.571Z",
+      "finished_at": "2026-11-23T01:53:24.672Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; recovery behavior was not changed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Run page-six cap and restart checkpoint readback for scenario SCN-03",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior PostgreSQL evidence retained; not rerun in this pass.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume bounded collection without losing or duplicating history"
+      },
+      "commits": [
+        "f7d8bca"
+      ],
+      "started_at": "2026-11-23T01:53:24.672Z",
+      "finished_at": "2026-11-23T01:58:56.473Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL evidence retained; not rerun in this pass."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Check duplicate/conflicting revisions and lost receipt responses against SQL history",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior SQL and recovery-bridge evidence retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume bounded collection without losing or duplicating history"
+      },
+      "commits": [
+        "376db49"
+      ],
+      "started_at": "2026-11-23T01:58:56.473Z",
+      "finished_at": "2026-11-23T02:05:15.525Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior SQL and recovery-bridge evidence retained."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "aws-e/adp#10327",
+      "title": "Collect bounded linked timeline, review and merge-detail pages",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; traversal behavior was not changed.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "commits": [
+        "9b2108b"
+      ],
+      "started_at": "2026-11-23T02:05:15.525Z",
+      "finished_at": "2026-11-23T02:22:32.663Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; traversal behavior was not changed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Run scenario SCN-01 with provider fixtures and SQL/manifest readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-c-wire",
+        "AC-01-c4"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/story_postgres_test.go",
+        "modules/insights/tests/devlake_poc/test_collection_schema_postgres.py"
+      ],
+      "note": "Prior provider-history PostgreSQL evidence retained; not rerun in this pass.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "commits": [
+        "02100b1",
+        "91c671b",
+        "2e7a66a",
+        "0947456",
+        "dd5b953",
+        "3fe50b5",
+        "8597e36",
+        "acf7b9f",
+        "5d7b563",
+        "7959ea0",
+        "7857678",
+        "56dc492",
+        "aedc848",
+        "3313584",
+        "d007b65",
+        "7aa1088",
+        "e219547",
+        "2abec45",
+        "9d6de03",
+        "dde75ff",
+        "5061187",
+        "677e2cd"
+      ],
+      "started_at": "2026-11-23T02:22:32.663Z",
+      "finished_at": null,
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior provider-history PostgreSQL evidence retained; not rerun in this pass."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Run native source-decoder fixtures and pinned normalization tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior pinned Go evidence retained; not rerun in this pass.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "started_at": "2026-11-23T00:48:33.823Z",
+      "finished_at": "2026-11-23T00:48:33.823Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior pinned Go evidence retained; not rerun in this pass."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Run pinned-schema SQL and admission mapping fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Prior SQL evidence retained; passing Python contract tests do not substitute for SQL contracts.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "started_at": "2026-11-23T00:53:51.456Z",
+      "finished_at": "2026-11-23T00:53:51.456Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior SQL evidence retained; passing Python contract tests do not substitute for SQL contracts."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Check opt-in history claims and fixed raw-table staging",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completed evidence retained.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "started_at": "2026-11-23T00:59:43.043Z",
+      "finished_at": "2026-11-23T00:59:43.043Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed evidence retained."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Verify pinned issue conversion and native-origin readback in disposable PostgreSQL",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior PostgreSQL evidence retained; not rerun in this pass.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "started_at": "2026-11-23T01:19:04.579Z",
+      "finished_at": "2026-11-23T01:19:04.579Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL evidence retained; not rerun in this pass."
+    },
+    {
+      "id": "AC-01-t7",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Check sealed handoff and mounted admission receipt fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completed evidence retained.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "started_at": "2026-11-23T01:30:05.787Z",
+      "finished_at": "2026-11-23T01:30:05.787Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed evidence retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Check shared-connection repository collisions and publication revocation at the handoff boundary",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completed evidence retained.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent cross-project and unauthorized history effects"
+      },
+      "started_at": "2026-11-23T01:38:58.594Z",
+      "finished_at": "2026-11-23T01:38:58.594Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed evidence retained."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Verify cross-window exact replay, changed-byte conflict and incomplete/pending admission denial",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completed evidence retained; all 302 selected Insights Python tests also passed on the prepared tree.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume bounded collection without losing or duplicating history"
+      },
+      "started_at": "2026-11-23T01:50:27.571Z",
+      "finished_at": "2026-11-23T01:50:27.571Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed evidence retained; all 302 selected Insights Python tests also passed on the prepared tree."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Verify non-destructive story checkpoints, pipeline compatibility and publication-recovery refusal",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior rebuilt-binary recovery evidence retained; not rerun in this pass.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume bounded collection without losing or duplicating history"
+      },
+      "started_at": "2026-11-23T01:53:24.672Z",
+      "finished_at": "2026-11-23T01:53:24.672Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior rebuilt-binary recovery evidence retained; not rerun in this pass."
+    },
+    {
+      "id": "AC-01-t8",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Check bounded linked-provider pages and worker parent selection",
+      "status": "done",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [],
+      "note": "Prior completed evidence retained.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "started_at": "2026-11-23T02:22:32.663Z",
+      "finished_at": "2026-11-23T02:22:32.663Z",
+      "run_id": "orch:a4b02f3c-6a74-5b44-a703-7072dfe6f045",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed evidence retained."
+    },
+    {
+      "id": "aws-e-adp-10327-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10327",
+      "title": "Provision missing locked GitLab story converter tables",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/schema-models/main.go",
+        "modules/insights/poc/devlake/migrations/schema-v2.sql",
+        "modules/insights/poc/devlake/schema-manifest.json"
+      ],
+      "note": "Existing implementation and prior completion preserved.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "commits": [
+        "02100b1",
+        "2e7a66a",
+        "0947456",
+        "dd5b953",
+        "3fe50b5",
+        "8597e36",
+        "acf7b9f",
+        "5d7b563",
+        "7959ea0",
+        "7857678",
+        "56dc492",
+        "aedc848",
+        "3313584",
+        "d007b65",
+        "7aa1088",
+        "e219547",
+        "2abec45",
+        "9d6de03",
+        "dde75ff",
+        "5061187",
+        "677e2cd"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing implementation and prior completion preserved."
+    },
+    {
+      "id": "aws-e-adp-10327-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10327",
+      "title": "Verify repaired schema and final local story suites",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10327-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_collection_schema_postgres.py"
+      ],
+      "note": "Prior local validation retained. Supplied prior-head CI includes successful image checks; final integrated-head CI is still pending.",
+      "planStep": {
+        "id": "history",
+        "title": "Retain exact story and review history from selected providers"
+      },
+      "commits": [
+        "02100b1",
+        "2e7a66a",
+        "0947456",
+        "dd5b953",
+        "3fe50b5",
+        "8597e36",
+        "acf7b9f",
+        "5d7b563",
+        "7959ea0",
+        "7857678",
+        "56dc492",
+        "aedc848",
+        "3313584",
+        "d007b65",
+        "7aa1088",
+        "e219547",
+        "2abec45",
+        "9d6de03",
+        "dde75ff",
+        "5061187",
+        "677e2cd"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior local validation retained. Supplied prior-head CI includes successful image checks; final integrated-head CI is still pending."
+    },
+    {
+      "id": "review-repairs",
+      "kind": "code",
+      "criterion": "R1–R8",
+      "title": "Repair worker startup, pinned SQL outputs, bounded traversal, native bytes and recovery fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair completion retained; no additional source repair was needed.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Resolve the eight assigned current-PR defects"
+      },
+      "started_at": "2026-11-23T03:42:36.608Z",
+      "finished_at": "2026-11-23T03:42:36.608Z",
+      "run_id": "4b4d4333-ce19-51ab-bc1d-70c5d809d42d",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair completion retained; no additional source repair was needed."
+    },
+    {
+      "id": "review-repair-tests",
+      "kind": "test",
+      "criterion": "R1–R8",
+      "title": "Verify repaired startup, SQL relationships, parent traversal, byte retention and fail-closed recovery",
+      "status": "done",
+      "covers": [
+        "review-repairs"
+      ],
+      "files": [],
+      "note": "Prior completed evidence retained; final-head image and SQL checks remain controller-owned.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Resolve the eight assigned current-PR defects"
+      },
+      "started_at": "2026-11-23T03:42:36.608Z",
+      "finished_at": "2026-11-23T03:42:36.608Z",
+      "run_id": "4b4d4333-ce19-51ab-bc1d-70c5d809d42d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed evidence retained; final-head image and SQL checks remain controller-owned."
+    },
+    {
+      "id": "review-publication-ci",
+      "kind": "infra",
+      "criterion": "Current-head review and required CI",
+      "title": "Publish the repaired tree and complete controller-owned review and CI",
+      "status": "open",
+      "covers": [
+        "review-repairs",
+        "R9-repair",
+        "R10-repair"
+      ],
+      "files": [],
+      "note": "Current-main integration is now prepared, conflict-free, and contains the shared fix. All 93 targeted regression tests, 302 Insights tests, Gateway lint/format checks and 10 resource-selection tests passed. Full local shard sweeps were stopped as instructed; partial results are not passes. Controller publication, final-head CI, independent review and guarded merge remain pending. Do not repeat who",
+      "planStep": {
+        "id": "review-handoff",
+        "title": "Verify and publish the repaired revision through the controller"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Current-main integration is now prepared, conflict-free, and contains the shared fix. All 93 targeted regression tests, 302 Insights tests, Gateway lint/format checks and 10 resource-selection tests passed. Full local shard sweeps were stopped as instructed; partial results are not passes. Controller publication, final-head CI, independent review and guarded merge remain pending. Do not repeat who"
+    },
+    {
+      "id": "R9-repair",
+      "kind": "code",
+      "criterion": "R9; source-qualified review identity",
+      "title": "Constrain GitHub review conversion to the selected connection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/connectors/devlake/patches/0005-scope-github-review-conversion.patch",
+        "modules/connectors/devlake/patches/series",
+        "modules/connectors/devlake/source-lock.json"
+      ],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-followup-repair",
+        "title": "Resolve source isolation and pagination defects"
+      },
+      "started_at": "2026-11-23T03:56:03.921Z",
+      "finished_at": "2026-11-23T03:56:03.921Z",
+      "run_id": "4b4d4333-ce19-51ab-bc1d-70c5d809d42d",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R10-repair",
+      "kind": "code",
+      "criterion": "R10; controlled provider refusal",
+      "title": "Restore controlled refusal for missing GitLab pagination headers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/connector_source_broker.py"
+      ],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-followup-repair",
+        "title": "Resolve source isolation and pagination defects"
+      },
+      "started_at": "2026-11-23T03:56:03.921Z",
+      "finished_at": "2026-11-23T03:56:03.921Z",
+      "run_id": "4b4d4333-ce19-51ab-bc1d-70c5d809d42d",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R9-R10-tests",
+      "kind": "test",
+      "criterion": "R9 and R10",
+      "title": "Reproduce and verify connection isolation and missing-pagination refusal",
+      "status": "done",
+      "covers": [
+        "R9-repair",
+        "R10-repair"
+      ],
+      "files": [
+        "modules/connectors/devlake/normalization/story_history_test.go",
+        "modules/gateway/tests/products/test_collection_broker.py"
+      ],
+      "note": "Prior before/after regression evidence retained; this pass addressed the separate shared-CI failures without changing these repairs.",
+      "planStep": {
+        "id": "review-followup-repair",
+        "title": "Resolve source isolation and pagination defects"
+      },
+      "started_at": "2026-11-23T03:56:03.921Z",
+      "finished_at": "2026-11-23T03:56:03.921Z",
+      "run_id": "4b4d4333-ce19-51ab-bc1d-70c5d809d42d",
+      "attempt": 1,
+      "checkpoint_note": "Prior before/after regression evidence retained; this pass addressed the separate shared-CI failures without changing these repairs."
+    }
+  ]
+}

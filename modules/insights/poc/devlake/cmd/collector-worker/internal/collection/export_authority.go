@@ -126,17 +126,17 @@ func ExportAuthorizedPage(ctx context.Context, reader *sql.DB, cellID, batchID s
 		return AuthorizedExportPage{}, ErrUnauthorized
 	}
 	bySource := make(map[string]Source, len(sources))
-	tools := make(map[string]bool, len(sources))
 	for _, source := range sources {
 		if source.CellID != cellID || source.GrantID == "" || source.Consumer == "" ||
 			!supportedEvidenceTool(source.Tool) || source.TenantID == "" || source.ProjectID == "" ||
 			source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID ||
-			source.Consumer != sources[0].Consumer || tools[source.Tool] ||
+			source.Consumer != sources[0].Consumer ||
 			exportGrant(ctx, authority, source) != nil {
 			return AuthorizedExportPage{}, ErrUnauthorized
 		}
-		tools[source.Tool] = true
-		bySource[SourceCheckpointKey(source)] = source
+		base := source
+		base.FeedMode = ""
+		bySource[SourceCheckpointKey(base)] = source
 	}
 	if len(bySource) != len(sources) {
 		return AuthorizedExportPage{}, ErrUnauthorized

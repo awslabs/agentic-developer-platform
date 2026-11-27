@@ -564,35 +564,43 @@ class ReservationStore:
         """
         await (await self._get_client()).eval(script, len(targets), *[target.key() for target in targets], request_id, str(amount), self._clock())
 
-    async def observe(self, request_id: str, targets: list[ReservationTarget]) -> bool:
-        """Record an unbounded call while enforcement is off, without cap checks.
+    async def observe(self, request_id: str, targets: list[ReservationTarget], *, maximum_usd: Decimal | None = None) -> bool:
+        """Record exposure while enforcement is off, without checking spending caps.
 
-        The zero field is a placeholder, never a usage receipt: the expired
-        pending marker makes strict reads UNKNOWN until actual usage settles.
+        A verified provider ceiling remains a reservation, including after a
+        failed finalizer. Without one, zero is only an unknown placeholder.
         Preserve all earlier holds and unknown entries, including expired ones.
         Missing initialization is never manufactured by this path.
         """
+        if maximum_usd is not None and (not maximum_usd.is_finite() or maximum_usd <= 0):
+            return False
         if not targets:
             return True
         script = """
         local now = tonumber(ARGV[2])
+        local maximum = ARGV[3]
         for i = 1, #KEYS do
-            local ttl = tonumber(ARGV[1 + 2 * i])
-            if redis.call('HEXISTS', KEYS[i], 'retained:' .. ARGV[1]) == 1
-                or redis.call('EXISTS', KEYS[i] .. ':settled:' .. ARGV[1]) == 1 then return 0 end
+            for _, prefix in ipairs({'', 'pending:', 'bounded:', 'unbounded:', 'retained:'}) do
+                if redis.call('HEXISTS', KEYS[i], prefix .. ARGV[1]) == 1 then return 0 end
+            end
+            if redis.call('EXISTS', KEYS[i] .. ':settled:' .. ARGV[1]) == 1 then return 0 end
         end
         for i = 1, #KEYS do
-            local ttl = tonumber(ARGV[1 + 2 * i])
+            local ttl = tonumber(ARGV[2 + 2 * i])
             local previous_ttl = redis.call('TTL', KEYS[i])
-            redis.call('HSET', KEYS[i], ARGV[1], '0:' .. (now + ttl))
-            redis.call('HSET', KEYS[i], 'unbounded:' .. ARGV[1], '0:' .. now)
-            if ARGV[2 + 2 * i] == '1' then
+            redis.call('HSET', KEYS[i], ARGV[1], (maximum ~= '' and maximum or '0') .. ':' .. (now + ttl))
+            if maximum ~= '' then
+                redis.call('HSET', KEYS[i], 'bounded:' .. ARGV[1], '0:' .. (now + ttl))
+            else
+                redis.call('HSET', KEYS[i], 'unbounded:' .. ARGV[1], '0:' .. now)
+            end
+            if ARGV[3 + 2 * i] == '1' then
                 redis.call('HSET', KEYS[i], 'retained:' .. ARGV[1], '0:' .. now)
                 redis.call('PERSIST', KEYS[i])
             end
             -- Existing persistent keys retain their obligations. New and
             -- expiring ordinary keys still receive their bounded retention.
-            if ARGV[2 + 2 * i] ~= '1' and previous_ttl ~= -1 and previous_ttl < ttl then
+            if ARGV[3 + 2 * i] ~= '1' and previous_ttl ~= -1 and previous_ttl < ttl then
                 redis.call('EXPIRE', KEYS[i], ttl)
             end
         end
@@ -607,6 +615,7 @@ class ReservationStore:
                     *[t.key() for t in targets],
                     request_id,
                     self._clock(),
+                    str(maximum_usd) if maximum_usd is not None else "",
                     *[value for t in targets for value in (self._ttl_for(t), int(t.retain_until_settlement))],
                 )
             )
@@ -1006,6 +1015,8 @@ class ReservationStore:
         request_id: str,
         actual_usd: Decimal,
         targets: list[ReservationTarget],
+        *,
+        require_ack: bool = False,
     ) -> None:
         """Adjust this request's reservation from estimate to settled actual.
 
@@ -1021,8 +1032,8 @@ class ReservationStore:
         than revived: by then its spend is settling into Postgres, so re-adding it
         would count it twice.
 
-        Failures are swallowed: this runs on the response path, and the
-        per-reservation deadline already bounds the damage.
+        Response-path callers swallow failures. Durable outbox owners can
+        require an acknowledgement before recording their release as complete.
         """
         if not targets:
             return
@@ -1037,6 +1048,8 @@ class ReservationStore:
                 client=client,
             )
         except Exception as exc:
+            if require_ack:
+                raise
             logger.warning(f"Budget reservation reconcile failed (TTL will reap): {exc}")
 
     async def initialize_project_meter(self, target: ReservationTarget, balance: Decimal) -> None:

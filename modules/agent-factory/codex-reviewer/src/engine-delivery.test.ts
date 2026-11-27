@@ -194,3 +194,14 @@ test("an older gateway waits for a persisted CI receipt without merging or exiti
   assert.equal((await f.deliver()).state, "pending");
   assert.ok(!f.events.includes("merge"));
 });
+
+
+test("App quota refusal during merge reconciles and stays retryable instead of requiring a permission decision", async () => {
+  const f = fixture(); let attempts = 0;
+  f.github.merge = async () => {
+    attempts++;
+    throw new GitHubRequestError(403, "quota", new Headers({ "x-ratelimit-remaining": "0", "retry-after": "60" }));
+  };
+  await assert.rejects(f.deliver(), error => error instanceof Error && "retryable" in error && error.retryable === true);
+  assert.equal(attempts, 1);
+});

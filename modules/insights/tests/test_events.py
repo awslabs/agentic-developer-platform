@@ -1,0 +1,199 @@
+"""Received-event reads use real admission receipts, not live provider responses."""
+
+import hashlib
+import io
+import json
+import os
+import pathlib
+import sys
+import unittest
+from datetime import UTC, datetime
+from unittest.mock import patch
+
+from botocore.exceptions import ClientError
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent))
+sys.path.insert(0, str(ROOT / "emitter"))
+from insights.worker.events import EventReader, events_router
+from s3_admission import S3Admission, S3UsageSink
+from upload_sessions import SessionDeclaration, UploadSessions
+
+NOW = datetime(2026, 11, 23, 12, tzinfo=UTC)
+
+
+class Storage:
+    def __init__(self):
+        self.objects = {}
+
+    def put_object(self, *, Key, Body, **kwargs):
+        self.objects[Key] = bytes(Body)
+        return {"ETag": hashlib.md5(Body).hexdigest()}
+
+    def get_object(self, *, Key, **kwargs):
+        if Key not in self.objects:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        raw = self.objects[Key]
+        return {"Body": io.BytesIO(raw), "LastModified": NOW, "ETag": hashlib.md5(raw).hexdigest()}
+
+    def delete_object(self, *, Key, **kwargs):
+        self.objects.pop(Key, None)
+
+    def get_paginator(self, name):
+        assert name == "list_objects_v2"
+        return self
+
+    def paginate(self, *, Prefix, **kwargs):
+        yield {"Contents": [{"Key": key, "LastModified": NOW} for key in sorted(self.objects) if key.startswith(Prefix)]}
+
+
+class Authority:
+    denied = set()
+
+    def authenticate(self, authorization):
+        return "token", {"org_id": "tenant", "user_id": "owner"}
+
+    def grant(self, token, actor, tenant, project, product, source, reference=None):
+        return tenant == "tenant" and project == "project" and product == "product" and source not in self.denied
+
+
+class EventTests(unittest.TestCase):
+    def setUp(self):
+        self.storage = Storage()
+        self.sink = S3Admission(self.storage, "bucket", "kms-key")
+        self.authority = Authority()
+        self.authority.denied = set()
+        self.uploads = UploadSessions(self.authority, self.sink, enabled=lambda: True, clock=lambda: NOW)
+        self.actor = {"org_id": "tenant", "user_id": "owner"}
+        self.params = dict(tenant_id="tenant", project_id="project", product_id="product", viewer_id="owner",
+                           start="2026-11-01T00:00:00Z", end="2026-11-24T00:00:00Z")
+
+    def admit(self, records, key="first", product="product"):
+        raw = b"".join(json.dumps(record).encode() + b"\n" for record in records)
+        declaration = SessionDeclaration(product_id=product, source_connection_id=records[0]["source_connection_id"],
+            source_revision="source-1", policy_revision="policy-1", idempotency_key=key,
+            objects=[dict(name="events.jsonl", sha256=hashlib.sha256(raw).hexdigest(), size=len(raw),
+                          record_count=len(records), media_type="application/x-ndjson", schema_version="admission-v2")])
+        original = self.authority.grant
+        self.authority.grant = lambda *args, **kwargs: True
+        try:
+            session = self.uploads.create("token", self.actor, "project", declaration)
+            self.uploads.upload("token", self.actor, "project", session["session_id"], 0, raw)
+            receipt, _ = self.uploads.finalize("token", self.actor, "project", session["session_id"])
+            return receipt
+        finally:
+            self.authority.grant = original
+
+    def record(self, source, kind, identifier):
+        return dict(tenant_id="tenant", project_id="project", source_connection_id=source,
+                    record_type=kind, record_id=identifier, record_revision="revision-1",
+                    title=f"Received {kind}", event_time="2026-10-01T10:00:00Z", payload={"prompt": "must not be exposed"})
+
+    def read(self, **kwargs):
+        return EventReader(self.sink, lambda source, scope: source not in self.authority.denied, "cursor-secret").read(**(self.params | kwargs))
+
+    def test_all_source_types_and_original_event_time_without_story_link(self):
+        kinds = [("github", "story_issue"), ("gitlab", "commit"), ("jenkins", "cicd_tasks"),
+                 ("sonarqube", "quality_gate"), ("argocd", "deployment"), ("adp.delivery", "native_run_report"),
+                 ("slack", "message"), ("pagerduty", "incident"), ("linear", "ticket"), ("future", "new_event")]
+        for index, (source, kind) in enumerate(kinds):
+            self.admit([self.record(source, kind, str(index))], key=source)
+        result = self.read()
+        self.assertEqual(set(result["event_types"]), {kind for _, kind in kinds})
+        self.assertEqual(len(result["items"]), len(kinds))
+        self.assertTrue(all(row["received_at"] == "2026-11-23T12:00:00Z" for row in result["items"]))
+        self.assertTrue(all(row["event_time"] == "2026-10-01T10:00:00Z" for row in result["items"]))
+        self.assertNotIn("must not be exposed", json.dumps(result))
+
+    def test_pagination_filter_and_replay_deduplicate_source_revisions(self):
+        rows = [self.record("github", "issue", str(n)) for n in range(3)]
+        self.admit(rows)
+        self.admit(rows[:1], key="retry")
+        first = self.read(limit=2)
+        second = self.read(limit=2, cursor=first["next_cursor"])
+        self.assertEqual(len(first["items"]) + len(second["items"]), 3)
+        self.assertFalse({row["id"] for row in first["items"]} & {row["id"] for row in second["items"]})
+        self.assertEqual(len(self.read(source="github", event_type="issue")["items"]), 3)
+        for changes in ({"viewer_id": "other"}, {"source": "github"}, {"cursor": first["next_cursor"] + "bad"}):
+            with self.assertRaises(HTTPException) as error:
+                self.read(limit=2, cursor=first["next_cursor"], **changes) if "cursor" not in changes else self.read(limit=2, **changes)
+            self.assertEqual(error.exception.status_code, 409)
+
+    def test_new_commit_invalidates_cursor_and_keeps_same_number_in_other_repository(self):
+        first_record = self.record("github", "issue", "42") | {"source_scope": "repository-a"}
+        second_record = self.record("github", "issue", "42") | {"source_scope": "repository-b"}
+        self.admit([first_record, self.record("github", "issue", "43") | {"source_scope": "repository-a"}])
+        first_page = self.read(limit=1)
+        self.assertEqual(len(first_page["items"]), 1)
+        self.assertIsNotNone(first_page["next_cursor"])
+        self.admit([second_record], key="second-repository")
+        with self.assertRaises(HTTPException) as error:
+            self.read(limit=1, cursor=first_page["next_cursor"])
+        self.assertEqual(error.exception.status_code, 409)
+        current = self.read(limit=1)
+        remaining = self.read(limit=1, cursor=current["next_cursor"])
+        last = self.read(limit=1, cursor=remaining["next_cursor"])
+        rows = current["items"] + remaining["items"] + last["items"]
+        self.assertEqual({row["source_scope"] for row in rows},
+                         {"repository-a", "repository-b"})
+        self.assertEqual(len({row["id"] for row in rows}), 3)
+        self.authority.denied.add("github")
+        with self.assertRaises(HTTPException) as error:
+            self.read(limit=1, cursor=current["next_cursor"])
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.read()["items"], [])
+
+    def test_other_product_revoked_sources_and_uncommitted_uploads_are_absent(self):
+        self.admit([self.record("github", "issue", "allowed")])
+        self.admit([self.record("gitlab", "issue", "other-product")], key="other", product="other")
+        self.authority.denied.add("github")
+        result = self.read()
+        self.assertEqual(result["items"], [])
+        self.assertEqual(result["sources"], [])
+        self.assertEqual(self.read(project_id="foreign")["items"], [])
+
+    def test_changed_bytes_fail_without_exposing_events(self):
+        self.admit([self.record("github", "issue", "one")])
+        key = next(key for key in self.storage.objects if "/objects/" in key)
+        self.storage.objects[key] = self.storage.objects[key].replace(b'"one"', b'"two"')
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            self.read()
+
+    def test_native_usage_and_committed_profile_facts(self):
+        S3UsageSink(self.sink, "tenant", "project", "product").admit("a" * 64, {
+            "line": {"tenant_id": "tenant", "project_id": "project", "source_event_id": "usage-1", "line_id": "line-1"}})
+        fact = {**self.record("adp.profile", "product", "product"), "schema_version": "registry/1.0",
+                "mapping_version": "profile/1", "normalized_revision": "b" * 64,
+                "subject_ref": {"record_type": "product", "record_id": "product"}, "source_snapshot": {"product_id": "product"}}
+        self.sink.admit(fact["normalized_revision"], fact)
+        self.assertEqual({row["event_type"] for row in self.read()["items"]}, {"usage_line"})
+        self.sink.commit_batch("tenant", "project", "adp.profile", "batch", [fact])
+        self.assertEqual({row["event_type"] for row in self.read()["items"]}, {"usage_line", "product"})
+
+    def test_real_pipeline_projection_and_immutable_manifest(self):
+        from test_pipeline_publication import source_page, publisher, SOURCE_KEY, WINDOW
+        exported, _, _ = source_page()
+        content, manifest = publisher.project_batch([exported], tenant_id="example-tenant", project_id="example-project",
+            cell_id="example-cell", generation=2, window=WINDOW, observed_at=WINDOW["end"], source_keys=[SOURCE_KEY])
+        publisher.store_projected_batch(self.storage, "bucket", parquet_bytes=content, manifest=manifest)
+        result = self.read(tenant_id="example-tenant", project_id="example-project")
+        self.assertEqual(len(result["items"]), 1)
+        self.assertEqual(result["items"][0]["event_type"], "cicd_pipelines")
+        self.assertEqual(result["items"][0]["stage"], "stored")
+
+    def test_route_checks_tenant_product_and_disabled_feature(self):
+        app = FastAPI()
+        app.include_router(events_router(self.authority, self.sink, enabled=lambda: True))
+        client = TestClient(app)
+        params = {key: value for key, value in self.params.items() if key != "viewer_id"}
+        with patch.dict(os.environ, {"INSIGHTS_PIPELINE_CURSOR_SECRET": "cursor-secret"}):
+            result = client.get("/internal/v2/events", params=params, headers={"Authorization": "Bearer token"})
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.headers["Cache-Control"], "no-store")
+            self.assertEqual(client.get("/internal/v2/events", params=params | {"tenant_id": "other"}).status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

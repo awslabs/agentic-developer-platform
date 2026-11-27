@@ -80,7 +80,7 @@ async def reserve(connection, binding: SharedMembership):
     if (
         cluster is None
         or not cluster["sharing_enabled"]
-        or cluster["status"] not in {"Ready", "Active"}
+        or cluster["status"] not in {"Ready", "Active", "registered"}
         or cluster["owner_status"] in RETIRING_OWNER_STATES
         or cluster["eks_cluster_arn"] != binding.cluster_arn
         or cluster["endpoint"] != binding.endpoint
@@ -149,7 +149,7 @@ async def verify(connection, binding: SharedMembership, *, states):
         row is None
         or row["state"] not in states
         or not row["sharing_enabled"]
-        or row["status"] not in {"Ready", "Active"}
+        or row["status"] not in {"Ready", "Active", "registered"}
         or row["workspace_status"] in RETIRING_OWNER_STATES
         or (row["state"] != "active" and row["owner_status"] in RETIRING_OWNER_STATES)
         or any(

@@ -417,3 +417,37 @@ run "agent_gateway_reads_only_its_private_build_base" {
     error_message = "Agent gateway image publication must remain limited to its own repository."
   }
 }
+
+run "runtime_build_reads_only_explicit_private_bases" {
+  command = apply
+  variables {
+    agent_runtime_build_base_repositories = ["adp-runner-artifacts", "adp-curl-artifacts"]
+  }
+  assert {
+    condition = one([
+      for s in jsondecode(aws_iam_role_policy.project["agent-runtime"].policy).Statement : s
+      if s.Sid == "EcrBuildBaseRead"
+      ]) == {
+      Sid      = "EcrBuildBaseRead", Effect = "Allow"
+      Action   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:DescribeImages", "ecr:GetDownloadUrlForLayer"]
+      Resource = ["arn:aws:ecr:us-east-1:123456789012:repository/adp-runner-artifacts", "arn:aws:ecr:us-east-1:123456789012:repository/adp-curl-artifacts"]
+    }
+    error_message = "Explicit build bases must receive only the four ECR read operations on the named repositories."
+  }
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.project["agent-runtime"].policy).Statement : s.Resource if s.Sid == "OwnEcrRepositories"]) == ["arn:aws:ecr:us-east-1:123456789012:repository/adp-agent-runtime"]
+    error_message = "Build base reads must not expand image publication."
+  }
+  assert {
+    condition     = !can(regex("adp-runner-artifacts|adp-curl-artifacts", aws_iam_role_policy.project["gateway-build"].policy))
+    error_message = "Worker build inputs must not widen another project's permissions."
+  }
+}
+
+run "runtime_build_base_names_reject_wildcards" {
+  command = plan
+  variables {
+    agent_runtime_build_base_repositories = ["adp-*"]
+  }
+  expect_failures = [var.agent_runtime_build_base_repositories]
+}

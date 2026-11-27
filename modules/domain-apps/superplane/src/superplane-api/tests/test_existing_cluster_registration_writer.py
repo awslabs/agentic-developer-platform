@@ -32,7 +32,7 @@ from tests.conftest import async_session_test
 from tests.test_auth import _mint
 from tests.test_workspace_access import Memberships
 
-pytest_plugins = ("tests.test_auth",)
+from tests.test_auth import enforcing as enforcing, rsa_keys as rsa_keys
 
 
 def request(**changes):
@@ -269,7 +269,12 @@ async def test_registered_reads_do_not_pretend_managed_health_or_admit_managed_w
     monkeypatch.setattr(controller_deployments, "GrantBackedAuthority", Authorized)
     from app import operation_activation
 
-    monkeypatch.setattr(operation_activation, "require_admission_enabled", lambda: None)
+    admission_modes = []
+    monkeypatch.setattr(
+        operation_activation,
+        "require_admission_enabled",
+        lambda *, execution_mode=None: admission_modes.append(execution_mode),
+    )
     async with async_session_test() as db:
         with pytest.raises(
             ProxyError, match="execution consumer is not installed"
@@ -302,6 +307,7 @@ async def test_registered_reads_do_not_pretend_managed_health_or_admit_managed_w
                 revision="unused",
             )
         assert (await db.get(Workspace, workspace_id)).status == "active"
+        assert admission_modes == [None]
 
 
 @pytest.mark.asyncio

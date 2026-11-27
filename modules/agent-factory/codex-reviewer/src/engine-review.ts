@@ -170,7 +170,10 @@ export function createReviewServices(runtime: ReviewRuntime & { repository: stri
       // The shared worker rotates this file; long reviews must not retain an expired token.
       try { return (await readFile(process.env.ADP_TOKEN_FILE ?? "/tmp/.adp-gh-token", "utf8")).trim() || runtime.githubToken; }
       catch { return runtime.githubToken; }
-    }));
+    }), {
+      signal: runtime.observer?.control?.signal,
+      waiting: until => runtime.observer?.explanation(`GitHub App rate limit; retaining this review until ${new Date(until).toISOString()}.`),
+    });
   return {
     github,
     checks: observeReviewerChecks,

@@ -72,6 +72,7 @@ _READ_ONLY_ACTIONS = {
     "superplane-aws": frozenset({"verify-resource-inventory"}),
 }
 _REMOVAL_ACTIONS = {
+    "nebius": frozenset({"delete_cluster"}),
     "aws": _REMOVAL_KINDS,
     "gcp": frozenset({"compute.instances.delete"}),
     "superplane-kubernetes": frozenset({"delete-controller-component", "revoke-grant"}),

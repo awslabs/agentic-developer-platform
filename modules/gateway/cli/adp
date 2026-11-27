@@ -1109,8 +1109,36 @@ clear_gitlab_session() {
 }
 
 # --- status -----------------------------------------------------------------
-# Read-only day-1 confirmation and day-N "am I still good?". Exits non-zero
-# when there is no session, so it is usable in a script.
+# A hosted worker has no laptop session. This is only a local configuration
+# diagnostic: do not open the credential reference or probe the signing proxy.
+cmd_worker_status() {
+    if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--json" ] && [ "$1" != "--help" ] && [ "$1" != "-h" ]; }; then
+        print_error "Usage: adp status [--json]"
+        return 2
+    fi
+    if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
+        printf '%s\n' 'Usage: adp status [--json]' \
+            'Hosted-worker local configuration only; authentication, authorization and connectivity are not checked.'
+        return 0
+    fi
+    local credential=false proxy_target=false proxy_port=false
+    [ -z "${ADP_RUN_CREDENTIAL_FILE:-}" ] || credential=true
+    [ -z "${SIGV4_PROXY_TARGET:-}" ] || proxy_target=true
+    [ -z "${SIGV4_PROXY_PORT:-}" ] || proxy_port=true
+    if [ "${1:-}" = "--json" ]; then
+        printf '{"mode":"hosted-worker","scope":"local-configuration","run_credential_reference_configured":%s,"proxy_target_configured":%s,"proxy_port_configured":%s,"authentication":"not_checked","authorization":"not_checked","connectivity":"not_checked"}\n' \
+            "$credential" "$proxy_target" "$proxy_port"
+    else
+        printf '%s\n' 'Hosted worker (local configuration only)' \
+            "Run credential reference configured: $credential" \
+            "Signing proxy target configured: $proxy_target" \
+            "Signing proxy port configured: $proxy_port" \
+            'Authentication, authorization and connectivity: not checked.' \
+            'Operations validate the original protected run when invoked.'
+    fi
+}
+
+# Human session status exits non-zero when no session is configured.
 cmd_status() {
     if [ "${ADP_CREW_TOOLS_URL+x}" ]; then
         require_identity || return $?
@@ -2242,6 +2270,8 @@ Check what works here, and why something failed:
     service options|check|binding ...   Configure scoped L5 services (--service security|devops|finops|transform|well_architected)
     service remediation context|start|status|resume|wait|prepare|verify
                           Repair with saved Product checks and follow PR/rescan progress; start accepts --include-patch ID
+    service result automatic-remediation --result-id ID --product ID --project ID
+                          Read automatic remediation start progress for a Security result
     service prevention status|configure   Inspect or control selected DevOps prevention
     insights context show --project ID --product ID --as-of RFC3339 [--portfolio ID] [--json]
                           Read dated, authorized business context without changing native costs
@@ -2439,6 +2469,44 @@ main() {
             # the general path's resolve_deployment() only printed "No ADP
             # deployment is configured" to stderr ahead of the real answer.
             status) cmd_status "$@"; return $? ;;
+        esac
+    fi
+
+    if [ "${command}" = "status" ] && {
+        [ "${ADP_AGENT_AUTHORITY_ENABLED:-}" = "true" ] || [ -n "${ADP_RUN_CREDENTIAL_FILE:-}" ];
+    }; then
+        if [ -n "${requested_deployment}${requested_tenant}" ]; then
+            print_error "Hosted-worker status reports local configuration; deployment and tenant selectors are unsupported."
+            return 2
+        fi
+        cmd_worker_status "$@"
+        return $?
+    fi
+
+    # Original issue workers use their protected run and local signing proxy.
+    # Resolve no laptop deployment, tenant or human token before this handoff.
+    if [ "${command}" = "superplane" ] && {
+        [ "${ADP_AGENT_AUTHORITY_ENABLED:-}" = "true" ] || [ -n "${ADP_RUN_CREDENTIAL_FILE:-}" ];
+    }; then
+        if [ -n "${requested_deployment}${requested_tenant}" ]; then
+            print_error "Issue-agent Superplane commands use the original run binding; deployment and tenant selectors are unsupported."
+            return 2
+        fi
+        case "${1:-}:${2:-}" in
+            --help:*|-h:*|:)
+                printf '%s\n' 'Usage: adp superplane deploy {profiles|preview|create|execution} [options]' \
+                    '       adp superplane capacity {preview|create|allocate|status|workload|receipt} [options]' \
+                    'Original issue agents use their registered workspace and protected run; no laptop login or workspace discovery is needed.'
+                return 0 ;;
+            deploy:--help|deploy:-h|deploy:)
+                printf '%s\n' 'Usage: adp superplane deploy {profiles|preview|create|execution} [options]'
+                return 0 ;;
+            capacity:--help|capacity:-h|capacity:)
+                printf '%s\n' 'Usage: adp superplane capacity {preview|create|allocate|status|workload|receipt} [options]'
+                return 0 ;;
+            deploy:profiles|deploy:preview|deploy:create|deploy:execution) exec_python_helper "adp-superplane.py" "$@"; return $? ;;
+            capacity:preview|capacity:create|capacity:allocate|capacity:status|capacity:workload|capacity:receipt) exec_python_helper "adp-superplane.py" "$@"; return $? ;;
+            *) print_error "Issue-agent Superplane commands only support deploy profiles, preview, create and execution, plus capacity preview, create, allocate, status, workload and receipt."; return 2 ;;
         esac
     fi
 

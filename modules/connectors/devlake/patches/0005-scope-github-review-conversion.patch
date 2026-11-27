@@ -1,0 +1,10 @@
+diff --git a/backend/plugins/github/tasks/pr_review_convertor.go b/backend/plugins/github/tasks/pr_review_convertor.go
+--- a/backend/plugins/github/tasks/pr_review_convertor.go
++++ b/backend/plugins/github/tasks/pr_review_convertor.go
+@@ -72,2 +72,4 @@
+-					"on _tool_github_pull_requests.github_id = _tool_github_pull_request_reviews.pull_request_id"),
+-				dal.Where("repo_id = ? and _tool_github_pull_requests.connection_id = ?", repoId, data.Options.ConnectionId),
++					"on _tool_github_pull_requests.github_id = _tool_github_pull_request_reviews.pull_request_id " +
++					"and _tool_github_pull_requests.connection_id = _tool_github_pull_request_reviews.connection_id"),
++				dal.Where("_tool_github_pull_requests.repo_id = ? and _tool_github_pull_requests.connection_id = ? "+
++					"and _tool_github_pull_request_reviews.connection_id = ?", repoId, data.Options.ConnectionId, data.Options.ConnectionId),

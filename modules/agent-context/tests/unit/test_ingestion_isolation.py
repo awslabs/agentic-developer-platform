@@ -172,7 +172,7 @@ def test_receiver_ignores_untrusted_queue_scope_and_uses_exclusive_admission_fil
         "http://gateway.invalid/ingestion-control",
         "signed-attempt",
         "bootstrap",
-        {"receipt_handle": "receipt"},
+        {"receipt_handle": "receipt", "revision_pins": True},
     )
     assert json.loads(target.read_text())["source"] == "owned/repo"
     assert target.stat().st_mode & 0o777 == 0o400

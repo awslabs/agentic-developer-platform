@@ -24,6 +24,7 @@ from app.middleware.rate_limit import RateLimitMiddleware
 from app.routers import health
 from app.routers.accounts import router as accounts_router
 from app.routers.auth import router as auth_router
+from app.routers.capacity_requests import router as capacity_requests_router
 from app.routers.controller_management import router as controller_management_router
 from app.routers.bootstrap_observation import router as bootstrap_observation_router
 from app.routers.dedicated_readers import router as dedicated_readers_router
@@ -371,6 +372,7 @@ app.include_router(workspaces_router)
 app.include_router(workspace_access_router)
 app.include_router(provider_connections_router)
 app.include_router(proxy_router)
+app.include_router(capacity_requests_router)
 app.include_router(cost_router)
 app.include_router(heartbeat_router)
 app.include_router(research_router)

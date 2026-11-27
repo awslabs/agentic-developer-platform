@@ -117,6 +117,9 @@ def _transport(authority, source, verify, directory, workspace_id, *, management
         verify()
 
     config.refresh_api_key_hook = refresh
+    # auth_settings() invokes refresh only for an already registered key.
+    # Seed it before ApiClient construction, as the dedicated reader does.
+    refresh(config)
     api = client.ApiClient(config)
 
     class Deferred:
@@ -130,7 +133,11 @@ def _transport(authority, source, verify, directory, workspace_id, *, management
                 self._dynamic = DynamicClient(api)
             return self._dynamic.resources
 
-    return KubeGrants(Deferred(), target)
+    grants = KubeGrants(Deferred(), target)
+    # Retain only public cluster incarnation evidence from the verified EKS read.
+    # The optional installation step uses it without a second AWS credential path.
+    grants.observed_cluster_created_at = observed.get("createdAt")
+    return grants
 
 
 def compose_transports(

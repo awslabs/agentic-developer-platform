@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install isolated PostgreSQL test dependencies
-        run: python -m pip install pgserver==0.1.4 'psycopg[binary]==3.3.6' PyYAML==6.0.3 -r modules/insights/schemas/requirements.txt
+        run: python -m pip install pgserver==0.1.4 'psycopg[binary]==3.3.6' PyYAML==6.0.3 -r modules/insights/schemas/requirements.txt -r modules/insights/emitter/requirements.txt
       - name: Verify pinned schemas, IAM connection factory and SQL isolation
         run: python modules/insights/poc/devlake/scripts/check_collection_contracts.py
       - name: Verify native DevLake pipeline normalization

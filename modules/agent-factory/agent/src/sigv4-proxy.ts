@@ -154,6 +154,21 @@ const server = http.createServer(async (req, res) => {
 
   const method = req.method || 'GET';
   const toolsRoute = /^\/tools(?:\/|\?|$)/.test(req.url || '');
+  const deploymentRoute = (req.url || '').startsWith('/superplane/');
+  const catalogRoute = method === 'GET' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/(?:deployment-profiles|batch-profiles)$/.test(req.url || '');
+  const capacityRoute = method === 'POST' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/capacity-requests(?:\/preview|\/[0-9a-f-]{36}\/(?:allocations|workload-receipt))?$/.test(req.url || '') ||
+    method === 'GET' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/capacity-requests\/[0-9a-f-]{36}(?:\/workload)?$/.test(req.url || '');
+  const deploymentAllowed = catalogRoute || capacityRoute || method === 'POST' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/(?:deployments|batch-jobs)(?:\/preview)?$/.test(req.url || '') ||
+    ['GET', 'POST'].includes(method) &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/deployments\/[0-9a-f-]{36}\/execution$/.test(req.url || '');
+  if (deploymentRoute && (process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true' || !deploymentAllowed ||
+      !targetUrl.pathname.endsWith('/agent'))) {
+    res.writeHead(404); res.end(); return;
+  }
   if (toolsRoute && (!toolsTargetUrl || process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true' ||
       !/^\/tools(?:\/[A-Za-z0-9_-]+)*$/.test((req.url || '').split('?')[0]))) {
     res.writeHead(404); res.end(); return;
@@ -161,6 +176,7 @@ const server = http.createServer(async (req, res) => {
   const upstream = toolsRoute ? toolsTargetUrl! : targetUrl;
   const upstreamPath = toolsRoute
     ? upstream.pathname + (req.url || '').slice('/tools'.length)
+    : deploymentRoute ? targetUrl.pathname.slice(0, -'/agent'.length) + req.url
     : targetUrl.pathname.replace(/\/$/, '') + (req.url || '/');
   const upstreamUrl = `${upstream.protocol}//${upstream.host}${upstreamPath}`;
 
@@ -168,6 +184,9 @@ const server = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const originalBody = Buffer.concat(chunks);
+  if (catalogRoute && originalBody.length) {
+    res.writeHead(400); res.end(); return;
+  }
   // Codex can omit this optional provider field. Send a real output bound so
   // the engine can quote/reserve cost before forwarding; sign these final bytes.
   const body = method === 'POST' && !req.headers['content-encoding']

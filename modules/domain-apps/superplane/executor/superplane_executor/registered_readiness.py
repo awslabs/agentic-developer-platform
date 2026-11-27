@@ -58,7 +58,7 @@ def namespace_exists(
     if (
         endpoint.scheme != "https"
         or not endpoint.hostname
-        or endpoint.netloc != endpoint.hostname
+        or endpoint.netloc.lower() != endpoint.hostname
         or endpoint.path not in {"", "/"}
         or endpoint.query
         or endpoint.fragment
@@ -121,6 +121,15 @@ def spot_launch_permission(session, probe):
             },
             MinCount=1,
             MaxCount=1,
+            TagSpecifications=[
+                {
+                    "ResourceType": kind,
+                    "Tags": [
+                        {"Key": "superplane-capacity", "Value": "sp-registration-probe"}
+                    ],
+                }
+                for kind in ("instance", "volume", "network-interface")
+            ],
             DryRun=True,
         )
     except ClientError as exc:
@@ -236,6 +245,75 @@ async def observe_bound_target(binding, profile, select):
     }
 
 
+def validate_preflight(response, operation, binding):
+    """Validate read-only Product metadata; this is never worker delivery proof."""
+    credential, service, _ = admitted_credential_reference(
+        operation.request_payload, operation.plan_digest
+    )
+    provider, account_id = admitted_credential_target(
+        operation.request_payload, operation.plan_digest
+    )
+    lease = operation.grant.lease
+    try:
+        expiry = datetime.fromisoformat(response["authority_expires_at"])
+        expected = {
+            "version": 2,
+            "admits_work": False,
+            "operation_id": lease.operation_id,
+            "org_id": lease.org_id,
+            "workspace_id": lease.workspace_id,
+            "credential_id": credential,
+            "account_id": account_id,
+            "role_arn": binding["role_arn"],
+            "product_id": binding["product_id"],
+            "project_id": binding["project_id"],
+            "product_run_id": operation.request.parameters["product_run_id"],
+            "binding_digest": digest(binding),
+        }
+        if (
+            provider != "aws"
+            or service != "aws"
+            or credential != binding["credential_reference_id"]
+            or account_id != binding["aws_account_id"]
+            or any(response.get(key) != value for key, value in expected.items())
+            or response.get("checks")
+            != {"product_worker_delivery": False, "consent": True}
+            or expiry.tzinfo is None
+            or not datetime.now(UTC) < expiry
+        ):
+            raise ValueError("incomplete registered preflight")
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise OperationRefused("registered Product authority unavailable") from None
+    return expiry
+
+
+def admitted_preflight(response, operation):
+    """Bind current metadata to the immutable admitted registration digest."""
+    from superplane_contracts.registered_profiles import (
+        REGISTRATION_FIELDS,
+        valid_binding,
+    )
+
+    target = response.get("registered_target") if isinstance(response, dict) else None
+    if (
+        not isinstance(target, dict)
+        or set(target)
+        != REGISTRATION_FIELDS | {"schema_version", "name", "cluster_name"}
+        or target["schema_version"] != 1
+        or any(
+            not isinstance(target[key], str) or not target[key]
+            for key in ("name", "cluster_name")
+        )
+    ):
+        raise OperationRefused("registered Product target changed")
+    binding = {key: target[key] for key in REGISTRATION_FIELDS}
+    if not valid_binding(binding) or digest(
+        binding
+    ) != operation.request.parameters.get("registered_binding_sha256"):
+        raise OperationRefused("registered Product target changed")
+    return binding, validate_preflight(response, operation, binding)
+
+
 def inspector(authority, operation, *, observe=None):
     """Bind a protected Gateway preflight to the installed profile and operation."""
 
@@ -264,35 +342,7 @@ def inspector(authority, operation, *, observe=None):
         response = await authority.post(
             PREFLIGHT, {"operation_id": lease.operation_id, "region": binding["region"]}
         )
-        now = datetime.now(UTC)
-        try:
-            expiry = datetime.fromisoformat(response["authority_expires_at"])
-            checks = response["checks"]
-            expected = {
-                "version": 2,
-                "admits_work": False,
-                "operation_id": lease.operation_id,
-                "org_id": lease.org_id,
-                "workspace_id": lease.workspace_id,
-                "credential_id": credential,
-                "account_id": account_id,
-                "role_arn": binding["role_arn"],
-                "product_id": binding["product_id"],
-                "project_id": binding["project_id"],
-                "product_run_id": run_id,
-                "binding_digest": digest(binding),
-            }
-            if (
-                not isinstance(response, dict)
-                or any(response.get(key) != value for key, value in expected.items())
-                or expiry.tzinfo is None
-                or not now < expiry
-                or not isinstance(checks, dict)
-                or checks != {"product_worker_delivery": False, "consent": True}
-            ):
-                raise ValueError("incomplete registered preflight")
-        except (KeyError, TypeError, ValueError):
-            raise OperationRefused("registered Product authority unavailable") from None
+        validate_preflight(response, operation, binding)
         observed = await observe(authority, operation, binding, profile)
         if (
             not isinstance(observed, dict)
@@ -305,21 +355,14 @@ def inspector(authority, operation, *, observe=None):
                 PREFLIGHT,
                 {"operation_id": lease.operation_id, "region": binding["region"]},
             )
-            expiry = datetime.fromisoformat(response["authority_expires_at"])
-            if (
-                any(response.get(key) != value for key, value in expected.items())
-                or response.get("checks") != checks
-                or expiry.tzinfo is None
-                or not datetime.now(UTC) < expiry
-            ):
-                raise ValueError("Product authority changed")
+            validate_preflight(response, operation, binding)
         except (KeyError, TypeError, ValueError):
             raise OperationRefused("registered Product authority unavailable")
         return {
             "version": 1,
             "operation_id": lease.operation_id,
             "profile_id": profile_id,
-            "binding_digest": expected["binding_digest"],
+            "binding_digest": digest(binding),
             "profile_digest": digest(profile),
             "checked_at": datetime.now(UTC).isoformat(),
             "checks": {

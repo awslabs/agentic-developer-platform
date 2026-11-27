@@ -1,5 +1,6 @@
 """Bounded architecture view of current, source-qualified Product publications."""
 
+from adp_platform_common.understanding import MAX_UNDERSTANDING_RECORDS
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import text
 
@@ -19,6 +20,7 @@ def group_map(product_id, sources, *, max_nodes=200):
     for source in sorted(sources, key=lambda entry: entry["asset_id"]):
         asset_id = source["asset_id"]
         records = sorted(source["records"], key=lambda row: row["record_id"])
+        truncated = truncated or source.get("truncated", False)
         qualified = {
             row["record_id"]: f"{asset_id}:{row['record_id']}"
             for row in records
@@ -112,6 +114,68 @@ def group_map(product_id, sources, *, max_nodes=200):
     }
 
 
+MAP_ROWS = """SELECT p.id::text AS publication_id, p.source_revision, p.created_at AS indexed_at,
+            p.artifact_manifest, r.record_id, r.kind, r.native_ref, r.payload, r.evidence_refs,
+            r.origin, r.coverage, r.from_id, r.to_id, r.relation_type
+            FROM understanding_publications AS p
+            JOIN knowledge_assets AS asset ON asset.id=p.asset_id AND asset.tenant_id=p.tenant_id
+              AND asset.product_id=p.product_id AND asset.ingestion_attempt_id=p.attempt_id
+              AND asset.status IN ('complete', 'partial') AND asset.product_source IS NOT NULL
+              AND (asset.product_source->>'binding_generation')::bigint=p.binding_generation
+              AND asset.metadata->'context_plan'->>'source_revision'=p.source_revision
+              AND (asset.metadata->'context_plan'->>'configuration_revision')::bigint=p.configuration_revision
+            JOIN understanding_records AS r ON r.publication_id=p.id
+            WHERE p.tenant_id=:tenant AND p.product_id=:product AND p.asset_id=CAST(:asset AS uuid)
+              AND p.state='current' AND p.producer='structure' AND r.kind!='annotation'"""
+
+
+async def map_record_window(db, scope, max_nodes):
+    rows = list(
+        (
+            await db.execute(
+                text(
+                    MAP_ROWS
+                    + """
+        ORDER BY (r.kind='edge' AND r.relation_type='calls') DESC NULLS LAST,
+          CASE WHEN r.payload->>'type'='file' THEN 0 ELSE 1 END,
+          r.payload->>'file', r.record_id LIMIT :record_limit"""
+                ),
+                {**scope, "record_limit": MAX_UNDERSTANDING_RECORDS + 1},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    if len(rows) <= MAX_UNDERSTANDING_RECORDS and sum(row["kind"] == "entity" for row in rows) <= max_nodes:
+        return rows, False
+    if len({row["publication_id"] for row in rows}) != 1:
+        return [], True
+    # A large file inventory must not crowd every call out of the diagram.
+    # Keep a bounded connected sample, with every endpoint still read through
+    # the original Product/current-publication predicate.
+    calls = [row for row in rows if row["kind"] == "edge" and row["relation_type"] == "calls"][: max(1, max_nodes // 2)]
+    if not calls:
+        return rows[:MAX_UNDERSTANDING_RECORDS], True
+    ids = sorted({row[key] for row in calls for key in ("from_id", "to_id")})[:max_nodes]
+    nodes = list(
+        (
+            await db.execute(
+                text(
+                    MAP_ROWS
+                    + """
+        AND p.id=CAST(:publication AS uuid) AND r.kind='entity'
+        AND r.record_id=ANY(CAST(:ids AS text[])) ORDER BY r.record_id"""
+                ),
+                {**scope, "publication": rows[0]["publication_id"], "ids": ids},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    selected = {row["record_id"] for row in nodes}
+    return [*nodes, *[row for row in calls if row["from_id"] in selected and row["to_id"] in selected]], True
+
+
 async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nodes=200):
     if type(max_nodes) is not int or not 1 <= max_nodes <= 200:
         raise HTTPException(422, "Invalid map bounds")
@@ -146,57 +210,45 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
         ):
             omitted += 1
             continue
-        rows = (
-            (
-                await context_db.execute(
-                    text("""SELECT p.id::text AS publication_id, p.source_revision, p.created_at AS indexed_at,
-            p.artifact_manifest, r.record_id, r.kind, r.native_ref, r.payload, r.evidence_refs,
-            r.origin, r.coverage, r.from_id, r.to_id, r.relation_type
-            FROM understanding_publications AS p
-            JOIN knowledge_assets AS asset ON asset.id=p.asset_id AND asset.tenant_id=p.tenant_id
-              AND asset.product_id=p.product_id AND asset.ingestion_attempt_id=p.attempt_id
-              AND asset.status IN ('complete', 'partial') AND asset.product_source IS NOT NULL
-              AND (asset.product_source->>'binding_generation')::bigint=p.binding_generation
-              AND asset.metadata->'context_plan'->>'source_revision'=p.source_revision
-              AND (asset.metadata->'context_plan'->>'configuration_revision')::bigint=p.configuration_revision
-            JOIN understanding_records AS r ON r.publication_id=p.id
-            WHERE p.tenant_id=:tenant AND p.product_id=:product AND p.asset_id=CAST(:asset AS uuid)
-              AND p.state='current' AND p.producer='structure' AND r.kind!='annotation'
-            ORDER BY r.record_id LIMIT 1001"""),
-                    {"tenant": actor.org_id, "product": product_id, "asset": candidate["asset_id"]},
-                )
-            )
-            .mappings()
-            .all()
+        rows, truncated = await map_record_window(
+            context_db, {"tenant": actor.org_id, "product": product_id, "asset": candidate["asset_id"]}, max_nodes
         )
         if not rows:
             omitted += 1
             continue
-        if len(rows) > 1000 or len({row["publication_id"] for row in rows}) != 1:
+        if len({row["publication_id"] for row in rows}) != 1:
             omitted += 1
             continue
         manifest = rows[0]["artifact_manifest"]
-        artifact = manifest[0] if isinstance(manifest, list) and len(manifest) == 1 else None
-        if not isinstance(artifact, dict) or any(
-            not isinstance(row["native_ref"], dict)
-            or not isinstance(row["payload"], dict)
-            or not isinstance(row["coverage"], dict)
-            or row["native_ref"].get("tenant_id") != actor.org_id
-            or row["native_ref"].get("product_id") != product_id
-            or row["native_ref"].get("source_id") != candidate["asset_id"]
-            or row["native_ref"].get("native_revision") != row["source_revision"]
-            or not isinstance(row["evidence_refs"], list)
-            or not row["evidence_refs"]
+        artifacts = (
+            {tuple(ref.get(key) for key in ("bucket", "object_key", "version_id", "sha256")) for ref in manifest if isinstance(ref, dict)}
+            if isinstance(manifest, list) and 0 < len(manifest) <= 128
+            else set()
+        )
+        if (
+            not artifacts
+            or len(artifacts) != len(manifest)
             or any(
-                not isinstance(ref, dict)
-                or any(ref.get(key) != artifact.get(key) for key in ("bucket", "object_key", "version_id", "sha256"))
-                or type(ref.get("start")) is not int
-                or type(ref.get("end")) is not int
-                or ref["start"] < 0
-                or ref["end"] <= ref["start"]
-                for ref in row["evidence_refs"]
+                not isinstance(row["native_ref"], dict)
+                or not isinstance(row["payload"], dict)
+                or not isinstance(row["coverage"], dict)
+                or row["native_ref"].get("tenant_id") != actor.org_id
+                or row["native_ref"].get("product_id") != product_id
+                or row["native_ref"].get("source_id") != candidate["asset_id"]
+                or row["native_ref"].get("native_revision") != row["source_revision"]
+                or not isinstance(row["evidence_refs"], list)
+                or not row["evidence_refs"]
+                or any(
+                    not isinstance(ref, dict)
+                    or tuple(ref.get(key) for key in ("bucket", "object_key", "version_id", "sha256")) not in artifacts
+                    or type(ref.get("start")) is not int
+                    or type(ref.get("end")) is not int
+                    or ref["start"] < 0
+                    or ref["end"] <= ref["start"]
+                    for ref in row["evidence_refs"]
+                )
+                for row in rows
             )
-            for row in rows
         ):
             omitted += 1
             continue
@@ -211,6 +263,7 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
                 "indexed_at": rows[0]["indexed_at"].isoformat(),
                 "source_revision": rows[0]["source_revision"],
                 "records": rows,
+                "truncated": truncated,
                 "coverage": {
                     "status": "partial"
                     if candidate["status"] == "partial" or any(row["coverage"].get("status") == "partial" for row in rows)

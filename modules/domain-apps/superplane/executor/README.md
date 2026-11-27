@@ -575,3 +575,30 @@ admissions. Image release and exact shared-cluster node-placement observation
 remain pending prerequisites.
 
 The paid worker allows a 25-second response wait for the authenticated provider-session route, which performs STS issuance and repeated current-authority checks. Other authority requests retain their 10-second timeout. The session wait stays below the API Gateway integration limit; issuance is never automatically retried. A transport failure logs only its exception type and retains the durable uncertain outcome for recovery. This timeout does not extend any grant, approval, lease or provider credential expiry.
+
+### Durable inference reporting
+
+Registered serving inference retains its original Product run together with the
+verified result. Schema `064_serving_result_delivery` adds publication target,
+receipt and retry state to that same record. The API's existing background
+delivery loop retries reports even when paid execution is paused; it does not
+start allocation or inference again.
+
+The authenticated producer sends only the operation identity and result digest
+to Gateway. Gateway reads the original paid admission and retained output, checks
+current owner membership, workspace read access, Product access and consent, and derives the issue from
+protected run metadata. It uses canonical installation ownership and a
+repository-scoped issue token. A missing original issue or repository identity
+leaves delivery pending; a caller cannot supply a replacement destination.
+
+Publication serializes on the result record and reconciles an app-owned comment
+with the exact result marker and body before posting. A lost provider response or
+Gateway acknowledgement can therefore resume without duplicating the report.
+Failures remain visible in `delivery_error` and `delivery_attempts`; a successful
+receipt records the exact destination, comment identifier and report digest.
+Reports include approved sizing and limits, observed region and zone, operation
+progress, and the journal's cleanup or approved retention state. Until the
+operation is terminal without pending cleanup, the same comment is reconciled
+and updated after a restart or lost response. Reporting confirms the captured
+inference and recorded cleanup state, not continued serving availability.
+These source and isolated transport tests do not establish live AWS execution.

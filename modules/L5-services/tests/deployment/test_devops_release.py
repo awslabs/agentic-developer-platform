@@ -353,15 +353,20 @@ def test_exact_case_host_filters():
     for filename in ("modules/l5-services/src/l5_services/api/router.py", "docs/l5-services/README.md"):
         assert not selected(deploy, "push", filename)
         assert not backend.search(filename)
+        assert not selected(l5_ci, "pull_request", filename)
     worker_only = "modules/L5-services/scripts/build-workers.sh"
     assert selected(l5_ci, "pull_request", worker_only)
     assert not selected(deploy, "push", worker_only) and not backend.search(worker_only)
+    for filename in ("modules/L5-services/infra/devops/main.tf",
+                     "modules/L5-services/tests/deployment/test_devops_release.py",
+                     ".github/workflows/l5-services-ci.yml"):
+        assert selected(l5_ci, "pull_request", filename)
     for filename in ("platform/scripts/zip-source.sh", "codebuild/bs-gateway-build.yml",
-                     "codebuild/bs-gateway-smoke.yml"):
-        assert selected(l5_ci, "pull_request", filename)
-    for filename in (".github/workflows/l5-services-release.yml",
-                     "modules/gateway/src/orchestration/operations_repair.py"):
-        assert selected(l5_ci, "pull_request", filename)
+                     "codebuild/bs-gateway-smoke.yml", ".github/workflows/l5-services-release.yml",
+                     "modules/gateway/src/orchestration/operations_repair.py",
+                     "modules/gateway/frontend/src/App.tsx", "README.md"):
+        assert not selected(l5_ci, "pull_request", filename)
+    assert "workflow_dispatch" in yaml.load(l5_ci, Loader=yaml.BaseLoader)["on"]
     assert selected(frontend, "push", "modules/gateway/frontend/src/App.tsx")
     assert not selected(frontend, "push", "modules/L5-services/src/l5_services/api/router.py")
     assert selected(deploy, "push", "modules/gateway/src/api/router.py")

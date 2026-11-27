@@ -1,6 +1,7 @@
 """Register a run-owned cell against existing Product and worker identities."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -211,6 +212,52 @@ def register(config, read=database, worker=registered_worker):
     return _readback(config, read, worker)
 
 
+def initialize_private_realm(config, read=database):
+    """Operator setup; source and Product ACL checks still govern every export."""
+    selected(config)
+    if config["audience"] != "private" or config["realm_revision"] != 1:
+        raise ValueError("initial realm must be private at revision one")
+    audience = f"product:{config['product_id']}:project:{config['project_id']}"
+    source_ref = f"{audience}:current-source-access"
+    evidence_ref = f"{audience}:current-product-membership"
+    descriptor = {"version": 1, "audience_expression": audience, "policies": [
+        {"ref": ref, "revision": 1, "visibility": "private", "audience_expression": audience}
+        for ref in (source_ref, evidence_ref)]}
+    encoded = json.dumps(descriptor, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(encoded.encode()).hexdigest()
+    # All identifiers were checked above; the descriptor contains no caller SQL.
+    statement = f"""
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtext(:'tenant_id'), hashtext(:'project_id'));
+INSERT INTO connector_policy_realms (tenant_id, project_id, id, revision,
+    descriptor_digest, descriptor, source_policy_ref, evidence_policy_ref, state, created_at)
+SELECT project.tenant_id, project.id, :'realm_id', 1, '{digest}',
+    '{encoded}'::jsonb, '{source_ref}', '{evidence_ref}', 'active', now()
+FROM projects AS project
+JOIN product_project_bindings AS binding ON binding.tenant_id = project.tenant_id
+  AND binding.project_id = project.id AND binding.product_id = :'product_id' AND binding.valid_to IS NULL
+JOIN products AS product ON product.tenant_id = binding.tenant_id
+  AND product.id = binding.product_id AND product.archived_at IS NULL
+WHERE project.tenant_id = :'tenant_id' AND project.id = :'project_id'
+  AND project.state = 'registered' AND project.archived_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM connector_policy_realms AS other
+      WHERE other.tenant_id = project.tenant_id AND other.project_id = project.id
+        AND other.state = 'active')
+ON CONFLICT DO NOTHING;
+COMMIT;
+SELECT json_build_object('id', id, 'revision', revision, 'descriptor_digest', descriptor_digest)
+FROM connector_policy_realms WHERE tenant_id = :'tenant_id' AND project_id = :'project_id'
+  AND id = :'realm_id' AND revision = 1 AND state = 'active'
+  AND descriptor = '{encoded}'::jsonb AND source_policy_ref = '{source_ref}'
+  AND evidence_policy_ref = '{evidence_ref}';
+"""
+    observed = read(config, statement)
+    expected = {"id": config["realm_id"], "revision": 1, "descriptor_digest": digest}
+    if not observed or json.loads(observed) != expected:
+        raise ValueError("Product realm is missing or conflicts with the selected private policy")
+    return expected
+
+
 def register_ready(config, read=database, worker=registered_worker, *, timeout=0,
                    clock=time.monotonic, sleep=time.sleep):
     selected(config)
@@ -243,6 +290,7 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--wait-seconds", type=int, default=0)
+    parser.add_argument("--initialize-private-realm", action="store_true")
     args = parser.parse_args(argv)
     try:
         path = args.config.resolve()
@@ -252,7 +300,8 @@ def main(argv=None):
                 output_path.exists()):
             raise ValueError("selected cell registration configuration must be private")
         config = json.loads(path.read_text())
-        result = register_ready(config, timeout=args.wait_seconds) if args.wait_seconds else register(config)
+        result = (initialize_private_realm(config) if args.initialize_private_realm else
+                  register_ready(config, timeout=args.wait_seconds) if args.wait_seconds else register(config))
         with os.fdopen(os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as output:
             json.dump(result, output, sort_keys=True)
     except (OSError, ValueError, KeyError, TypeError) as error:

@@ -1,0 +1,18 @@
+version: 0.2
+
+# The existing ingestion build role/repository publishes a separately named,
+# immutable parser artifact. No serving ingestion tag is touched.
+phases:
+  pre_build:
+    commands:
+      - test -n "$ADP_SOURCE_SHA"
+      - test "$IMAGE_TAG" = "parser-$ADP_SOURCE_SHA"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ECR_REPO"
+      - rm -rf modules/agent-context/images/ingestion/security-stdlib
+      - cp -r modules/gateway/security/stdlib modules/agent-context/images/ingestion/security-stdlib
+  build:
+    commands:
+      - docker build --pull --label "org.opencontainers.image.revision=$ADP_SOURCE_SHA" -f modules/agent-context/images/parser/Dockerfile -t "$ECR_REPO:$IMAGE_TAG" modules/agent-context/images/ingestion
+  post_build:
+    commands:
+      - docker push "$ECR_REPO:$IMAGE_TAG"

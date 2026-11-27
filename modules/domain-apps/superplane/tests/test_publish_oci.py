@@ -148,8 +148,13 @@ def test_prepare_is_local_and_binds_evidence(artifact):
     assert args.receipt.stat().st_mode & 0o777 == 0o600
 
 
-def test_exact_existing_tag_is_reused_without_credentials(artifact):
+@pytest.mark.parametrize(
+    "repository",
+    ["adp-superplane-api", "adp-superplane-paid-worker", "adp-superplane-executor"],
+)
+def test_exact_existing_tag_is_reused_without_credentials(artifact, repository):
     args, _, _ = artifact
+    args.repository = repository
     ecr = Registry(args)
     ecr.present = True
     result = publisher.publish(args, sts=STS, ecr=ecr, run=no_run)

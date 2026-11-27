@@ -32,6 +32,8 @@ import os
 #: package and its Dockerfile stage; it never changes the queue contract, the
 #: KEDA resources or the legacy command selection.
 TASK_AGENT_COMMANDS: dict[str, tuple[str, ...]] = {
+    "agent-task-flow-supervisor": ("node", "/app/task-agents/cyber/dist/index.js", "--embedded", "--supervisor"),
+    "agent-task-l5-setup": ("node", "/app/task-agents/investigator/dist/index.js", "--embedded", "--l5-setup"),
     "agent-task-codex-developer": ("node", "/app/task-agents/cyber/dist/index.js", "--embedded", "--codex"),
     "agent-task-claude-developer": ("node", "/app/task-agents/cyber/dist/index.js", "--embedded", "--developer"),
     "agent-task-investigator": (
@@ -59,6 +61,7 @@ def _optional_command(persona: str) -> tuple[str, ...] | None:
 CODEX_TASK_COMMANDS: dict[str, tuple[str, ...]] = {
     key: ("node", "/app/codex-harness/dist/task-entry.mjs", "--embedded")
     for key in (
+        "agent-task-gpt-l5-service-setup",
         "agent-task-gpt-developer", "agent-task-gpt-intent-refinement",
         "agent-task-gpt-architect", "agent-task-gpt-product", "agent-task-gpt-pm",
     )

@@ -4,11 +4,13 @@ The dedicated `persona-model-probe` identity can opt into one Task Messages or R
 profile by setting `ADP_TASK_PROBE_PERSONA` to one of:
 
 - `agent-task-investigator` (16 output tokens)
+- `agent-task-l5-setup` (16 output tokens; the same bounded text contract)
 - `agent-task-cyber` (64 output tokens)
 - `agent-task-claude-developer` (64 output tokens)
 - `agent-task-codex-developer` (64 output tokens; legacy Messages compatibility)
 - `agent-task-gpt-intent-refinement` (64 output tokens; native Responses)
 - `agent-task-gpt-developer` (128 output tokens; native namespaced Responses tools)
+- `agent-task-gpt-l5-service-setup` (128 output tokens; the same native tool contract)
 
 The existing local `ADP_PERSONA_MODEL_PROBE_ENABLED=true` gate and server probe
 admission must both be enabled. Each opted-in invocation claims at most one

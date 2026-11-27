@@ -10,6 +10,9 @@ spec:
   ttlSecondsAfterFinished: 300
   template:
     metadata:
+      # Eviction loses the in-flight turn; the job deadline still bounds its life.
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
       labels:
         app.kubernetes.io/name: adp-chat-supervisor
     spec:

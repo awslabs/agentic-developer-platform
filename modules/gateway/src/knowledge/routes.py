@@ -35,6 +35,7 @@ from src.knowledge.accessibility import (
     AccessibilityResult,
     validate_repo_accessibility,
 )
+from src.knowledge.architecture_views import router as architecture_views_router
 from src.knowledge.bulk_parser import MAX_FILE_SIZE_BYTES, MAX_LINES, parse_bulk_file
 from src.knowledge.capability_routes import router as capability_router
 from src.knowledge.dispatch import (
@@ -43,6 +44,7 @@ from src.knowledge.dispatch import (
     extract_source_identifier,
 )
 from src.knowledge.guide_routes import router as guide_router
+from src.knowledge.index_recovery_routes import router as index_recovery_router
 from src.knowledge.index_request_routes import router as index_request_router
 from src.knowledge.product_access import ProductAccess, require_product_access
 from src.knowledge.product_explain import router as product_explain_router
@@ -1372,10 +1374,12 @@ _router.include_router(product_source_router)
 _router.include_router(product_storage_router)
 _router.include_router(capability_router)
 _router.include_router(index_request_router)
+_router.include_router(index_recovery_router)
 _router.include_router(product_explain_router)
 _router.include_router(product_prepare_router)
 _router.include_router(product_impact_router)
 _router.include_router(product_map_router)
+_router.include_router(architecture_views_router)
 _router.include_router(product_trace_router)
 _router.include_router(guide_router)
 _router.include_router(understanding_router)

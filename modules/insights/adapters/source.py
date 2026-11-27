@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
+from referencing import Registry, Resource
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,10 +12,20 @@ VALIDATOR = Draft202012Validator(
     json.loads((ROOT / "schemas/source-evidence-v1.json").read_text()),
     format_checker=FormatChecker(),
 )
+DEPLOYMENT_VALIDATOR = Draft202012Validator(
+    json.loads((ROOT / "schemas/deployment-evidence-v1.json").read_text()),
+    format_checker=FormatChecker(),
+)
 
 
 def check(document, kind, *, tenant_id, project_id, source_connection_id):
-    errors = list(VALIDATOR.iter_errors(document))
+    validator = DEPLOYMENT_VALIDATOR if kind == "deployment" else VALIDATOR
+    if kind != "deployment" and "report_details" in document:
+        registry = Registry().with_resources((name, Resource.from_contents(
+            json.loads((ROOT / "schemas" / name).read_text()))) for name in (
+                "report-evidence-v1.json", "incident-report-v1.json"))
+        validator = Draft202012Validator(VALIDATOR.schema, format_checker=FormatChecker(), registry=registry)
+    errors = list(validator.iter_errors(document))
     if errors:
         raise ValueError(f"invalid source evidence: {errors[0].message}")
     if document["kind"] != kind or any(document[field] != value for field, value in (

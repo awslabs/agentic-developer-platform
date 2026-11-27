@@ -135,10 +135,17 @@ def documents(env, oidc):
                     prefix + "recover-unstarted-bootstrap",
                     prefix + "recover-settled-bootstrap",
                     prefix + "recover-interrupted-planning",
+                    prefix + "issue-admission",
+                    prefix + "serving-result",
+                    prefix.removesuffix("controller-execution/")
+                    + "credential-assume-role",
                 ],
             }
         ],
     }
+    from .management_workspace import iam_statements
+
+    policy["Statement"].extend(iam_statements(env))
     return trust, policy
 
 

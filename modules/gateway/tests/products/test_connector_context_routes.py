@@ -929,7 +929,7 @@ async def test_shared_cell_requires_shared_connection_and_compatible_policy(test
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["none", "expired", "cancelled", "attempt", "fence", "source", "cell", "grant", "consumer", "binding"])
+@pytest.mark.parametrize("change", ["none", "expired", "cancelled", "attempt", "fence", "source", "cell", "grant", "consumer", "binding", "job"])
 async def test_collection_context_reads_durable_product_work_lease(test_client, db_session, app, operation_authority, change):
     from src.products.models import ProductOperation
 
@@ -985,6 +985,8 @@ async def test_collection_context_reads_durable_product_work_lease(test_client, 
         operation.attempt_count += 1
     elif change == "binding":
         operation.binding_generation += 1
+    elif change == "job":
+        operation.request = {**operation.request, "job_id": "unlinked-job"}
     else:
         field = {"source": "source_ref", "cell": "cell_id", "grant": "grant_id", "consumer": "consumer"}[change]
         operation.request = {**operation.request, field: "foreign"}

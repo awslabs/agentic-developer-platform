@@ -437,3 +437,91 @@ def test_known_job_write_intent_refuses_before_any_network_create(
     with pytest.raises(Refusal, match="previous create"):
         native.apply(i, value, digest(value))
     assert not events
+
+
+@pytest.mark.parametrize(
+    "kind", ["cancelled-registered-controller", "failed-aws-prejoin"]
+)
+def test_cancelled_controller_observer_preserves_worker_without_lifecycle_mount(kind):
+    worker, dispatch = inputs()
+    container = worker["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0]
+    container["env"] = [
+        {"name": "SUPERPLANE_PAID_WORKER_MODE", "value": "native-controller"}
+    ]
+    container["volumeMounts"] = [
+        {"name": "policy", "mountPath": "/run/policy", "readOnly": True}
+    ]
+    dispatch["observer_kind"] = kind
+    before = deepcopy(worker)
+    rendered = render(worker, dispatch, "owner", "a" * 24)["spec"]["template"]["spec"]
+    assert worker == before
+    assert rendered["serviceAccountName"] == "original-worker"
+    actual = rendered["containers"][0]
+    assert actual["image"] == container["image"]
+    assert actual["volumeMounts"] == container["volumeMounts"]
+    assert not actual.get("command") and not actual.get("args")
+    for mode in (
+        [],
+        [{"name": "SUPERPLANE_PAID_WORKER_MODE", "value": "native-lifecycle"}],
+        container["env"] * 2,
+    ):
+        container["env"] = mode
+        with pytest.raises(Refusal):
+            render(worker, dispatch, "owner", "a" * 24)
+    worker = before
+    dispatch.pop("observer_kind")
+    with pytest.raises(Refusal):
+        render(worker, dispatch, "owner", "a" * 24)
+
+
+@pytest.mark.parametrize(
+    "kind", ["cancelled-registered-controller", "failed-aws-prejoin"]
+)
+def test_controller_observer_accepts_native_installed_structure_and_preserves_sidecar(
+    kind,
+):
+    import yaml
+    from installation.config import MODULE
+
+    worker, dispatch = inputs()
+    template = yaml.safe_load((MODULE / "executor/deploy/paid-worker.yaml").read_text())
+    worker["spec"]["jobTargetRef"] = template["spec"]["jobTargetRef"]
+    pod = worker["spec"]["jobTargetRef"]["template"]["spec"]
+    worker["spec"]["jobTargetRef"]["template"]["metadata"]["labels"] = {"app": "worker"}
+    primary = pod["containers"][0]
+    primary["image"] = "worker@sha256:" + "b" * 64
+    primary["env"] = [
+        e for e in primary["env"] if not e["name"].startswith("SUPERPLANE_LIFECYCLE_")
+    ]
+    primary["env"].append(
+        {"name": "SUPERPLANE_PAID_WORKER_MODE", "value": "native-controller"}
+    )
+    primary["volumeMounts"] = [
+        m for m in primary["volumeMounts"] if m["name"] not in {"state", "policy"}
+    ]
+    pod["initContainers"][0]["image"] = "controller@sha256:" + "c" * 64
+    dispatch["observer_kind"] = kind
+    original = deepcopy(worker)
+    rendered = render(worker, dispatch, "owner", "a" * 24)["spec"]["template"]["spec"]
+    assert worker == original
+    assert rendered["initContainers"] == pod["initContainers"]
+    assert rendered["containers"][0]["volumeMounts"] == primary["volumeMounts"]
+    for change in ("command", "mount", "extra", "lifecycle"):
+        changed, receipt = deepcopy(worker), deepcopy(dispatch)
+        sidecar = changed["spec"]["jobTargetRef"]["template"]["spec"]["initContainers"][
+            0
+        ]
+        if change == "command":
+            sidecar["command"] = ["shell"]
+        elif change == "mount":
+            sidecar["volumeMounts"].append(
+                {"name": "private", "mountPath": "/run/private"}
+            )
+        elif change == "extra":
+            changed["spec"]["jobTargetRef"]["template"]["spec"][
+                "initContainers"
+            ].append(deepcopy(sidecar))
+        else:
+            receipt.pop("observer_kind")
+        with pytest.raises(Refusal):
+            render(changed, receipt, "owner", "a" * 24)

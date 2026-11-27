@@ -1,0 +1,79 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y wireguard-tools dnsmasq iptables python3
+install -d -m 0700 /etc/wireguard
+umask 077
+# Keys are generated only on the host, never in Terraform inputs/state/output.
+if [ ! -f /etc/wireguard/management.key ]; then
+  wg genkey > /etc/wireguard/management.key
+fi
+private_key=$(cat /etc/wireguard/management.key)
+cat > /etc/wireguard/wg0.conf <<EOF
+[Interface]
+Address = ${tunnel_ip}/24
+ListenPort = 51820
+PrivateKey = $private_key
+EOF
+unset private_key
+cat > /etc/sysctl.d/90-superplane-hybrid.conf <<'EOF'
+net.ipv4.ip_forward=1
+net.ipv4.conf.all.rp_filter=0
+net.ipv4.conf.default.rp_filter=0
+EOF
+sysctl --system
+cat > /etc/dnsmasq.d/superplane-hybrid.conf <<'EOF'
+# Only WG clients can query; forward only EKS private endpoint names.
+interface=wg0
+listen-address=${tunnel_ip}
+bind-dynamic
+no-dhcp-interface=wg0
+no-resolv
+no-hosts
+domain-needed
+server=/eks.amazonaws.com/${resolver_ip}
+EOF
+cat > /usr/local/sbin/superplane-hybrid-forwarding <<'EOF'
+#!/bin/bash
+set -euo pipefail
+rule() {
+  table=$1; shift
+  iptables -t "$table" -C "$@" 2>/dev/null || iptables -t "$table" -A "$@"
+}
+# SNAT only the reserved tunnel clients going to this VPC. Replies follow
+# conntrack; no shared VPC routes or broad masquerade rule are required.
+rule nat POSTROUTING -s ${tunnel_cidr} -d ${vpc_cidr} ! -o wg0 -j MASQUERADE
+rule filter FORWARD -i wg0 -s ${tunnel_cidr} -j ACCEPT
+rule filter FORWARD -o wg0 -d ${tunnel_cidr} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+rule filter FORWARD -s ${vpc_cidr} -o wg0 -d ${tunnel_cidr} -p tcp --dport 10250 -j ACCEPT
+rule filter FORWARD -s ${vpc_cidr} -o wg0 -d ${tunnel_cidr} -p udp --dport 8472 -j ACCEPT
+# Pod traffic stays routed with its original source. Cilium must not SNAT
+# VPC-bound Pod traffic; exact per-node peer prefixes are installed at finalize.
+rule filter FORWARD -i wg0 -s ${pod_cidr} -d ${vpc_cidr} -j ACCEPT
+rule filter FORWARD -s ${vpc_cidr} -o wg0 -d ${pod_cidr} -j ACCEPT
+rule filter INPUT -i wg0 -s ${tunnel_cidr} -p udp --dport 53 -j ACCEPT
+rule filter INPUT -i wg0 -s ${tunnel_cidr} -p tcp --dport 53 -j ACCEPT
+EOF
+chmod 0755 /usr/local/sbin/superplane-hybrid-forwarding
+printf %s '${gateway_script_gzip}' | base64 -d | gzip -d > /usr/local/sbin/superplane-hybrid-wireguard.py
+chmod 0755 /usr/local/sbin/superplane-hybrid-wireguard.py
+cat > /etc/systemd/system/superplane-hybrid-forwarding.service <<'EOF'
+[Unit]
+Description=Superplane installed hybrid gateway forwarding
+After=network-online.target wg-quick@wg0.service
+Requires=wg-quick@wg0.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/superplane-hybrid-forwarding
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/superplane-hybrid-wireguard.py --restore-gateway
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now wg-quick@wg0
+systemctl enable --now superplane-hybrid-forwarding.service
+systemctl restart dnsmasq
+# Per-allocation peers, dummy aliases and TCP10250/UDP8472 DNAT remain owned by
+# the existing executor hybrid_wireguard.py, including its original cleanup.

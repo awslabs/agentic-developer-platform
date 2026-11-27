@@ -6,6 +6,7 @@ import re
 from .config import require
 
 SKYPILOT_BUILD_CONTRACT = "skypilot-0.14.3-retained-v1"
+SKYPILOT_EXISTING_CONTRACT = "skypilot-0.12.3-nebius-existing-v1"
 
 
 def reused_image_sources(lock, components, commands, module):
@@ -71,6 +72,7 @@ class ImageProvenance:
     component: str
     source_revision: str
     python_image: str | None = None
+    existing_base: str | None = None
 
     @classmethod
     def from_source(cls, component, source):
@@ -89,10 +91,30 @@ class ImageProvenance:
                 and not base.endswith("@sha256:" + "0" * 64),
                 "Selected Python base must be an exact API image reference",
             )
-        return cls(component, revision, base)
+        existing = source.get("existing_base")
+        if (
+            "existing_base" in source
+            or source.get("build_contract") == SKYPILOT_EXISTING_CONTRACT
+        ):
+            require(
+                component == "skypilot-api"
+                and base is None
+                and source.get("build_contract") == SKYPILOT_EXISTING_CONTRACT
+                and isinstance(existing, str)
+                and re.fullmatch(r"[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}", existing)
+                and not existing.endswith("@sha256:" + "0" * 64),
+                "Existing SkyPilot derivative needs its exact base and contract",
+            )
+        return cls(component, revision, base, existing)
 
     @property
     def registry_tags(self):
+        if self.existing_base is not None:
+            return (
+                self.source_revision
+                + "-existing-"
+                + self.existing_base.rsplit(":", 1)[1],
+            )
         if self.python_image is None:
             return (self.source_revision, self.source_revision[:12])
         return (self.source_revision + "-py-" + self.python_image.rsplit(":", 1)[1],)
@@ -111,9 +133,18 @@ class ImageProvenance:
             and (
                 self.component != "skypilot-api"
                 or labels.get("com.adp.superplane.skypilot-contract")
-                == SKYPILOT_BUILD_CONTRACT
+                == (
+                    SKYPILOT_EXISTING_CONTRACT
+                    if self.existing_base
+                    else SKYPILOT_BUILD_CONTRACT
+                )
                 and labels.get("org.opencontainers.image.source")
                 == "modules/domain-apps/superplane/images/skypilot"
+            )
+            and (
+                self.existing_base is None
+                or labels.get("org.opencontainers.image.base.name")
+                == self.existing_base
             )
             and (
                 self.python_image is None

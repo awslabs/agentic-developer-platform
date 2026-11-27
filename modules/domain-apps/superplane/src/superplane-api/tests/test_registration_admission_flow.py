@@ -20,7 +20,7 @@ from app.models.cluster import Cluster
 from app.models.workspace import Workspace
 from app.services import provisioning
 from app.services.registered_profiles import render_registered_profiles
-from tests.test_auth import _mint
+from tests.test_auth import _mint, enforcing as enforcing, rsa_keys as rsa_keys
 from tests.test_existing_cluster_registration_writer import request
 from tests.test_lifecycle_api_postgres import lifecycle as lifecycle
 from tests.test_operation_budget_ledger_postgres import (
@@ -30,7 +30,6 @@ from tests.test_operation_budget_ledger_postgres import (
 from tests.test_registration_readiness import ACCOUNT, ROLE, connection, profile, target
 
 pytest_plugins = (
-    "tests.test_auth",
     "tests.test_controller_deployment_postgres",
     "tests.test_registration_runtime",
 )
@@ -44,6 +43,7 @@ async def test_public_registration_preview_approval_admission_replay(
     facade = provisioning._facade
     composition, proof, producer, _, transport_calls = runtime
     composition.operation_connect = context.connections.connect
+    composition.domain_connect = context.connections.connect
     facade._lifecycle_verify = composition.dispatcher.binding_ready
     monkeypatch.setattr(provisioning, "get_operation_facade", lambda: facade)
     proof.update(org_id=str(context.org_id), adp_org_id="adp-test")
@@ -365,6 +365,7 @@ async def test_public_registration_preview_approval_admission_replay(
             assert await db.fetchval(f"SELECT count(*) FROM {table}") == 1
         await registration_values(
             db,
+            operation_connection=db,
             operation_id=admitted.json()["operation_id"],
             org_id=str(context.org_id),
             workspace_id=workspace_id,

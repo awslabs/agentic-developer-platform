@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/Button';
 import { getProductContextConfiguration, type ProductContextConfigurationView } from '@/services/knowledge';
 import { workspacePath } from '@/pages/products/productWorkspaceNavigation';
 import { ProductContextSetup } from './ProductContextSetup';
+import { SavedArchitectureViews } from './SavedArchitectureViews';
+import type { ArchitectureView } from '@/services/knowledge';
 import { ProductExplore } from './ProductExplore';
 import { ProductGuidesPanel } from './ProductGuidesPanel';
 
@@ -13,6 +15,8 @@ export function ProductArchitecture({ productId, projectId }: { productId: strin
   const [settingsError, setSettingsError] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [savedRevision, setSavedRevision] = useState(0);
+  const [selectedView, setSelectedView] = useState<ArchitectureView | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setConfiguration(null);
@@ -35,7 +39,8 @@ export function ProductArchitecture({ productId, projectId }: { productId: strin
       </nav>
       <Link className="text-blue-600 underline dark:text-blue-400" to={`/chat?${new URLSearchParams({ product: productId, project: projectId })}`}>Ask about this Product</Link>
     </div>
-    {view === 'map' ? <ProductExplore productId={productId} refreshKey={revision} onRefresh={refresh} emptyState={<div className="mt-3 space-y-3">
+    {view === 'map' && <SavedArchitectureViews key={productId} productId={productId} revision={savedRevision} onSelect={setSelectedView} />}
+    {view === 'map' ? <ProductExplore key={`${productId}:${selectedView?.id ?? ''}`} sourceIds={selectedView?.product_id === productId ? selectedView.source_ids : undefined} onSaved={() => setSavedRevision(value => value + 1)} productId={productId} refreshKey={revision} onRefresh={refresh} emptyState={<div className="mt-3 space-y-3">
       <p>{settingsError ? 'Indexing settings could not be checked. Refresh to try again.'
         : !current ? 'Checking architecture indexing availability…'
           : !current.availability.structure ? 'Architecture indexing is unavailable in this deployment. A platform operator must make structural indexing available before a map can be built.'

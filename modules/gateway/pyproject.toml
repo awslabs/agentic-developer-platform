@@ -37,6 +37,8 @@ dependencies = [
     "cryptography==50.0.0",
     "python-json-logger==2.0.7",
     "email-validator==2.1.1",
+    # Keep email-validator's DNS parser patched in both uv and pip image builds.
+    "dnspython>=2.9.2,<3",
     "python-multipart>=0.0.9",
     "rfc8785==0.1.4",
     # Issue #143: Chat logging uses boto3 with asyncio.to_thread for async S3/Comprehend

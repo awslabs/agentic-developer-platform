@@ -26,6 +26,16 @@ test('GitLab architect keeps its design role and native story publication', () =
   assert.doesNotMatch(prompt, /Use gh pr create/);
 });
 
+test('developer and architect append advisory context below the unchanged task prompt', () => {
+  for (const persona of ['developer', 'architect'] as const) {
+    const task = { provider: 'gitlab' as const, persona, repository: 'tenant/product/repo', issue: 5, workspace: '/tmp/work', model: 'fixture' };
+    const baseline = developerPrompt(task, { body: 'Implement and test' }, 'agent/issue-5', '');
+    const advisory = '\n\nAdvisory planning data: workspace-a; execution must revalidate.';
+    assert.equal(developerPrompt({ ...task, repositoryContext: advisory }, { body: 'Implement and test' }, 'agent/issue-5', ''), baseline + advisory);
+    assert.equal(developerPrompt({ ...task, repositoryContext: '' }, { body: 'Implement and test' }, 'agent/issue-5', ''), baseline);
+  }
+});
+
 test('GitLab story publication reconciles an existing story and link after a lost response', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gitlab-story-'));
   const previous = { ...process.env }, originalFetch = globalThis.fetch;

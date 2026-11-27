@@ -11,8 +11,14 @@ from jsonschema import Draft202012Validator
 
 
 MAX_INPUT_BYTES = 64 * 1024 * 1024
+MAX_ADMISSIONS = 1000
 RECORD_SCHEMA = Draft202012Validator(json.loads(
     (Path(__file__).resolve().parents[1] / "schemas/admission-v2.json").read_text()))
+REPORT_SCHEMA = Draft202012Validator(json.loads(
+    (Path(__file__).resolve().parents[1] / "schemas/report-evidence-v1.json").read_text()))
+REPORT_MEDIA_TYPES = {"junit": "application/xml", "cobertura": "application/xml",
+                      "coverage.py": "application/json", "lcov": "text/plain",
+                      "sarif": "application/sarif+json", "gate-decision": "application/json", "incident-report": "application/json"}
 
 
 def encoded(value):
@@ -45,7 +51,7 @@ def record_sources(value, tenant_id, project_id):
 def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission_ids, generation):
     """Verify committed inputs and project their latest source revisions."""
     if (type(generation) is not int or generation < 1 or not admission_ids
-            or len(admission_ids) > 100 or len(set(admission_ids)) != len(admission_ids)):
+            or len(admission_ids) > MAX_ADMISSIONS or len(set(admission_ids)) != len(admission_ids)):
         raise ValueError("invalid dataset generation or admissions")
     selected = {}
     inputs = []
@@ -65,21 +71,52 @@ def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission
                 or not manifest.get("objects") or len(manifest["objects"]) > 100
                 or not manifest.get("sources")):
             raise ValueError("admission scope or receipt mismatch")
-        if manifest["receipt"].get("digest") != digest(json.dumps(
-                [item["sha256"] for item in manifest["objects"]], separators=(",", ":")).encode()):
+        declarations = manifest["objects"]
+        has_reports = any("report" in item for item in declarations)
+        receipt_input = ([{"sha256": item["sha256"], "report": item.get("report")} for item in declarations]
+                         if has_reports else [item["sha256"] for item in declarations])
+        receipt_bytes = encoded(receipt_input) if has_reports else json.dumps(
+            receipt_input, separators=(",", ":")).encode()
+        if manifest["receipt"].get("digest") != digest(receipt_bytes):
             raise ValueError("admission receipt digest mismatch")
+        if session.get("objects") and [{key: value for key, value in item.items() if key != "key"}
+                                       for item in declarations] != session["objects"]:
+            raise ValueError("sealed input differs from session declaration")
         source_set = set(manifest["sources"])
         objects = []
         batch_count = 0
         mapping_versions = set()
         unmapped_rows = 0
         seen_sources = set(session.get("sources", []))
+        referenced_reports = set()
+        reports = set()
+        report_pairs = set()
+        for item in declarations:
+            if "report" in item:
+                report = item["report"]
+                if not REPORT_SCHEMA.is_valid(report):
+                    raise ValueError("invalid report attachment")
+                pair = (report["artifact_id"], report["version_id"])
+                if pair in report_pairs:
+                    raise ValueError("duplicate report attachment")
+                report_pairs.add(pair)
+                reports.add((*pair, report["sha256"]))
         for index, item in enumerate(manifest["objects"]):
             expected_key = sink._upload_prefix(tenant_id, project_id) + f"objects/{admission_id}/{index}"
-            if (item.get("key") != expected_key or item.get("media_type") != "application/x-ndjson"
-                    or item.get("schema_version") != "admission-v2" or type(item.get("size")) is not int
-                    or not 0 < item["size"] <= MAX_INPUT_BYTES or type(item.get("record_count")) is not int
-                    or not 0 < item["record_count"] <= 10_000):
+            report = item.get("report")
+            if (item.get("key") != expected_key or type(item.get("size")) is not int
+                    or not 0 < item["size"] <= (16 * 1024 * 1024 if report else MAX_INPUT_BYTES)
+                    or type(item.get("record_count")) is not int):
+                raise ValueError("invalid sealed input declaration")
+            if report is not None:
+                if (not REPORT_SCHEMA.is_valid(report) or item.get("schema_version") != "report-evidence-v1"
+                        or item["media_type"] != REPORT_MEDIA_TYPES[report["format"]]
+                        or item["record_count"] != 0 or item["sha256"] != report["sha256"]):
+                    raise ValueError("invalid report attachment")
+                identity = (report["artifact_id"], report["version_id"], report["sha256"])
+            elif (item.get("media_type") != "application/x-ndjson"
+                  or item.get("schema_version") != "admission-v2"
+                  or not 0 < item["record_count"] <= 10_000):
                 raise ValueError("invalid sealed input declaration")
             total_bytes += item["size"]
             if total_bytes > MAX_INPUT_BYTES:
@@ -87,6 +124,11 @@ def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission
             body = storage.get_object(Bucket=bucket, Key=expected_key)["Body"].read(item["size"] + 1)
             if len(body) != item["size"] or digest(body) != item["sha256"]:
                 raise ValueError("sealed input digest mismatch")
+            if report is not None:
+                objects.append({"key": expected_key, "sha256": item["sha256"], "size": item["size"],
+                                "row_count": 0, "schema_version": item["schema_version"],
+                                "media_type": item["media_type"], "report": report})
+                continue
             lines = body.splitlines()
             if len(lines) != item["record_count"]:
                 raise ValueError("sealed input row count mismatch")
@@ -97,6 +139,12 @@ def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission
                         or record["source_connection_id"] not in source_set):
                     raise ValueError("sealed record scope or schema mismatch")
                 seen_sources.update(record_sources(record, tenant_id, project_id))
+                for reference in [record.get("report"), *(record.get("artifact_refs") or [])]:
+                    if isinstance(reference, dict) and "artifact_id" in reference:
+                        identity = (reference.get("artifact_id"), reference.get("version_id"),
+                                    reference.get("sha256"))
+                        if identity in reports or any(identity[:2] == attached[:2] for attached in reports):
+                            referenced_reports.add(identity)
                 mapping = record.get("mapping_version")
                 if isinstance(mapping, str) and mapping:
                     mapping_versions.add(mapping)
@@ -115,7 +163,8 @@ def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission
             batch_count += len(lines)
             objects.append({"key": expected_key, "sha256": item["sha256"], "size": item["size"],
                             "row_count": len(lines), "schema_version": item["schema_version"]})
-        if batch_count != manifest.get("record_count") or seen_sources != source_set:
+        if (batch_count != manifest.get("record_count") or seen_sources != source_set
+                or reports != referenced_reports):
             raise ValueError("admission record count mismatch")
         inputs.append({"admission_id": admission_id, "receipt_digest": manifest["receipt"]["digest"],
                        "source_revision": manifest["source_revision"], "policy_revision": manifest["policy_revision"],

@@ -10,9 +10,12 @@ const yaml = require('js-yaml');
 const image = `registry.example.test/chat-sandbox@sha256:${'a'.repeat(64)}`;
 const assignment = { runId: 'run-a', image, gatewayUrl: 'https://gateway.example.test' };
 
-test.each([undefined, 'ephemeral'] as const)('one-shot spec remains byte-identical to the pre-Crew template (%s)', sessionMode => {
+test.each([undefined, 'ephemeral'] as const)('one-shot spec adds only bounded consolidation protection to the pre-Crew template (%s)', sessionMode => {
   const fixedBinding = { clusterIP: '10.100.42.17', caConfigMap: 'chat-sandbox-gateway-ca-aaaaaaaaaaaaaaaa' };
   const pod = buildSandboxPod({ ...assignment, ...(sessionMode === undefined ? {} : { sessionMode }) }, fixedBinding);
+  expect(pod.metadata.annotations['karpenter.sh/do-not-disrupt']).toBe('true');
+  expect(pod.spec.activeDeadlineSeconds).toBe(900);
+  delete pod.metadata.annotations['karpenter.sh/do-not-disrupt'];
   expect(createHash('sha256').update(JSON.stringify(pod)).digest('hex')).toBe(
     'a8d37ef291d2b403d5f1f278f159a000ee305a52f71417f58ee213458940f0c5');
 });
@@ -101,6 +104,7 @@ test('persistent pod selects only Crew without changing ephemeral', () => {
   expect(crew.metadata.labels).not.toHaveProperty(['adp.io/chat-sandbox']);
   expect(crew.spec.serviceAccountName).toBe('adp-crew-pod');
   expect(crew.spec).not.toHaveProperty('activeDeadlineSeconds');
+  expect(crew.metadata.annotations).not.toHaveProperty('karpenter.sh/do-not-disrupt');
   expect(crew.spec.terminationGracePeriodSeconds).toBe(120);
   expect(crew.spec.volumes.find(volume => volume.name === 'scratch')?.emptyDir?.sizeLimit).toBe('2Gi');
   expect(crew.spec.containers[0].resources).toEqual({

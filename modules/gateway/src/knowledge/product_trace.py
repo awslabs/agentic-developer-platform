@@ -5,6 +5,7 @@ from typing import Annotated
 from uuid import UUID
 
 from adp_platform_common.product_trace import trace_product_records
+from adp_platform_common.understanding import MAX_UNDERSTANDING_RECORDS
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
@@ -86,10 +87,7 @@ async def trace_product_endpoint(
     return await trace_product(body, context_db, gateway_db, actor, product_id)
 
 
-async def assemble_trace(context_db, gateway_db, actor, product_id, target, *, source_filters, destination=None, max_depth=3, max_nodes=200):
-    await require_product_access(gateway_db, actor, product_id, lock=True)
-    rows = await context_db.execute(
-        text("""SELECT p.id::text AS publication_id, p.asset_id::text AS asset_id,
+STRUCTURE_ROWS = """SELECT p.id::text AS publication_id, p.asset_id::text AS asset_id,
             p.source_revision, r.record_id, r.kind, r.native_ref, r.payload,
             r.evidence_refs, r.origin, r.coverage, r.from_id, r.to_id, r.relation_type
             FROM understanding_publications p
@@ -101,13 +99,30 @@ async def assemble_trace(context_db, gateway_db, actor, product_id, target, *, s
                 AND (asset.metadata->'context_plan'->>'configuration_revision')::bigint=p.configuration_revision
             JOIN understanding_records r ON r.publication_id=p.id AND r.kind IN ('entity','edge')
             WHERE p.tenant_id=:tenant AND p.product_id=:product AND p.state='current'
-                AND p.producer='structure' AND p.asset_id=ANY(CAST(:assets AS uuid[]))
-            ORDER BY p.asset_id, r.record_id LIMIT 1001 FOR SHARE OF p, asset"""),
-        {"tenant": actor.org_id, "product": product_id, "assets": source_filters},
+                AND p.producer='structure' AND p.asset_id=ANY(CAST(:assets AS uuid[]))"""
+
+
+async def assemble_trace(context_db, gateway_db, actor, product_id, target, *, source_filters, destination=None, max_depth=3, max_nodes=200):
+    await require_product_access(gateway_db, actor, product_id, lock=True)
+    rows = await context_db.execute(
+        text(STRUCTURE_ROWS + " ORDER BY p.asset_id, r.record_id LIMIT :record_limit FOR SHARE OF p, asset"),
+        {"tenant": actor.org_id, "product": product_id, "assets": source_filters, "record_limit": MAX_UNDERSTANDING_RECORDS + 1},
     )
     fetched = list(rows.mappings())
+    window_truncated = False
+    if len(fetched) > MAX_UNDERSTANDING_RECORDS:
+        from src.knowledge.product_trace_window import bounded_trace_rows
+
+        fetched, window_truncated = await bounded_trace_rows(
+            context_db,
+            STRUCTURE_ROWS,
+            {"tenant": actor.org_id, "product": product_id, "assets": source_filters},
+            target,
+            max_nodes=max_nodes,
+            max_depth=max_depth,
+        )
     grouped = defaultdict(list)
-    for row in fetched[:1000]:
+    for row in fetched[:MAX_UNDERSTANDING_RECORDS]:
         grouped[row["asset_id"]].append(row)
     publications = []
     admitted_assets = []
@@ -148,7 +163,7 @@ async def assemble_trace(context_db, gateway_db, actor, product_id, target, *, s
         )
         admitted_assets.append(asset_id)
     result = trace_product_records(publications, target, destination=destination, max_depth=max_depth, max_nodes=max_nodes)
-    if len(fetched) > 1000:
+    if window_truncated or len(fetched) > MAX_UNDERSTANDING_RECORDS:
         result["truncated"] = True
     await require_product_access(gateway_db, actor, product_id, lock=True)
     for asset_id in admitted_assets:

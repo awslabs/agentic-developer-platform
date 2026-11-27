@@ -5,9 +5,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ProductProfileSections from '@/pages/products/ProductProfileSections';
 import { apiClient } from '@/services/api';
-import { getSharedProductProfile, updateSharedProductProfile, type SharedProductProfile } from '@/services/products';
+import { getInsightsPolicy, getSharedProductProfile, putInsightsPolicy, updateSharedProductProfile, type InsightsPolicy, type SharedProductProfile } from '@/services/products';
 
-vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), getSharedProductProfile: vi.fn(), updateSharedProductProfile: vi.fn() }));
+vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), getSharedProductProfile: vi.fn(), updateSharedProductProfile: vi.fn(), getInsightsPolicy: vi.fn(), putInsightsPolicy: vi.fn() }));
 vi.mock('@/pages/products/ProductSources', () => ({ default: ({ projectId, intent, onSaved }: { projectId: string; intent?: string; onSaved: () => void }) => <><p>Connections for {projectId}{intent && ` (${intent})`}</p>{intent === 'github' && <button onClick={onSaved}>Finish repository addition</button>}</> }));
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 const fixture: SharedProductProfile = {
@@ -19,14 +19,20 @@ const fixture: SharedProductProfile = {
   environments: [{ id: 'dev', name: 'Dev', environment_class: 'development', resource_id: 'account', deployment_target: 'cluster/dev' }],
   completion: { completed: 4, applicable: 5, percentage: 80, sections: [{ id: 'repositories', status: 'complete' }, { id: 'backlog', status: 'missing' }, { id: 'knowledge', status: 'complete' }] },
 };
-const props = { productId: 'product', projectId: 'launch', revision: 7, projects: { base: 'Base', launch: 'Launch' }, onSaved: vi.fn(), children: <section id="product-details">Product details</section> };
+const props = { productId: 'product', projectId: 'launch', revision: 7, projects: { base: 'Base', launch: 'Launch' }, isOwner: true, onSaved: vi.fn(), children: <section id="product-details">Product details</section> };
 const mount = () => render(<MemoryRouter><ProductProfileSections {...props} /></MemoryRouter>);
+const insights: InsightsPolicy = {
+  product_id: 'product', project_id: 'launch', enabled: false, revision: 0, interval_seconds: 600,
+  feeds: [], setup_gaps: [], sources: [{ feed: 'jira', binding_id: 'source-one', binding_generation: 1, status: 'healthy' }],
+};
 vi.mock('@/services/productAws', () => ({ listProductAws: vi.fn(), productAwsSetup: vi.fn(), productAwsTrust: vi.fn(), shareProductAws: vi.fn() }));
 beforeEach(() => {
   vi.resetAllMocks(); vi.mocked(listProductAws).mockResolvedValue([]);
   vi.mocked(getSharedProductProfile).mockResolvedValue(structuredClone(fixture));
   vi.mocked(updateSharedProductProfile).mockResolvedValue({ revision: 8 } as never);
   vi.mocked(apiClient.get).mockResolvedValue({ status: 'disabled' });
+  vi.mocked(getInsightsPolicy).mockResolvedValue(structuredClone(insights));
+  vi.mocked(putInsightsPolicy).mockResolvedValue({ ...insights, enabled: true, revision: 1 });
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -96,6 +102,77 @@ describe('Shared Product Profile', () => {
     expect(screen.getByRole('button', { name: 'Add AWS account' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Add backlog link' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Add plan link' })).toBeDisabled();
+    expect(screen.queryByRole('region', { name: 'Continuous Insights' })).not.toBeInTheDocument();
+    expect(getInsightsPolicy).not.toHaveBeenCalled();
+  });
+
+  it('does not fetch owner policy for a non-owner who can edit the shared Profile', async () => {
+    render(<MemoryRouter><ProductProfileSections {...props} isOwner={false} /></MemoryRouter>);
+    expect(await screen.findByText('4 of 5 sections complete')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Continuous Insights' })).not.toBeInTheDocument();
+    expect(getInsightsPolicy).not.toHaveBeenCalled();
+  });
+
+  it('saves owner-selected feeds and interval with the policy revision, not the Profile revision', async () => {
+    mount();
+    const panel = await screen.findByRole('region', { name: 'Continuous Insights' });
+    await within(panel).findByRole('checkbox', { name: /Jira/ });
+    expect(getInsightsPolicy).toHaveBeenCalledWith('product', 'launch');
+    await userEvent.click(within(panel).getByRole('checkbox', { name: 'Enable continuous Insights' }));
+    await userEvent.click(within(panel).getByRole('checkbox', { name: /Jira/ }));
+    await userEvent.clear(within(panel).getByRole('spinbutton', { name: 'Collection interval (seconds)' }));
+    await userEvent.type(within(panel).getByRole('spinbutton', { name: 'Collection interval (seconds)' }), '300');
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save Insights policy' }));
+    await waitFor(() => expect(putInsightsPolicy).toHaveBeenCalledWith('product', 'launch', {
+      expected_revision: 0, enabled: true, feeds: [{ feed: 'jira', binding_id: 'source-one', binding_generation: 1, mode: 'backlog.issue_snapshot.v1' }], interval_seconds: 300,
+    }));
+    expect(await within(panel).findByText('Insights policy saved.')).toBeVisible();
+  });
+
+  it('selects independent story and pipeline feeds on one repository', async () => {
+    vi.mocked(getInsightsPolicy).mockResolvedValue({
+      ...insights, sources: [{ feed: 'github', binding_id: 'repository-one', binding_generation: 2, status: 'healthy' }],
+    });
+    mount();
+    const panel = await screen.findByRole('region', { name: 'Continuous Insights' });
+    await userEvent.click(await within(panel).findByRole('checkbox', { name: /GitHub story history/ }));
+    await userEvent.click(within(panel).getByRole('checkbox', { name: /GitHub pipelines/ }));
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save Insights policy' }));
+    await waitFor(() => expect(putInsightsPolicy).toHaveBeenCalledWith('product', 'launch', {
+      expected_revision: 0, enabled: false, interval_seconds: 600, feeds: [
+        { feed: 'github', binding_id: 'repository-one', binding_generation: 2, mode: 'repository.story_history.v1' },
+        { feed: 'github', binding_id: 'repository-one', binding_generation: 2, mode: 'pipeline.runs.v1' },
+      ],
+    }));
+  });
+
+  it('shows missing source access and refreshes a conflicting revision before another save', async () => {
+    const current = { ...insights, revision: 2, enabled: true, setup_gaps: [{ binding_id: 'source-one', reason: 'credential_or_scope_unavailable' }] };
+    vi.mocked(getInsightsPolicy).mockResolvedValueOnce(current).mockResolvedValueOnce({ ...current, revision: 3 });
+    vi.mocked(putInsightsPolicy).mockRejectedValueOnce({ status: 409 });
+    mount();
+    const panel = await screen.findByRole('region', { name: 'Continuous Insights' });
+    expect(await within(panel).findByText(/Credential or source access is unavailable/)).toBeVisible();
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save Insights policy' }));
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('Review the current settings');
+    expect(getInsightsPolicy).toHaveBeenCalledTimes(2);
+    expect(within(panel).getByRole('checkbox', { name: 'Enable continuous Insights' })).toBeChecked();
+  });
+
+  it('keeps an unlinked selected source visible so the owner can remove it', async () => {
+    vi.mocked(getInsightsPolicy).mockResolvedValue({
+      ...insights, revision: 4, feeds: [{ feed: 'jira', binding_id: 'source-one', binding_generation: 1 }],
+      sources: [], setup_gaps: [{ binding_id: 'source-one', reason: 'source_unlinked' }],
+    });
+    mount();
+    const panel = await screen.findByRole('region', { name: 'Continuous Insights' });
+    const stale = await within(panel).findByRole('checkbox', { name: /no longer available/ });
+    expect(stale).toBeChecked();
+    await userEvent.click(stale);
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save Insights policy' }));
+    await waitFor(() => expect(putInsightsPolicy).toHaveBeenCalledWith('product', 'launch', {
+      expected_revision: 4, enabled: false, feeds: [], interval_seconds: 600,
+    }));
   });
 
   it('reveals a newly added repository beyond the initial eight and clears a previous search', async () => {

@@ -13,9 +13,20 @@ import time
 from pathlib import Path
 
 from . import paid_worker
-from .config import LABEL, Refusal, digest, image, load, require, validate
+from .config import (
+    LABEL,
+    MODULE,
+    Refusal,
+    digest,
+    https_origin,
+    image,
+    load,
+    require,
+    validate,
+)
+from .image_provenance import reused_image_sources
 from .lifecycle_worker import expected_binding
-from .runner import Installer, atomic, local_lock
+from .runner import Installer as BaseInstaller, atomic, local_lock
 
 TARGETS = (
     ("Deployment", "superplane-api"),
@@ -24,6 +35,38 @@ TARGETS = (
     ("ConfigMap", "superplane-paid-worker-config"),
 )
 KIND = "paused-runtime-maintenance-v1"
+
+
+class Installer(BaseInstaller):
+    """Keep normal target gates; qualify source only for maintained images."""
+
+    def verify_image_sources(self):
+        current = objects(self)
+        paused(self, current)
+        components = ["superplane-api"]
+        if self.receipt.get("management_setup_enabled"):
+            components.append("superplane-executor")
+        worker = container(
+            current[1]["spec"]["jobTargetRef"]["template"]["spec"], "paid-worker"
+        )
+        previous = self.receipt.get("runtime_maintenance_source_components", [])
+        if (
+            worker["image"] != image(self.lock, "superplane-paid-worker")
+            or "superplane-paid-worker" in previous
+        ):
+            require(
+                self.lock["image_sources"]["superplane-paid-worker"].get(
+                    "source_revision"
+                )
+                == self.lock["source_revision"],
+                "Changed paid worker must be built from the exact maintenance source",
+            )
+            components.append("superplane-paid-worker")
+        self.receipt["reused_image_sources"] = reused_image_sources(
+            self.lock, components, self.commands, MODULE
+        )
+        self.receipt["runtime_maintenance_source_components"] = components
+        self.save()
 
 
 def payload(value):
@@ -252,6 +295,57 @@ def verify_rollout(installer, value):
         pods = api_pods(installer, value["after"][0])
     require(bool(pods), "No actual API pod was observed after rollout")
     for pod in pods:
+        if value.get("direct_execution", False) or value.get("management_setup"):
+            expected_pod = value["after"][0]["spec"]["template"]["spec"]
+            desired = container(expected_pod, "superplane-api")
+            actual_primary = container(pod["spec"], "superplane-api")
+            for field in ("env", "volumeMounts"):
+                names = {
+                    v["name"]
+                    for v in desired[field]
+                    if v["name"].startswith("SUPERPLANE_DIRECT_")
+                    or v["name"]
+                    in {
+                        "SUPERPLANE_MANAGEMENT_API_SERVER",
+                        "direct-skypilot",
+                        "SUPERPLANE_MANAGEMENT_WORKSPACE_CONFIG_FILE",
+                        "SUPERPLANE_WORKSPACE_CREDENTIALS_DIR",
+                        "SUPERPLANE_CONTROLLER_PROFILES_FILE",
+                        "management-workspace",
+                        "management-members",
+                        "controller-profiles",
+                    }
+                }
+                require(
+                    [v for v in actual_primary[field] if v["name"] in names]
+                    == [v for v in desired[field] if v["name"] in names],
+                    "Actual API direct execution projection differs from reviewed configuration",
+                )
+            require(
+                [
+                    v
+                    for v in pod["spec"]["volumes"]
+                    if v["name"]
+                    in {
+                        "direct-skypilot",
+                        "management-workspace",
+                        "management-members",
+                        "controller-profiles",
+                    }
+                ]
+                == [
+                    v
+                    for v in expected_pod["volumes"]
+                    if v["name"]
+                    in {
+                        "direct-skypilot",
+                        "management-workspace",
+                        "management-members",
+                        "controller-profiles",
+                    }
+                ],
+                "Actual API SkyPilot token projection differs from reviewed configuration",
+            )
         actual = {c["name"]: c["image"] for c in pod["spec"]["containers"]}
         states = {
             c["name"]: c for c in pod.get("status", {}).get("containerStatuses", [])
@@ -312,8 +406,20 @@ def plan(
     *,
     retain_worker=False,
     worker_active_deadline_seconds=None,
+    direct_execution=False,
+    management_setup=False,
+    management_before=None,
 ):
     require(type(retain_worker) is bool, "retain_worker must be a boolean")
+    require(type(direct_execution) is bool, "direct_execution must be a boolean")
+    require(type(management_setup) is bool, "management_setup must be a boolean")
+    require(
+        not management_setup
+        or retain_worker
+        and transport_mode == "preserve"
+        and worker_active_deadline_seconds is None,
+        "Management setup retains the paused worker and transport unchanged",
+    )
     projected = {}
     if retain_worker or worker_active_deadline_seconds is not None:
         require(
@@ -370,6 +476,21 @@ def plan(
     variable(primary, "SUPERPLANE_RELEASE_ID")["value"] = installer.release
     if transport_mode == "matched-api":
         container(pod, "recovery-transport")["image"] = primary["image"]
+    if direct_execution:
+        from .manifests import project_direct_execution
+
+        require(
+            https_origin(installer.network_environment.get("management_api_server")),
+            "Direct execution requires the discovered management API endpoint",
+        )
+        project_direct_execution(installer.network_environment, pod)
+    management = None
+    if management_setup:
+        from . import management_maintenance
+
+        management = management_maintenance.plan(
+            installer, before[0], pod, management_before
+        )
     native = container(
         worker["spec"]["jobTargetRef"]["template"]["spec"], "paid-worker"
     )
@@ -435,10 +556,29 @@ def plan(
         result["retain_worker"] = True
     if worker_active_deadline_seconds is not None:
         result["worker_active_deadline_seconds"] = worker_active_deadline_seconds
+    if direct_execution:
+        result["direct_execution"] = True
+    if management is not None:
+        result["management_setup"] = management
     return result
 
 
-def replacements(before, after, path=""):
+def direct_projection_paths(value):
+    """Only the reviewed API env/mount/volume lists may gain projection entries."""
+    if not value.get("direct_execution", False) and not value.get("management_setup"):
+        return ()
+    pod = value["before"][0]["spec"]["template"]["spec"]
+    primary = container(pod, "superplane-api")
+    index = pod["containers"].index(primary)
+    root = "/spec/template/spec"
+    return (
+        root + "/volumes",
+        f"{root}/containers/{index}/env",
+        f"{root}/containers/{index}/volumeMounts",
+    )
+
+
+def replacements(before, after, path="", *, replace_lists=()):
     """Generate only replacements; maintenance never adds or removes a field."""
     if before == after:
         return []
@@ -449,14 +589,28 @@ def replacements(before, after, path=""):
         result = []
         for key in before:
             escaped = key.replace("~", "~0").replace("/", "~1")
-            result.extend(replacements(before[key], after[key], path + "/" + escaped))
+            result.extend(
+                replacements(
+                    before[key],
+                    after[key],
+                    path + "/" + escaped,
+                    replace_lists=replace_lists,
+                )
+            )
         return result
     if isinstance(before, list) and isinstance(after, list):
+        if path in replace_lists:
+            return [
+                {"op": "test", "path": path, "value": before},
+                {"op": "replace", "path": path, "value": after},
+            ]
         require(len(before) == len(after), "Maintenance cannot change list membership")
         return [
             p
             for i, (a, b) in enumerate(zip(before, after, strict=True))
-            for p in replacements(a, b, path + "/" + str(i))
+            for p in replacements(
+                a, b, path + "/" + str(i), replace_lists=replace_lists
+            )
         ]
     return [
         {"op": "test", "path": path, "value": before},
@@ -475,6 +629,9 @@ def reviewed(installer, value, approved):
             value["transport_qualification_sha256"],
             retain_worker=value.get("retain_worker", False),
             worker_active_deadline_seconds=value.get("worker_active_deadline_seconds"),
+            direct_execution=value.get("direct_execution", False),
+            management_setup=bool(value.get("management_setup")),
+            management_before=value.get("management_setup", {}).get("before"),
         ),
         "Maintenance plan differs from the closed image/binding change",
     )
@@ -494,6 +651,10 @@ def observe(installer, value):
             "Current object differs from both saved maintenance states",
         )
         states.append("desired" if state == after else "previous")
+    if value.get("management_setup"):
+        from . import management_maintenance
+
+        management_maintenance.observe(installer, value["management_setup"])
     return current, states
 
 
@@ -513,6 +674,12 @@ def apply(installer, value, approved):
     with installer.exclusive():
         observe(installer, value)
         verify_schema(installer, value["before"][0])
+        if value.get("management_setup"):
+            from . import management_maintenance
+
+            management_maintenance.apply(
+                installer, value["management_setup"], lambda: observe(installer, value)
+            )
         # Keep launch paused while changing its image/binding, then replace API.
         for index in (1, 3, 2, 0):
             live, states = observe(installer, value)
@@ -542,7 +709,11 @@ def apply(installer, value, approved):
                     "path": "/metadata/labels/" + LABEL.replace("/", "~1"),
                     "value": installer.owner,
                 },
-                *replacements(value["before"][index], value["after"][index]),
+                *replacements(
+                    value["before"][index],
+                    value["after"][index],
+                    replace_lists=direct_projection_paths(value) if index == 0 else (),
+                ),
             ]
             journal[name] = {
                 "state": "write-pending",
@@ -611,7 +782,17 @@ def main(argv=None):
     )
     parser.add_argument("--transport-qualification-sha256")
     parser.add_argument("--retain-worker", action="store_true")
+    parser.add_argument(
+        "--management-setup",
+        action="store_true",
+        help="Install management credential foundations and controller while retaining the paused worker",
+    )
     parser.add_argument("--worker-active-deadline-seconds", type=int)
+    parser.add_argument(
+        "--direct-execution",
+        action="store_true",
+        help="Project the reviewed issue-agent API settings; paid worker remains paused",
+    )
     args = parser.parse_args(argv)
     try:
         env, lock = load(args.environment), load(args.release_lock)
@@ -625,8 +806,10 @@ def main(argv=None):
                 )
                 require(
                     not args.retain_worker
-                    and args.worker_active_deadline_seconds is None,
-                    "Worker selections are plan-only; replay uses the exact saved plan",
+                    and args.worker_active_deadline_seconds is None
+                    and not args.direct_execution
+                    and not args.management_setup,
+                    "Runtime selections are plan-only; replay uses the exact saved plan",
                 )
             validate(
                 env,
@@ -637,6 +820,8 @@ def main(argv=None):
                 else value.get("retain_worker", False),
             )
             installer = Installer(env, lock, args.output.resolve())
+            if args.plan and args.management_setup:
+                installer.receipt["management_setup_enabled"] = True
             if args.plan:
                 require(
                     not path.exists() and not installer.receipt_path.exists(),
@@ -652,6 +837,8 @@ def main(argv=None):
                     args.transport_qualification_sha256,
                     retain_worker=args.retain_worker,
                     worker_active_deadline_seconds=args.worker_active_deadline_seconds,
+                    direct_execution=args.direct_execution,
+                    management_setup=args.management_setup,
                 )
                 atomic(path, value)
                 installer.receipt["runtime_maintenance"] = {
@@ -670,6 +857,8 @@ def main(argv=None):
                     "Maintenance receipt identity differs",
                 )
                 installer.receipt, installer.run_id = previous, previous["run_id"]
+                if value.get("management_setup"):
+                    installer.receipt["management_setup_enabled"] = True
                 # Live schema review uses kube exec, whose identity check saves
                 # observations. Restore the genuine receipt before any such read.
                 installer.target()
@@ -678,11 +867,23 @@ def main(argv=None):
                     installer.recover_lock(args.confirm_stopped)
                 elif args.observe:
                     _, states = observe(installer, value)
+                    management_states = None
+                    if value.get("management_setup"):
+                        from . import management_maintenance
+
+                        management_states = management_maintenance.observe(
+                            installer, value["management_setup"]
+                        )
                     print(
                         json.dumps(
                             {
                                 "state": "observed-only",
                                 "objects": states,
+                                **(
+                                    {"management_objects": management_states}
+                                    if management_states is not None
+                                    else {}
+                                ),
                                 "lock_retained": bool(
                                     previous.get("remote_lock")
                                     or previous.get("lock_attempt")

@@ -18,6 +18,7 @@ ROW_FIELDS = (
 
 SOURCE_REF = {field: str for field in ("tenant_id", "project_id", "source_connection_id",
                                      "record_type", "record_id", "record_revision")}
+GITHUB_SOURCE_REF = {**SOURCE_REF, "run_id": str, "run_attempt": int}
 ROW_SCHEMA = {"provider": str, "native_id": str, "source_ref": SOURCE_REF,
               "duration_seconds": (int, float, type(None))}
 ROW_SCHEMA.update({field: (str, type(None)) for field in ROW_FIELDS if field not in ROW_SCHEMA})
@@ -38,6 +39,9 @@ def _contract(value, schema, path, errors):
         if not isinstance(value, dict):
             errors.append(f"{path}: expected object")
             return
+        if (path.endswith(".source_ref") and isinstance(value.get("record_id"), str)
+                and value["record_id"].startswith("github:GithubRun:")):
+            schema = GITHUB_SOURCE_REF
         for key in sorted(schema.keys() | value.keys()):
             if key not in schema or key not in value:
                 errors.append(f"{path}.{key}: unexpected or missing field")
@@ -69,8 +73,15 @@ def _rows(rows):
             raise ValueError("a pipeline row is missing source lineage")
         if source["record_type"] != "cicd_pipelines" or source["record_id"] != row["native_id"]:
             raise ValueError("pipeline row does not match its source reference")
+        if row["provider"] == "github":
+            if (not row["native_id"].startswith("github:GithubRun:")
+                    or not isinstance(source.get("run_id"), str) or not source["run_id"].isdecimal()
+                    or type(source.get("run_attempt")) is not int or not 1 <= source["run_attempt"] <= 5
+                    or row["native_id"].rsplit(":", 2)[-2:] != [source["run_id"], str(source["run_attempt"])]):
+                raise ValueError("GitHub row does not match its attempt provenance")
         result.append(tuple(row[field] for field in ROW_FIELDS) + tuple(source[field] for field in (
-            "tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision")))
+            "tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision")) +
+            ((source["run_id"], source["run_attempt"]) if row["provider"] == "github" else ()))
     return Counter(result)
 
 
@@ -110,10 +121,15 @@ def verify_product_journey(evidence):
     if pages[-1].get("next_cursor") is not None or len(versions) != 1:
         raise ValueError("API pages do not terminate on one dataset version")
     digest = evidence["job_receipt"]["content_digest"]
-    if not digest or not all(len(page["coverage"]["sources"]) == 2 and
-            {source["provider"] for source in page["coverage"]["sources"]} == {"gitlab", "jenkins"} and
+    selected = {(source["provider"], source["connection_id"])
+                for source in pages[0]["coverage"]["sources"]}
+    if (not digest or not 1 <= len(selected) <= 20
+            or len(selected) != len(pages[0]["coverage"]["sources"])
+            or any(source["provider"] not in ("gitlab", "jenkins", "github")
+                   for source in pages[0]["coverage"]["sources"]) or not all(
+            {(source["provider"], source["connection_id"]) for source in page["coverage"]["sources"]} == selected and
             all(any(receipt["content_digest"] == digest for receipt in source["input_receipts"])
-                for source in page["coverage"]["sources"]) for page in pages):
+                for source in page["coverage"]["sources"]) for page in pages)):
         raise ValueError("published job receipt is absent from the selected sources")
     browser = evidence["browser_observation"]
     if browser.get("refresh_clicked") is not True or browser.get("job_state") != "published":

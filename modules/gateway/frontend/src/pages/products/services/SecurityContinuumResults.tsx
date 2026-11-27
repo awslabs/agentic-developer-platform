@@ -3,7 +3,7 @@ import { TaskEventStream } from '@/components/TaskEventStream';
 import { confirmedPublicationAmendment, hasPublicationAmendment, SecurityContinuumAmendment } from './SecurityContinuumAmendment';
 import { confirmedRemediationCi, ciNeedsAttention, SecurityContinuumCi } from './SecurityContinuumCi';
 import SecurityContinuumSource from './SecurityContinuumSource';
-import { SecurityBadge } from './SecurityPresentation';
+import { SecurityBadge, securityLocationLabel } from './SecurityPresentation';
 import { getContinuumRemediationContext, getContinuumRemediationStatus, planContinuumRemediationRescan,
   prepareContinuumRemediation, startContinuumRemediationRescan, startContinuumRemediationTask,
   verifyContinuumRemediation, uploadContinuumPatchArtifacts, mergeContinuumRemediation,
@@ -247,14 +247,16 @@ function RepairHistory({ attempts, currentAttemptId }: { attempts: SecurityRemed
   </details>;
 }
 
-function Patch({ productId, projectId, result, artifact, patches, productAutoRescan, productDeliveryMode,
-  hasSavedRepair, onSavedRepairChange, visible = true, selectionResolved = true, findingView = false }: {
+function Patch({ productId, projectId, result, artifact, patches, findings, productAutoRescan, productDeliveryMode,
+  hasSavedRepair, onSavedRepairChange, visible = true, selectionResolved = true, selectionPending = false, findingView = false, automationRevision, automaticStarting }: {
   productId: string; projectId: string; result: SecurityResult; artifact: ContinuumArtifact; patches: ContinuumArtifact[];
+  findings?: SecurityFinding[];
   productAutoRescan?: boolean;
   productDeliveryMode?: 'pull_request' | 'auto_merge';
   hasSavedRepair: boolean;
   onSavedRepairChange: (artifactId: string, ids: string[], confirmed: boolean) => void;
-  visible?: boolean; selectionResolved?: boolean; findingView?: boolean;
+  visible?: boolean; selectionResolved?: boolean; selectionPending?: boolean; findingView?: boolean;
+  automationRevision?: string; automaticStarting?: boolean;
 }) {
   const [context, setContext] = useState<SecurityRemediationContext | null>(null);
   const [receipt, setRetainedReceipt] = useState<SecurityRemediationReceipt | null>(null);
@@ -327,7 +329,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       setLoading(false);
     });
     return () => { current = false; alive.current = false; };
-  }, [productId, projectId, result.result_id, artifact.artifactId, setReceipt]);
+  }, [productId, projectId, result.result_id, artifact.artifactId, setReceipt, automationRevision]);
 
   useEffect(() => {
     if (!ready || !receipt?.task_id || busy
@@ -500,14 +502,17 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
         : 'Verification rescan not selected: ADP will open a pull request after repository checks pass. No further Continuum scan will run.'}
       {' '}Change the default for new repairs in this Product’s Security settings. {deliveryMode === 'auto_merge' ? 'A failed CI check keeps the PR open. GitHub’s required approvals still apply.' : 'Review and merge the pull request through the repository’s usual process.'}</p>}
   </>;
-  const handoffAction = !serverManaged && (!receipt?.task_id || (!watching && !finished(receipt))) && <button type="button"
-      disabled={busy || loading || !ready || !receipt && !selectionResolved || receipt?.state === 'delivery_limit_exceeded' || (!receipt && deliveryMode === 'auto_merge' && !context?.auto_merge_allowed)} onClick={() => void handoff()}>
-      {receipt ? (autoRescan ? 'Continue repair and verification' : 'Continue repair') : deliveryMode === 'auto_merge' ? 'Repair and merge' : (autoRescan ? 'Repair and verify' : 'Repair and open PR')}
+  const handoffAction = !serverManaged && (!receipt?.task_id || (!watching && !finished(receipt))) && <button type="button" className="product-primary"
+      disabled={busy || loading || automaticStarting || !ready || !receipt && !selectionResolved || receipt?.state === 'delivery_limit_exceeded' || (!receipt && deliveryMode === 'auto_merge' && !context?.auto_merge_allowed)} onClick={() => void handoff()}>
+      {receipt ? (autoRescan ? 'Continue repair and verification' : 'Continue repair') : 'Apply remediation with ADP'}
     </button>;
-  return <article className="security-panel security-remediation" hidden={!visible}>
+  return <article className="security-remediation" hidden={!visible}>
     <div className="security-panel-heading"><h4>{findingView ? 'Remediation' : `${receipt ? 'Saved repair' : 'Proposed fix'} for issue ${artifact.issue_id}`}</h4>
-      <SecurityBadge value={loading ? 'Loading' : !ready ? 'Status unavailable' : receipt ? remediationState(receipt, serverManaged) : 'Not started'} /></div>
+      <SecurityBadge value={loading ? 'Loading' : !ready ? 'Status unavailable' : receipt ? remediationState(receipt, serverManaged) : !selectionResolved ? selectionPending ? 'Checking repairs' : 'Status unavailable' : 'Not started'} /></div>
     {loading && <p role="status">Loading saved repair settings…</p>}
+    {!loading && !receipt && !selectionResolved && <p role={selectionPending ? 'status' : 'alert'}>{selectionPending
+      ? 'Checking whether these fixes already belong to a saved repair…'
+      : 'Other repair history could not be confirmed. Refresh findings before starting a new repair.'}</p>}
     {receipt && <div>
       <p role="status">{progress(receipt, serverManaged)}</p>
       {prUrl ? <div className="security-remediation-link"><a href={prUrl} target="_blank" rel="noopener noreferrer">Open {receipt.publication?.provider === 'gitlab' ? 'merge request' : 'pull request'}{receipt.publication?.number ? ` ${receipt.publication.provider === 'gitlab' ? '!' : '#'}${receipt.publication.number}` : ''}<span aria-hidden="true"> ↗</span></a>
@@ -587,39 +592,49 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       </details>
     </div>}
     {receipt && handoffAction}
-    <details open={!receipt && !(hasSavedRepair && ready && !loading)}>
+    <details className="security-repair-settings" open={!receipt && !loading && selectionResolved && !(hasSavedRepair && ready)}>
       <summary>{receipt ? 'Repair settings and selected patches' : 'Review and start this repair'}</summary>
+      {!receipt && !loading && <p>{selectedIds.length} {selectedIds.length === 1 ? 'fix' : 'fixes'} selected · {deliveryMode === 'auto_merge' ? 'Automatic merge after CI' : 'PR/MR for review'} · Verification rescan {autoRescan ? 'on' : 'off'}</p>}
       {receipt && repairChoices}
       <details><summary>Review patch</summary><pre style={{ overflow: 'auto', maxHeight: '24rem' }}>{patch.patch}</pre></details>
       <button type="button" onClick={() => {
         const url = URL.createObjectURL(new Blob([patch.patch], { type: 'text/plain' }));
         const link = document.createElement('a'); link.href = url; link.download = `continuum-${artifact.artifactId}.patch`; link.click(); URL.revokeObjectURL(url);
       }}>Download patch</button>
-      {patches.some(item => item.issue_id !== artifact.issue_id) && <fieldset disabled={busy || loading || Boolean(receipt)}>
+      {patches.some(item => item.issue_id !== artifact.issue_id) && <details>
+        <summary>Other fixes from this scan ({selectedIds.filter(id => id !== artifact.artifactId).length} selected)</summary>
+        <fieldset disabled={busy || loading || Boolean(receipt)}>
         <legend>Include other fixes from this scan</legend>
         <p>The selected fixes are delivered together in one validated change. Review each selected patch before starting.</p>
-        {patches.filter(item => item.issue_id !== artifact.issue_id).map(item => <label key={item.artifactId}>
+        {patches.filter(item => item.issue_id !== artifact.issue_id).map(item => {
+          const related = findings?.find(finding => finding.continuum?.issue_id === item.issue_id);
+          const number = patches.indexOf(item) + 1;
+          return <label className="security-fix-choice" key={item.artifactId}>
           <input type="checkbox" checked={selectedIds.includes(item.artifactId)} onChange={event => setSelectedIds(current =>
             event.target.checked ? [...current.filter(id => patches.find(candidate => candidate.artifactId === id)?.issue_id !== item.issue_id), item.artifactId]
               : current.filter(id => id !== item.artifactId))} />
-          Include patch {item.artifactId} for issue {item.issue_id}
-        </label>)}
-      </fieldset>}
+          <span><strong>Fix {number}{related ? `: ${related.claim}` : ''}</strong>
+            {related && <small>{related.provider_severity} · {related.locations.map(securityLocationLabel).join(', ') || 'See finding evidence'}</small>}
+          </span>
+        </label>; })}
+      </fieldset></details>}
       {context && <p>Repository: {context.repository.repository}. Repairs use this Product’s saved validation checks and repository connection.</p>}
       {!receipt && deliveryMode === 'auto_merge' && context && !context.auto_merge_allowed && <p role="alert">Automatic merge is not enabled in this repository’s ADP policy. Choose Create a PR or have the repository owner enable it.</p>}
       {Boolean(criteria?.length) && <details><summary>Required validation</summary><ul>{criteria?.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
       {Boolean(constraints?.length) && <details><summary>Retained review constraints</summary>
         <ul>{constraints?.map((constraint, index) => <li key={index}>{constraint}</li>)}</ul>
       </details>}
-      {!receipt && repairChoices}
+      {!receipt && <details><summary>Delivery and verification settings</summary>{repairChoices}</details>}
       {!receipt && handoffAction}
+      <details><summary>Patch references</summary><ul>{patches.filter(item => selectedIds.includes(item.artifactId)).map(item =>
+        <li key={item.artifactId}>Fix {patches.indexOf(item) + 1}: patch {item.artifactId}; issue {item.issue_id}</li>)}</ul></details>
     </details>
     {receipt && <RepairHistory attempts={attempts} currentAttemptId={receipt.attempt_id} />}
     {error && <p role="alert">{error}</p>}
   </article>;
 }
 
-export default function SecurityContinuumResults(props: { productId: string; projectId: string; result: SecurityResult; finding?: SecurityFinding; productAutoRescan?: boolean; productDeliveryMode?: 'pull_request' | 'auto_merge' }) {
+export default function SecurityContinuumResults(props: { productId: string; projectId: string; result: SecurityResult; finding?: SecurityFinding; findings?: SecurityFinding[]; productAutoRescan?: boolean; productDeliveryMode?: 'pull_request' | 'auto_merge'; automationRevision?: string; automaticStarting?: boolean }) {
   const [savedRepairs, setSavedRepairs] = useState<Record<string, { ids: string[]; confirmed: boolean }>>({});
   const scopeKey = `${props.productId}:${props.projectId}:${props.result.result_id}`;
   const onSavedRepairChange = useCallback((artifactId: string, ids: string[], confirmed: boolean) => {
@@ -638,12 +653,13 @@ export default function SecurityContinuumResults(props: { productId: string; pro
   const matches = (id: string) => patches.some(patch => patch.artifactId === id && patch.issue_id === issue);
   const savedForFinding = patches.filter(patch => savedRepairs[`${scopeKey}:${patch.artifactId}`]?.ids.some(matches));
   const selectionResolved = !props.finding || patches.every(patch => savedRepairs[`${scopeKey}:${patch.artifactId}`]?.confirmed);
+  const selectionPending = patches.some(patch => !savedRepairs[`${scopeKey}:${patch.artifactId}`]);
   return <section aria-label="Continuum remediation">
     {!props.finding && <h4>Vulnerability remediation</h4>}
     {props.finding && !patches.some(patch => patch.issue_id === issue) && <><h4>Remediation</h4><p>No automated fix is available for this finding. Review the recommended mitigation above.</p></>}
     {orderedPatches.map(artifact => <Patch key={`${scopeKey}:${artifact.artifactId}`} {...props} artifact={artifact} patches={patches}
       visible={!props.finding || (savedForFinding.length ? savedForFinding.includes(artifact) : artifact.issue_id === issue)}
-      findingView={Boolean(props.finding)} selectionResolved={selectionResolved}
+      findingView={Boolean(props.finding)} selectionResolved={selectionResolved} selectionPending={selectionPending}
       hasSavedRepair={hasSavedRepair} onSavedRepairChange={onSavedRepairChange} />)}
   </section>;
 }

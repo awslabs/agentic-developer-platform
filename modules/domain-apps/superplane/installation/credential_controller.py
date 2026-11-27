@@ -295,9 +295,14 @@ def documents(env, lock):
 def registration_job(env, lock, run_id):
     deployment = documents(env, lock)[-1]
     template = deepcopy(deployment["spec"]["template"])
+    template["metadata"].setdefault("annotations", {})[
+        "karpenter.sh/do-not-disrupt"
+    ] = "true"
     pod = template["spec"]
     pod["restartPolicy"] = "Never"
-    pod["containers"][0]["args"] = ["--register"]
+    pod["containers"][0]["args"] = [
+        "--register-management" if env.get("management_workspace") else "--register"
+    ]
     pod["containers"][0].pop("readinessProbe")
     pod["volumes"][1]["secret"]["secretName"] = env["credential_controller"][
         "registration_database_secret"

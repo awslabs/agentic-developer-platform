@@ -3,7 +3,7 @@
 .security-results-toolbar > label { flex: 1 1 360px; min-width: 0; }
 .security-result-run-status { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 12px 0 20px; }
 .security-findings-layout { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); align-items: start; gap: 24px; }
-.security-findings-sidebar { min-width: 0; position: sticky; top: 80px; }
+.security-findings-sidebar { min-width: 0; position: sticky; top: 128px; }
 .security-findings-sidebar .security-finding-list { max-height: 60vh; overflow-y: auto; margin-top: 16px; }
 .security-selected-finding { min-width: 0; }
 .security-remediation [hidden] { display: none; }
@@ -139,3 +139,32 @@
 
 .security-workspace .security-list[aria-label="Assessment history"] { max-height: 360px; overflow-y: auto; padding: 3px; }
 .security-workspace .security-finding-list strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Results share the Delivery Flow card surface; details use dividers inside it. */
+.security-results-surface { padding: 16px; min-width: 0; }
+.security-results-surface > * + *,
+.security-finding-detail > * + *,
+.security-remediation > * + * { margin-top: 16px; }
+.security-finding-detail { min-width: 0; overflow-wrap: anywhere; }
+.security-selected-finding { border-left: 1px solid var(--security-line); padding-left: 24px; }
+.security-remediation { border: 0; border-top: 1px solid var(--security-line); padding: 20px 0 0; background: transparent; min-width: 0; }
+.security-results-surface .l5-disclosure { border: 0; border-top: 1px solid var(--security-line); border-radius: 0; background: transparent; }
+.security-results-surface .l5-disclosure > summary { padding: 12px 0; }
+.security-results-surface .l5-disclosure > .l5-disclosure-content { padding: 12px 0; }
+.security-results-surface .l5-disclosure[open] > summary { border: 0; }
+.security-results-surface summary, .security-remediation summary { cursor: pointer; font-weight: 600; }
+.security-results-surface details > :not(summary), .security-remediation details > :not(summary) { margin-top: 12px; }
+.security-remediation-controls { padding-bottom: 12px; border-bottom: 1px solid var(--security-line); }
+.security-remediation-controls p { font-size: 13px; }
+.security-repair-settings > * + * { margin-top: 16px; }
+.security-workspace .security-fix-choice strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 500; }
+.security-workspace .security-fix-choice small { display: block; margin-top: 4px; }
+.security-workspace .security-finding-meta { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.security-workspace .security-finding-list { grid-template-columns: minmax(0, 1fr); }
+.security-workspace .security-finding-list .security-list-row > span { width: 100%; }
+.security-workspace .security-finding-meta small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; }
+.security-workspace .security-finding-meta .security-badge { flex-shrink: 0; }
+@media (max-width: 900px) {
+  .security-selected-finding { border: 0; border-top: 1px solid var(--security-line); padding: 20px 0 0; }
+  .security-workspace .security-findings-sidebar .security-finding-list { max-height: 240px; }
+}

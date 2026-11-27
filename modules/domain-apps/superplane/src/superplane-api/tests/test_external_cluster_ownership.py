@@ -30,6 +30,8 @@ def workspace(cluster):
         id=uuid.uuid4(),
         org_id=cluster.org_id,
         cluster_id=cluster.id,
+        shared_cluster_id=None,
+        provisioning_operation_id=None,
         status="Active",
         is_default=False,
     )

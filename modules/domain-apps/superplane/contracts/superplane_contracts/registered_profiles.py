@@ -66,7 +66,7 @@ def valid_binding(binding):
         )
         and endpoint.scheme == "https"
         and endpoint.hostname
-        and endpoint.netloc == endpoint.hostname
+        and endpoint.netloc.lower() == endpoint.hostname
         and not endpoint.username
         and not endpoint.password
         and endpoint.path in {"", "/"}
@@ -97,6 +97,155 @@ def matches_registered_target(profile, binding):
     return all(profile[key][field] == binding.get(field) for field in profile[key])
 
 
+def valid_compute_connection(value):
+    """Public, canonical identity binding; contains no provider key material."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {"provider", "credential_id", "tenant_id", "project_id"}
+        and value.get("provider") == "nebius"
+        and all(
+            isinstance(value.get(key), str) and re.fullmatch(pattern, value[key])
+            for key, pattern in (
+                (
+                    "credential_id",
+                    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                ),
+                ("tenant_id", r"tenant-[a-zA-Z0-9]{8,64}"),
+                ("project_id", r"project-[a-zA-Z0-9]{8,64}"),
+            )
+        )
+    )
+
+
+def valid_nebius_capacity(plan):
+    return (
+        isinstance(plan, dict)
+        and valid_compute_connection(plan.get("compute_connection"))
+        and isinstance(plan.get("region"), str)
+        and re.fullmatch(r"[a-z]{2}-[a-z]+[0-9]", plan["region"])
+        and (
+            "batch_parallelism" not in plan
+            or (
+                type(plan["batch_parallelism"]) is int
+                and type(plan.get("node_count")) is int
+                and 1 <= plan["batch_parallelism"] <= plan["node_count"]
+            )
+        )
+        and type(plan.get("spot")) is bool
+        and type(plan.get("node_count")) is int
+        and 1 <= plan["node_count"] <= 8
+        and type(plan.get("max_gpus_per_node")) is int
+        and 1 <= plan["max_gpus_per_node"] <= 8
+        and isinstance(plan.get("accelerators"), list)
+        and bool(plan["accelerators"])
+        and all(
+            isinstance(value, str)
+            and re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}:[1-8]", value)
+            and int(value.rsplit(":", 1)[1]) == plan["max_gpus_per_node"]
+            for value in plan["accelerators"]
+        )
+        and type(plan.get("cpus")) is int
+        and 1 <= plan["cpus"] <= 1024
+        and type(plan.get("memory_gb")) is int
+        and 1 <= plan["memory_gb"] <= 16384
+        and type(plan.get("disk_size")) is int
+        and 20 <= plan["disk_size"] <= 2048
+        and not any(
+            key in plan
+            for key in (
+                "image_id",
+                "instance_type",
+                "instance_profile",
+                "vpc_name",
+                "security_group",
+                "regions",
+                "provider_probe",
+            )
+        )
+    )
+
+
+def valid_native_aws_policy(value):
+    return (
+        isinstance(value, dict)
+        and {"version", "instance_profile"}
+        <= set(value)
+        <= {"version", "instance_profile", "spot"}
+        and type(value.get("spot", True)) is bool
+        and type(value["version"]) is int
+        and value["version"] == 1
+        and isinstance(value["instance_profile"], str)
+        and bool(re.fullmatch(r"[A-Za-z0-9+=,.@_-]{1,128}", value["instance_profile"]))
+    )
+
+
+def valid_hybrid_resources(plan):
+    accelerators = plan.get("accelerators")
+    return (
+        isinstance(plan.get("hybrid"), dict)
+        and bool(plan["hybrid"])
+        and "compute_connection" not in plan
+        and "node_bootstrap" not in plan
+        and type(plan.get("max_gpus_per_node")) is int
+        and 1 <= plan["max_gpus_per_node"] <= 8
+        and plan.get("physical_gpus") == plan["max_gpus_per_node"]
+        and isinstance(accelerators, list)
+        and bool(accelerators)
+        and all(
+            isinstance(value, str)
+            and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}:[1-8]", value)
+            and int(value.rsplit(":", 1)[1]) <= plan["max_gpus_per_node"]
+            for value in accelerators
+        )
+    )
+
+
+def valid_native_aws_capacity(plan):
+    return (
+        valid_native_aws_policy(plan.get("aws_native_placement"))
+        and plan.get("spot") is plan["aws_native_placement"].get("spot", True)
+        and not any(
+            key in plan
+            for key in (
+                "regions",
+                "region",
+                "image_id",
+                "instance_type",
+                "vpc_name",
+                "vpc_id",
+                "subnet_ids",
+                "security_group",
+                "security_group_id",
+                "instance_profile",
+                "provider_probe",
+                "network",
+                "node_bootstrap",
+                "compute_connection",
+            )
+        )
+        and valid_hybrid_resources(plan)
+    )
+
+
+def valid_aws_hybrid_capacity(plan):
+    """Existing regional bindings or an explicitly approved native Sky policy."""
+    if "aws_native_placement" in plan:
+        return valid_native_aws_capacity(plan)
+    regions = plan.get("regions")
+    cluster_arn = plan.get("cluster_arn", "")
+    return (
+        isinstance(regions, list)
+        and len(regions) == 1
+        and isinstance(regions[0], dict)
+        and isinstance(regions[0].get("region"), str)
+        and bool(re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]", regions[0]["region"]))
+        and isinstance(cluster_arn, str)
+        and len(cluster_arn.split(":")) == 6
+        and regions[0]["region"] != cluster_arn.split(":")[3]
+        and valid_hybrid_resources(plan)
+    )
+
+
 def valid_profile(profile):
     if not isinstance(profile, dict) or set(profile) not in (
         {"binding", "plan"},
@@ -111,21 +260,58 @@ def valid_profile(profile):
             else valid_binding(profile["binding"])
         )
         and isinstance(plan, dict)
-        and plan.get("provider") == "aws"
-        and plan.get("spot") is True
+        and (
+            "aws_native_placement" not in plan
+            or (
+                plan.get("provider") == "aws"
+                and plan.get("bootstrap_mode") == "skypilot-hybrid"
+                and valid_native_aws_capacity(plan)
+            )
+        )
+        and (
+            (
+                plan.get("provider") == "aws"
+                and (plan.get("spot") is True or valid_native_aws_capacity(plan))
+                and (
+                    plan.get("bootstrap_mode") != "skypilot-hybrid"
+                    or valid_aws_hybrid_capacity(plan)
+                )
+            )
+            or (
+                plan.get("provider") == "nebius"
+                and valid_nebius_capacity(plan)
+                and isinstance(plan.get("workload"), dict)
+                and plan["workload"].get("kind") in {"batch", "serving"}
+                and isinstance(plan.get("hybrid"), dict)
+            )
+        )
         and type(plan.get("node_count")) is int
         and 1 <= plan["node_count"] <= 8
         and type(plan.get("physical_gpus")) is int
-        and 1 <= plan["physical_gpus"] <= 8
+        and 1
+        <= plan["physical_gpus"]
+        <= (16 if plan.get("provider") == "nebius" else 8)
+        and (
+            plan.get("provider") != "nebius"
+            or plan["physical_gpus"] == plan["max_gpus_per_node"]
+        )
         and type(plan.get("max_cost_micros")) is int
         and plan["max_cost_micros"] > 0
         and type(plan.get("max_runtime_seconds")) is int
         and 1 <= plan["max_runtime_seconds"] <= 86400
         and isinstance(plan.get("model_options"), dict)
-        and bool(plan["model_options"])
         and isinstance(plan.get("workload"), dict)
         and bool(plan["workload"])
-        and (bool(plan.get("regions")) or isinstance(plan.get("region"), str))
+        and (
+            not plan["model_options"]
+            if plan["workload"].get("kind") == "batch"
+            else bool(plan["model_options"])
+        )
+        and (
+            bool(plan.get("regions"))
+            or isinstance(plan.get("region"), str)
+            or valid_native_aws_capacity(plan)
+        )
         and (
             "provider_probe" not in plan
             or valid_provider_probe(
@@ -197,7 +383,9 @@ def valid_provider_probe(plan, target):
     return seen == set(names)
 
 
-def binding_for_registered_target(workspace, cluster, account, organization):
+def binding_for_registered_target(
+    workspace, cluster, account, organization, membership=None, registration=None
+):
     """Read the registration receipt, not a caller's mutable target description."""
     try:
         binding = json.loads(workspace.operation_request_json)
@@ -206,13 +394,29 @@ def binding_for_registered_target(workspace, cluster, account, organization):
         digest = hashlib.sha256(
             json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
+        shared = getattr(workspace, "shared_cluster_id", None) is not None
+        if shared:
+            from .registered_membership import registered_membership
+
+            namespace_uid = registered_membership(
+                workspace,
+                cluster,
+                membership,
+                registration,
+                binding=binding,
+                digest=digest,
+            )
+        else:
+            if membership is not None:
+                raise ValueError("dedicated registration has shared membership")
+            namespace_uid = external["namespace_uid"]
         if (
             workspace.org_id != organization.id
             or workspace.org_id != cluster.org_id
             or workspace.org_id != account.org_id
             or workspace.cluster_id != cluster.id
             or workspace.aws_account_id != account.id
-            or cluster.workspace_id != workspace.id
+            or (not shared and cluster.workspace_id != workspace.id)
             or workspace.status != "registered"
             or cluster.status != "registered"
             or cluster.cloud_provider != "aws"
@@ -229,12 +433,13 @@ def binding_for_registered_target(workspace, cluster, account, organization):
             or binding["cluster_arn"] != cluster.eks_cluster_arn
             or binding["endpoint"] != cluster.endpoint
             or binding["namespace"] != workspace.namespace_name
-            or binding["namespace_uid"] != external["namespace_uid"]
+            or binding["namespace_uid"] != namespace_uid
             or binding["cluster_created_at"] != external["cluster_created_at"]
-            or external["binding_digest"] != digest
+            or (not shared and external["binding_digest"] != digest)
             or binding["project_id"] is None
             or (
-                account.cross_account_role_arn
+                not shared
+                and account.cross_account_role_arn
                 and account.cross_account_role_arn != binding["role_arn"]
             )
             or not binding["role_arn"].startswith(
@@ -283,7 +488,14 @@ def render_registered_profiles(org_id, adp_org_id, profiles, *, workspaces=None)
 
 
 def probe_registered_profiles(
-    path, org_id, adp_org_id, binding, checks, *, required_checks=RUNTIME_CHECKS
+    path,
+    org_id,
+    adp_org_id,
+    binding,
+    checks,
+    *,
+    required_checks=RUNTIME_CHECKS,
+    profile_id=None,
 ):
     """Read-only execution-context eligibility; never predicts available GPU capacity."""
     missing = []
@@ -314,9 +526,10 @@ def probe_registered_profiles(
         ):
             raise ValueError("invalid installation or target")
         profiles = sorted(
-            profile_id
-            for profile_id, profile in tenant["registered_profiles"].items()
-            if isinstance(profile, dict)
+            candidate_id
+            for candidate_id, profile in tenant["registered_profiles"].items()
+            if (profile_id is None or profile_id == candidate_id)
+            and isinstance(profile, dict)
             and valid_profile(profile)
             and valid_binding({key: binding[key] for key in REGISTRATION_FIELDS})
             and matches_registered_target(profile, binding)
@@ -329,11 +542,9 @@ def probe_registered_profiles(
         }
     if not profiles:
         missing.insert(0, "registered_profile")
-    if len(profiles) != 1:
-        missing.insert(0, "unambiguous_profile")
     return {
         "available": not missing,
-        "profiles": profiles if len(profiles) == 1 else [],
+        "profiles": profiles,
         "missing": missing,
     }
 
@@ -353,4 +564,10 @@ def installed_profile(path, org_id, adp_org_id, profile_id, binding):
         or not matches_registered_target(profile, binding)
     ):
         raise ValueError("installed profile changed")
+    # Selectors describe reusable account/Product templates. Namespace authority
+    # comes from the canonical registration receipt; fully bound profiles retain
+    # their exact namespace. Bind before readiness hashes or request compilation
+    # so every consumer observes the same workspace-specific profile.
+    if "selector" in profile and "namespace" in profile["plan"]:
+        profile["plan"]["namespace"] = binding["namespace"]
     return profile

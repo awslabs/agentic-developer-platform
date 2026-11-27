@@ -48,13 +48,37 @@ class TaskAdmission:
             "idempotent_replay": replayed,
         }
 
-    async def admit(self, *, caller, submit, idempotency_key, db):
+    async def admit(self, *, caller, submit, idempotency_key, db, limit_overrides=None):
         caller.require("adp-tasks/submit")
         policy = await run_in_threadpool(self.policies.get, tenant_id=caller.tenant_id, canonical_principal_id=caller.principal_id)
         if not policy or policy["status"] != "active" or "submit" not in policy["task_scopes"]:
             raise TaskAdmissionError("disallowed_scope", 403)
         if submit["persona"] not in policy["allowed_personas"]:
             raise TaskAdmissionError("disallowed_persona", 403)
+        if limit_overrides is not None:
+            # Internal callers may reduce enrolled limits, never extend them.
+            # This is not a public SubmitRequest field or caller-supplied authority.
+            from decimal import Decimal
+
+            allowed = {"max_duration_minutes", "max_turns", "max_output_tokens_per_turn", "max_usd_per_task"}
+            from decimal import InvalidOperation
+
+            try:
+                invalid = set(limit_overrides) - allowed or any(
+                    isinstance(v, bool)
+                    or not Decimal(str(v)).is_finite()
+                    or Decimal(str(v)) <= 0
+                    or (key != "max_usd_per_task" and type(v) is not int)
+                    for key, v in limit_overrides.items()
+                )
+            except (InvalidOperation, TypeError, ValueError):
+                invalid = True
+            if invalid:
+                raise TaskAdmissionError("invalid_limits", 422)
+            policy = {**policy, "limits": {**policy["limits"]}}
+            for key, value in limit_overrides.items():
+                value = float(value) if key == "max_usd_per_task" else value
+                policy["limits"][key] = min(policy["limits"][key], value)
         from src.agentauth.task_tool_policy import TaskToolPolicyError, freeze_tools
 
         try:
@@ -99,6 +123,35 @@ class TaskAdmission:
             if task is None:
                 raise TaskStoreError("accepted task unavailable")
             return self.receipt(task, replayed=True)
+        from src.agentauth.task_setup_policy import SETUP_PERSONAS
+
+        setup_tools = frozenset()
+        setup_context = submit.get("inputs", {}).get("l5_setup")
+        if submit["persona"] in SETUP_PERSONAS and isinstance(setup_context, dict) and setup_context.get("discovery"):
+            from fastapi import HTTPException
+
+            from src.l5_setup_task_scope import prepared_scope
+
+            try:
+                await prepared_scope(db, tenant=caller.tenant_id, principal=caller.principal_id, submit=submit, idempotency_key=idempotency_key)
+            except HTTPException as error:
+                raise TaskAdmissionError("setup_task_scope_unavailable", error.status_code) from None
+            from src.agentauth.task_setup_policy import prepared_tools
+
+            setup_tools = prepared_tools(setup_context)
+            tool_grants = tuple(sorted(set(tool_grants) | setup_tools))
+        if submit["persona"] == "agent-task-flow-supervisor":
+            from fastapi import HTTPException
+
+            from src.orchestration.supervisor_tool_scope import prepared_tools as supervisor_tools
+
+            try:
+                admitted = await supervisor_tools(
+                    db, tenant=caller.tenant_id, principal=caller.principal_id, submit=submit, idempotency_key=idempotency_key
+                )
+            except HTTPException as error:
+                raise TaskAdmissionError("supervisor_scope_unavailable", error.status_code) from None
+            tool_grants = tuple(sorted(set(tool_grants) | admitted))
         if submit["persona"] in CODING_PERSONAS:
             await require_coding_snapshot(caller=caller, submit=submit, policy=policy, db=db)
         now = self.clock()
@@ -196,15 +249,43 @@ class TaskAdmission:
                 raise TaskAdmissionError("prerequisite_unavailable", 503) from None
             tool_grants = tuple(sorted(set(tool_grants) | TASK_BOARD_TOOLS))
             tool_profile = True
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_REVISION
+        from src.tasks.personas import TASK_PERSONAS
+
+        profile = TASK_PERSONAS.get(submit["persona"])
+        expected_model_version = policy.get("model_policy_versions", {}).get(submit["persona"], policy["model_policy_version"])
+        if submit["persona"] == "agent-task-flow-supervisor" and human_owner:
+            # Each check uses its consenting owner's current persona mapping.
+            # The resolved version remains pinned in the Task grant and is
+            # revalidated on every model call. This cannot select another model
+            # or relax the enrolled allowlist, destination, or probe evidence.
+            from sqlalchemy import select
+
+            from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
+
+            preference = await db.scalar(
+                select(PersonaModelPreference).where(
+                    PersonaModelPreference.org_id == caller.tenant_id,
+                    PersonaModelPreference.principal_kind == "human",
+                    PersonaModelPreference.principal_id == caller.principal_id.removeprefix("human:"),
+                    PersonaModelPreference.persona_key == submit["persona"],
+                )
+            )
+            preference = preference or await db.get(PersonaPlatformDefault, submit["persona"])
+            if preference is not None:
+                expected_model_version = str(preference.revision)
+        input_transport = task_board is not None or (
+            tool_profile and profile is not None and profile.harness_contract_revision == TASK_MODEL_INPUT_REVISION
+        )
         binding = await self.model_resolver(
             db,
             tenant=caller.tenant_id,
             principal=caller.principal_id,
             deadline=deadline,
-            expected_policy_version=policy.get("model_policy_versions", {}).get(submit["persona"], policy["model_policy_version"]),
+            expected_policy_version=expected_model_version,
             persona=submit["persona"],
             **({"responses_tools": True} if tool_profile else {}),
-            **({"responses_input_transport": True} if task_board is not None else {}),
+            **({"responses_input_transport": True} if input_transport else {}),
             **({"include_context": True} if human_owner else {}),
         )
         if human_owner:
@@ -254,6 +335,7 @@ class TaskAdmission:
                 limits=limits,
                 service_policy=policy,
                 tool_grants=tool_grants,
+                setup_tools=setup_tools,
                 **({"repository_binding": repository_binding} if repository_binding is not None else {}),
                 **({"task_board": True} if task_board is not None else {}),
             )

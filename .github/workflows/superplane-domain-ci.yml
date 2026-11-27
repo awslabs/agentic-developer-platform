@@ -650,6 +650,8 @@ jobs:
       - name: Verify Superplane worker packaging
         if: ${{ matrix.component == 'worker' }}
         run: |
+          # Match the existing agent-worker runtime dependency used by the CSR helper.
+          python3 -m pip install 'cryptography>=44.0'
           python3 -m pytest \
             modules/domain-apps/superplane/tests/acceptance/test_worker_image_assets.py \
             modules/domain-apps/superplane/agent/tests -q

@@ -382,7 +382,7 @@ class OptionalInstallerTest(unittest.TestCase):
   command = plan
   assert {
     condition = (length(kubernetes_deployment_v1.worker) == 1 &&
-      length(kubernetes_network_policy_v1.worker_egress[0].spec[0].egress) == 1 &&
+      length(kubernetes_network_policy_v1.worker_egress[0].spec[0].egress) == 2 &&
       kubernetes_deployment_v1.worker[0].spec[0].template[0].spec[0].volume[1].secret[0].secret_name == "approved-cell-config" &&
       length(jsondecode(aws_iam_role_policy.worker_database[0].policy).Statement) == 2)
     error_message = "Installer inputs must produce the enabled, configured collector."

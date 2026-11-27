@@ -85,6 +85,23 @@ def _verify(gateway, token, **overrides):
 
 
 class TestRoundTrip:
+    def test_supervisor_can_only_issue_flow_bound_steering(self, gateway):
+        args = dict(
+            authority_kind="flow_supervisor",
+            action="steer",
+            grant_id=None,
+            revocation_epoch=None,
+            authority_reference_id="check-1",
+            queued_grant_ref="a" * 64,
+        )
+        result = _verify(gateway, _sign(gateway, **args), expected_action="steer")
+        assert result.authority_kind == "flow_supervisor"
+        assert result.flow_id == "flow-42"
+        assert result.queued_grant_ref == "a" * 64
+        for override in ({"action": "abort"}, {"flow_id": None}, {"authority_reference_id": None}, {"grant_id": "other"}):
+            with pytest.raises(EnvelopeError):
+                _sign(gateway, **{**args, **override})
+
     def test_a_gateway_signed_envelope_verifies_against_the_public_key(self, gateway):
         env = _verify(gateway, _sign(gateway))
 

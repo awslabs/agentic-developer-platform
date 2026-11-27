@@ -226,3 +226,176 @@ def test_actor_deadline_shortened_during_identity_probe_is_not_released(monkeypa
     with pytest.raises(LifecycleRefused, match="exceed current provider authority"):
         assume_session(source, role_arn=ROLE, region="us-east-1", verify=lambda: None)
     assert len(calls) == 3
+
+
+@pytest.fixture
+def registered_operation(request_operation):
+    from harness_jobs.identity import decode_payload
+    from superplane_executor.registered_readiness import digest
+
+    binding = {
+        "aws_account_id": ACCOUNT,
+        "region": "us-east-1",
+        "cluster_arn": f"arn:aws:eks:us-east-1:{ACCOUNT}:cluster/fixture",
+        "endpoint": "https://fixture.example.invalid",
+        "namespace": "models",
+        "namespace_uid": "namespace-uid",
+        "cluster_created_at": "creation-time",
+        "product_id": "product-a",
+        "project_id": "project-a",
+        "credential_reference_id": "credential",
+        "role_arn": ROLE,
+    }
+    original = decode_payload(request_operation.request_payload)
+    request = OperationRequest(
+        original.action,
+        original.idempotency_key,
+        dict(original.parameters)
+        | {
+            "product_run_id": "run-a",
+            "registered_spot": "true",
+            "registered_binding_sha256": digest(binding),
+        },
+    )
+    request_operation.request = request
+    request_operation.request_payload = encode_payload(request)
+    request_operation.plan_digest = payload_digest(request)
+    request_operation.grant.lease.org_id = "domain-org"
+    request_operation.grant.lease.workspace_id = "workspace"
+    return request_operation, binding
+
+
+def registered_metadata(binding):
+    from superplane_executor.registered_readiness import digest
+
+    # Gateway's registered preflight deliberately grants no worker delivery;
+    # the provider-session route and AWS caller identity must prove that.
+    return {
+        "version": 2,
+        "admits_work": False,
+        "operation_id": "operation",
+        "org_id": "domain-org",
+        "workspace_id": "workspace",
+        "credential_id": "credential",
+        "account_id": ACCOUNT,
+        "role_arn": ROLE,
+        "product_id": "product-a",
+        "project_id": "project-a",
+        "product_run_id": "run-a",
+        "binding_digest": digest(binding),
+        "registered_target": dict(
+            binding, schema_version=1, name="fixture", cluster_name="fixture"
+        ),
+        "authority_expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        "checks": {"product_worker_delivery": False, "consent": True},
+    }
+
+
+@pytest.mark.parametrize(
+    "mode", ["current", "delivery-denied", "identity-drift", "revoked-after-delivery"]
+)
+async def test_registered_assignment_requires_metadata_and_actual_worker_delivery(
+    registered_operation, aws_identity, mode
+):
+    from superplane_executor.authority import GatewayAuthority
+
+    operation, binding = registered_operation
+    calls = []
+
+    async def post(path, body):
+        calls.append(path.rsplit("/", 1)[1])
+        assert body["operation_id"] == "operation"
+        if path.endswith("/provider-session"):
+            if mode == "delivery-denied":
+                raise OperationRefused("current Product session denied")
+            if mode == "identity-drift":
+                aws_identity[0]["Account"] = "000000000000"
+            return response()
+        value = registered_metadata(binding)
+        if mode == "revoked-after-delivery" and "provider-session" in calls:
+            value["checks"]["consent"] = False
+        return value
+
+    authority = SimpleNamespace(post=post)
+    if mode == "current":
+        await GatewayAuthority.preflight(authority, operation)
+        assert calls == ["provider-preflight", "provider-session", "provider-preflight"]
+        assert len(aws_identity[1]) == 1
+    else:
+        with pytest.raises(OperationRefused):
+            await GatewayAuthority.preflight(authority, operation)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "operation_id",
+        "org_id",
+        "workspace_id",
+        "credential_id",
+        "account_id",
+        "product_id",
+        "project_id",
+        "product_run_id",
+        "binding_digest",
+        "admits_work",
+        "expired",
+        "target",
+    ],
+)
+async def test_registered_metadata_drift_cannot_issue_provider_session(
+    registered_operation, aws_identity, change
+):
+    from superplane_executor.authority import GatewayAuthority
+
+    operation, binding = registered_operation
+    calls = []
+
+    async def post(path, body):
+        calls.append(path)
+        assert path.endswith("/provider-preflight")
+        value = registered_metadata(binding)
+        if change == "expired":
+            value["authority_expires_at"] = (
+                datetime.now(UTC) - timedelta(seconds=1)
+            ).isoformat()
+        elif change == "target":
+            value["registered_target"]["namespace_uid"] = "different"
+        elif change == "admits_work":
+            value[change] = True
+        else:
+            value[change] = "different"
+        return value
+
+    with pytest.raises(OperationRefused):
+        await GatewayAuthority.preflight(SimpleNamespace(post=post), operation)
+    assert len(calls) == 1
+    assert aws_identity[1] == []
+
+
+async def test_registered_session_deadline_rechecks_current_metadata(
+    registered_operation, aws_identity
+):
+    import asyncio
+
+    operation, binding = registered_operation
+    expires = datetime.now(UTC) + timedelta(minutes=4)
+    state = {"revoked": False}
+
+    async def post(path, body):
+        if path.endswith("/provider-session"):
+            return response()
+        value = registered_metadata(binding)
+        value["authority_expires_at"] = expires.isoformat()
+        if state["revoked"]:
+            value["checks"]["consent"] = False
+        return value
+
+    session = await provider_session.session_for(
+        SimpleNamespace(post=post), operation, "us-east-1"
+    )
+    assert len(aws_identity[1]) == 1
+    assert await asyncio.to_thread(session._superplane_authority_deadline) == expires
+    state["revoked"] = True
+    with pytest.raises(OperationRefused, match="current provider deadline unavailable"):
+        await asyncio.to_thread(session._superplane_authority_deadline)

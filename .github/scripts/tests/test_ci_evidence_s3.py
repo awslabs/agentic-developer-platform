@@ -318,10 +318,22 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         'insights-deploy.yml': {
             'adp-deployment-context-${{ github.run_attempt }}',
             'adp-release-insights-${{ github.run_attempt }}',
+            # Operator receipt pins the SSM configuration version used by this attempt.
+            'insights-deployment-config-${{ github.run_attempt }}',
+            # Native continuous delivery and repository qualification readers
+            # consume these separate, attempt-bound release documents.
+            'insights-continuous-delivery-${{ github.run_attempt }}',
+            'insights-continuous-${{ github.run_id }}-${{ github.run_attempt }}',
         },
         'orchestration-live-tests.yml': {
             'orchestration-evaluation-${{ github.run_id }}-${{ github.run_attempt }}',
             'qualification-${{ github.event.inputs.mode }}-${{ github.run_id }}',
+        },
+        # Superplane's migration/deployment jobs download these exact handoffs.
+        'superplane-k8s-deploy.yml': {
+            'superplane-dev-release-${{ github.run_id }}-${{ github.run_attempt }}',
+            'superplane-dev-delivery-${{ github.run_id }}-${{ github.run_attempt }}',
+            'superplane-dev-migration-preflight-${{ github.run_id }}-${{ github.run_attempt }}',
         },
         'smart-endpoint.yml': {
             'smart-endpoint-verify-${{ github.run_id }}-${{ github.run_attempt }}',
@@ -335,6 +347,12 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         },
         'tools-platform-deploy.yml': {
             'atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}',
+        },
+        # Protected deployment jobs consume these exact same-run receipts.
+        'superplane-k8s-deploy.yml': {
+            'superplane-dev-release-${{ github.run_id }}-${{ github.run_attempt }}',
+            'superplane-dev-delivery-${{ github.run_id }}-${{ github.run_attempt }}',
+            'superplane-dev-migration-preflight-${{ github.run_id }}-${{ github.run_attempt }}',
         },
         # Protected source provisioning emits an operator receipt, not delivery
         # acceptance evidence. Keep its finite archive explicit for review.

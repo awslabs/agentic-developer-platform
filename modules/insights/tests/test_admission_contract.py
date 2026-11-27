@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 from httpx import ASGITransport, AsyncClient
+from jsonschema import Draft202012Validator
 
 from test_registry_runtime import GatewayFixture, PRODUCT, PROJECT, TENANT, SharedS3
 from test_usage_contract import line, page
@@ -68,6 +69,24 @@ def declaration(*contents):
                          "size": len(content), "record_count": len(content.splitlines()),
                          "media_type": "application/x-ndjson", "schema_version": "admission-v2"}
                         for index, content in enumerate(contents)]}
+
+
+def report_declaration(trace, report):
+    payload = declaration(trace)
+    report_hash = hashlib.sha256(report).hexdigest()
+    payload["objects"].append({"name": "junit.xml", "sha256": report_hash, "size": len(report),
+                               "record_count": 0, "media_type": "application/xml",
+                               "schema_version": "report-evidence-v1",
+                               "report": {"format": "junit", "artifact_id": "run-1/job-1/junit",
+                                          "version_id": "attempt-1", "sha256": report_hash}})
+    return payload
+
+
+def trace_with_report(report):
+    record = json.loads(records("r1"))
+    artifact = report_declaration(records("r1"), report)["objects"][1]["report"]
+    record["report"] = {key: artifact[key] for key in ("artifact_id", "version_id", "sha256")}
+    return json.dumps(record).encode() + b"\n"
 
 
 class AdmissionContractTests(unittest.TestCase):
@@ -320,6 +339,264 @@ class AdmissionContractTests(unittest.TestCase):
                           for item in manifest["objects"]], [first, second])
         self.assertEqual(self.sink.upload_state(self.sink.upload_session(TENANT, PROJECT, session_id)[0]), "admitted")
         self.assertEqual(list(Path(self.directory.name).rglob("staging/*/*")), [])
+
+    def test_trace_report_objects(self):
+        report = b'<testsuite tests="2" failures="1"><testcase name="retry"/><testcase name="failed"><failure/></testcase></testsuite>'
+        report_hash = hashlib.sha256(report).hexdigest()
+        artifact = {"format": "junit", "artifact_id": "run-1/job-1/junit",
+                    "version_id": "attempt-1", "sha256": report_hash}
+        trace = json.dumps({"tenant_id": TENANT, "project_id": PROJECT,
+                            "source_connection_id": SOURCE, "record_id": "run-1",
+                            "report": {key: artifact[key] for key in ("artifact_id", "version_id", "sha256")},
+                            "selection": ["retry", "unrun"], "results": ["failed", "passed"],
+                            "coverage": {"covered": 8, "total": 10}}).encode() + b"\n"
+        payload = report_declaration(trace, report)
+        session = self.start(trace, report, payload=payload)
+        self.assertEqual(session.status_code, 201, session.text)
+        self.assertEqual(len(session.json()["destinations"]), 2)
+        self.assertNotIn("bucket", session.text)
+        self.uploaded(session, trace, report)
+        session_id = session.json()["session_id"]
+        path = BASE + f"/upload-sessions/{session_id}/finalize"
+        first = self.request("POST", path)
+        self.assertEqual(first.status_code, 201, first.text)
+        replay = self.request("POST", path)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), first.json())
+        manifest = self.manifest(session_id)[0]
+        self.assertEqual(manifest["record_count"], 1)
+        self.assertEqual(manifest["objects"][1]["report"], artifact)
+        self.assertEqual(manifest["objects"][1]["sha256"], report_hash)
+        self.assertEqual([self.storage.get_object(Bucket="example-bucket", Key=item["key"])["Body"].read()
+                          for item in manifest["objects"]], [trace, report])
+        self.assertEqual(self.request("GET", BASE + "/admissions/" + session_id).json(), first.json())
+        self.assertEqual(list(Path(self.directory.name).rglob("staging/*/*")), [])
+
+    def test_trace_coverage_json_report_objects(self):
+        report = b'{"totals":{"covered_lines":8,"num_statements":10}}'
+        artifact = {"artifact_id": "run-1/job-1/coverage", "version_id": "attempt-1",
+                    "sha256": hashlib.sha256(report).hexdigest()}
+        trace = json.dumps({"tenant_id": TENANT, "project_id": PROJECT,
+                            "source_connection_id": SOURCE, "record_id": "coverage-1",
+                            "report": artifact}).encode() + b"\n"
+        payload = report_declaration(trace, report)
+        payload["objects"][1].update(name="coverage.json", media_type="application/json")
+        payload["objects"][1]["report"]["format"] = "coverage.py"
+        payload["objects"][1]["report"]["artifact_id"] = artifact["artifact_id"]
+        session = self.start(trace, report, payload=payload)
+        self.assertEqual(session.status_code, 201, session.text)
+        self.uploaded(session, trace, report)
+        response = self.request("POST", BASE + "/upload-sessions/" +
+                                session.json()["session_id"] + "/finalize")
+        self.assertEqual(response.status_code, 201, response.text)
+        stored = self.manifest(session.json()["session_id"])[0]["objects"][1]
+        self.assertEqual(stored["report"]["format"], "coverage.py")
+        self.assertEqual(self.storage.get_object(Bucket="example-bucket", Key=stored["key"])["Body"].read(), report)
+
+    def test_report_descriptors_match_shared_schema(self):
+        schema = json.loads((ROOT / "schemas/report-evidence-v1.json").read_text())
+        validator = Draft202012Validator(schema)
+        report = b"<testsuite/>"
+        trace = trace_with_report(report)
+        for format_name, media_type in upload_sessions.REPORT_MEDIA_TYPES.items():
+            with self.subTest(format=format_name):
+                payload = report_declaration(trace, report)
+                payload["objects"][1]["report"]["format"] = format_name
+                payload["objects"][1]["media_type"] = media_type
+                payload["idempotency_key"] = f"format-{format_name}"
+                self.assertTrue(validator.is_valid(payload["objects"][1]["report"]))
+                self.assertEqual(self.start(trace, report, payload=payload).status_code, 201)
+        self.assertEqual(set(schema["properties"]["format"]["enum"]),
+                         set(upload_sessions.REPORT_MEDIA_TYPES))
+        for invalid in ({"format": "unknown"}, {"sha256": "0"}, {"bucket": "hostile"},
+                        {"artifact_id": ""}):
+            payload = report_declaration(trace, report)
+            payload["objects"][1]["report"].update(invalid)
+            self.assertFalse(validator.is_valid(payload["objects"][1]["report"]))
+            self.assertEqual(self.start(trace, report, payload=payload).status_code, 422)
+
+    def test_trace_report_restart_before_and_after_manifest_commit(self):
+        report = b"<testsuite/>"
+        trace = trace_with_report(report)
+        session = self.start(trace, report, payload=report_declaration(trace, report))
+        self.uploaded(session, trace, report)
+        session_id = session.json()["session_id"]
+        path = BASE + f"/upload-sessions/{session_id}/finalize"
+        with patch.object(S3Admission, "commit_upload", side_effect=RuntimeError("before commit")):
+            self.assertEqual(self.request("POST", path).status_code, 500)
+        self.assertIsNone(self.manifest(session_id))
+        self.assertEqual(self.request("GET", BASE + "/admissions/" + session_id).status_code, 404)
+        self.assertEqual(list(Path(self.directory.name).rglob("manifests/*.json")), [])
+        state = self.sink.upload_session(TENANT, PROJECT, session_id)[0]
+        self.assertEqual(self.sink.read_upload_object(state, 1), report)
+        self.restart()
+
+        original = S3Admission._put
+
+        def lose_manifest_write(sink, key, data, **condition):
+            if "/manifests/" in key:
+                raise RuntimeError("response lost after durable commit")
+            return original(sink, key, data, **condition)
+
+        with patch.object(S3Admission, "_put", lose_manifest_write):
+            self.assertEqual(self.request("POST", path).status_code, 500)
+        self.assertEqual(list(Path(self.directory.name).rglob("manifests/*.json")), [])
+        state_file, = Path(self.directory.name).rglob("states/*.json")
+        durable = json.loads(state_file.read_bytes())
+        self.assertEqual(durable["state"], "admitted")
+        self.assertEqual(durable["manifest"]["objects"][1]["report"]["sha256"],
+                         hashlib.sha256(report).hexdigest())
+        self.assertEqual([self.storage.get_object(Bucket="example-bucket", Key=item["key"])["Body"].read()
+                          for item in durable["manifest"]["objects"]], [trace, report])
+        self.restart()
+        replay = self.request("POST", path)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), durable["manifest"]["receipt"])
+        manifest_file, = Path(self.directory.name).rglob("manifests/*.json")
+        self.assertEqual(json.loads(manifest_file.read_bytes()), durable["manifest"])
+        self.assertEqual(list(Path(self.directory.name).rglob("staging/*/*")), [])
+
+    def test_trace_report_disabled_admission_retains_committed_copy(self):
+        report = b"<testsuite/>"
+        trace = trace_with_report(report)
+        session = self.start(trace, report, payload=report_declaration(trace, report))
+        self.uploaded(session, trace, report)
+        session_id = session.json()["session_id"]
+        path = BASE + f"/upload-sessions/{session_id}/finalize"
+        first = self.request("POST", path)
+        self.assertEqual(first.status_code, 201, first.text)
+        os.environ["INSIGHTS_ADMISSION_ENABLED"] = "false"
+        self.restart()
+        self.assertEqual(self.start(trace, report).status_code, 403)
+        replay = self.request("POST", path)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), first.json())
+        self.assertEqual(self.request("GET", BASE + "/admissions/" + session_id).json(), first.json())
+        manifest = self.manifest(session_id)[0]
+        self.assertEqual(self.storage.get_object(Bucket="example-bucket", Key=manifest["objects"][1]["key"])
+                         ["Body"].read(), report)
+        self.assertEqual(len(list(Path(self.directory.name).rglob("manifests/*.json"))), 1)
+        self.assertEqual(list(Path(self.directory.name).rglob("staging/*/*")), [])
+
+    def test_trace_report_revocation_during_seal_never_publishes(self):
+        report = b"<testsuite/>"
+        trace = trace_with_report(report)
+        session = self.start(trace, report, payload=report_declaration(trace, report))
+        self.uploaded(session, trace, report)
+        original = S3Admission.seal_upload_object
+
+        def revoke_after_report(sink, state, index, data):
+            key = original(sink, state, index, data)
+            if index == 1:
+                self.gateway.bindings = []
+            return key
+
+        path = BASE + "/upload-sessions/" + session.json()["session_id"] + "/finalize"
+        with patch.object(S3Admission, "seal_upload_object", revoke_after_report):
+            self.assertEqual(self.request("POST", path).status_code, 403)
+        self.gateway.bindings = [{"status": "healthy", "selection": {"connection_ref": {"id": SOURCE}}}]
+        self.assertEqual(self.request("POST", path).status_code, 403)
+        self.assertIsNone(self.manifest(session.json()["session_id"]))
+        self.assertEqual(list(Path(self.directory.name).rglob("manifests/*.json")), [])
+
+    def test_trace_report_denies_foreign_and_revoked_scope(self):
+        report = b"<testsuite/>"
+        foreign = records("r1", project=OTHER_PROJECT)
+        session = self.start(foreign, report, payload=report_declaration(foreign, report))
+        self.assertEqual(session.status_code, 201, session.text)
+        self.uploaded(session, foreign, report)
+        session_id = session.json()["session_id"]
+        path = BASE + f"/upload-sessions/{session_id}/finalize"
+        self.assertEqual(self.request("POST", path).status_code, 403)
+        self.assertIsNone(self.manifest(session_id))
+        self.assertEqual(self.request("GET", BASE + "/admissions/" + session_id).status_code, 404)
+        self.assertEqual(list(Path(self.directory.name).rglob("objects/*/*")), [])
+
+        trace = records("r1")
+        payload = report_declaration(trace, report)
+        payload["idempotency_key"] = "revoked-report"
+        session = self.start(trace, report, payload=payload)
+        self.uploaded(session, trace, report)
+        self.gateway.bindings = []
+        session_id = session.json()["session_id"]
+        self.assertEqual(self.request("POST", BASE + f"/upload-sessions/{session_id}/finalize").status_code, 403)
+        self.assertIsNone(self.manifest(session_id))
+        self.assertEqual(list(Path(self.directory.name).rglob("objects/*/*")), [])
+
+    def test_trace_report_rejects_invalid_and_mismatched_bytes(self):
+        trace, report = records("r1"), b"<testsuite/>"
+        for changed in (lambda item: item.update(name="../foreign.xml"),
+                        lambda item: item.update(size=16 * 1024 * 1024 + 1),
+                        lambda item: item.update(media_type="application/x-ndjson"),
+                        lambda item: item.update(record_count=1),
+                        lambda item: item["report"].update(sha256="0" * 64),
+                        lambda item: item["report"].update(bucket="hostile")):
+            with self.subTest(change=changed):
+                payload = report_declaration(trace, report)
+                changed(payload["objects"][1])
+                self.assertEqual(self.start(trace, report, payload=payload).status_code, 422)
+        self.assertEqual(list(Path(self.directory.name).rglob("manifests/*.json")), [])
+
+        payload = report_declaration(trace, report)
+        payload["idempotency_key"] = "expired-report"
+        session = self.start(trace, report, payload=payload)
+        self.uploaded(session, trace, report)
+        with patch.object(upload_sessions, "datetime", wraps=datetime) as frozen:
+            frozen.now.return_value = datetime.now(UTC) + timedelta(minutes=16)
+            self.assertEqual(self.request("POST", BASE + "/upload-sessions/" +
+                                          session.json()["session_id"] + "/finalize").status_code, 422)
+        self.assertIsNone(self.manifest(session.json()["session_id"]))
+
+        payload["idempotency_key"] = "mismatched-report"
+        session = self.start(trace, report, payload=payload)
+        self.assertEqual(session.status_code, 201, session.text)
+        self.assertEqual(self.request("PUT", session.json()["destinations"][0], content=trace).status_code, 204)
+        different = b"<bad-suite/>"
+        self.assertEqual(len(different), len(report))
+        self.assertEqual(self.request("PUT", session.json()["destinations"][1], content=different).status_code, 204)
+        self.assertEqual(self.request("PUT", session.json()["destinations"][1], content=report).status_code, 409)
+        self.assertEqual(self.request("POST", BASE + "/upload-sessions/" +
+                                      session.json()["session_id"] + "/finalize").status_code, 422)
+        self.assertIsNone(self.manifest(session.json()["session_id"]))
+
+        payload = report_declaration(trace, report)
+        payload["idempotency_key"] = "unreferenced-report"
+        session = self.start(trace, report, payload=payload)
+        self.uploaded(session, trace, report)
+        self.assertEqual(self.request("POST", BASE + "/upload-sessions/" +
+                                      session.json()["session_id"] + "/finalize").status_code, 422)
+        self.assertIsNone(self.manifest(session.json()["session_id"]))
+        self.assertEqual(list(Path(self.directory.name).rglob("objects/*/*")), [])
+        receipt = self.sink.list_quarantine(TENANT, PROJECT)
+        self.assertCountEqual([item["reason"] for item in receipt],
+                              ["digest_or_size_mismatch", "unreferenced_report"])
+        self.assertNotIn("bad-suite", json.dumps(receipt))
+
+        forged = json.dumps({"tenant_id": TENANT, "project_id": PROJECT,
+                             "source_connection_id": SOURCE, "record_id": "r1",
+                             "report": {"artifact_id": "run-1/job-1/junit", "version_id": "attempt-1",
+                                        "sha256": "0" * 64}}).encode() + b"\n"
+        forged_payload = report_declaration(forged, report)
+        forged_payload["idempotency_key"] = "forged-report-reference"
+        session = self.start(forged, report, payload=forged_payload)
+        self.uploaded(session, forged, report)
+        self.assertEqual(self.request("POST", BASE + "/upload-sessions/" +
+                                      session.json()["session_id"] + "/finalize").status_code, 422)
+        self.assertIsNone(self.manifest(session.json()["session_id"]))
+        self.assertCountEqual([item["reason"] for item in self.sink.list_quarantine(TENANT, PROJECT)],
+                              ["digest_or_size_mismatch", "unreferenced_report", "invalid_report_reference"])
+
+        malformed = json.dumps({"tenant_id": TENANT, "project_id": PROJECT,
+                                "source_connection_id": SOURCE, "record_id": "r2",
+                                "report": {"artifact_id": ["run-1/job-1/junit"],
+                                           "version_id": "attempt-1", "sha256": "0" * 64}}).encode() + b"\n"
+        payload = report_declaration(malformed, report)
+        payload["idempotency_key"] = "malformed-report-reference"
+        session = self.start(malformed, report, payload=payload)
+        self.uploaded(session, malformed, report)
+        self.assertEqual(self.request("POST", BASE + "/upload-sessions/" +
+                                      session.json()["session_id"] + "/finalize").status_code, 422)
+        self.assertIsNone(self.manifest(session.json()["session_id"]))
 
     def test_case_02(self):
         raw = records("r1")

@@ -1,0 +1,398 @@
+"""Original SSM membership, native join/readiness and shared-node isolation."""
+
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from harness_jobs.identity import OperationRefused
+from superplane_executor.workspace import Workspace
+
+from app.services import management_nodes as nodes
+from app.services.direct_execution import IssueWorkspace
+from app.services.nebius_execution import IssueNebiusProvider
+
+
+@pytest.fixture
+def allocation(monkeypatch):
+    name = "mi-" + "1" * 17
+    arn = "arn:aws:eks:us-east-1:123456789012:cluster/platform"
+    target = {
+        "cluster_id": "cluster-w1",
+        "cluster_arn": arn,
+        "namespace": "sp-w1",
+        "endpoint": "https://management.example",
+        "membership_credential": {"workspace_id": "w1"},
+        "platform_eligible": True,
+    }
+    operation = SimpleNamespace(
+        grant=SimpleNamespace(lease=SimpleNamespace(workspace_id="w1")),
+        request=SimpleNamespace(parameters={}),
+    )
+    context = SimpleNamespace(
+        target=target,
+        operation=operation,
+        verify=AsyncMock(),
+        intent=SimpleNamespace(workspace_id="w1"),
+    )
+    monkeypatch.setattr(
+        "app.services.direct_execution.settings.superplane_management_api_server",
+        target["endpoint"],
+    )
+    workspace = IssueWorkspace(context)
+    provider = object.__new__(IssueNebiusProvider)
+    provider.context, provider.workspace = context, workspace
+    provider.plan = SimpleNamespace(
+        cluster_name="capacity-w1",
+        data={"cluster_arn": arn, "node_count": 1, "workload": {"gpu_count": 1}},
+        hybrid={"nodes": [{"gateway_vpc_ip": "10.20.0.5"}]},
+        region_bindings=[{"region": "us-east-1"}],
+    )
+    provider.meta = {
+        "allocated_instance_ids": ["i-" + "2" * 17],
+        "activations": {"0": {"activation_id": "original-activation"}},
+    }
+    provider.aws = AsyncMock(
+        return_value={
+            "InstanceInformationList": [
+                {
+                    "ActivationId": "original-activation",
+                    "ResourceType": "ManagedInstance",
+                    "InstanceId": name,
+                }
+            ]
+        }
+    )
+    provider.save = AsyncMock()
+    workspace.provider = provider
+    node = {
+        "apiVersion": "v1",
+        "kind": "Node",
+        "metadata": {
+            "name": name,
+            "uid": "original-uid",
+            "resourceVersion": "9",
+            "labels": {
+                "eks.amazonaws.com/compute-type": "hybrid",
+                "topology.kubernetes.io/region": "us-east-1",
+                "topology.kubernetes.io/zone": "us-east-1a",
+            },
+        },
+        "spec": {"providerID": "eks-hybrid:///us-east-1/platform/" + name},
+        "status": {
+            "addresses": [{"type": "InternalIP", "address": "10.20.0.5"}],
+            "conditions": [{"type": "Ready", "status": "True"}],
+            "allocatable": {"nvidia.com/gpu": "1"},
+        },
+    }
+    calls = []
+
+    async def transport(ctx, method, path, **kwargs):
+        calls.append((method, path, kwargs))
+        if "certificatesigningrequests" in path:
+            return httpx.Response(200, json={"items": []})
+        assert path == "/api/v1/nodes/" + name
+        if method == "PATCH":
+            patch = kwargs["body"]
+            assert patch[:3] == [
+                {"op": "test", "path": "/metadata/uid", "value": "original-uid"},
+                {
+                    "op": "test",
+                    "path": "/spec/providerID",
+                    "value": node["spec"]["providerID"],
+                },
+                {"op": "test", "path": "/metadata/resourceVersion", "value": "9"},
+            ]
+            node["metadata"]["labels"] = patch[3]["value"]
+        return httpx.Response(200, json=deepcopy(node))
+
+    monkeypatch.setattr(nodes, "request", transport)
+    return provider, node, calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "retained",
+    [{}, {"activations": {}}, {"activations": {"1": {"activation_id": "sibling"}}}],
+)
+async def test_prejoin_cleanup_needs_no_node_authority(allocation, retained):
+    provider, _, calls = allocation
+    provider.meta = deepcopy(retained)
+    await nodes.delete(provider, 0)
+    provider.aws.assert_not_awaited()
+    provider.save.assert_not_awaited()
+    assert calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intent", [{}, {"state": "creating"}])
+async def test_uncertain_activation_refuses_node_cleanup(allocation, intent):
+    provider, _, calls = allocation
+    provider.meta["activations"]["0"] = intent
+    with pytest.raises(OperationRefused, match="Original activation is unavailable"):
+        await nodes.delete(provider, 0)
+    provider.aws.assert_not_awaited()
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_saved_node_without_activation_refuses_cleanup(allocation):
+    provider, _, calls = allocation
+    await provider.observe_node(0)
+    provider.meta.pop("activations")
+    calls.clear()
+    provider.aws.reset_mock()
+    with pytest.raises(
+        OperationRefused, match="Node is outside the original allocation"
+    ):
+        await nodes.delete(provider, 0)
+    provider.aws.assert_not_awaited()
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_original_join_prepare_ready_and_delete(allocation):
+    provider, node, calls = allocation
+    receipt = await provider.observe_node(0)
+    assert receipt["uid"] == "original-uid"
+    assert receipt["instance_id"] == "i-" + "2" * 17
+    assert provider.aws.call_args.kwargs["Filters"] == [
+        {"Key": "ActivationIds", "Values": ["original-activation"]}
+    ]
+    assert await nodes.prepare(provider, 0)
+    instance = {
+        "InstanceId": receipt["instance_id"],
+        "SuperplaneRegion": "us-east-1",
+        "Placement": {"AvailabilityZone": "us-east-1a"},
+        "SuperplaneHybridNode": {
+            "managed_instance_id": receipt["name"],
+            "node_uid": receipt["uid"],
+        },
+    }
+    assert await provider.workspace.ready_nodes(
+        provider.context.operation, provider.context.target, provider.plan, [instance]
+    )
+    assert await provider.workspace.verified_nodes(
+        provider.context.operation, provider.context.target, provider.plan, [instance]
+    ) == {
+        receipt["name"]: (
+            receipt["uid"],
+            receipt["provider_id"],
+            "us-east-1",
+            "us-east-1a",
+            receipt["instance_id"],
+        )
+    }
+    provider.plan.data["provider_account_id"] = "123456789012"
+    instance["State"] = {"Name": "running"}
+    provider.instances = AsyncMock(return_value=[instance])
+    pod = {"metadata": {"uid": "pod-w1"}, "spec": {"nodeName": receipt["name"]}}
+    placement = await provider.verify_pod_allocation(
+        provider.context.operation,
+        provider.context.target,
+        provider.plan,
+        pod,
+        provider.context.verify,
+    )
+    assert placement[1:4] == ("pod-w1", receipt["name"], "original-uid")
+    pod["spec"]["nodeName"] = "platform-node"
+    with pytest.raises(OperationRefused):
+        await provider.verify_pod_allocation(
+            provider.context.operation,
+            provider.context.target,
+            provider.plan,
+            pod,
+            provider.context.verify,
+        )
+    node["status"]["allocatable"]["nvidia.com/gpu"] = "0"
+    assert not await provider.workspace.ready_nodes(
+        provider.context.operation, provider.context.target, provider.plan, [instance]
+    )
+    await nodes.delete(provider, 0)
+    deletion = next(c for c in calls if c[0] == "DELETE")
+    assert deletion[2]["body"]["preconditions"] == {
+        "uid": "original-uid",
+        "resourceVersion": "9",
+    }
+    assert node["metadata"]["labels"]["eks.amazonaws.com/compute-type"] == "hybrid"
+
+
+@pytest.mark.asyncio
+async def test_original_finalize_observation_prepares_before_gpu_readiness(
+    allocation, monkeypatch
+):
+    from contextlib import asynccontextmanager
+    from app.services import nebius_execution
+
+    provider, node, calls = allocation
+
+    @asynccontextmanager
+    async def acquire():
+        yield object()
+
+    provider.execution_pool = SimpleNamespace(acquire=acquire)
+    provider.context.runtime = SimpleNamespace(observe=AsyncMock())
+    provider.plan.data["max_gpus_per_node"] = 1
+    monkeypatch.setattr(
+        nebius_execution,
+        "read_call",
+        AsyncMock(return_value=SimpleNamespace(outcome=None)),
+    )
+    row = {"operation_kind": "finalize-node-0", "idempotency_key": "original-finalize"}
+    result = {"managed_node_id": node["metadata"]["name"]}
+    node["status"]["allocatable"]["nvidia.com/gpu"] = "0"
+    assert await nebius_execution.observe(provider, row, "SUCCEEDED", result) is None
+    assert any(c[0] == "PATCH" for c in calls)
+    provider.context.runtime.observe.assert_not_awaited()
+    node["status"]["allocatable"]["nvidia.com/gpu"] = "1"
+    assert await nebius_execution.observe(provider, row, "SUCCEEDED", result) is True
+    provider.context.runtime.observe.assert_awaited_once()
+    assert sum(c[0] == "PATCH" for c in calls) == 1
+
+
+@pytest.mark.parametrize(
+    "change", [None, "node_uid", "name", "multiple", "outside", "ipv6", "owner"]
+)
+def test_cilium_range_requires_one_original_node_owned_slice(change):
+    receipt = {"name": "mi-" + "1" * 17, "uid": "original-node"}
+    document = {
+        "metadata": {
+            "name": receipt["name"],
+            "uid": "cilium-uid",
+            "ownerReferences": [
+                {
+                    "apiVersion": "v1",
+                    "kind": "Node",
+                    "name": receipt["name"],
+                    "uid": receipt["uid"],
+                }
+            ],
+        },
+        "spec": {"ipam": {"podCIDRs": ["10.211.0.0/24"]}},
+    }
+    if change == "node_uid":
+        document["metadata"]["ownerReferences"][0]["uid"] = "replacement"
+    elif change == "name":
+        document["metadata"]["name"] = "mi-" + "2" * 17
+    elif change == "multiple":
+        document["spec"]["ipam"]["podCIDRs"].append("10.211.1.0/24")
+    elif change == "outside":
+        document["spec"]["ipam"]["podCIDRs"] = ["10.212.0.0/24"]
+    elif change == "ipv6":
+        document["spec"]["ipam"]["podCIDRs"] = ["fd00::/64"]
+    elif change == "owner":
+        document["metadata"]["ownerReferences"] = []
+    if change is None:
+        assert nodes.validate_pod_range(document, receipt, "10.211.0.0/22") == {
+            "node_name": receipt["name"],
+            "node_uid": receipt["uid"],
+            "cilium_node_uid": "cilium-uid",
+            "pod_cidr": "10.211.0.0/24",
+        }
+    else:
+        with pytest.raises(OperationRefused):
+            nodes.validate_pod_range(document, receipt, "10.211.0.0/22")
+
+
+@pytest.mark.asyncio
+async def test_finalize_pod_route_waits_for_exact_gateway_receipt(monkeypatch):
+    from app.services import nebius_execution
+
+    binding = {
+        "node_name": "mi-" + "1" * 17,
+        "node_uid": "node-uid",
+        "cilium_node_uid": "cilium-uid",
+        "pod_cidr": "10.211.0.0/24",
+    }
+    monkeypatch.setattr(nodes, "pod_range", AsyncMock(return_value=binding))
+    monkeypatch.setattr(
+        nebius_execution, "gateway_command", lambda *a, **kw: ("exact-command", {})
+    )
+    request = "11111111-1111-4111-8111-111111111111"
+    gateway = "i-" + "2" * 17
+    provider = SimpleNamespace(
+        plan=SimpleNamespace(hybrid={"gateway": {"instance_id": gateway}}),
+        scope={"operation_id": "original"},
+        meta={},
+        save=AsyncMock(),
+        aws=AsyncMock(),
+    )
+    provider.aws.return_value = {"Command": {"CommandId": request}}
+    assert not await nebius_execution.prepare_pod_route(provider, 0)
+    assert provider.aws.call_args.kwargs["Parameters"]["commands"] == ["exact-command"]
+    provider.aws.return_value = {
+        "CommandId": request,
+        "InstanceId": gateway,
+        "Status": "InProgress",
+    }
+    assert not await nebius_execution.prepare_pod_route(provider, 0)
+    provider.aws.return_value = {
+        "CommandId": request,
+        "InstanceId": gateway,
+        "Status": "Success",
+        "ResponseCode": 0,
+        "StandardOutputContent": '{"status":"gateway-pod-route-configured","pod_cidr":"10.211.0.0/24"}',
+    }
+    assert await nebius_execution.prepare_pod_route(provider, 0)
+    assert provider.meta["pod_routes"]["0"]["configured"]
+    provider.aws.return_value["StandardOutputContent"] = (
+        '{"status":"gateway-pod-route-configured","pod_cidr":"10.211.1.0/24"}'
+    )
+    with pytest.raises(OperationRefused):
+        await nebius_execution.prepare_pod_route(provider, 0)
+    assert [a.args[:2] for a in provider.aws.call_args_list].count(
+        ("ssm", "send_command")
+    ) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name", ["platform-node", "mi-" + "3" * 17, "mi-" + "1" * 17 + "/../platform"]
+)
+async def test_never_reads_or_mutates_platform_or_w2_nodes(allocation, name):
+    provider, _, calls = allocation
+    with pytest.raises(OperationRefused):
+        await provider.workspace.request(
+            provider.context.operation,
+            provider.context.target,
+            "GET",
+            "/api/v1/nodes/" + name,
+        )
+    assert calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changed", ["uid", "provider", "workspace", "capacity", "address"]
+)
+async def test_changed_node_or_foreign_labels_refuse_before_mutation(
+    allocation, changed
+):
+    provider, node, calls = allocation
+    await provider.observe_node(0)
+    if changed == "uid":
+        node["metadata"]["uid"] = "replacement"
+    elif changed == "provider":
+        node["spec"]["providerID"] = "aws:///us-east-1a/i-33333333333333333"
+    elif changed == "address":
+        node["status"]["addresses"][0]["address"] = "10.20.0.6"
+    else:
+        node["metadata"]["labels"]["superplane.ai/" + changed] = "w2"
+    with pytest.raises((OperationRefused, ValueError)):
+        await nodes.prepare(provider, 0)
+    with pytest.raises((OperationRefused, ValueError)):
+        await nodes.delete(provider, 0)
+    assert not any(c[0] in {"PATCH", "PUT", "DELETE"} for c in calls)
+
+
+@pytest.mark.asyncio
+async def test_gpu_readiness_and_default_shared_authority_remain_closed(allocation):
+    provider, node, _ = allocation
+    with pytest.raises(OperationRefused):
+        Workspace.require_dedicated_node_authority(provider.context.target)
+    provider.context.target["platform_eligible"] = False
+    with pytest.raises(OperationRefused):
+        await provider.workspace.ready_nodes(
+            provider.context.operation, provider.context.target, provider.plan, []
+        )

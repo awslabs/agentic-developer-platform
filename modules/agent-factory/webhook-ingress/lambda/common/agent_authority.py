@@ -262,6 +262,24 @@ def provision_human_dispatch(
             final["arrived_at"] = prior.get("arrived_at", {}).get(
                 "S", final["arrived_at"]
             )
+        if persona == "superplane-operator":
+            from common.repository_context import lookup_context, restore_snapshot
+            from common.sqs_publisher import prepare_envelope
+
+            context_base = dict(final)
+
+            # Enrichment belongs to the final queue body BEFORE its digest.
+            # Redelivery reuses the first snapshot, including legacy absence;
+            # changing Product names or a lookup outage must not break replay.
+            if prior is not None:
+                original = _read(ddb, table, pk, f"EXEC#{invocation}")
+                if original is None:
+                    raise AuthorityProvisionError("protected dispatch unavailable")
+                restore_snapshot(final, original)
+            else:
+                final["repository_context"] = lookup_context(final, event)
+            # Finalize queue size before sealing; publication cannot truncate later.
+            final = prepare_envelope(final)
         # Root lineage is newly authorized by this actual human event. Advisory
         # parent pointers remain advisory; the chain binds to this event.
         digest = _digest(final)
@@ -284,6 +302,15 @@ def provision_human_dispatch(
             },
             "chain_depth": {"N": "0"},
         }
+        if persona == "superplane-operator" and "repository_context" in final:
+            execution["repository_context"] = {
+                "S": json.dumps(
+                    final["repository_context"],
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=True,
+                )
+            }
         # PMM-07: a `/model` directive on the human's comment is protected
         # execution metadata for THIS invocation only, written from the same
         # transaction that establishes the authority so a worker cannot assert
@@ -417,11 +444,24 @@ def provision_human_dispatch(
         try:
             ddb.transact_write_items(TransactItems=transaction)
         except (ClientError, BotoCoreError):
-            if _read(ddb, table, f"INVOCATION#{invocation}", "DISPATCH") != lookup:
+            committed = _read(ddb, table, f"INVOCATION#{invocation}", "DISPATCH")
+            current = _read(ddb, table, pk, f"EXEC#{invocation}")
+            if (
+                persona == "superplane-operator"
+                and committed is not None
+                and current is not None
+            ):
+                # Concurrent first deliveries may observe different optional
+                # lookup outcomes. Adopt only the winning context, then retain
+                # the existing exact digest/authority comparisons for all else.
+                final = dict(context_base)
+                restore_snapshot(final, current)
+                final = prepare_envelope(final)
+                lookup["envelope_digest"] = {"S": _digest(final)}
+            if committed != lookup:
                 raise AuthorityProvisionError(
                     "protected dispatch conflict or unavailable"
                 ) from None
-            current = _read(ddb, table, pk, f"EXEC#{invocation}")
             if current is None or current.get("status", {}).get("S") not in {
                 "pending",
                 "active",

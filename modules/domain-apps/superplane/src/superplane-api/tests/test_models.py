@@ -199,6 +199,9 @@ def test_all_tables_registered():
         "node_pools",
         "nodes",
         "deployments",
+        "capacity_requests",
+        "capacity_allocations",
+        "capacity_slots",
         "events",
         "credential_registry",
         "cluster_vault_assignments",
@@ -258,8 +261,12 @@ def test_all_tables_registered():
         "controller_deployment_operations",
         "controller_batch_results",
         "controller_cleanup_bindings",
+        "cluster_registration_requests",
+        "controller_serving_results",
+        "controller_operation_reports",
         "controller_workload_submissions",
         "controller_node_commands",
+        "controller_hybrid_activations",
         "controller_cleanup_snapshots",
         "controller_executions",
         "controller_provider_requests",
@@ -443,7 +450,9 @@ class TestCredentialRecordsHoldAReferenceNotSecretMaterial:
                     "secret_arn",
                     "secret_arns_json",
                 }:
-                    offenders.append(f"{source_path.relative_to(app_root)}:{node.lineno}")
+                    offenders.append(
+                        f"{source_path.relative_to(app_root)}:{node.lineno}"
+                    )
 
         assert not offenders, (
             "application reads copied secret-ARN fields instead of ADP credential "

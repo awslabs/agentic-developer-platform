@@ -1,5 +1,79 @@
 # Parser isolation: interim source boundary and remaining acceptance
 
+## Structural engine declaration
+
+The existing grouped release may declare `scip-v1` only with a retained
+`product-parser-qualification/v1` receipt from real Kubernetes fixture Jobs.
+Set protected `ADP_PRODUCT_PARSER_QUALIFICATION_URI` and
+`ADP_PRODUCT_PARSER_QUALIFICATION_SHA256` to its exact evidence object and digest;
+the object must be below `product-context/parser/` in the selected release
+receipt bucket. A flag alone cannot enable the engine.
+
+Qualification must be less than 24 hours old, bind the parser digest to the
+selected ingestion source revision and target registry/cluster, and demonstrate
+Python and TypeScript fixture facts, hard deadline enforcement and deletion of
+all original Jobs. It must retain process and network denial observations and
+UID/spec digests of the deny-all policy and dedicated NodeClass/NodePool. The
+release verifier compares those bindings with live isolation and checks Door,
+ingestion and Gateway images/schema before writing the engine ConfigMap. All
+serving Gateway writers must read back the qualified parser image.
+
+Runtime qualification is preparation, not Product indexing acceptance. Native
+configuration/indexing admission and budget gates still apply. Full publication
+requires successful outputs for every detected supported language family;
+a crashed language indexer cannot be hidden by another language's success.
+Source-only external references and dynamic calls retain explicit uncertainty.
+The inline publication limit is 2,048 records; larger repositories use bounded
+partitioning and [paged publication](paged-structure-publication.md). A successful
+full publication is still required for repository acceptance.
+
+## Product structural runtime
+
+Product ingestion has a separate, disabled-by-default Kubernetes backend in
+`product_parser_backend.py`. Its callback checks the current native indexing
+operation, Product configuration revision, source grant and ingestion attempt.
+The Gateway reserves the Job in the attempt metadata before creating it. An
+uncertain creation can be observed on retry; it cannot create another Job.
+
+The prepared parser namespace denies all ingress and egress. Source bytes pass
+through a fixed API exec command to a staging init container. The parser init
+container receives read-only source/input mounts and no tokens, credentials or
+shared volumes. Output export begins after the parser container terminates.
+Image, Pod ownership, mounts, permissions and resource bounds are checked on
+every transfer. Cleanup deletes only the original Job UID; its hard deadline
+also covers an interrupted worker. Cleanup can finish after source revocation
+without authorizing another parse or releasing any source/result bytes.
+
+This backend indexes Python and TypeScript/JavaScript source without downloading
+dependencies. Unresolved external and dynamic calls remain unknown. Inline
+publication retains its 4 MiB evidence and 2,048-record limits. Larger results
+use the bounded page protocol; callback requests and displayed neighborhoods
+remain bounded independently of the complete publication. Map display remains bounded to 200 components and reports truncation.
+The connected Coach revision measured 1,307 records, 354 known calls, 261,751
+source-evidence bytes and approximately 1.94 MB of qualified record JSON.
+These offline measurements establish sizing only, not live acceptance.
+A repository exceeding the paged protocol bounds must fail explicitly; it must
+not be reported as fully indexed.
+
+Preparation uses `product_structure_parser_prepared`, which defaults to false.
+Jobs select dedicated `adp.io/product-parser=isolated-v1` capacity. For EKS,
+`product_parser_nodes` creates a separate, tainted NodeClass/NodePool with
+`DefaultDeny`, network-policy logs and a process limit, using an existing node
+role. It scales down when empty. The namespace admits at most two parser Pods.
+This label describes prepared capacity, not completed runtime qualification;
+the release check must verify the actual node and network denial. No shared
+validation or transformation pool is relabeled or reused.
+The parser image uses the existing ingestion builder/repository with a distinct
+`parser-<source revision>` tag. It never replaces a serving ingestion tag.
+Preparation and merged source are not engine activation. Before declaring
+`scip-v1`, verify the built image, real Kubernetes transfer, enforced network
+denial, absence of credentials, timeout cleanup, and the admission contracts.
+Then verify native publication for the selected Product as the final acceptance
+step. The engine release allowlist remains closed until runtime qualification
+is supplied.
+
+## Historical legacy boundary
+
 PR #6069 is an interim fail-closed repair for #6059. It does not complete #6059
 or authorize deployment. Production has no canonical grant issuer and refuses
 structural parsing. Even with injected test grants, ingestion refuses external

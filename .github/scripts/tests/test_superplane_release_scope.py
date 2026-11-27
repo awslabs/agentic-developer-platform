@@ -306,22 +306,31 @@ def test_dispatch_only_builds_require_protected_configuration_on_automatic_relea
         (ROOT / ".github/workflows/superplane-paid-worker-build.yml").read_text(),
         Loader=yaml.BaseLoader,
     )
-    executor_env = executor["jobs"]["build"]["env"]
-    paid_env = paid["jobs"]["build"]["env"]
+    executor_env = next(
+        step["env"]
+        for step in executor["jobs"]["build"]["steps"]
+        if step.get("name") == "Resolve AWS deployment settings"
+    )
+    paid_env = next(
+        step["env"]
+        for step in paid["jobs"]["build"]["steps"]
+        if step.get("name") == "Resolve AWS deployment settings"
+    )
     for environment in (executor_env, paid_env):
-        assert "vars.ADP_ACCOUNT_ID" in (
-            environment.get("ACCOUNT_ID") or environment.get("BUILD_ACCOUNT")
+        assert "env.ADP_ACCOUNT_ID" in (
+            environment.get("CONFIG_ACCOUNT_ID")
+            or environment.get("CONFIG_BUILD_ACCOUNT")
         )
-        assert "vars.ADP_SUPERPLANE_PYTHON_IMAGE" in (
-            environment.get("PYTHON_IMAGE") or ""
+        assert "env.ADP_SUPERPLANE_PYTHON_IMAGE" in (
+            environment.get("CONFIG_PYTHON_IMAGE") or ""
         )
-    assert "vars.ADP_SUPERPLANE_EXECUTOR_PROJECT" in executor_env["PROJECT_NAME"]
-    assert "vars.ADP_STATE_BUCKET" in executor_env["STATE_BUCKET"]
+    assert "env.ADP_SUPERPLANE_EXECUTOR_PROJECT" in executor_env["CONFIG_PROJECT_NAME"]
+    assert "env.ADP_STATE_BUCKET" in executor_env["CONFIG_STATE_BUCKET"]
     assert '--source-sha "$GITHUB_SHA"' in paid["jobs"]["build"]["steps"][-2]["run"]
 
 
 @pytest.mark.parametrize("build", ["executor", "paid-worker"])
-def test_missing_protected_build_configuration_fails_before_checkout(build):
+def test_missing_aws_build_configuration_fails_before_dispatch(build):
     workflow = yaml.load(
         (ROOT / f".github/workflows/superplane-{build}-build.yml").read_text(),
         Loader=yaml.BaseLoader,
@@ -332,11 +341,18 @@ def test_missing_protected_build_configuration_fails_before_checkout(build):
         for step in steps
         if step.get("name") == "Require existing scoped build configuration"
     )
-    assert steps.index(guard) < next(
+    config_index = next(
         index
         for index, step in enumerate(steps)
-        if step.get("uses", "").startswith("actions/checkout@")
+        if step.get("name") == "Resolve AWS deployment settings"
     )
+    dispatch_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("uses") == "./.github/actions/codebuild-run"
+        or "build_paid_worker.py" in step.get("run", "")
+    )
+    assert config_index < steps.index(guard) < dispatch_index
     values = dict(
         os.environ,
         ACCOUNT_ID="111122223333",
@@ -422,6 +438,7 @@ def test_privileged_coordinator_checks_source_and_identity_before_setup():
             index
             for index, step in enumerate(steps)
             if step.get("uses", "").startswith("./.github/actions/trusted-")
+            or step.get("uses") == "./.github/actions/aws-workflow-config"
         )
         setup = next(
             index

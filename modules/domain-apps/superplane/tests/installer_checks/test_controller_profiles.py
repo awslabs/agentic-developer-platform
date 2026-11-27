@@ -7,14 +7,193 @@ import pytest
 
 from installation.config import Refusal, validate
 from installation.controller_profiles import (
+    MAX_POLICY_BYTES,
     PATH,
+    policy_environment,
     policy,
     projection,
     selected_profiles,
+    validate_profiles,
     verify_cluster_profiles,
     verify_result,
 )
 from installation.manifests import render
+
+
+def _with_registered_profile(environment):
+    tenant = environment["controller_profiles"]["tenants"][environment["org_id"]]
+    tenant["registered_profiles"] = {
+        "approved-spot": {
+            "binding": {
+                "aws_account_id": "000000000002",
+                "region": "us-west-2",
+                "cluster_arn": "arn:aws:eks:us-west-2:000000000002:cluster/existing",
+                "endpoint": "https://existing.example.invalid",
+                "namespace": "inference",
+                "namespace_uid": "00000000-0000-4000-8000-000000000001",
+                "cluster_created_at": "2026-01-01T00:00:00+00:00",
+                "product_id": "fixture-product",
+                "project_id": "fixture-project",
+                "credential_reference_id": "00000000-0000-4000-8000-000000000002",
+                "role_arn": "arn:aws:iam::000000000002:role/example",
+            },
+            "plan": {
+                "provider": "aws",
+                "spot": True,
+                "region": "us-west-2",
+                "node_count": 1,
+                "physical_gpus": 1,
+                "max_cost_micros": 100_000,
+                "max_runtime_seconds": 900,
+                "model_options": {"model_name": "fixture/model"},
+                "workload": {"kind": "serving"},
+            },
+        }
+    }
+    return tenant
+
+
+def _with_nebius_profile(environment):
+    tenant = _with_registered_profile(environment)
+    profile = tenant["registered_profiles"].pop("approved-spot")
+    profile["plan"].update(
+        provider="nebius",
+        spot=False,
+        region="eu-north1",
+        node_count=2,
+        physical_gpus=1,
+        max_gpus_per_node=1,
+        accelerators=["H100:1"],
+        cpus=16,
+        memory_gb=200,
+        disk_size=100,
+        batch_parallelism=2,
+        model_options={},
+        workload={"kind": "batch"},
+        hybrid={},
+        compute_connection={
+            "provider": "nebius",
+            "credential_id": "00000000-0000-4000-8000-000000000004",
+            "tenant_id": "tenant-fixture0001",
+            "project_id": "project-fixture0001",
+        },
+    )
+    tenant["registered_profiles"]["approved-nebius"] = profile
+    return profile
+
+
+def test_registered_nebius_policy_projects_shared_contract_without_provider_defaults(
+    environment,
+):
+    profile = _with_nebius_profile(environment)
+    encoded = json.loads(projection(environment)["content"])
+    assert (
+        encoded["tenants"][environment["org_id"]]["registered_profiles"][
+            "approved-nebius"
+        ]
+        == profile
+    )
+    profile["plan"]["spot"] = True
+    assert (
+        json.loads(policy(environment))["tenants"][environment["org_id"]][
+            "registered_profiles"
+        ]["approved-nebius"]["plan"]["spot"]
+        is True
+    )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["foreign_binding", "credential", "spot", "parallelism", "gpu", "provider_secret"],
+)
+def test_registered_nebius_installer_reuses_closed_shared_validator(environment, fault):
+    profile = _with_nebius_profile(environment)
+    if fault == "foreign_binding":
+        profile["binding"]["role_arn"] = "arn:aws:iam::999999999999:role/foreign"
+    if fault == "credential":
+        profile["plan"]["compute_connection"]["credential_id"] = "invalid"
+    if fault == "spot":
+        profile["plan"]["spot"] = "false"
+    if fault == "parallelism":
+        profile["plan"]["batch_parallelism"] = 3
+    if fault == "gpu":
+        profile["plan"]["physical_gpus"] = 2
+    if fault == "provider_secret":
+        profile["plan"]["compute_connection"]["key"] = "must-not-be-installed"
+    with pytest.raises(Refusal, match="registered Nebius profile"):
+        policy(environment)
+
+
+def test_registered_spot_profiles_share_existing_policy_without_workspace_edits(
+    environment, release
+):
+    selected = selected_profiles(environment).copy()
+    tenant = _with_registered_profile(environment)
+    validate(environment, release)
+    validate_profiles(environment, control_plane_only=False)
+    assert selected_profiles(environment) == selected
+    assert policy(environment) == policy(environment)
+    assert (
+        json.loads(projection(environment)["content"])["tenants"][
+            environment["org_id"]
+        ]["registered_profiles"]
+        == tenant["registered_profiles"]
+    )
+
+
+def test_registered_only_selector_needs_no_workspace_or_incarnation_edit(
+    environment, release
+):
+    tenant = _with_registered_profile(environment)
+    tenant["workspaces"] = {}
+    profile = tenant["registered_profiles"]["approved-spot"]
+    profile["selector"] = {
+        field: profile["binding"][field]
+        for field in (
+            "aws_account_id",
+            "product_id",
+            "project_id",
+            "credential_reference_id",
+            "role_arn",
+        )
+    }
+    del profile["binding"]
+    validate(environment, release)
+    validate_profiles(environment, control_plane_only=False)
+    assert selected_profiles(environment) == {}
+    assert projection(environment) == projection(environment)
+    profile["selector"]["role_arn"] = "arn:aws:iam::000000000003:role/other"
+    with pytest.raises(Refusal):
+        validate(environment, release)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    ["spot", "budget", "target", "account", "role", "endpoint", "port", "disabled"],
+)
+def test_registered_profile_rejects_incomplete_or_disabled_config(
+    environment, release, invalid
+):
+    tenant = _with_registered_profile(environment)
+    profile = tenant["registered_profiles"]["approved-spot"]
+    if invalid == "spot":
+        profile["plan"]["spot"] = False
+    elif invalid == "budget":
+        profile["plan"]["max_cost_micros"] = 0
+    elif invalid == "target":
+        profile["binding"]["namespace_uid"] = ""
+    elif invalid == "account":
+        profile["binding"]["aws_account_id"] = "000000000003"
+    elif invalid == "role":
+        profile["binding"]["role_arn"] = "arn:aws:iam::000000000003:role/example"
+    elif invalid == "endpoint":
+        profile["binding"]["endpoint"] = "http://existing.example.invalid"
+    elif invalid == "port":
+        profile["binding"]["endpoint"] = "https://existing.example.invalid:bad"
+    else:
+        environment["controller_profiles"] = None
+    with pytest.raises(Refusal):
+        validate(environment, release)
 
 
 def test_installed_gpu_requirements_do_not_need_a_preselected_machine(
@@ -156,7 +335,7 @@ def test_full_install_refuses_missing_or_unpinned_serving_policy(
     elif failure == "workspace":
         tenant["workspaces"] = {}
     else:
-        profile["workload"]["args"] = ["x" * 65536]
+        profile["workload"]["args"] = ["x" * MAX_POLICY_BYTES]
     with pytest.raises(Refusal):
         validate(environment, release)
 
@@ -295,6 +474,8 @@ def test_changed_or_unvalidated_image_report_cannot_verify_installed_policy(
         {"sha256": "0" * 64},
         {"validated": False},
         {"workload_ready": True},
+        {"profiles": 0},
+        {"profiles": 2},
     ):
         with pytest.raises(Refusal):
             verify_result({**result, **change}, environment)
@@ -335,3 +516,50 @@ def test_network_probe_profile_requires_reviewed_service_and_image(
             policy(environment)
     else:
         assert json.loads(policy(environment)) == environment["controller_profiles"]
+
+
+def test_registered_batch_profile_requires_empty_model_options(environment):
+    tenant = _with_registered_profile(environment)
+    plan = tenant["registered_profiles"]["approved-spot"]["plan"]
+    plan["workload"]["kind"] = "batch"
+    plan["model_options"] = {}
+    validate_profiles(environment, control_plane_only=False)
+    plan["model_options"] = {"model_name": "unrequested/model"}
+    with pytest.raises(Refusal):
+        validate_profiles(environment, control_plane_only=False)
+
+
+def test_supported_catalog_larger_than_process_string_is_transportable(environment):
+    import os
+    import subprocess
+    import sys
+
+    tenant = environment["controller_profiles"]["tenants"][environment["org_id"]]
+    profiles = tenant["workspaces"][environment["workspace_id"]]
+    original = copy.deepcopy(profiles["approved-model"])
+    for index in range(70):
+        profiles[f"model-{index}"] = copy.deepcopy(original)
+    encoded = policy(environment)
+    assert 131072 < len(encoded.encode()) <= MAX_POLICY_BYTES
+    values = policy_environment(encoded)
+    # A real process spawn detects Linux E2BIG, which mocked probes would miss.
+    result = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "import os; print(''.join(os.environ['SUPERPLANE_INSTALLATION_PROFILE_'+str(i)] for i in range(int(os.environ['SUPERPLANE_INSTALLATION_PROFILE_CHUNKS']))))",
+        ],
+        env={**os.environ, **values},
+        text=True,
+    )
+    assert json.loads(result) == environment["controller_profiles"]
+    assert max(len(value.encode()) for value in values.values()) <= 65536
+
+
+def test_profile_transport_preserves_small_policy_and_refuses_unsupported_size(
+    environment,
+):
+    encoded = policy(environment)
+    assert policy_environment(encoded) == {"SUPERPLANE_INSTALLATION_PROFILES": encoded}
+    with pytest.raises(Refusal, match="API bound"):
+        policy_environment("x" * (MAX_POLICY_BYTES + 1))

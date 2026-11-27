@@ -1,0 +1,532 @@
+{
+  "version": 2,
+  "issue": 10284,
+  "updated_at": "2026-11-22T15:14:34.138Z",
+  "node_address": "adp-insights-unified-7295/epic-7295/w5/source-selection",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "plan": [
+    {
+      "id": "selection",
+      "title": "Select exactly the supported pipeline sources a Product needs",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "rejection",
+      "title": "Reject invalid and unauthorized selections without side effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "recovery",
+      "title": "Resume the same logical collection without duplicate committed data",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "coverage",
+      "title": "Publish and read only complete, authorized selected coverage",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "product",
+      "title": "Show selected pipeline history without mixing Product scopes",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c2",
+        "AC-05-t1",
+        "AC-05-t2",
+        "R1-c1",
+        "R1-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "ci-diagnosis",
+      "title": "Identify the cause of the reported required-check failure",
+      "status": "done",
+      "taskIds": [
+        "CI-failure-diagnosis",
+        "CI-shard14-diagnosis"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Accept independent supported bindings in read-only preparation and job admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py"
+      ],
+      "note": "Prior completion retained; implementation unchanged by this repair batch.",
+      "planStep": {
+        "id": "selection",
+        "title": "Select exactly the supported pipeline sources a Product needs"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged by this repair batch."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Carry the admitted selection through collector and pipeline publication",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no collector or publisher edits.",
+      "planStep": {
+        "id": "selection",
+        "title": "Select exactly the supported pipeline sources a Product needs"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no collector or publisher edits."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway API fixtures for single, repeated-provider and paired admission and read-only preparation",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "On the merged tree, after staging canonical contracts, ran python -m pytest tests/products/test_collection_jobs.py tests/insights/test_pipeline_route.py -q --tb=short -m 'not live_only and not chat_ports' --timeout=60 from modules/gateway with Python 3.12, CI=true, AWS_DEFAULT_REGION=us-east-1 and BG_TEST_POSTGRES_URI unset: 103 passed, 3 Go recovery cases skipped.",
+      "planStep": {
+        "id": "selection",
+        "title": "Select exactly the supported pipeline sources a Product needs"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "On the merged tree, after staging canonical contracts, ran python -m pytest tests/products/test_collection_jobs.py tests/insights/test_pipeline_route.py -q --tb=short -m 'not live_only and not chat_ports' --timeout=60 from modules/gateway with Python 3.12, CI=true, AWS_DEFAULT_REGION=us-east-1 and BG_TEST_POSTGRES_URI unset: 103 passed, 3 Go recovery cases skipped."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run collector and publisher integration fixtures for the exact admitted set",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Publisher fixtures passed within the fresh 283-test Insights suite. Prior collector verification retained; Go tests were not rerun.",
+      "planStep": {
+        "id": "selection",
+        "title": "Select exactly the supported pipeline sources a Product needs"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Publisher fixtures passed within the fresh 283-test Insights suite. Prior collector verification retained; Go tests were not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject invalid or unauthorized selections before creating child work",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "rejection",
+        "title": "Reject invalid and unauthorized selections without side effects"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert empty selection rejects without child or provider reads using API fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed in the fresh merged-tree Gateway selection/history run.",
+      "planStep": {
+        "id": "rejection",
+        "title": "Reject invalid and unauthorized selections without side effects"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the fresh merged-tree Gateway selection/history run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert duplicate and 21-item selections reject without work using API fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed in the fresh merged-tree Gateway selection/history run.",
+      "planStep": {
+        "id": "rejection",
+        "title": "Reject invalid and unauthorized selections without side effects"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the fresh merged-tree Gateway selection/history run."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert stale and foreign-cell grants reject without work using API fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed in the fresh merged-tree Gateway selection/history run.",
+      "planStep": {
+        "id": "rejection",
+        "title": "Reject invalid and unauthorized selections without side effects"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the fresh merged-tree Gateway selection/history run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve set identity and durable collector recovery across retries",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same logical collection without duplicate committed data"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run durable replay and old-pair recovery fixtures after reordered requests and interrupted callbacks",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior collector and Go/ASGI recovery completion retained. Three recovery cases skipped in this run because the pinned Go worker recovery binary was unavailable; no fresh pass claimed for them.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same logical collection without duplicate committed data"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Prior collector and Go/ASGI recovery completion retained. Three recovery cases skipped in this run because the pinned Go worker recovery binary was unavailable; no fresh pass claimed for them."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Prevent partial or revoked selections from advancing complete publication",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Publish and read only complete, authorized selected coverage"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Bind pipeline reads and cursors to the exact selection with compatible paired defaults",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Publish and read only complete, authorized selected coverage"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Prove partial failure and revoked grant retain prior complete version using worker fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Publication/runtime fixtures passed in the fresh Insights run: python3 modules/insights/scripts/publish_ci_evidence.py run-tests /tmp/review-10284-insights-tests.json; 283 tests passed using the isolated Python 3.12 Insights environment.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Publish and read only complete, authorized selected coverage"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Publication/runtime fixtures passed in the fresh Insights run: python3 modules/insights/scripts/publish_ci_evidence.py run-tests /tmp/review-10284-insights-tests.json; 283 tests passed using the isolated Python 3.12 Insights environment."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Prove mismatched reader selection or cursor never yields foreign rows using route and reader fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Route and reader fixtures passed in the fresh Gateway and Insights runs.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Publish and read only complete, authorized selected coverage"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Route and reader fixtures passed in the fresh Gateway and Insights runs."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Expose independent source selection and matched refresh coverage in Product Insights",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no reviewer frontend edits.",
+      "planStep": {
+        "id": "product",
+        "title": "Show selected pipeline history without mixing Product scopes"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no reviewer frontend edits."
+    },
+    {
+      "id": "AC-05-c2",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Retain old paired history and default-off schedule with shared selection limits",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "product",
+        "title": "Show selected pipeline history without mixing Product scopes"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run frontend API-fixture tests for selection, receipts, refresh and scope clearing",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "From modules/gateway/frontend with Node 22 and CI=true: npm run lint, npx tsc --noEmit, npm run build and npx vitest run --reporter=verbose --maxWorkers=4 passed. Vitest: 334 files, 5,235 tests. Lint: 18 warnings, no errors.",
+      "planStep": {
+        "id": "product",
+        "title": "Show selected pipeline history without mixing Product scopes"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "From modules/gateway/frontend with Node 22 and CI=true: npm run lint, npx tsc --noEmit, npm run build and npx vitest run --reporter=verbose --maxWorkers=4 passed. Vitest: 334 files, 5,235 tests. Lint: 18 warnings, no errors."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run paired-history and disabled-scheduler regression fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c2"
+      ],
+      "files": [],
+      "note": "Passed within the fresh 283-test Insights suite.",
+      "planStep": {
+        "id": "product",
+        "title": "Show selected pipeline history without mixing Product scopes"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the fresh 283-test Insights suite."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Complete selected history responses with immutable binding and receipt metadata",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing repair retained unchanged.",
+      "planStep": {
+        "id": "product",
+        "title": "Show selected pipeline history without mixing Product scopes"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair retained unchanged."
+    },
+    {
+      "id": "R1-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Verify actual ASGI history responses, receipt matching and legacy publication recovery",
+      "status": "done",
+      "covers": [
+        "R1-c1"
+      ],
+      "files": [],
+      "note": "Relevant Gateway history, Insights publication/recovery and frontend fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "product",
+        "title": "Show selected pipeline history without mixing Product scopes"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Relevant Gateway history, Insights publication/recovery and frontend fixtures passed on the prepared merge."
+    },
+    {
+      "id": "CI-failure-diagnosis",
+      "kind": "test",
+      "criterion": "required-checks-failed",
+      "title": "Establish whether the reported CI failure belongs to this PR",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/scripts/tests/test_ci_evidence_s3.py",
+        ".github/workflows/adp-release-tests.yml"
+      ],
+      "note": "The prepared base merge resolves the inherited inventory mismatch. Python 3.12: python -m pytest .github/scripts/tests/test_ci_evidence_s3.py .github/scripts/tests/test_release_evidence_s3.py -q passed 54; unittest discover under platform/scripts/tests with test_release*.py passed 40 and test_upgrade*.py passed 249; pytest platform/scripts/tests/test_upgrade_worker_migration.py -q passed 13. Terra",
+      "planStep": {
+        "id": "ci-diagnosis",
+        "title": "Identify the cause of the reported required-check failure"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "The prepared base merge resolves the inherited inventory mismatch. Python 3.12: python -m pytest .github/scripts/tests/test_ci_evidence_s3.py .github/scripts/tests/test_release_evidence_s3.py -q passed 54; unittest discover under platform/scripts/tests with test_release*.py passed 40 and test_upgrade*.py passed 249; pytest platform/scripts/tests/test_upgrade_worker_migration.py -q passed 13. Terra"
+    },
+    {
+      "id": "CI-shard14-diagnosis",
+      "kind": "test",
+      "criterion": "required-checks-failed",
+      "title": "Verify the Gateway shard and assess the reported migration timeouts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior diagnosis and supplied passing shard result retained. The full shard was not rerun; focused Gateway selection/history tests passed on the newly prepared merge. Final-head shard status remains controller-owned.",
+      "planStep": {
+        "id": "ci-diagnosis",
+        "title": "Identify the cause of the reported required-check failure"
+      },
+      "started_at": "2026-11-22T15:14:34.138Z",
+      "finished_at": "2026-11-22T15:14:34.138Z",
+      "run_id": "7aec7a5c-daef-5aeb-951c-6f83c9c5ef0a",
+      "attempt": 1,
+      "checkpoint_note": "Prior diagnosis and supplied passing shard result retained. The full shard was not rerun; focused Gateway selection/history tests passed on the newly prepared merge. Final-head shard status remains controller-owned."
+    }
+  ]
+}

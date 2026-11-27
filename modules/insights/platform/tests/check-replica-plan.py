@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 
+
 PLATFORM = Path(__file__).resolve().parents[1]
 
 
@@ -17,7 +18,9 @@ def check():
     source = (PLATFORM / "workloads.tf").read_text()
     deployment = source.split('resource "kubernetes_deployment_v1" "service" {', 1)[1].split("\nresource ", 1)[0]
     replicas = re.search(r"(?m)^\s*replicas = (.+)$", deployment).group(1)
-    ignored = re.search(r"ignore_changes = \[(.+)\]", deployment).group(1)
+    ignore_block = re.search(r"ignore_changes\s*=\s*\[(.*?)\n\s*\]", deployment, re.S)
+    assert ignore_block, "workload lifecycle must preserve controller-owned fields"
+    ignored = [line.strip().rstrip(",") for line in ignore_block.group(1).splitlines() if line.strip()]
     providers = Path(os.environ.get("TF_DATA_DIR", PLATFORM / ".terraform")).resolve() / "providers"
     images = {service: f"example.invalid/{service}@sha256:" + "a" * 64 for service in ("emitter", "worker", "distiller")}
     config = {
@@ -35,7 +38,7 @@ def check():
                     "spec": {"container": {"name": "${each.key}", "image": "${each.value}"}},
                 },
             },
-            "lifecycle": {"ignore_changes": [ignored]},
+            "lifecycle": {"ignore_changes": ignored},
         }}},
     }
     with tempfile.TemporaryDirectory() as directory:

@@ -1,0 +1,385 @@
+{
+  "version": 2,
+  "issue": 10451,
+  "updated_at": "2026-11-25T03:07:15.054Z",
+  "node_address": "adp-10182-continuous/epic-10182/w2/CI-04",
+  "flow_id": "7619e76c-a31b-4a27-aa09-be9ae8656f09",
+  "scope_hash": "07ee741c1b23d1f39d02d0f3f66b7029b11b01aa1184ad38fb891fc54bcb1f6e",
+  "plan": [
+    {
+      "id": "jira-collection",
+      "title": "Collect selected Jira issues without losing pages or crossing scope",
+      "status": "done",
+      "taskIds": [
+        "CI-04-verified-implementation-c1",
+        "CI-04-verified-implementation-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "jira-events",
+      "title": "Make each observed Jira revision available as an honest Product Event",
+      "status": "done",
+      "taskIds": [
+        "CI-04-verified-implementation-c2",
+        "CI-04-verified-implementation-t2",
+        "JIRA-01-repair",
+        "JIRA-01-regression"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "jira-safety",
+      "title": "Keep current state correct and exclude unauthorized or invented history",
+      "status": "done",
+      "taskIds": [
+        "CI-04-verified-implementation-c3",
+        "CI-04-verified-implementation-t3",
+        "CI-04-verified-implementation-t4",
+        "CI-04-verified-implementation-t5",
+        "JIRA-02-repair",
+        "JIRA-02-regression"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "jira-validation",
+      "title": "Make the Jira behavior reproducibly checked before review",
+      "status": "done",
+      "taskIds": [
+        "CI-04-verified-implementation-c4",
+        "CI-04-verified-implementation-t6"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "CI-04-verified-implementation-c1",
+      "kind": "code",
+      "criterion": "CI-04-verified-implementation",
+      "title": "Carry bounded, scoped Jira issue pages through native collection and readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation status preserved; the assigned completion-publication defect is repaired separately below.",
+      "planStep": {
+        "id": "jira-collection",
+        "title": "Collect selected Jira issues without losing pages or crossing scope"
+      },
+      "commits": [
+        "ba5b04f"
+      ],
+      "started_at": "2026-11-25T01:25:35.201Z",
+      "finished_at": "2026-11-25T01:34:05.457Z",
+      "run_id": "orch:e04b0d85-d2c2-5580-8f98-6cde75fe457b",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation status preserved; the assigned completion-publication defect is repaired separately below."
+    },
+    {
+      "id": "CI-04-verified-implementation-t1",
+      "kind": "test",
+      "criterion": "CI-04-verified-implementation",
+      "title": "Prove multi-page initial and updated snapshots with Gateway and Go tests",
+      "status": "done",
+      "covers": [
+        "CI-04-verified-implementation-c1"
+      ],
+      "files": [],
+      "note": "Existing status preserved. Pinned Go collection-contract checks pass; the new end-to-end regression verifies completed publications across two scans.",
+      "planStep": {
+        "id": "jira-collection",
+        "title": "Collect selected Jira issues without losing pages or crossing scope"
+      },
+      "started_at": "2026-11-25T01:34:05.457Z",
+      "finished_at": "2026-11-25T01:34:05.457Z",
+      "run_id": "orch:e04b0d85-d2c2-5580-8f98-6cde75fe457b",
+      "attempt": 1,
+      "checkpoint_note": "Existing status preserved. Pinned Go collection-contract checks pass; the new end-to-end regression verifies completed publications across two scans."
+    },
+    {
+      "id": "CI-04-verified-implementation-c2",
+      "kind": "code",
+      "criterion": "CI-04-verified-implementation",
+      "title": "Export and admit source-qualified Jira snapshots into Events",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing status preserved; exact exported bytes reach admission and Events in the new PostgreSQL-backed regression.",
+      "planStep": {
+        "id": "jira-events",
+        "title": "Make each observed Jira revision available as an honest Product Event"
+      },
+      "commits": [
+        "10852be"
+      ],
+      "started_at": "2026-11-25T01:34:05.457Z",
+      "finished_at": "2026-11-25T01:45:50.624Z",
+      "run_id": "orch:e04b0d85-d2c2-5580-8f98-6cde75fe457b",
+      "attempt": 1,
+      "checkpoint_note": "Existing status preserved; exact exported bytes reach admission and Events in the new PostgreSQL-backed regression."
+    },
+    {
+      "id": "CI-04-verified-implementation-t2",
+      "kind": "test",
+      "criterion": "CI-04-verified-implementation",
+      "title": "Prove snapshot admission and subsequent updates in Insights integration tests",
+      "status": "done",
+      "covers": [
+        "CI-04-verified-implementation-c2"
+      ],
+      "files": [
+        "modules/insights/tests/test_jira_snapshot.py"
+      ],
+      "note": "Jira admission tests pass; the added collection-to-Events regression verifies both issue IDs and the subsequent status revision.",
+      "planStep": {
+        "id": "jira-events",
+        "title": "Make each observed Jira revision available as an honest Product Event"
+      },
+      "started_at": "2026-11-25T01:45:50.624Z",
+      "finished_at": "2026-11-25T01:45:50.624Z",
+      "run_id": "orch:e04b0d85-d2c2-5580-8f98-6cde75fe457b",
+      "attempt": 1,
+      "checkpoint_note": "Jira admission tests pass; the added collection-to-Events regression verifies both issue IDs and the subsequent status revision."
+    },
+    {
+      "id": "CI-04-verified-implementation-c3",
+      "kind": "code",
+      "criterion": "CI-04-verified-implementation",
+      "title": "Keep replay ordering and unavailable history explicit while denying revoked scope",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing status preserved; fractional-second ordering is repaired separately below. Existing authorization and sealed-byte checks remain intact.",
+      "planStep": {
+        "id": "jira-safety",
+        "title": "Keep current state correct and exclude unauthorized or invented history"
+      },
+      "commits": [
+        "cadab48"
+      ],
+      "started_at": "2026-11-25T01:45:50.624Z",
+      "finished_at": "2026-11-25T01:48:18.747Z",
+      "run_id": "orch:e04b0d85-d2c2-5580-8f98-6cde75fe457b",
+      "attempt": 1,
+      "checkpoint_note": "Existing status preserved; fractional-second ordering is repaired separately below. Existing authorization and sealed-byte checks remain intact."
+    },
+    {
+      "id": "CI-04-verified-implementation-t3",
+      "kind": "test",
+      "criterion": "CI-04-verified-implementation",
+      "title": "Prove old and duplicate sealed batches cannot double count or roll state back",
+      "status": "done",
+      "covers": [
+        "CI-04-verified-implementation-c3"
+      ],
+      "files": [
+        "modules/insights/tests/test_jira_snapshot.py"
+      ],
+      "note": "Existing replay tests and the new fractional-second ordering regression pass.",
+      "planStep": {
+        "id": "jira-safety",
+        "title": "Keep current state correct and exclude unauthorized or invented history"
+      },
+      "started_at": "2026-11-25T01:48:18.747Z",
+      "finished_at": "2026-11-25T01:48:18.747Z",
+      "run_id": "orch:e04b0d85-d2c2-5580-8f98-6cde75fe457b",
+      "attempt": 1,
+      "checkpoint_note": "Existing replay tests and the new fractional-second ordering regression pass."
+    },
+    {
+      "id": "CI-04-verified-implementation-t4",
+      "kind": "test",
+      "criterion": "CI-04-verified-implementation",
+      "title": "Prove foreign scope and revoked access release no Jira records",
+      "status": "done",
+      "covers": [
+        "CI-04-verified-implementation-c1",
+        "CI-04-verified-implementation-c3"
+      ],
+      "files": [
+        "modules/insights/tests/test_jira_snapshot.py"
+      ],
+      "note": "Foreign-scope and revocation cases pass in the final focused run.",
+      "planStep": {
+        "id": "jira-safety",
+        "title": "Keep current state correct and exclude unauthorized or invented history"
+      },
+      "started_at": "2026-11-25T01:48:18.747Z",
+      "finished_at": "2026-11-25T01:48:18.747Z",
+      "run_id": "orch:e04b0d85-d2c2-5580-8f98-6cde75fe457b",
+      "attempt": 1,
+      "checkpoint_note": "Foreign-scope and revocation cases pass in the final focused run."
+    },
+    {
+      "id": "CI-04-verified-implementation-t5",
+      "kind": "test",
+      "criterion": "CI-04-verified-implementation",
+      "title": "Prove unavailable changelog produces gaps, not fabricated transitions or links",
+      "status": "done",
+      "covers": [
+        "CI-04-verified-implementation-c3"
+      ],
+      "files": [
+        "modules/insights/tests/test_jira_snapshot.py"
+      ],
+      "note": "History-gap and sealed-native source-date cases pass in the final focused run.",
+      "planStep": {
+        "id": "jira-safety",
+        "title": "Keep current state correct and exclude unauthorized or invented history"
+      },
+      "started_at": "2026-11-25T01:48:18.747Z",
+      "finished_at": "2026-11-25T01:48:18.747Z",
+      "run_id": "orch:e04b0d85-d2c2-5580-8f98-6cde75fe457b",
+      "attempt": 1,
+      "checkpoint_note": "History-gap and sealed-native source-date cases pass in the final focused run."
+    },
+    {
+      "id": "CI-04-verified-implementation-c4",
+      "kind": "code",
+      "criterion": "CI-04-verified-implementation",
+      "title": "Include required Jira scenarios in owning CI selections",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing status preserved. No workflow or shared verification script changed; the existing PostgreSQL suite discovers and runs the new integration case.",
+      "planStep": {
+        "id": "jira-validation",
+        "title": "Make the Jira behavior reproducibly checked before review"
+      },
+      "commits": [
+        "5dd4678",
+        "3785ce5",
+        "e0c8495",
+        "4938632",
+        "d9be1f8"
+      ],
+      "started_at": "2026-11-25T01:48:18.747Z",
+      "finished_at": "2026-11-25T02:22:28.644Z",
+      "run_id": "orch:e04b0d85-d2c2-5580-8f98-6cde75fe457b",
+      "attempt": 1,
+      "checkpoint_note": "Existing status preserved. No workflow or shared verification script changed; the existing PostgreSQL suite discovers and runs the new integration case."
+    },
+    {
+      "id": "CI-04-verified-implementation-t6",
+      "kind": "test",
+      "criterion": "CI-04-verified-implementation",
+      "title": "Run applicable pinned Gateway, Go, and Insights checks and verify scenario discovery",
+      "status": "done",
+      "covers": [
+        "CI-04-verified-implementation-c4"
+      ],
+      "files": [],
+      "note": "Prior board status preserved, not recertified as a full-suite pass. This repair's passing checks, local failures and incomplete runs are reported in the summary. Required final-head hosted CI remains pending.",
+      "planStep": {
+        "id": "jira-validation",
+        "title": "Make the Jira behavior reproducibly checked before review"
+      },
+      "commits": [
+        "48abbf7",
+        "5dd4678",
+        "8c99d32",
+        "3785ce5",
+        "d9be1f8"
+      ],
+      "started_at": "2026-11-25T02:22:28.644Z",
+      "finished_at": "2026-11-25T02:22:28.644Z",
+      "run_id": "orch:e04b0d85-d2c2-5580-8f98-6cde75fe457b",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status preserved, not recertified as a full-suite pass. This repair's passing checks, local failures and incomplete runs are reported in the summary. Required final-head hosted CI remains pending."
+    },
+    {
+      "id": "JIRA-01-repair",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Include earlier sealed Jira pages in completed publication",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+      ],
+      "note": "Reuses authorized, bounded sealed-history reconstruction for Jira completion and excludes board metadata before sealing the publication batch.",
+      "planStep": {
+        "id": "jira-events",
+        "title": "Make each observed Jira revision available as an honest Product Event"
+      },
+      "started_at": "2026-11-25T03:07:15.054Z",
+      "finished_at": "2026-11-25T03:07:15.054Z",
+      "run_id": "ae86c82f-ef2a-5d16-8ed5-f0609f565358",
+      "attempt": 1,
+      "checkpoint_note": "Reuses authorized, bounded sealed-history reconstruction for Jira completion and excludes board metadata before sealing the publication batch."
+    },
+    {
+      "id": "JIRA-01-regression",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify capped Jira collection reaches Events with both issues and later updates",
+      "status": "done",
+      "covers": [
+        "JIRA-01-repair"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/jira_runtime_postgres_test.go",
+        "modules/insights/tests/devlake_poc/test_collection_schema_postgres.py"
+      ],
+      "note": "Production Run, PostgreSQL sealing and authorized export feed exact bytes into admission and Events. Fails against the original runtime; passes with repair, including replay deduplication. Reproduce with Python 3.12 and Go 1.26.0 using python modules/insights/poc/devlake/scripts/check_collection_contracts.py.",
+      "planStep": {
+        "id": "jira-events",
+        "title": "Make each observed Jira revision available as an honest Product Event"
+      },
+      "started_at": "2026-11-25T03:07:15.054Z",
+      "finished_at": "2026-11-25T03:07:15.054Z",
+      "run_id": "ae86c82f-ef2a-5d16-8ed5-f0609f565358",
+      "attempt": 1,
+      "checkpoint_note": "Production Run, PostgreSQL sealing and authorized export feed exact bytes into admission and Events. Fails against the original runtime; passes with repair, including replay deduplication. Reproduce with Python 3.12 and Go 1.26.0 using python modules/insights/poc/devlake/scripts/check_collection_contracts.py."
+    },
+    {
+      "id": "JIRA-02-repair",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Order tracker revisions by parsed instants",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/events.py"
+      ],
+      "note": "Uses the existing timezone-aware timestamp parser, retaining the event-ID tie-breaker and receipt-time selection for non-tracker events.",
+      "planStep": {
+        "id": "jira-safety",
+        "title": "Keep current state correct and exclude unauthorized or invented history"
+      },
+      "started_at": "2026-11-25T03:07:15.054Z",
+      "finished_at": "2026-11-25T03:07:15.054Z",
+      "run_id": "ae86c82f-ef2a-5d16-8ed5-f0609f565358",
+      "attempt": 1,
+      "checkpoint_note": "Uses the existing timezone-aware timestamp parser, retaining the event-ID tie-breaker and receipt-time selection for non-tracker events."
+    },
+    {
+      "id": "JIRA-02-regression",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify fractional-second revisions precede older whole-second replays",
+      "status": "done",
+      "covers": [
+        "JIRA-02-repair"
+      ],
+      "files": [
+        "modules/insights/tests/test_jira_snapshot.py"
+      ],
+      "note": "Verifies fractional-second ordering, equal-time ID tie-breaking and duplicate replay. Final command: PYTHONPATH=. python -m pytest modules/insights/tests/test_jira_snapshot.py modules/insights/tests/test_events.py -q -o addopts= — 13 passed.",
+      "planStep": {
+        "id": "jira-safety",
+        "title": "Keep current state correct and exclude unauthorized or invented history"
+      },
+      "started_at": "2026-11-25T03:07:15.054Z",
+      "finished_at": "2026-11-25T03:07:15.054Z",
+      "run_id": "ae86c82f-ef2a-5d16-8ed5-f0609f565358",
+      "attempt": 1,
+      "checkpoint_note": "Verifies fractional-second ordering, equal-time ID tie-breaking and duplicate replay. Final command: PYTHONPATH=. python -m pytest modules/insights/tests/test_jira_snapshot.py modules/insights/tests/test_events.py -q -o addopts= — 13 passed."
+    }
+  ]
+}

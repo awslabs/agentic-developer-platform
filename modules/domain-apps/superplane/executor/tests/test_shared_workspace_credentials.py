@@ -158,12 +158,13 @@ async def test_shared_verification_uses_server_identity_without_fleet_reads(
         return SimpleNamespace(status_code=200, json=lambda: {"items": []})
 
     client.request = request
+    operation = SimpleNamespace(request=SimpleNamespace(parameters={}))
     if wrong_uid:
         with pytest.raises(OperationRefused, match="identity"):
-            await client.verify(None, target)
+            await client.verify(operation, target)
         assert len(calls) == 1
     else:
-        await client.verify(None, target)
+        await client.verify(operation, target)
         assert calls == [
             ("POST", "/apis/authentication.k8s.io/v1/selfsubjectreviews"),
             (

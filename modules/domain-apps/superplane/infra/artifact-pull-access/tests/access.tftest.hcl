@@ -121,3 +121,24 @@ run "wildcard_principal_refused" {
   }
   expect_failures = [var.consumer]
 }
+
+
+run "serving_repository_reuses_same_scoped_pull_policy" {
+  command = plan
+  variables {
+    repository_name = "adp-superplane-executor"
+  }
+  override_data {
+    target = data.aws_ecr_repository.skypilot
+    values = {
+      name                 = "adp-superplane-executor"
+      arn                  = "arn:aws:ecr:us-east-1:123456789012:repository/adp-superplane-executor"
+      registry_id          = "123456789012"
+      image_tag_mutability = "IMMUTABLE"
+    }
+  }
+  assert {
+    condition     = aws_ecr_repository_policy.skypilot_pull.repository == "adp-superplane-executor"
+    error_message = "Serving runtime must use the selected existing repository."
+  }
+}

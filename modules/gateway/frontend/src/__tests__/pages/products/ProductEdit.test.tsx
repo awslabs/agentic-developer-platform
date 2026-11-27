@@ -3,8 +3,9 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { getSharedProductProfile, getProductPeople, getProduct, listProductScopes, listProductSources, listSourceBindings, updateProduct, type ProductProfile } from '@/services/products';
+import { getInsightsPolicy, getSharedProductProfile, getProductPeople, getProduct, listProductScopes, listProductSources, listSourceBindings, updateProduct, type ProductProfile } from '@/services/products';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ superplane: false }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
 vi.mock('@/pages/products/ProductAwsAccess', () => ({ default: () => null }));
@@ -12,7 +13,7 @@ vi.mock('@/pages/products/JiraContextSources', () => ({ default: () => null }));
 
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
-  getSharedProductProfile: vi.fn(), getProductPeople: vi.fn(),
+  getSharedProductProfile: vi.fn(), getInsightsPolicy: vi.fn(), getProductPeople: vi.fn(),
   getProduct: vi.fn(), listProductScopes: vi.fn(), updateProduct: vi.fn(), listProductSources: vi.fn(), listSourceBindings: vi.fn(),
 }));
 
@@ -44,6 +45,7 @@ describe('revision-aware information editing', () => {
     vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
     vi.mocked(getProductPeople).mockResolvedValue({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true, permissions: { manage_team: false, manage_people: false, enroll_github: false } });
     vi.mocked(getSharedProductProfile).mockResolvedValue({ product_id: 'one', revision: 1, base_project_id: 'two', can_edit: true, resources: [], environments: [], not_applicable: [], knowledge_count: 0, completion: { completed: 1, applicable: 5, percentage: 20, sections: [] } });
+    vi.mocked(getInsightsPolicy).mockResolvedValue({ product_id: 'one', project_id: 'two', enabled: false, revision: 0, feeds: [], interval_seconds: 600, setup_gaps: [], sources: [] });
     sessionStorage.clear();
     vi.mocked(getProduct).mockResolvedValueOnce(first).mockResolvedValue(latest);
   });

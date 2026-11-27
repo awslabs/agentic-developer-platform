@@ -80,7 +80,7 @@ async def admit(db, authority, arguments):
                 text("""SELECT id, artifact_manifest FROM understanding_publications
         WHERE tenant_id=:tenant AND product_id=:product AND asset_id=CAST(:asset AS uuid)
         AND binding_generation=:generation AND source_revision=:revision AND source_hash=:hash
-        AND producer=:producer AND producer_version=:version AND configuration_revision=:config"""),
+        AND producer=:producer AND producer_version=:version AND configuration_revision=:config AND state!='staging'"""),
                 {
                     "tenant": authority.tenant_id,
                     "product": authority.product_id,

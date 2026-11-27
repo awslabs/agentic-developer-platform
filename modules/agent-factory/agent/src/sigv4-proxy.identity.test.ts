@@ -59,7 +59,7 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
     await new Promise<void>(resolve => reservePort.listen(0, '127.0.0.1', resolve));
     const port = (reservePort.address() as net.AddressInfo).port;
     await new Promise<void>(resolve => reservePort.close(() => resolve()));
-    proxy = spawn(process.execPath, [require.resolve('ts-node/dist/bin.js'), '--transpile-only', path.join(__dirname, 'sigv4-proxy.ts'), '--port', String(port), '--target', `https://127.0.0.1:${receiverPort}`], {
+    proxy = spawn(process.execPath, [require.resolve('ts-node/dist/bin.js'), '--transpile-only', path.join(__dirname, 'sigv4-proxy.ts'), '--port', String(port), '--target', `https://127.0.0.1:${receiverPort}/api/agent`], {
       cwd: path.join(__dirname, '..'),
       env: {
         ...process.env,
@@ -88,8 +88,8 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
     const responses = mode === 'protected-responses';
     const tools = mode === 'protected-tools';
     const bytes = responses ? Buffer.from('{"model":"openai.gpt-6-sol","input":"hello"}') : Buffer.from('{  "literal": "a\\nb", "messages": [] }');
-    const request = (requestedPath = tools ? '/tools/call' : responses ? '/openai/v1/responses' : '/v1/messages', payload = bytes) => new Promise<number>((resolve, reject) => {
-      const req = http.request({ hostname: '127.0.0.1', port, path: requestedPath, method: 'POST', headers: {
+    const request = (requestedPath = tools ? '/tools/call' : responses ? '/openai/v1/responses' : '/v1/messages', payload = bytes, method = 'POST') => new Promise<number>((resolve, reject) => {
+      const req = http.request({ hostname: '127.0.0.1', port, path: requestedPath, method, headers: {
         'content-type': 'application/json', 'content-length': payload.length,
         'x-adp-run-credential': 'forged', 'x-adp-workload-token': 'forged', 'x-agent-runid': 'forged',
         'x-adp-report-credential': 'forged-report',
@@ -119,6 +119,61 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
       }
     }
     expect(assumptions.length).toBeGreaterThan(0);
+    const deploymentPath = '/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/deployments';
+    const captureCount = captures.length;
+    expect(await request(deploymentPath)).toBe(mode.startsWith('protected') ? 200 : 404);
+    if (mode.startsWith('protected')) {
+      const deployment = captures.pop()!;
+      expect(deployment.path).toBe('/api' + deploymentPath);
+      expect(deployment.headers['x-adp-run-credential']).toBe('refreshed-credential');
+      expect(deployment.headers['x-adp-workload-token']).toBe('current-pod');
+      expect(deployment.body.equals(bytes)).toBe(true);
+    }
+    expect(await request(deploymentPath + '?workspace=foreign')).toBe(404);
+    expect(await request('/superplane/v1/operation-approvals')).toBe(404);
+    expect(captures.length).toBe(captureCount);
+    const executionPath = deploymentPath + '/00000000-0000-4000-8000-000000000002/execution';
+    for (const [directPath, method] of [
+      [executionPath, 'GET'], [executionPath, 'POST'],
+      [deploymentPath.replace('/deployments', '/batch-jobs/preview'), 'POST'],
+      [deploymentPath.replace('/deployments', '/batch-jobs'), 'POST'],
+      [deploymentPath.replace('/deployments', '/capacity-requests/preview'), 'POST'],
+      [deploymentPath.replace('/deployments', '/capacity-requests'), 'POST'],
+      [deploymentPath.replace('/deployments', '/capacity-requests/00000000-0000-4000-8000-000000000002/allocations'), 'POST'],
+      [deploymentPath.replace('/deployments', '/capacity-requests/00000000-0000-4000-8000-000000000002'), 'GET'],
+      [deploymentPath.replace('/deployments', '/capacity-requests/00000000-0000-4000-8000-000000000002/workload'), 'GET'],
+      [deploymentPath.replace('/deployments', '/capacity-requests/00000000-0000-4000-8000-000000000002/workload-receipt'), 'POST'],
+    ]) {
+      expect(await request(directPath, bytes, method)).toBe(mode.startsWith('protected') ? 200 : 404);
+      if (mode.startsWith('protected')) {
+        const direct = captures.pop()!;
+        expect(direct.path).toBe('/api' + directPath);
+        expect(direct.headers['x-adp-run-credential']).toBe('refreshed-credential');
+        expect(direct.headers['x-adp-workload-token']).toBe('current-pod');
+      }
+    }
+    for (const collection of ['deployment-profiles', 'batch-profiles']) {
+      const catalogPath = deploymentPath.replace('/deployments', '/' + collection);
+      expect(await request(catalogPath, Buffer.alloc(0), 'GET')).toBe(mode.startsWith('protected') ? 200 : 404);
+      if (mode.startsWith('protected')) {
+        const catalog = captures.pop()!;
+        expect(catalog.path).toBe('/api' + catalogPath);
+        expect(catalog.body.length).toBe(0);
+        expect(catalog.headers['x-adp-run-credential']).toBe('refreshed-credential');
+        expect(catalog.headers['x-adp-workload-token']).toBe('current-pod');
+      }
+      expect(await request(catalogPath, bytes, 'POST')).toBe(404);
+      expect(await request(catalogPath + '?workspace=foreign', Buffer.alloc(0), 'GET')).toBe(404);
+      expect(await request(catalogPath, bytes, 'GET')).toBe(mode.startsWith('protected') ? 400 : 404);
+    }
+    expect(await request(executionPath, bytes, 'DELETE')).toBe(404);
+    expect(await request(executionPath + '?cluster=other')).toBe(404);
+    expect(await request(executionPath.replace('/execution', '/credentials'))).toBe(404);
+    const capacityPath = deploymentPath.replace('/deployments', '/capacity-requests/00000000-0000-4000-8000-000000000002');
+    expect(await request(capacityPath + '/approval', bytes, 'POST')).toBe(404);
+    expect(await request(capacityPath + '/workload', bytes, 'POST')).toBe(404);
+    expect(await request(capacityPath + '?workspace=foreign', Buffer.alloc(0), 'GET')).toBe(404);
+    expect(captures.length).toBe(captureCount);
     for (const assumption of assumptions) {
       expect(assumption.get('Action')).toBe('AssumeRoleWithWebIdentity');
       expect(assumption.get('RoleArn')).toBe('arn:aws:iam::123456789012:role/worker');

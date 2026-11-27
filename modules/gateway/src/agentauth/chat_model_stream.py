@@ -20,6 +20,33 @@ MAX_STREAM_BYTES = 8 * 1024 * 1024
 MAX_FRAMES = 16_384
 
 
+def released_text_batches(events):
+    """Combine held provider fragments without crossing content-block boundaries.
+
+    Product answers are already buffered until their sources and accounting are
+    verified. Releasing every token separately needlessly repeats the durable
+    delivery transaction and can exhaust the caller's deadline after inference.
+    Each bounded batch still goes through the ordinary delivery/authority checks.
+    """
+    pending = None
+    for event in events:
+        if pending is not None and pending["index"] != event["index"]:
+            yield pending
+            pending = None
+        remaining = event["text"]
+        while remaining:
+            if pending is None:
+                pending = {**event, "text": ""}
+            count = 1024 - len(pending["text"])
+            pending["text"] += remaining[:count]
+            remaining = remaining[count:]
+            if len(pending["text"]) == 1024:
+                yield pending
+                pending = None
+    if pending is not None:
+        yield pending
+
+
 class ModelStreamingResponse(StreamingResponse):
     async def __call__(self, scope, receive, send):
         try:
@@ -110,7 +137,7 @@ def model_stream_response(
                 if release is not None and receipt["status"] == "confirmed" and receipt["reservation_status"] == "settled":
                     async with release():
                         await authorize()
-                        for event in held_events:
+                        for event in released_text_batches(held_events):
                             if on_event is not None:
                                 await on_event(event)
                             for offset in range(0, len(event["text"]), 1024):
