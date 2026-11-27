@@ -129,7 +129,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
           method: 'POST', headers: { 'Idempotency-Key': testKey.current.key },
           body: { configuration_revision: config.revision, alarm_arn: testKey.current.arn },
         });
-        setMessage(`Controlled alarm test ${result.operation_id} sent. Watch Runs & results for the automatic investigation.`);
+        setMessage(`Controlled alarm test ${result.operation_id} sent. Open Results for the automatic investigation.`);
       } else {
         if (!alarmPreset) throw new Error('Select a supported workload before creating an alarm.');
         createKey.current ??= crypto.randomUUID();
@@ -181,7 +181,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
       <button type="button" disabled={busy || !discovery} onClick={() => void save()}>{busy ? 'Saving…' : pending.current ? 'Retry save' : 'Save alarm routing'}</button>
       {sources.length > 0 && <div role="status">
         <p>{permission ? `Investigation permission expires ${new Date(permission.expires_at).toLocaleString()}.` : 'Grant investigation access for this saved revision before automatic alarms can run.'}</p>
-        <button type="button" onClick={onManageAccess}>{permission ? 'Review investigation access' : 'Grant investigation access'}</button>
+        <button type="button" onClick={onManageAccess}>{permission ? 'Review investigation access' : 'Approve access'}</button>
       </div>}
       {sources.some(s => s.alarm_arn.includes(':alarm:adp-devops-')) && <details><summary>Test alarm delivery</summary>
         <p>Temporarily set the ADP-created alarm to ALARM without changing the workload. This starts a real AWS investigation under current run permission and allowance.</p>

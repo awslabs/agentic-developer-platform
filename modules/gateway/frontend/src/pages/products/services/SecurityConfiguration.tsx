@@ -10,14 +10,14 @@ import SecurityProfileRefresh from './SecurityProfileRefresh';
 import SourceCapturePreflight from './SourceCapturePreflight';
 import { ServiceSection, ServiceDisclosure } from './L5ServiceJourney';
 import DevOpsSetupPanel from './DevOpsSetupPanel';
-import RunAccess from './RunAccess';
+import SecurityRuns, { type SecurityOperationSections } from './SecurityRuns';
 import useProductSourceLabels, { ProductSourceNameContext } from './useProductSourceLabels';
 import './securitySetup.css';
 import type { RecordReference } from '@/services/products';
 import { isSecurityCapability, securityCapabilityReady } from '@/services/securityCapabilityReadiness';
 import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, saveSecurityConfiguration, securityReadinessSummary, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration as Configuration, type SecurityOptions, type Versioned } from '@/services/l5Services';
 
-interface Props { bindingsPanel?: ReactNode; assessmentsPanel?: ReactNode; resultsPanel?: ReactNode; productId: string; projectId: string; tenantId?: string; onRead?: (configuration: Versioned<Configuration> | null, options: SecurityOptions | null) => void; onAccessDenied?: () => void }
+interface Props { bindingsPanel?: ReactNode; assessmentsPanel?: ReactNode; resultsPanel?: ReactNode | ((operations: SecurityOperationSections) => ReactNode); productId: string; projectId: string; tenantId?: string; onRead?: (configuration: Versioned<Configuration> | null, options: SecurityOptions | null) => void; onAccessDenied?: () => void }
 
 type Capability = SecurityOptions['capabilities'][number];
 const referenceKey = (ref?: RecordReference) => ref ? JSON.stringify([ref.tenant_id, ref.project_id, ref.source_connection_id, ref.record_type, ref.record_id, ref.record_revision]) : '';
@@ -368,7 +368,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setLimitsTouched(false);
       setMessage(saved.value.settings.enabled
         ? bindings.some(item => item.configuration_id === saved.value.configuration_id && item.state === 'ready')
-          ? 'Security setup saved. Open Runs & schedules to check access and start an assessment.'
+          ? 'Security setup saved. Approve access or start a run from its capability card.'
           : 'Security setup saved. Approve workspace access, then connect a Security workspace to continue.'
         : 'Security setup saved. Security remains disabled.');
     } catch (saveError) {
@@ -450,7 +450,8 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setSchedules(current => ({ ...current, [capability]: { ...(current[capability] ?? emptySchedule()), enabled: false } }));
     }
   }
-  return <ProductSourceNameContext.Provider value={sourceName}><section aria-label="Security configuration" className="security-workspace space-y-5">
+  return <ProductSourceNameContext.Provider value={sourceName}><SecurityRuns productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied}>{operations => <section aria-label="Security configuration" className="security-workspace space-y-5">
+      {operations?.status}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       {needFreshEdit && !conflicted && !editedSinceRefresh && <p role="status">Latest configuration loaded. Review it and make a new edit before saving; the stale changes were not replayed.</p>}
@@ -461,13 +462,13 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
           : !configuration ? 'Review the shared AWS setup, then enable the capabilities you want to use.'
             : !previous?.enabled ? 'Security is disabled. Enable it below and save when you are ready; ADP checks workspace access before running.'
               : !savedBindings.length ? 'Your choices are saved. Connect a Security workspace to finish setup.'
-                : 'Your saved setup is shown below. Start an assessment from Runs & schedules; ADP checks access before it runs.'}</p>
-        <button type="button" className="product-text-button" onClick={() => void load()} disabled={busy}>Reload setup</button>
+                : 'Start a run from its capability card below. Follow live progress and previous runs in Results.'}</p>
+        <button type="button" className="product-text-button" onClick={() => void load()} disabled={busy || operations.busy}>Reload setup</button>
       </div>
       {busy && !options && <p role="status">Loading Security setup…</p>}
       {options && <form id={formId} onSubmit={event => void save(event)} onChangeCapture={markEdited}
         onInvalidCapture={event => { if (event.target instanceof Element) { let parent = event.target.parentElement; while (parent) { if (parent instanceof HTMLDetailsElement) parent.open = true; parent = parent.parentElement; } if (event.target.closest('dialog')) setPanel('advanced'); } }}>
-        <fieldset disabled={editingLocked} className="security-setup-steps">
+        <fieldset disabled={editingLocked || operations.busy} className="security-setup-steps">
           <label className="security-enable"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Enable Security for this Product</label>
           {!enabled && <p className="security-note">Security is disabled. Saved schedules and run settings are retained; assessments require Security to be enabled and access approved.</p>}
           <section className="blueprint-card security-setup-step security-shared-setup" aria-labelledby="security-location-title">
@@ -485,7 +486,8 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
             <div className="security-workspace-connection"><div><strong>Security workspace</strong><p>{savedBindings.length ? 'An existing workspace is saved. ADP uses it for assessments.' : 'Save your choices, approve access, then create or connect a workspace.'}</p></div>
               <button type="button" disabled={!configuration || editingLocked || editedSinceRefresh} onClick={() => setPanel('workspace')}>{savedBindings.length ? 'Manage workspace' : 'Connect workspace'}</button>
               {!savedBinding && <button type="button" disabled={!configuration || editingLocked || editedSinceRefresh} onClick={() => setPanel('access')}>Approve workspace access</button>}
-              {configuration && savedBinding && previous?.enabled && <RunAccess service="security" configuration={configuration} bindingId={savedBinding.binding_id} disabled={editingLocked || editedSinceRefresh} onReady={() => { void load(); }} />}
+              {configuration && savedBinding && previous?.enabled && operations && <button type="button" disabled={editingLocked || editedSinceRefresh || operations.blocked}
+                onClick={() => operations.approve(savedBinding.binding_id, () => void load())}>Review shared run access</button>}
             </div>
 
           </section>
@@ -509,16 +511,17 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
               const needsAccessApproval = configuration?.value.gaps.includes('execution_delegation');
               const needsAccessCheck = complete && enabled && saved && workspace
                 && !configuration?.value.gaps.some(gap => gap !== 'execution_delegation') && !ready;
+              const activeRun = operations?.activeRun(capability);
               const status = !available ? 'Unavailable' : !selected ? 'Not enabled' : editedCapabilities.has(capability) ? 'Unsaved changes'
-                : !enabled ? 'Security disabled' : ready ? 'Ready' : needsAccessCheck ? needsAccessApproval ? 'Access approval needed' : 'Access check needed' : saved ? 'Needs attention' : 'Not configured';
+                : !enabled ? 'Security disabled' : activeRun ? 'Running' : ready ? 'Ready' : needsAccessCheck ? needsAccessApproval ? 'Access approval needed' : 'Access check needed' : saved ? 'Needs attention' : 'Not configured';
               const attention = !selectedConnection || !region ? 'Select the shared AWS account and region.'
                 : !inputs.sources.length ? capability === 'threat_model' ? 'Choose an architecture document.' : 'Choose a repository.'
                   : capability === 'vulnerability_remediation' && !continuum ? 'Select a Continuum source connection in this card.'
                     : !workspace ? 'Connect or select a Security workspace.'
                       : !enabled ? 'Enable Security for this Product to run assessments.'
-                        : needsAccessApproval ? 'Setup is saved. The Product owner must approve assessment access using Refresh run access above.'
+                        : needsAccessApproval ? 'Setup is saved. Approve access below before running this capability.'
                           : configuration?.value.gaps.length ? 'Review the missing requirements in Advanced settings before running.'
-                            : 'Setup is saved. Use Refresh run access in Shared AWS setup before running.';
+                            : 'Setup is saved. Refresh access below to verify this capability before running.';
               const title = capability === 'vulnerability_remediation' ? 'Code vulnerabilities' : securityCapabilityName(capability);
               return <section key={capability} className="blueprint-card security-capability-card" aria-label={`${title} setup`}>
                 <header className="security-capability-header">
@@ -609,6 +612,15 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                     </details>
                   </fieldset>
                 </div>}
+                {available && <div className="security-actions security-capability-actions">
+                  {activeRun ? <button type="button" className="product-primary" onClick={() => operations?.viewRun(activeRun.run_id)}>View live run</button>
+                    : needsAccessCheck && !editedSinceRefresh ? <button type="button" className="product-primary"
+                      disabled={editingLocked || !operations || operations.blocked} onClick={() => operations?.approve(inputs.binding, () => void load())}>
+                      {needsAccessApproval ? 'Approve access' : 'Refresh run access'}</button>
+                    : <button type="button" className="product-primary" disabled={!ready || editingLocked || !operations || operations.blocked}
+                      onClick={() => operations?.start(capability, inputs.binding)}>{operations?.busy ? 'Checking access…' : 'Run now'}</button>}
+                  {selected && editedSinceRefresh && <span className="product-muted">Save setup to use these changes.</span>}
+                </div>}
                 {available && <div className="security-capability-agent" data-security-setup-agent>
                   <SecuritySetupAgent key={`${tenantId}:${productId}:${projectId}:${capability}`} productId={productId} projectId={projectId}
                     tenantId={tenantId ?? configuration?.value.scope.tenant_id ?? ''} capability={capability} options={options}
@@ -637,8 +649,8 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
           </div>
         </fieldset>
         <footer className="security-setup-footer"><div className="security-actions">
-          <button className="product-primary" type="submit" disabled={saveDisabled}>{busy ? 'Saving…' : 'Save setup'}</button>
-          {configuration && !editedSinceRefresh && <a href="#l5-security-runs">Go to Runs & schedules →</a>}
+          <button className="product-primary" type="submit" disabled={saveDisabled || operations.busy}>{busy ? 'Saving…' : 'Save setup'}</button>
+          {configuration && <a href="#l5-security-results">View results →</a>}
         </div><button type="button" className="product-text-button" disabled={busy} onClick={() => setPanel('advanced')}>Advanced settings</button></footer>
         <DevOpsSetupPanel title="Advanced Security settings" open={panel === 'advanced'} onClose={() => setPanel(null)} busy={busy}>
           <p>Shared Product context, access and execution limits.</p>
@@ -676,6 +688,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         </ServiceDisclosure>
           <button type="button" disabled={!configuration || editingLocked || editedSinceRefresh} onClick={() => setPanel('access')}>Advanced access controls</button>
           <fieldset disabled={editingLocked}><SecurityLimits value={limits} onChange={value => { setLimits(value); setLimitsTouched(true); }} /></fieldset>
+          {operations && <button type="button" disabled={editingLocked || editedSinceRefresh} onClick={() => { setPanel(null); operations.openOptions(); }}>Advanced run options</button>}
           <button type="button" onClick={() => setPanel(null)}>Done</button><p>Use Save setup to apply your changes.</p>
           <div className="security-setup-diagnostics" onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault(); }}><details><summary>Saved references and diagnostics</summary>
             <p>Configuration: {configuration?.value.state ?? 'Not saved'}. Missing requirements: {configuration?.value.gaps.join(', ') || 'None reported'}.</p>
@@ -698,11 +711,10 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
           onUncertain={() => { setConflicted(true); onRead?.(null, null); }} onAccessDenied={() => { setOptions(null); setConfiguration(null); onRead?.(null, null); onAccessDenied?.(); }} />}
       </DevOpsSetupPanel>
     </ServiceSection>
-    <ServiceSection service="security" step="runs" description="Start an assessment, follow progress, or manage daily schedules.">
-      {assessmentsPanel ?? <p className="security-empty">Save configuration and prepare a binding before starting assessments. Run history will appear here.</p>}
+    {operations?.dialogs}
+    <ServiceSection service="security" step="results" description="Select a run to follow live progress, review findings and track remediation.">
+      {operations?.history ?? assessmentsPanel}
+      {typeof resultsPanel === 'function' ? resultsPanel(operations) : resultsPanel ?? <p>Results appear here after an assessment produces output.</p>}
     </ServiceSection>
-    <ServiceSection service="security" step="results" description="Review findings and mitigations from completed or partial assessments.">
-      {resultsPanel ?? <p>Results appear here after an assessment produces output.</p>}
-    </ServiceSection>
-  </section></ProductSourceNameContext.Provider>;
+  </section>}</SecurityRuns></ProductSourceNameContext.Provider>;
 }

@@ -212,7 +212,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       || accounts !== '[]' || integrations !== '[]' || accessPolicy !== '{}'
       || !sameConsentScope(capabilities, options.capabilities.includes('investigation') ? ['investigation'] : [])));
 
-  const journey = (operations?: DevOpsOperationSections) => <ServiceJourney service="devops" compact>
+  const journey = (operations?: DevOpsOperationSections) => <>
     {loading && <p role="status">Loading DevOps configuration…</p>}
     {error && panel !== 'edit' && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
@@ -267,8 +267,10 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
                 ? `Activation is confirmed in revision ${confirmedRevision}. Refresh and review current revision ${current.value.revision} before running Investigation.`
                 : 'Investigation setup is saved. Refresh setup and review owner permission before starting a run.');
             }} />}
-          <div className="devops-actions">
-            {configuration?.value.settings.enabled && <a className="devops-run-link" href="#l5-devops-runs">Go to investigations</a>}</div>
+          {configuration && <fieldset disabled={Boolean(hasEdits || stale || loading || saving || revoked)} className="devops-card-run">
+            {hasEdits && <p className="product-muted">Save setup changes before starting an investigation.</p>}
+            {operations?.viewLive}{operations?.runs}
+          </fieldset>}
           <p className="product-muted">Current access and readiness are checked before each run.</p>
         </DevOpsCapabilityCard>
     {!loading && !revoked && configuration && <DevOpsIncidentSetup key={`${tenantId}:${productId}:${projectId}:${configuration.value.configuration_id}`} productId={productId} projectId={projectId}
@@ -322,18 +324,16 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       {operations?.capabilities}
       <button type="button" onClick={() => setPanel('workspace')}>Review workspace setup receipts</button>
     </DevOpsSetupPanel>
-    <ServiceSection service="devops" step="runs" description="Ask a question about the saved workload and follow the investigation.">
-      {operations?.runs ?? <p>Complete Setup before starting an investigation.</p>}
-    </ServiceSection>
-    <ServiceSection service="devops" step="results" description="Read the investigation summary, evidence and recommended next steps.">
+    <ServiceSection service="devops" step="results" description="Select a run to follow live progress, findings and recommended next steps.">
+      {operations?.runHistory}
       {operations?.results ?? <p>Results will appear here after an investigation.</p>}
     </ServiceSection>
-  </ServiceJourney>;
+  </>;
 
   return <section aria-label="DevOps configuration" className="devops-workspace space-y-4">
     <span className="sr-only">Product {productId} · Project {projectId}.</span>
-    {configuration && !revoked
+    <ServiceJourney service="devops" compact>{configuration && !revoked
       ? <DevOpsOperations productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} onConfigurationChanged={setConfiguration}>{journey}</DevOpsOperations>
-      : journey()}
+      : journey()}</ServiceJourney>
   </section>;
 }

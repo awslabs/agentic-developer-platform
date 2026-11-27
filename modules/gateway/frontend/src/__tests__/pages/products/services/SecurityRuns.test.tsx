@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ServiceJourney, ServiceSection } from '@/pages/products/services/L5ServiceJourney';
 import SecurityRuns from '@/pages/products/services/SecurityRuns';
 import { apiClient } from '@/services/api';
-import { getSecurityBinding, getSecurityConfiguration, getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, submitSecurityRun, type SecurityRun } from '@/services/l5Services';
+import { getSecurityBinding, getSecurityConfiguration, getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, prepareSecurityContinuumTarget, submitSecurityRun, type SecurityRun } from '@/services/l5Services';
 
 vi.mock('@/services/api', () => ({ apiClient: { post: vi.fn() } }));
 
 vi.mock('@/services/l5Services', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/services/l5Services')>(), getSecurityBinding: vi.fn(), getSecurityConfiguration: vi.fn(), getSecurityRun: vi.fn(), listSecurityBindings: vi.fn(), listSecurityRuns: vi.fn(), mutateSecurityRun: vi.fn(), submitSecurityRun: vi.fn() }));
+  ...await importOriginal<typeof import('@/services/l5Services')>(), getSecurityBinding: vi.fn(), getSecurityConfiguration: vi.fn(), getSecurityRun: vi.fn(), listSecurityBindings: vi.fn(), listSecurityRuns: vi.fn(), mutateSecurityRun: vi.fn(), prepareSecurityContinuumTarget: vi.fn(), submitSecurityRun: vi.fn() }));
 
 const documentRef = { tenant_id: 'tenant-one', project_id: 'project-one', source_connection_id: 'connection-one', record_type: 'document', record_id: 'security-strategy', record_revision: '17' };
 const registration = { kind: 'code_review_source_registration', registration: { service_role: 'arn:aws:iam::111122223333:role/security-assessment', bucket: 'example-security-source' }, observed_at: new Date().toISOString() };
@@ -54,6 +55,73 @@ describe('Security assessment lifecycle', () => {
     vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
     vi.mocked(getSecurityRun).mockResolvedValue({ value: observed, etag: '"run-three"' });
     vi.mocked(submitSecurityRun).mockResolvedValue({ value: { ...observed, state: 'admitted', provider_state: 'not_started' }, etag: '"run-one"' });
+  });
+
+  it('launches the exact saved card selection once and opens its live Results', async () => {
+    window.history.replaceState({}, '', '/');
+    const renderJourney = () => <ServiceJourney service="security"><SecurityRuns productId="product-one" projectId="project-one" configuration={configuration}>{operations => <>
+      <ServiceSection service="security" step="setup"><button disabled={operations.blocked} onClick={() => operations.start('threat_model', 'binding-one')}>Run now</button></ServiceSection>
+      <ServiceSection service="security" step="results">{operations.status}{operations.history}</ServiceSection>
+    </>}</SecurityRuns></ServiceJourney>;
+    render(renderJourney());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled());
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }));
+    await waitFor(() => expect(submitSecurityRun).toHaveBeenCalledTimes(1));
+    expect(submitSecurityRun).toHaveBeenCalledWith('product-one', 'project-one', {
+      configuration_revision: 4, binding_id: 'binding-one', capability: 'threat_model', sources: [documentRef],
+    }, expect.any(String), expect.any(AbortSignal));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Results', exact: true })).toBeVisible());
+    expect(screen.getByRole('combobox', { name: 'Run', exact: true })).toHaveValue('run-one');
+    expect(apiClient.post).toHaveBeenCalled();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('prepares the selected code-scanning branch instead of submitting a stale saved commit', async () => {
+    const current = configuration as unknown as { value: { settings: object } };
+    const source = { ...documentRef, record_type: 'repository_commit', record_id: 'repository', record_revision: 'a'.repeat(40) };
+    const branch = { ...source, record_type: 'repository_branch', record_revision: 'release/stable' };
+    const selected = { ...configuration as object, value: { ...current.value, settings: { ...current.value.settings,
+      capabilities: ['code_review'], source_refs: [source], code_review_branch_selector: branch,
+      triggers: [{ trigger_id: 'code-trigger', kind: 'manual', enabled: true, capability: 'code_review', binding_id: 'binding-one', source_refs: [source] }],
+    } } } as never;
+    vi.mocked(getSecurityConfiguration).mockResolvedValue(selected);
+    vi.mocked(prepareSecurityContinuumTarget).mockRejectedValue({ status: 403 });
+    render(<SecurityRuns productId="product-one" projectId="project-one" configuration={selected}>{operations => <>
+      <button disabled={operations.blocked} onClick={() => operations.start('code_review', 'binding-one')}>Run now</button>{operations.status}
+    </>}</SecurityRuns>);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }));
+    await waitFor(() => expect(prepareSecurityContinuumTarget).toHaveBeenCalledOnce());
+    expect(prepareSecurityContinuumTarget).toHaveBeenCalledWith('product-one', 'project-one', {
+      configuration_revision: 4, binding_id: 'binding-one', capability: 'code_review',
+    }, expect.any(String), expect.any(AbortSignal));
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps the card run blocked when its fresh check requires owner approval', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({ ready: false, gaps: ['execution_delegation'], provider_contacted: false });
+    render(<SecurityRuns productId="product-one" projectId="project-one" configuration={configuration}>{operations => <>
+      <button disabled={operations.blocked} onClick={() => operations.start('threat_model', 'binding-one')}>Run now</button>{operations.status}
+    </>}</SecurityRuns>);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Product owner');
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+  });
+
+  it('does not choose arbitrarily between multiple saved manual triggers for one card', async () => {
+    const current = configuration as unknown as { value: { settings: { triggers: unknown[] } } };
+    const ambiguous = { ...configuration as object, value: { ...current.value, settings: { ...current.value.settings,
+      triggers: [...current.value.settings.triggers, { ...(current.value.settings.triggers[0] as object), trigger_id: 'second-trigger' }],
+    } } } as never;
+    render(<SecurityRuns productId="product-one" projectId="project-one" configuration={ambiguous}>{operations => <>
+      <button disabled={operations.blocked} onClick={() => operations.start('threat_model', 'binding-one')}>Run now</button>{operations.status}
+    </>}</SecurityRuns>);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('one manual run selection');
+    expect(apiClient.post).not.toHaveBeenCalled(); expect(submitSecurityRun).not.toHaveBeenCalled();
   });
 
   it.each(['code_review', 'vulnerability_remediation'] as const)('shows the recorded branch and commit for a previous %s run', async capability => {

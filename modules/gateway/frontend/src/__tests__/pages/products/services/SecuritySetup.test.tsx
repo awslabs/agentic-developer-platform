@@ -5,11 +5,11 @@ import userEvent from '@testing-library/user-event';
 import SecurityConfiguration from '@/pages/products/services/SecurityConfiguration';
 import { limitsDraft, parseLimits } from '@/pages/products/services/SecurityLimits';
 import { getProduct, listProductSources, inspectProductSource } from '@/services/products';
-import { getSecurityConfiguration, getSecurityOptions, getSecurityContinuumBranches, listSecurityBindings, refreshSecurityProfile, saveSecurityConfiguration } from '@/services/l5Services';
+import { getSecurityConfiguration, getSecurityOptions, getSecurityContinuumBranches, listSecurityBindings, listSecurityRuns, refreshSecurityProfile, saveSecurityConfiguration } from '@/services/l5Services';
 
 vi.mock('@/services/l5SetupAgent', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5SetupAgent')>(), readSetupDraft: vi.fn() }));
 vi.mock('@/services/l5Services', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5Services')>(),
-  getSecurityConfiguration: vi.fn(), getSecurityOptions: vi.fn(), getSecurityContinuumBranches: vi.fn(), listSecurityBindings: vi.fn(), refreshSecurityProfile: vi.fn(), saveSecurityConfiguration: vi.fn() }));
+  getSecurityConfiguration: vi.fn(), getSecurityOptions: vi.fn(), getSecurityContinuumBranches: vi.fn(), listSecurityBindings: vi.fn(), listSecurityRuns: vi.fn(), refreshSecurityProfile: vi.fn(), saveSecurityConfiguration: vi.fn() }));
 vi.mock('@/services/products', async importOriginal => ({ ...await importOriginal<typeof import('@/services/products')>(), getProduct: vi.fn(), listProductSources: vi.fn(), inspectProductSource: vi.fn() }));
 vi.mock('@/pages/products/services/L5OwnerConsent', () => ({ default: () => null }));
 vi.mock('@/pages/products/services/SecurityEvidencePanel', () => ({ default: () => null }));
@@ -34,6 +34,7 @@ describe('Security setup limits and reviewed Product refresh', () => {
     vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [], sources: [], regions: [], capabilities: ['threat_model'], unavailable_reasons: [] });
     vi.mocked(getSecurityConfiguration).mockResolvedValue(configuration as never);
     vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
     vi.mocked(getProduct).mockResolvedValue(profile as never);
     vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);
   });
@@ -71,7 +72,7 @@ describe('Security setup limits and reviewed Product refresh', () => {
     const card = await screen.findByRole('region', { name: 'Threat modeling setup' });
     expect(within(card).getByText(status)).toBeVisible();
     expect(within(card).queryByText('Ready', { exact: true })).not.toBeInTheDocument();
-    if (gaps.includes('execution_delegation')) expect(within(card).getByText(/Product owner must approve assessment access/)).toBeVisible();
+    if (gaps.includes('execution_delegation')) expect(within(card).getByText(/Approve access below/)).toBeVisible();
     expect(saveSecurityConfiguration).not.toHaveBeenCalled();
   });
   it.each(['HEAD', 'latest', 'null'])('rejects a mutable budget reference %s before saving', value => {
@@ -182,6 +183,7 @@ it('shows the repository name without a home repository and saves the original p
   vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [], sources: [source], regions: [], capabilities: ['code_review'], unavailable_reasons: [] });
   vi.mocked(getSecurityConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value, settings: { ...configuration.value.settings, source_refs: [source], capabilities: ['code_review'] } } } as never);
   vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });
+  vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
   vi.mocked(listProductSources).mockResolvedValue({ items: [github], next_cursor: null } as never);
   vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...github, resources: [{ kind: 'repository', native_id: '12345', full_name: 'example/application' }] }] } as never);
   vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);
@@ -207,6 +209,7 @@ it('selects by AWS account ID and saves the exact associated connection with its
   vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [first, second], sources: [], regions: ['us-east-1'], capabilities: ['threat_model'], unavailable_reasons: [] });
   vi.mocked(getSecurityConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value, settings: { ...configuration.value.settings, connection_ref: first } } } as never);
   vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });
+  vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
   vi.mocked(listProductSources).mockResolvedValue({ items: metadata, next_cursor: null } as never);
   vi.mocked(inspectProductSource).mockImplementation(async (_p, _j, connection) => ({ items: metadata.filter(item => item.connection_ref.id === connection.id) }) as never);
   vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);

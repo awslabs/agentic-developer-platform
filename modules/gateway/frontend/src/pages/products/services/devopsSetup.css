@@ -40,3 +40,7 @@
   .devops-workspace .devops-capability-card .devops-saved-settings { grid-template-columns: minmax(0, 1fr); }
   .devops-workspace .devops-capability-card .l5-disclosure > summary > span { margin-left: 0; flex-basis: 100%; }
 }
+
+/* Keep the investigation controls on the capability's surface. */
+.devops-card-run { border: 0; margin: 0; padding: 0; min-width: 0; }
+.devops-card-run > .devops-panel { border: 0; background: transparent; box-shadow: none; padding: 0; }

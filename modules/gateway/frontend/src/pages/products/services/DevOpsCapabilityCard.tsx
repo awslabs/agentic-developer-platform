@@ -7,7 +7,7 @@ const descriptions: Record<Capability, { title: string; quote: string; url: stri
     title: 'Investigation',
     quote: 'It will create an investigation plan, collect findings, determine a root cause, and offer to generate a mitigation plan.',
     url: 'https://docs.aws.amazon.com/devopsagent/latest/userguide/production-operations-autonomous-incident-response.html',
-    scope: 'In ADP: describe an incident for the saved workload, then follow its progress and findings in Runs and Results.',
+    scope: 'In ADP: describe an incident for the saved workload, then follow its progress and findings in Results.',
   },
   automatic_incident: {
     title: 'Automatic incident response',

@@ -165,8 +165,8 @@ describe('DevOps simple setup', () => {
     expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Read retained setup receipt|Read owner consent/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /Refresh/ })).toHaveLength(1);
-    expect(within(screen.getByRole('navigation', { name: 'DevOps service sections' })).getAllByRole('link').map(item => item.textContent)).toEqual(['Setup', 'Runs & schedules', 'Results']);
+    expect(within(setup.getByRole('region', { name: 'Shared AWS setup', exact: true })).getAllByRole('button', { name: /Refresh/ })).toHaveLength(1);
+    expect(within(screen.getByRole('navigation', { name: 'DevOps service sections' })).getAllByRole('link').map(item => item.textContent)).toEqual(['Setup', 'Results']);
   });
   it('hydrates reordered references, keeps normal editor fields visible and retains the draft across closing', async () => {
     const current = configuration('project-one');
@@ -265,10 +265,10 @@ describe('DevOps simple setup', () => {
     expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('access is unavailable');
     expect(screen.queryByText('environment-one')).not.toBeInTheDocument();
   });
-  it('keeps the old capability URL usable by opening run activities', async () => {
+  it('keeps the old capability URL usable by opening capability setup', async () => {
     window.history.replaceState({}, '', '/#l5-devops-capabilities'); view();
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Runs & schedules', exact: true })).toBeVisible());
-    await screen.findByRole('heading', { name: 'Start an investigation' });
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Setup', exact: true })).toBeVisible());
+    await screen.findByRole('region', { name: 'Investigation', exact: true });
     expect(screen.queryByRole('combobox', { name: 'Run activity' })).not.toBeInTheDocument();
     fireEvent(window, new HashChangeEvent('hashchange'));
   });

@@ -79,7 +79,7 @@ it('shows missing permission and keeps the controlled alarm test unavailable unt
   render(<DevOpsIncidentSetup productId="p" projectId="j" tenantId="t" configuration={{ value: selected, etag: 'etag' }} onSaved={vi.fn()} onManageAccess={onManageAccess} />);
   await waitFor(() => expect(listOwnerGrants).toHaveBeenCalled());
   expect(screen.getByText(/Access approval needed/)).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Grant investigation access' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Approve access' }));
   expect(onManageAccess).toHaveBeenCalledOnce();
   await userEvent.click(screen.getByText('Test alarm delivery'));
   expect(screen.getByRole('button', { name: 'Send controlled test alarm' })).toBeDisabled();

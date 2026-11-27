@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { apiClient } from '@/services/api';
+import { ServiceJourney, ServiceSection } from '@/pages/products/services/L5ServiceJourney';
 import DevOpsOperations from '@/pages/products/services/DevOpsOperations';
 import { reconcileDevOpsRun } from '@/services/l5Services';
 import { checkInvestigationReadiness } from '@/services/devOpsReadiness';
@@ -68,6 +69,69 @@ describe('DevOps operations', () => {
   });
 
   afterEach(() => { vi.useRealTimers(); });
+
+  it('starts from the investigation card and selects the accepted run in Results', async () => {
+    window.history.replaceState({}, '', '/');
+    vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [] });
+    vi.mocked(listDevOpsResults).mockResolvedValue({ items: [] });
+    render(<ServiceJourney service="devops"><DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()}>{operations => <>
+      <ServiceSection service="devops" step="setup">{operations.runs}</ServiceSection>
+      <ServiceSection service="devops" step="results">{operations.runHistory}{operations.results}</ServiceSection>
+    </>}</DevOpsOperations></ServiceJourney>);
+    await screen.findByLabelText('Typed run input (JSON)');
+    await userEvent.click(screen.getByText('Advanced run settings'));
+    const input = { kind: 'investigation', question: 'Why are requests failing?', resource_refs: [{ ...reference, record_type: 'resource' }], telemetry_refs: [] };
+    fireEvent.change(screen.getByLabelText('Typed run input (JSON)'), { target: { value: JSON.stringify(input) } });
+    expect(submitDevOpsRun).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Start investigation' }));
+    await waitFor(() => expect(submitDevOpsRun).toHaveBeenCalledOnce());
+    expect(checkInvestigationReadiness).toHaveBeenCalledOnce();
+    expect(submitDevOpsRun).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
+      configuration_revision: 4, binding_id: 'binding-one', capability: 'investigation', devops_input: input,
+    }), expect.any(String));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Results', exact: true })).toBeVisible());
+    expect(screen.getByRole('combobox', { name: 'Run', exact: true })).toHaveValue('run-one');
+    expect(screen.queryByRole('button', { name: 'Start investigation' })).not.toBeInTheDocument();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('shows only the selected run and clears its findings when another run is selected', async () => {
+    const second = { ...run, run_id: 'run-two', state: 'running' };
+    vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [run, second] } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()}>{operations => <>{operations.runHistory}{operations.results}</>}</DevOpsOperations>);
+    await screen.findByRole('option', { name: /running/ });
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Run', exact: true }), 'run-one');
+    expect(await screen.findByText(/Needs review/)).toBeVisible();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Run', exact: true }), 'run-two');
+    expect(screen.queryByText(/Needs review/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('listitem', { name: /Run run-one:/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: /Run run-two: running/ })).toBeVisible();
+    expect(submitDevOpsRun).not.toHaveBeenCalled();
+  });
+
+  it.each(['success', 'denied'] as const)('ignores an old findings page %s when the selected run has no report yet', async outcome => {
+    let finish!: (value: never) => void;
+    let reject!: (reason: unknown) => void;
+    const onAccessDenied = vi.fn();
+    vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [run, { ...run, run_id: 'run-two', state: 'running' }] } as never);
+    vi.mocked(listDevOpsFindings).mockResolvedValueOnce({ items: [], next_cursor: 'old-page' } as never)
+      .mockImplementationOnce(() => new Promise((resolve, fail) => { finish = resolve; reject = fail; }));
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied}>{operations => <>{operations.runHistory}{operations.results}</>}</DevOpsOperations>);
+    await screen.findByRole('option', { name: /running/ });
+    const choices = screen.getByRole('combobox', { name: 'Run', exact: true });
+    await userEvent.selectOptions(choices, 'run-one');
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more DevOps findings' }));
+    await userEvent.selectOptions(choices, 'run-two');
+    await act(async () => {
+      if (outcome === 'denied') reject({ status: 403 });
+      else finish({ items: [{ finding_id: 'stale', claim: 'Stale finding', source_refs: [] }] } as never);
+    });
+    expect(onAccessDenied).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Stale finding/)).not.toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: /Run run-two: running/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Load more DevOps findings' })).not.toBeInTheDocument();
+    expect(submitDevOpsRun).not.toHaveBeenCalled();
+  });
 
   it('displays the saved workspace before an access check and never opens it automatically', async () => {
     vi.mocked(listDevOpsBindings).mockResolvedValue({ items: [{ ...binding,

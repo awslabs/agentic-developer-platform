@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SecurityConfiguration as Configuration, Versioned } from '@/services/l5Services';
 import SecurityConfiguration from './SecurityConfiguration';
 import SecurityBindings from './SecurityBindings';
-import SecurityRuns from './SecurityRuns';
-import SecurityResults from './SecurityResultsBrowser';
+import SecurityResults from './SecurityResults';
 import { ServiceJourney, type L5Service } from './L5ServiceJourney';
 import { productServices } from './productServiceNavigation';
 import './productServiceSelection.css';
@@ -21,9 +20,6 @@ export default function ProductServices({ productId, projectId, tenantId, active
   const chooseService = (value: Service) => { setService(value); onServiceChange?.(value); };
 
   const [configuration, setConfiguration] = useState<Versioned<Configuration> | null>(null);
-  const [selectedSecurityRun, setSelectedSecurityRun] = useState({ runId: '', revision: 0 });
-  const onRunSelected = useCallback((runId: string, revision: number) => setSelectedSecurityRun(current =>
-    current.runId === runId && current.revision === revision ? current : { runId, revision }), []);
   const [revoked, setRevoked] = useState(false);
   const [accessEpoch, setAccessEpoch] = useState(0);
   const accessDenied = useRef(false);
@@ -44,9 +40,8 @@ export default function ProductServices({ productId, projectId, tenantId, active
       <ServiceJourney service="security">
         <SecurityConfiguration productId={productId} projectId={projectId} tenantId={tenantId} onRead={onRead} onAccessDenied={onAccessDenied}
           bindingsPanel={<SecurityBindings productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />}
-          assessmentsPanel={<SecurityRuns productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} onRunSelected={onRunSelected} />}
-          resultsPanel={<SecurityResults productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied}
-            selectedRunId={selectedSecurityRun.runId} selectedRunRevision={selectedSecurityRun.revision} />} />
+          resultsPanel={operations => operations.selectedRunId ? <SecurityResults productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied}
+            selectedRunId={operations.selectedRunId} selectedRunRevision={operations.selectedRunRevision} /> : <p>Select a run to see its findings and remediation.</p>} />
       </ServiceJourney>
     </div>}
     </>}

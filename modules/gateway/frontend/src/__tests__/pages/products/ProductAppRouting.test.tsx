@@ -207,11 +207,14 @@ describe('production Product routes', () => {
     await waitFor(() => expect(read).toHaveBeenCalledWith('product-1', 'project-1'));
     expect(screen.getByLabelText('Current route')).toHaveTextContent(`/products/product-1/projects/project-1/agents/${id}`);
     const sections = within(screen.getByRole('navigation', { name: `${name} service sections` }));
-    for (const section of ['Setup', 'Runs & schedules', 'Results']) {
+    const simplified = ['devops', 'security'].includes(id);
+    const expectedSections = simplified ? ['Setup', 'Results'] : ['Setup', 'Runs & schedules', 'Results'];
+    expect(sections.getAllByRole('link').map(link => link.textContent)).toEqual(expectedSections);
+    for (const section of expectedSections) {
       await userEvent.click(sections.getByRole('link', { name: section, exact: true }));
       expect(screen.getByRole('region', { name: section, exact: true })).toBeVisible();
       expect(document.querySelectorAll('.l5-service-section:not([hidden])')).toHaveLength(section === 'Setup' && !['devops', 'security'].includes(id) ? 2 : 1);
-      expect(document.querySelectorAll('.l5-service-section')).toHaveLength(['devops', 'security'].includes(id) ? 3 : 4);
+      expect(document.querySelectorAll('.l5-service-section')).toHaveLength(simplified ? 2 : 4);
     }
     await userEvent.click(sections.getByRole('link', { name: 'Setup' }));
     expect(screen.queryByRole('navigation', { name: 'Product services' })).not.toBeInTheDocument();

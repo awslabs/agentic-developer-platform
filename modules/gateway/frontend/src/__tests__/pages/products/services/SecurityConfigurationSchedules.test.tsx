@@ -4,14 +4,14 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { listProductSources } from '@/services/products';
 import SecurityConfiguration from '@/pages/products/services/SecurityConfiguration';
-import { getSecurityConfiguration, getSecurityOptions, getSecurityContinuumBranches, listSecurityBindings, saveSecurityConfiguration } from '@/services/l5Services';
+import { getSecurityConfiguration, getSecurityOptions, getSecurityContinuumBranches, listSecurityBindings, listSecurityRuns, saveSecurityConfiguration } from '@/services/l5Services';
 
 vi.mock('@/services/l5SetupAgent', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5SetupAgent')>(), readSetupDraft: vi.fn() }));
 vi.mock('@/services/l5Services', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/l5Services')>(),
   getSecurityConfiguration: vi.fn(), getSecurityOptions: vi.fn(),
   getSecurityContinuumBranches: vi.fn(),
-  listSecurityBindings: vi.fn(), saveSecurityConfiguration: vi.fn(),
+  listSecurityBindings: vi.fn(), listSecurityRuns: vi.fn(), saveSecurityConfiguration: vi.fn(),
 }));
 vi.mock('@/services/products', async importOriginal => ({ ...await importOriginal<typeof import('@/services/products')>(), listProductSources: vi.fn() }));
 vi.mock('@/pages/products/services/SecurityEvidencePanel', () => ({ default: () => null }));
@@ -61,6 +61,7 @@ const mount = () => render(<SecurityConfiguration productId="product-one" projec
 describe('Security scheduled assessments in the configuration page', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
     vi.mocked(readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ schema_version: 'l5.setup-autofill.v1', capability,
       revision: 0, values: {}, selection: null, options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [] }));
     vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
@@ -264,6 +265,7 @@ describe('Security scheduled assessments in the configuration page', () => {
     vi.mocked(getSecurityOptions).mockResolvedValue({ ...options, sources: [...options.sources, other] } as never);
     vi.mocked(getSecurityConfiguration).mockResolvedValue({ value: initial, etag: '"configuration-four"' } as never);
     vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
     mount(); await edit('Threat modeling');
     await userEvent.selectOptions(screen.getByLabelText('Architecture input'), '2'); await save();
     expect(savedSettings().source_refs).toEqual([commitSource, other]);
@@ -276,6 +278,7 @@ describe('Security scheduled assessments in the configuration page', () => {
   it('saves a first setup using unique Product defaults before a workspace or integration exists', async () => {
     vi.mocked(getSecurityConfiguration).mockRejectedValue({ status: 404 });
     vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
     vi.mocked(getSecurityOptions).mockResolvedValue({ ...options, capabilities: ['vulnerability_remediation'] } as never);
     mount(); await screen.findByLabelText('Enable Code vulnerabilities');
     expect(screen.getByLabelText('AWS account')).toHaveValue('0');

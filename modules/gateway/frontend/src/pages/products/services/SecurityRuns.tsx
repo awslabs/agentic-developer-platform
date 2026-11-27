@@ -1,9 +1,10 @@
+import DevOpsSetupPanel from './DevOpsSetupPanel';
 import RunAccess from './RunAccess';
 import SecurityContinuumSource from './SecurityContinuumSource';
 import SecurityRunStages from './SecurityRunStages';
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ProductSourceNameContext } from './useProductSourceLabels';
-import { ServiceDisclosure, useRequestedCapability } from './L5ServiceJourney';
+import { ServiceDisclosure, useRequestedCapability, useServiceNavigation } from './L5ServiceJourney';
 import { getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration, type SecurityRun, type SecurityRunInput, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
 import { SecurityBadge, securityCapabilityName, securityDate } from './SecurityPresentation';
@@ -11,7 +12,17 @@ import { isSecurityCapability, securityCapabilityReady } from '@/services/securi
 import { checkSecurityReadiness, securityReadinessAction, type SecurityCheck } from '@/services/securityReadiness';
 import { useSecurityAdmission } from './useSecurityAdmission';
 
-interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void; onRunSelected?: (runId: string, revision: number) => void }
+export interface SecurityOperationSections {
+  start: (capability: Capability, bindingId: string) => void;
+  approve: (bindingId: string, onReady: () => void) => void;
+  viewRun: (runId: string) => void;
+  activeRun: (capability: Capability) => SecurityRun | undefined;
+  blocked: boolean; busy: boolean;
+  status: ReactNode; history: ReactNode; dialogs: ReactNode;
+  openOptions: () => void;
+  selectedRunId: string; selectedRunRevision?: number;
+}
+interface Props { children?: (operations: SecurityOperationSections) => ReactNode; productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void; onRunSelected?: (runId: string, revision: number) => void }
 type Capability = SecurityRunInput['capability'];
 
 const activeStates = new Set(['admitted', 'materializing', 'queued', 'submitting', 'running', 'collecting', 'cancel_requested', 'outcome_unknown']);
@@ -24,7 +35,13 @@ export default function SecurityRuns(props: Props) {
   return <SecurityAssessments {...props} key={JSON.stringify([config?.scope.tenant_id, props.productId, props.projectId, config?.configuration_id, config?.scope.owner_id])} />;
 }
 
-function SecurityAssessments({ productId, projectId, configuration, onAccessDenied, onRunSelected }: Props) {
+function SecurityAssessments({ productId, projectId, configuration, onAccessDenied, onRunSelected, children }: Props) {
+  const navigate = useServiceNavigation();
+  const cardMode = Boolean(children);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [accessRequest, setAccessRequest] = useState<{ bindingId: string }>();
+  const accessReady = useRef<(() => void) | null>(null);
+  const starting = useRef(false);
   const sourceName = useContext(ProductSourceNameContext);
   const requested = useRequestedCapability();
   const appliedRequest = useRef<string | null>(null);
@@ -47,11 +64,12 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
   const [bindingId, setBindingId] = useState('');
   const [sourceKeys, setSourceKeys] = useState<string[]>([]);
   useEffect(() => {
+    if (cardMode && !optionsOpen) return;
     if (requested && isSecurityCapability(requested) && configuration?.value.settings.capabilities.includes(requested) && appliedRequest.current !== requested) {
       appliedRequest.current = requested;
       setCapability(requested); setBindingId(''); setSourceKeys([]);
     }
-  }, [requested, configuration]);
+  }, [requested, configuration, cardMode, optionsOpen]);
   const [prBase, setPrBase] = useState('');
   const [prHead, setPrHead] = useState('');
   const [reason, setReason] = useState('');
@@ -66,6 +84,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
       selectionGeneration.current += 1;
       setSelectedRunId(accepted.value.run_id); setDetail(accepted); setReason('');
       setRuns(current => [accepted.value, ...current.filter(run => run.run_id !== accepted.value.run_id)]);
+      if (children) { setOptionsOpen(false); navigate('results'); }
     },
     onDenied: () => { revoked.current = true; setRuns([]); setBindings([]); setDetail(null); setError('Assessment access is unavailable. Refresh the workspace and review current owner consent.'); onAccessDenied?.(); },
   });
@@ -188,7 +207,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
   const binding = bindingsReadAt === configuration && bindings.find(item => item.binding_id === bindingId && item.state === 'ready' && item.configuration_id === configuration?.value.configuration_id
 );
   useEffect(() => {
-    if (!configuration || bindingsReadAt !== configuration) return;
+    if (!configuration || bindingsReadAt !== configuration || cardMode && !optionsOpen) return;
     const saved = settings?.triggers.filter(item => item.kind === 'manual' && item.enabled
       && (!capability || item.capability === capability)
       && bindings.some(candidate => candidate.binding_id === item.binding_id
@@ -202,7 +221,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
     if (!chosen.binding_id) return;
     defaultSelection.current = JSON.stringify([configuration.value.configuration_id, capability, chosen.binding_id]);
     setBindingId(chosen.binding_id); setSourceKeys(chosen.source_refs.map(referenceKey));
-  }, [configuration, bindingsReadAt, bindings, capability, bindingId, settings]);
+  }, [configuration, bindingsReadAt, bindings, capability, bindingId, settings, cardMode, optionsOpen]);
   const currentCheck = check?.configuration === configuration && check.binding === binding && check.capability === capability ? check : null;
   const ready = Boolean(currentCheck?.result.ready && !currentCheck.result.gaps.length && currentCheck.expiresAt > Date.now() && !checking);
   const canSubmit = Boolean(configuration && settings?.enabled && capability && binding && selectedSources.length && trigger
@@ -242,6 +261,45 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
       : { kind: 'submit', input, receipt });
   }
 
+  async function startSaved(selectedCapability: Capability, selectedBindingId: string) {
+    if (!configuration || !settings?.enabled || busy || checking || starting.current || pending || admission.blocked || revoked.current || runs.some(followingRun)
+      || bindingsReadAt !== configuration || !settings.capabilities.includes(selectedCapability)) return;
+    const selectedBinding = bindings.find(item => item.binding_id === selectedBindingId && item.configuration_id === configuration.value.configuration_id
+      && item.state === 'ready' && !item.gaps.length);
+    const candidates = settings.triggers.filter(item => item.kind === 'manual' && item.enabled && item.capability === selectedCapability && item.binding_id === selectedBindingId);
+    if (!selectedBinding || candidates.length !== 1 || !candidates[0].source_refs.length) {
+      setError('Save one manual run selection for this capability and workspace before running.'); return;
+    }
+    if (!securityCapabilityReady(selectedBinding, selectedCapability)) {
+      setError('Refresh run access to verify the saved workspace before starting.'); return;
+    }
+    starting.current = true;
+    invalidateCheck(); const request = checkGeneration.current;
+    setChecking(true); setError('');
+    try {
+      const expiresAt = Date.now() + 60_000;
+      const result = await checkSecurityReadiness(productId, projectId, configuration, selectedBinding, selectedCapability);
+      if (request !== checkGeneration.current || revoked.current) return;
+      if (!result.ready || result.gaps.length || Date.now() >= expiresAt) {
+        setError((result.gaps.length ? result.gaps : ['readiness_expired']).map(securityReadinessAction).join(' ')); return;
+      }
+      const selector = selectedCapability === 'vulnerability_remediation' ? settings.continuum_branch_selector
+        : selectedCapability === 'code_review' ? settings.code_review_branch_selector : undefined;
+      // Keep the existing admission journal, source capture, and receipt recovery.
+      await admission.submit(selector ? { kind: 'continuum_branch', configuration_revision: configuration.value.revision,
+        binding_id: selectedBindingId, selector, receipt: productReceipt(), ...(selectedCapability === 'code_review' ? { capability: selectedCapability } : {}) }
+        : { kind: 'submit', receipt: productReceipt(), input: { configuration_revision: configuration.value.revision,
+          binding_id: selectedBindingId, capability: selectedCapability, sources: candidates[0].source_refs } });
+    } catch (failure) {
+      if (request !== checkGeneration.current || revoked.current) return;
+      const response = failure as { status?: number; detail?: { code?: string } };
+      if (response.status === 403 || response.status === 404) {
+        revoked.current = true; setBindings([]); setRuns([]); setDetail(null); admission.clear(); onAccessDenied?.();
+      }
+      setError(response.detail?.code ? securityReadinessAction(response.detail.code) : 'Run access could not be checked. Review the saved setup and approval before trying again.');
+    } finally { starting.current = false; if (request === checkGeneration.current) setChecking(false); }
+  }
+
   async function changeRun(action: 'cancel' | 'reconcile' | 'retry') {
     if (!detail || !reason.trim() || busy || pending) return;
     if (action === 'retry') {
@@ -277,7 +335,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
     else counts.unknown++;
     return counts;
   }, { running: 0, completed: 0, failed: 0, stopped: 0, unknown: 0 }) : observation?.tasks;
-  return <section aria-label="Security assessments" className="security-workspace security-panel">
+  const status = <>
     {(error || admission.error) && <p role="alert">{error || admission.error}</p>}
     {!configuration && <p>Save a Security configuration before assessing sources.</p>}
     {admission.preparation && <div role="status">
@@ -292,7 +350,8 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
     </div>}
     {followingProgress && <p className="product-muted">Progress updates automatically every 15 seconds while an assessment is active.</p>}
     {progressError && <p role="status">{progressError}</p>}
-    {configuration && <>
+  </>;
+  const controls = configuration && <>
       <section className="security-start-run" aria-label="Start a new assessment">
       <div className="security-panel-heading"><div><h3>Start a new assessment</h3><p>Uses the assessment inputs saved in Setup. ADP checks access before starting.</p></div><button type="button" disabled={busy || !configuration} onClick={() => void refresh()}>Refresh assessment status</button></div>
       <div className="security-run-choice" aria-label="Saved assessment inputs">
@@ -335,20 +394,22 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
       }}>{checking ? 'Checking access…' : busy ? 'Starting assessment…' : 'Start Security assessment'}</button>
       <RunAccess service="security" configuration={configuration} bindingId={bindingId} disabled={busy || checking || Boolean(pending) || runs.some(followingRun)} onReady={() => void refresh()} /></div>
       </section>
+    </>;
+  const history = configuration && <>
       <h3>Run history</h3>
-      <label className="block">Previous run <select value={selectedRunId} onChange={event => void inspect(event.target.value)}>
+      <label className="block">{children ? 'Run' : 'Previous run'} <select value={selectedRunId} onChange={event => void inspect(event.target.value)}>
         <option value="">Select an assessment</option>{runs.map(run => <option key={run.run_id} value={run.run_id}>
-          {securityCapabilityName(run.input?.capability)} · {securityDate(run.monitoring?.last_successful_poll_at)} · {run.state.replace(/_/g, ' ')}
+          {securityCapabilityName(run.input?.capability)} · {securityDate(run.monitoring?.last_successful_poll_at)} · {run.state.replace(/_/g, ' ')} · {run.run_id.slice(0, 8)}
         </option>)}
       </select></label>
-      <ServiceDisclosure title="All runs">
+      {!children && <ServiceDisclosure title="All runs">
       <div className="security-list" aria-label="Assessment history">
         {runs.map(run => <button type="button" className="security-list-row" key={run.run_id} aria-pressed={selectedRunId === run.run_id} onClick={() => void inspect(run.run_id)}>
           <span><strong>{securityCapabilityName(run.input?.capability)}</strong><small>{run.input?.sources.map(sourceName).join(', ') || `Run ${run.run_id.slice(0, 8)}`} · Last checked {securityDate(run.monitoring?.last_successful_poll_at)}</small></span><SecurityBadge value={run.state} />
         </button>)}
       </div>
-      </ServiceDisclosure>
-      {!runs.length && <p className="security-empty">No assessments are visible yet. Start one above.</p>}
+      </ServiceDisclosure>}
+      {!runs.length && <p className="security-empty">No assessments are visible yet. Start one from a capability card in Setup.</p>}
       {nextCursor && <button type="button" disabled={busy} onClick={async () => {
         try {
           const page = await listSecurityRuns(productId, projectId, nextCursor);
@@ -385,7 +446,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
             <p>{monitoring.last_poll_error.code}{monitoring.last_poll_error.stage ? ` at ${monitoring.last_poll_error.stage}` : ''}{monitoring.last_poll_error.cause ? `: ${monitoring.last_poll_error.cause}` : ''}</p>
           </details>
         </div>}
-        <a href="#l5-security-results">Review assessment results</a>
+        {!children && <a href="#l5-security-results">Review assessment results</a>}
         <ServiceDisclosure title="Monitoring details" hint="Run identifiers, provider status and polling history"><div className="security-technical">
         <p>Assessment {detail.value.run_id}, revision {detail.value.revision}</p>
         <p>Local run state: {detail.value.state}</p>
@@ -409,6 +470,21 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
         </div></ServiceDisclosure>}
       </div>}
 
-    </>}
-  </section>;
+  </>;
+  if (children) return children({
+    start: (capability, bindingId) => { void startSaved(capability, bindingId); },
+    approve: (bindingId, onReady) => { accessReady.current = onReady; setAccessRequest({ bindingId }); },
+    viewRun: runId => { void inspect(runId); navigate('results'); },
+    activeRun: capability => runs.find(run => run.input?.capability === capability && followingRun(run)),
+    blocked: busy || checking || Boolean(pending) || admission.blocked || revoked.current || runs.some(followingRun) || bindingsReadAt !== configuration,
+    busy: busy || checking, status, history, openOptions: () => setOptionsOpen(true), selectedRunId,
+    selectedRunRevision: detail?.value.run_id === selectedRunId ? detail.value.revision : undefined,
+    dialogs: <>
+      <DevOpsSetupPanel title="Advanced assessment options" open={optionsOpen} onClose={() => setOptionsOpen(false)} busy={busy || checking}>{controls}</DevOpsSetupPanel>
+      {configuration && <RunAccess service="security" configuration={configuration} bindingId={accessRequest?.bindingId ?? ''}
+        openRequest={accessRequest} hideTrigger disabled={busy || checking || Boolean(pending) || runs.some(followingRun)}
+        onReady={() => { accessReady.current?.(); void refresh(); }} />}
+    </>,
+  });
+  return <section aria-label="Security assessments" className="security-workspace security-panel">{status}{controls}{history}</section>;
 }
