@@ -57,7 +57,7 @@ func TestDeploymentObservationsRetainStatusRevisionsAndRejectForeignScope(t *tes
 }
 
 func TestDeploymentUsesBrokerVerifiedDetailAndMatchesPolicyIdentity(t *testing.T) {
-	source := collection.Source{CellID: "cell", TenantID: "tenant", ProjectID: "project", Tool: "gitlab", ConnectionID: "source", Scope: "42"}
+	source := collection.Source{CellID: "cell", TenantID: "tenant", ProjectID: "project", Tool: "gitlab", ConnectionID: "source", Scope: "42", FeedMode: "repository.deployments.v1", BindingGeneration: 1}
 	detail := []byte(`{ "id":91,"project_id":42,"status":"success","name":"é <&" }`)
 	read := func(kind string, page int, id string) (Page, error) {
 		if kind == "deployment" {
