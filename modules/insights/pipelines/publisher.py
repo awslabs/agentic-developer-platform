@@ -341,6 +341,19 @@ def store_projected_batch(storage, bucket, *, parquet_bytes, manifest):
     return version
 
 
+def selection_prefix(tenant_id, project_id, sources):
+    return f"pipelines/v1/{tenant_id}/{project_id}/selections/{_digest(_encoded(sorted(sources)))}/"
+
+
+def publication_prefix(storage, bucket, tenant_id, project_id, sources):
+    """Retain the legacy first selection; isolate other independently collected sources."""
+    base = f"pipelines/v1/{tenant_id}/{project_id}/"
+    current, _ = _document(storage, bucket, base + "published.json")
+    if current is None or sorted(current["sources"]) == sorted(sources):
+        return base
+    return selection_prefix(tenant_id, project_id, sources)
+
+
 def publish_version(storage, bucket, *, manifest, authorize):
     """Advance the visible pointer only for an authorized, newer complete dataset."""
     if not callable(authorize) or not authorize():
@@ -364,9 +377,12 @@ def publish_version(storage, bucket, *, manifest, authorize):
     pointer = {"schema_version": "pipeline-pointer/1.0", "dataset_version": version,
                "generation": manifest["generation"], "sources": manifest["sources"],
                "window": manifest["window"], "manifest_sha256": version}
-    key = prefix + "published.json"
+    state_prefix = publication_prefix(storage, bucket, tenant_id, project_id, manifest["sources"])
+    key = state_prefix + "published.json"
     current, current_etag = _document(storage, bucket, key)
     if current is not None:
+        if current["sources"] != pointer["sources"]:
+            raise ValueError("source selection conflicts with published dataset")
         if (current["generation"] > pointer["generation"]
                 or current["generation"] == pointer["generation"]
                 and current["dataset_version"] == version):
@@ -374,7 +390,7 @@ def publish_version(storage, bucket, *, manifest, authorize):
         if (current["generation"] == pointer["generation"]
                 or current["sources"] != pointer["sources"]):
             raise ValueError("source selection or generation conflicts with published dataset")
-    pending_key = prefix + "pending.json"
+    pending_key = state_prefix + "pending.json"
     pending = {"schema_version": "pipeline-pending/1.0", "state": "pending", "pointer": pointer}
     prior_pending, pending_etag = _document(storage, bucket, pending_key)
     if prior_pending not in (None, pending, {**pending, "state": "completed"}):
@@ -397,13 +413,14 @@ def publish_version(storage, bucket, *, manifest, authorize):
     return pointer
 
 
-def reconcile_pending(storage, bucket, *, tenant_id, project_id, authorize):
+def reconcile_pending(storage, bucket, *, tenant_id, project_id, authorize, sources=None):
     """Resume the exact pending dataset, checking immutable objects and current authority."""
     for identifier in (tenant_id, project_id):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", identifier) or ".." in identifier:
             raise ValueError("invalid registered dataset scope")
     prefix = f"pipelines/v1/{tenant_id}/{project_id}/"
-    pending_key = prefix + "pending.json"
+    state_prefix = publication_prefix(storage, bucket, tenant_id, project_id, sources) if sources is not None else prefix
+    pending_key = state_prefix + "pending.json"
     pending, _ = _document(storage, bucket, pending_key)
     if pending is None or pending.get("state") == "completed":
         return None
@@ -423,7 +440,8 @@ def reconcile_pending(storage, bucket, *, tenant_id, project_id, authorize):
     if len(manifest_bytes) > manifest_limit or _digest(manifest_bytes) != version:
         raise ValueError("pending pipeline manifest damaged")
     manifest = json.loads(manifest_bytes)
-    if (manifest["tenant_id"] != tenant_id or manifest["project_id"] != project_id
+    if (sources is not None and manifest["sources"] != sorted(sources)
+            or manifest["tenant_id"] != tenant_id or manifest["project_id"] != project_id
             or manifest["generation"] != pointer.get("generation")
             or manifest["sources"] != pointer.get("sources")
             or manifest["window"] != pointer.get("window")):

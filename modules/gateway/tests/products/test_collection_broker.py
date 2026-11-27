@@ -1565,7 +1565,7 @@ async def test_shared_jira_issue_route_persists_private_cursor_and_denies_replay
         "operation_id": child_id,
         "binding_id": binding.id,
         "purpose": "collection",
-        "provider": binding.provider,
+        "provider": "atlassian-mcp",
     }
     monkeypatch.setattr("src.internal.connector_source_broker.read_context", AsyncMock(return_value=context))
     payload = base64.b64encode(b'{"issues":[]}').decode()
