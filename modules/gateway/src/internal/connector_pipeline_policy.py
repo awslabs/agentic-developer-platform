@@ -61,8 +61,6 @@ def pipeline_identities(current, kind, result, limit, native_rows):
 
 
 async def register_pipeline_page(db, current, operation_id, kind, result, limit, native_rows):
-    from src.internal.connector_context_routes import _latest_dependencies
-
     operation = await db.get(ProductOperation, (current["tenant_id"], operation_id), populate_existing=True)
     if (
         operation is None
@@ -75,6 +73,12 @@ async def register_pipeline_page(db, current, operation_id, kind, result, limit,
         candidates = pipeline_identities(current, kind, result, limit, native_rows)
     except (ValueError, TypeError, KeyError):
         raise HTTPException(409, detail={"code": "source_read_unavailable"}) from None
+    await register_verified_identities(db, current, candidates)
+
+
+async def register_verified_identities(db, current, candidates):
+    from src.internal.connector_context_routes import _latest_dependencies
+
     latest = await _latest_dependencies(db, current["tenant_id"], current["project_id"], current["cell_id"], [identity for identity, _ in candidates])
     for identity, parents in candidates:
         key = descriptor_digest(identity)
