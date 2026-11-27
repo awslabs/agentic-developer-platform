@@ -10,6 +10,7 @@ the foundation publishes it, the stage passes the gateway's IRSA role so the gra
 exists, and the gateway role gets its sts:AssumeRole inside the module.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,12 @@ DEV_BOX_VALUES = {
     # #8055: how the Crew profile reaches a guest; absent => image (today's behaviour).
     "BG_DEV_BOX_CREW_BOOTSTRAP": ("crew-bootstrap", "image"),
 }
+
+
+def assert_hcl_assignment(source, name, expression):
+    """Ignore assignment alignment, preserving the exact expression and string literals."""
+    pattern = rf"^[ \t]*{re.escape(name)}[ \t]*=[ \t]*{re.escape(expression)}[ \t]*$"
+    assert re.search(pattern, source, re.MULTILINE), f"missing HCL assignment: {name} = {expression}"
 
 
 @pytest.mark.parametrize("key", sorted(DEV_BOX_VALUES))
@@ -89,7 +96,8 @@ def test_the_module_terraform_declares_each_parameter(key):
     parameter = DEV_BOX_VALUES[key][0]
     infra = INFRA.read_text()
     assert f'"{parameter}"' in infra, f"self_managed.tf must publish {parameter}"
-    assert 'name  = "${local.ssm_prefix}/${each.key}"' in infra and 'ssm_prefix                   = "/adp/${var.environment}/dev-box"' in infra
+    assert_hcl_assignment(infra, "name", '"${local.ssm_prefix}/${each.key}"')
+    assert_hcl_assignment(infra, "ssm_prefix", '"/adp/${var.environment}/dev-box"')
 
 
 def test_the_stage_patches_the_live_configmap_with_the_same_keys():
@@ -116,13 +124,14 @@ def test_the_stage_passes_the_live_gateway_role_so_the_grant_exists():
 
 def test_the_module_publishes_the_grant_and_lets_only_the_gateway_assume_it():
     infra = INFRA.read_text()
-    assert '"ssh-grant-role-arn"           = var.gateway_principal_arn == "" ? " " : aws_iam_role.ssh_grant[0].arn' in infra
+    assert_hcl_assignment(infra, '"ssh-grant-role-arn"', 'var.gateway_principal_arn == "" ? " " : aws_iam_role.ssh_grant[0].arn')
     grant = SSH_GRANT.read_text()
     assert 'resource "aws_iam_role_policy" "gateway_ssh_grant"' in grant
-    assert 'count = var.gateway_principal_arn == "" ? 0 : 1' in grant
-    assert 'role  = element(split("/", var.gateway_principal_arn), length(split("/", var.gateway_principal_arn)) - 1)' in grant
-    assert 'Action   = ["sts:AssumeRole"]' in grant
-    assert "Resource = aws_iam_role.ssh_grant[0].arn" in grant
+    assert_hcl_assignment(grant, "count", 'var.gateway_principal_arn == "" ? 0 : 1')
+    assert_hcl_assignment(grant, "role", 'element(split("/", var.gateway_principal_arn), length(split("/", var.gateway_principal_arn)) - 1)')
+    assert_hcl_assignment(grant, "Principal", "{ AWS = var.gateway_principal_arn }")
+    assert_hcl_assignment(grant, "Action", '["sts:AssumeRole"]')
+    assert_hcl_assignment(grant, "Resource", "aws_iam_role.ssh_grant[0].arn")
     assert 'role = os.getenv("BG_DEV_BOX_SSH_GRANT_ROLE_ARN", "")' in SSH_ACCESS.read_text()
 
 
