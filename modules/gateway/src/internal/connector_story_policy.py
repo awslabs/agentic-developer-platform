@@ -23,14 +23,12 @@ async def register_story_source(db, tenant_id, project_id, cell_id, operation_id
     job = await db.get(ProductOperation, (tenant_id, operation.request["job_id"]))
     if job is None or not job.request.get("story_history"):
         return
-    latest = await _latest_dependencies(db, tenant_id, project_id, cell_id)
+    latest = await _latest_dependencies(db, tenant_id, project_id, cell_id, [source])
     existing = latest.get(descriptor_digest(source))
     if existing is not None:
         if existing.state != "active":
             raise HTTPException(409, detail={"code": "policy_denied"})
         return
-    if len(latest) >= 100:
-        raise HTTPException(409, detail={"code": "policy_capacity_exceeded"})
     db.add(
         ConnectorEvidenceDependency(
             tenant_id=tenant_id,
@@ -82,7 +80,6 @@ async def register_story_page(db, current, operation_id, kind, result, limit, na
         if not payload.startswith(prefix) or not payload.endswith(b"}"):
             raise HTTPException(409, detail={"code": "source_read_unavailable"})
         payload = payload[len(prefix) : -1]
-    latest = await _latest_dependencies(db, current["tenant_id"], current["project_id"], current["cell_id"])
     observed = dict(operation.request.get("story_policy_refs", {}))
     dependencies = [source]
     if parent_id is not None:
@@ -110,6 +107,7 @@ async def register_story_page(db, current, operation_id, kind, result, limit, na
             observed[kind + ":" + identity["record_id"]] = identity
     except (ValueError, TypeError):
         raise HTTPException(409, detail={"code": "source_read_unavailable"}) from None
+    latest = await _latest_dependencies(db, current["tenant_id"], current["project_id"], current["cell_id"], [identity for identity, _ in candidates])
     missing = {}
     for identity, parents in candidates:
         key = descriptor_digest(identity)
@@ -119,7 +117,7 @@ async def register_story_page(db, current, operation_id, kind, result, limit, na
                 raise HTTPException(409, detail={"code": "policy_denied"})
             continue
         missing[key] = (identity, parents)
-    if len(latest) + len(missing) > 100:
+    if len(latest) + len(missing) > 1000:
         raise HTTPException(409, detail={"code": "policy_capacity_exceeded"})
     for key, (identity, parents) in missing.items():
         db.add(

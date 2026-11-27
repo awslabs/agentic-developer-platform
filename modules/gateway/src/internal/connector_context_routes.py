@@ -131,7 +131,40 @@ async def transition_module(
     return {"enabled": body.enabled, "generation": generation}
 
 
-async def _latest_dependencies(db: AsyncSession, tenant_id: str, project_id: str, cell_id: str):
+async def _latest_dependencies(db: AsyncSession, tenant_id: str, project_id: str, cell_id: str, roots=None):
+    if roots is not None:
+        # Bound the requested dependency graph, not the lifetime event count of
+        # a project. Unrelated collected records must not prevent authorization.
+        latest = {}
+        pending = {descriptor_digest(root) for root in roots}
+        while pending:
+            if len(latest) + len(pending) > 1000:
+                raise HTTPException(409, detail={"code": "policy_capacity_exceeded"})
+            rows = (
+                await db.scalars(
+                    select(ConnectorEvidenceDependency)
+                    .where(
+                        ConnectorEvidenceDependency.tenant_id == tenant_id,
+                        ConnectorEvidenceDependency.project_id == project_id,
+                        ConnectorEvidenceDependency.cell_id == cell_id,
+                        ConnectorEvidenceDependency.identity_hash.in_(pending),
+                    )
+                    .order_by(ConnectorEvidenceDependency.identity_hash, ConnectorEvidenceDependency.revision.desc())
+                    .limit(10001)
+                )
+            ).all()
+            if len(rows) > 10000:
+                raise HTTPException(409, detail={"code": "policy_capacity_exceeded"})
+            requested = pending
+            pending = set()
+            for row in rows:
+                if row.identity_hash in latest:
+                    continue
+                latest[row.identity_hash] = row
+                if isinstance(row.depends_on, list):
+                    pending.update(descriptor_digest(identity) for identity in row.depends_on)
+            pending -= latest.keys() | requested
+        return latest
     rows = (
         await db.scalars(
             select(ConnectorEvidenceDependency)
@@ -220,7 +253,7 @@ async def _authorize(db: AsyncSession, actor, body: ResolveContextInput, work_au
     source_ref = grant.source_selections[0]
     if source_ref["record_revision"] != (binding.observed or {}).get("source_revision"):
         raise HTTPException(409, detail={"code": "stale_source"})
-    latest = await _latest_dependencies(db, delegation.tenant_id, body.project_id, cell.id)
+    latest = await _latest_dependencies(db, delegation.tenant_id, body.project_id, cell.id, [source_ref])
     if descriptor_digest(source_ref) in latest:
         envelope = _dependency_envelope(realm, source_ref, latest)
     else:
@@ -454,9 +487,13 @@ async def derive_evidence(
         raise HTTPException(404, detail={"code": "not_found"})
     cell = await db.get(ConnectorCell, (current["tenant_id"], current["cell_id"]))
     realm = await db.get(ConnectorPolicyRealm, (current["tenant_id"], current["project_id"], cell.realm_id, cell.realm_revision))
-    latest = await _latest_dependencies(db, current["tenant_id"], current["project_id"], current["cell_id"])
+    latest = await _latest_dependencies(db, current["tenant_id"], current["project_id"], current["cell_id"], [root])
+    from src.internal.connector_pipeline_policy import register_pipeline_projection
+
+    latest = await register_pipeline_projection(db, current, root, latest)
     envelope = _dependency_envelope(realm, root, latest, body.asserted_audience)
     if envelope["audience"] != cell.audience:
         raise HTTPException(409, detail={"code": "policy_denied"})
+    await db.commit()
     response.headers["Cache-Control"] = "no-store"
     return {"policy_envelope": envelope, "destinations": _destinations(cell.object_prefix, cell.audience)}

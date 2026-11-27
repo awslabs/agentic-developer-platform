@@ -1037,6 +1037,62 @@ async def test_managed_native_collection(test_client, db_session, source_member,
     assert provider_reads == [*expected_reads, "/gitlab/api/v4/projects/5"]
     assert source["state"]["exchanges"] == source["state"]["revocations"]
     assert await db_session.get(ConnectorOperationContext, (source_member.org_id, handle)) is not None
+    if kind == "pipeline_detail":
+        from src.products.models import ConnectorEvidenceDependency
+
+        root = {
+            **read.json()["source_selections"][0],
+            "record_type": "pipeline",
+            "record_id": "71",
+            "record_revision": hashlib.sha256(json.dumps(pipeline, separators=(",", ":")).encode()).hexdigest(),
+        }
+        for index in range(120):
+            unrelated = {**root, "record_id": str(1000 + index)}
+            db_session.add(
+                ConnectorEvidenceDependency(
+                    tenant_id=source_member.org_id,
+                    project_id=selected["binding"].project_id,
+                    cell_id=read.json()["cell_id"],
+                    identity_hash=descriptor_digest(unrelated),
+                    revision=1,
+                    identity=unrelated,
+                    policy_refs=[],
+                    depends_on=[],
+                    state="active",
+                )
+            )
+        await db_session.commit()
+        derived = await test_client.post(f"/internal/v1/connector-contexts/{handle}/derive", json={"root": root})
+        assert derived.status_code == 200, derived.text
+        assert root in derived.json()["policy_envelope"]["dependency_identities"]
+        dependency = await db_session.scalar(
+            select(ConnectorEvidenceDependency).where(ConnectorEvidenceDependency.identity_hash == descriptor_digest(root))
+        )
+        projection = {**root, "record_type": "cicd_pipelines", "record_id": "gitlab:GitlabPipeline:11:71"}
+        derived_projection = await test_client.post(f"/internal/v1/connector-contexts/{handle}/derive", json={"root": projection})
+        assert derived_projection.status_code == 200, derived_projection.text
+        assert root in derived_projection.json()["policy_envelope"]["dependency_identities"]
+        alias = await db_session.scalar(
+            select(ConnectorEvidenceDependency).where(ConnectorEvidenceDependency.identity_hash == descriptor_digest(projection))
+        )
+        assert alias.depends_on == [root]
+        unknown = {**projection, "record_id": "gitlab:GitlabPipeline:11:999"}
+        assert (await test_client.post(f"/internal/v1/connector-contexts/{handle}/derive", json={"root": unknown})).status_code == 409
+        dependency.state = "revoked"
+        await db_session.commit()
+        assert (await test_client.post(f"/internal/v1/connector-contexts/{handle}/derive", json={"root": projection})).status_code == 409
+        assert (await test_client.post(f"/internal/v1/connector-contexts/{handle}/derive", json={"root": root})).status_code == 409
+        dependency.state = "active"
+        alias.state = "revoked"
+        await db_session.commit()
+        assert (await test_client.post(f"/internal/v1/connector-contexts/{handle}/derive", json={"root": projection})).status_code == 409
+        # An unregistered projection cannot borrow a native record from a different source revision.
+        dependency.depends_on = [{**read.json()["source_selections"][0], "record_revision": "foreign-revision"}]
+        await db_session.commit()
+        foreign = {**projection, "record_id": "gitlab:GitlabPipeline:12:71"}
+        assert (await test_client.post(f"/internal/v1/connector-contexts/{handle}/derive", json={"root": foreign})).status_code == 409
+        dependency.depends_on = [read.json()["source_selections"][0]]
+        await db_session.commit()
 
     # Collection and export use distinct operations. Managed GitLab must retain
     # the original verified home across that handoff and persisted retries.
