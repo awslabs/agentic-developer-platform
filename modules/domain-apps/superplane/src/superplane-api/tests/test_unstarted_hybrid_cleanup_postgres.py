@@ -63,6 +63,9 @@ async def test_failed_launch_no_effect_cleanup_preserves_absent_journal(
         if lost_intent and attempt == 0:
             assert c.provider_calls[start:].count("/internal/nebius/inventory") == 1
         if result["operation_state"] == "failed":
+            # The independent finalizer still performs its initial discovery,
+            # post-enumeration listing, and empty-allocation report query.
+            assert c.provider_calls[start:].count("/internal/nebius/inventory") == 3
             break
     assert result["operation_state"] == "failed"
     assert result["cleanup_confirmed"] is True
@@ -203,3 +206,30 @@ async def test_unstarted_cleanup_refuses_any_remaining_exposure(
             == 0
         )
     assert c.cloud.commands == {}
+
+
+async def test_resolved_effects_still_require_fresh_finalizer_absence(nebius_run):
+    c = nebius_run
+    c.launch_status = "FAILED"
+    c.empty_launch = True
+    await c.invoke("launch")
+    await c.invoke("down")
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT outcome FROM harness_provider_call_intent WHERE operation_id=$1 AND operation_kind='launch'",
+                c.operation_id,
+            )
+        ).startswith("absent:")
+    c.cloud.exists = True
+    result = await c.invoke()
+    assert result["operation_state"] == "running"
+    assert not result["cleanup_confirmed"] and not result["budget_released"]
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT closed_at FROM harness_operation_leases WHERE operation_id=$1",
+                c.operation_id,
+            )
+            is None
+        )

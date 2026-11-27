@@ -814,7 +814,21 @@ async def unstarted_hybrid_absent(provider, *, inventory=None):
         ):
             return False
     proof = unused_cleanup_journal(rows)
-    if getattr(provider, "unused_cleanup_proof", None) != proof:
+    outcomes = {
+        CallOutcome(call["outcome"].split(":", 1)[0]) if call["outcome"] else None
+        for call in calls
+    }
+    effects_resolved = CallOutcome.ABSENT in outcomes and outcomes <= {
+        CallOutcome.ABSENT,
+        CallOutcome.SUCCEEDED,
+    }
+    # A prior request already proved these exact effects absent. The finalizer
+    # independently rediscovers, enumerates and queries fresh inventory below;
+    # repeating this earlier proof would consume its bounded request deadline.
+    if (
+        not effects_resolved
+        and getattr(provider, "unused_cleanup_proof", None) != proof
+    ):
         # A terminal down response alone is insufficient. Read both original
         # requests and a fresh complete provider listing before closing a step.
         for kind in ("launch", "delete_cluster"):
@@ -861,9 +875,12 @@ async def record_unused_cleanup(provider, row):
 
 async def reconcile_unstarted_hybrid(provider, observations):
     """Close failed startup without inventing historical resources or spend."""
-    # AWS already has its own two-request empty-launch settlement proof.
-    # Extend that provider only when an unused cleanup intent needs resolution.
-    if len(observations) == 2 and provider.compute_provider != "nebius":
+    # Existing captured-membership and AWS two-request settlement paths retain
+    # their own proof. Extend them only for an unused cleanup intent.
+    if len(observations) == 2 and (
+        provider.compute_provider != "nebius"
+        or provider.meta.get("failed_launch_cleanup")
+    ):
         return False, False
     byaction = {item["action"]: item for item in observations}
     launch, down = byaction.get("launch", {}), byaction.get("down", {})
@@ -881,7 +898,9 @@ async def reconcile_unstarted_hybrid(provider, observations):
         or not await unstarted_hybrid_absent(provider)
     ):
         return False, False
-    if launch["status"] == "FAILED":
+    if launch["status"] == "FAILED" and not provider.meta.get(
+        "unstarted_hybrid_cost_unknown"
+    ):
         provider.meta["unstarted_hybrid_cost_unknown"] = True
         await provider.save()
     changed = False
