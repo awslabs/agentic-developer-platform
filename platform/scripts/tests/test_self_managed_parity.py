@@ -358,7 +358,11 @@ warn() {{ echo "WARN: $*"; }}
     def _run_dev_box_gate(self, root, *args, env=None):
         child = {k: v for k, v in os.environ.items() if not k.startswith(("ADP_CHAT_", "ADP_DEV_BOX"))}
         child.update(env or {})
-        script = "ROOT_DIR=%r; ENVIRONMENT=%s\n" % (str(root), child.get("ENVIRONMENT", "dev")) + self._dev_box_gate()
+        # The extracted gate calls the real dashboard-input helper, whose
+        # directory is established by deploy-all.sh before the selected block.
+        script = "ROOT_DIR=%r; SCRIPT_DIR=%r; ENVIRONMENT=%s\n" % (
+            str(root), str(ROOT / "platform/scripts"), child.get("ENVIRONMENT", "dev")
+        ) + self._dev_box_gate()
         result = subprocess.run(["bash", "-c", script, "deploy-all.sh", *args], capture_output=True, text=True, env=child)
         return result.returncode, re.sub(r"\x1b\[[0-9;]*m", "", result.stdout + result.stderr)
 
