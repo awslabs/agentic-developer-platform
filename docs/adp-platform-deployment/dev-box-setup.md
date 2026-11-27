@@ -115,6 +115,15 @@ the stage uses the live SSM selection and defaults to image only when absent.
 No recursive stage apply or manual second image command is needed for a
 first image-mode install.
 
+The image release can publish `crew-model-id` before the foundation exists.
+The installer verifies that pin against the selected account, model, image,
+profile and image source, then adopts only that parameter into the original
+foundation state before planning. Adoption leaves its live value, version and
+metadata unchanged; the normal plan adds the foundation ownership tags.
+Already-managed parameters follow ordinary Terraform updates, including an
+explicit model change. Conflicting pins are refused without overwriting them.
+The private release directory retains `crew-model-pin-adoption.json`.
+
 ## Owner setup and a real query
 
 The command above disables the automatic lifecycle smoke so the owner's first

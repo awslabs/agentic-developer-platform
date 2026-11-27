@@ -191,6 +191,14 @@ tf_apply() { # tf_apply <label> <chdir> <backend> <args...>
     echo "dry-run: terraform -chdir=$dir plan $*"
     return 0
   fi
+  if [ "$label" = dev-box ]; then
+    python3 "$SCRIPT_DIR/adopt-crew-model-pin.py" --account "$ACCOUNT_ID" --environment "$ENVIRONMENT" \
+      --region "$AWS_REGION" --deployment-id "$DEPLOYMENT_ID" --model "$CREW_MODEL_ID" \
+      --image-id "$IMAGE_ID" --image-revision "$IMAGE_REVISION" --source-revision "$RELEASE_SOURCE_REVISION" \
+      --profile-revision "$PROFILE_REVISION" --terraform-dir "$dir" \
+      --receipt "$RELEASE_DIR/crew-model-pin-adoption.json" -- "$@" \
+      || fail "Crew model pin could not be reconciled before the foundation plan"
+  fi
   if [ "$UPDATE_MODE" = true ]; then
     local plan="$WORK_DIR/$label.tfplan"
     terraform -chdir="$dir" plan -input=false -out="$plan" "$@"
