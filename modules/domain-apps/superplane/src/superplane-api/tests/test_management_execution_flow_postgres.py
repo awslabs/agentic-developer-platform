@@ -35,6 +35,100 @@ from tests.test_nebius_execution_postgres import (  # noqa: F401
 pytest_plugins = ("tests.test_controller_deployment_postgres",)
 
 
+@pytest.mark.parametrize("nebius_run", ["nebius", "aws-native"], indirect=True)
+async def test_approved_teardown_after_expired_direct_execution(
+    management_run,
+    ledger,  # noqa: F811
+    monkeypatch,
+):
+    from tests.test_cancelled_cleanup_postgres import (
+        approve_cleanup,
+        cancel_source,
+        expire,
+        submit,
+        takeover,
+    )
+    from harness_jobs.identity import OperationRefused
+    from app.routers import proxy
+    from app.services.provisioning import ProvisioningRefused, ProvisioningUnavailable
+    from tests import test_cancelled_cleanup_postgres as cleanup
+
+    # The shared management fixture creates a batch workload. Exercise its
+    # public route aliases, which use the same approved deployment teardown.
+    monkeypatch.setattr(cleanup, "cancel_deployment", proxy.cancel_batch)
+    monkeypatch.setattr(
+        cleanup, "preview_deployment_teardown", proxy.preview_batch_teardown
+    )
+    monkeypatch.setattr(cleanup, "delete_deployment", proxy.delete_batch)
+
+    c = management_run
+    assert settings.superplane_operation_dispatch_enabled is False
+    first = await c.invoke("launch")
+    count = c.cloud.data["node_count"]
+    for index in range(count):
+        for prefix in (
+            "wireguard-node",
+            "wireguard-gateway",
+            "join-node",
+            "finalize-node",
+        ):
+            await c.invoke(f"{prefix}-{index}")
+            if prefix == "finalize-node":
+                for _ in range(8):
+                    ready = await c.invoke()
+                    if next(
+                        r["observed"]
+                        for r in ready["requests"]
+                        if r["action"] == f"finalize-node-{index}"
+                    ):
+                        break
+                else:
+                    pytest.fail("node did not finalize")
+    original = SimpleNamespace(
+        deployment_id=c.deployment_id, operation_id=first["operation_id"]
+    )
+    await expire(c, original.operation_id)
+    await cancel_source(c, original, ledger, monkeypatch)
+    await takeover(c, original.operation_id)
+    body = await approve_cleanup(c, original)
+    with pytest.raises(ProvisioningRefused, match="human approval"):
+        await submit(c, original, body.model_copy(update={"approval_id": None}))
+    with monkeypatch.context() as paused:
+        paused.setattr(settings, "superplane_direct_execution_enabled", False)
+        with pytest.raises(ProvisioningUnavailable, match="admission is disabled"):
+            await submit(c, original, body)
+    async with c.composition.domain_connect() as connection:
+        source_metadata = await connection.fetchval(
+            "SELECT observation::text FROM controller_execution_accounting WHERE operation_id=$1",
+            original.operation_id,
+        )
+    deleted = await submit(c, original, body)
+    assert str(deleted["operation_id"]) != original.operation_id
+    assert (await submit(c, original, body))["operation_id"] == deleted["operation_id"]
+    with pytest.raises(OperationRefused, match="not approved"):
+        await c.invoke("launch")
+    result = await c.invoke("down")
+    assert result["operation_id"] == deleted["operation_id"]
+    await c.invoke("down")
+    await c.invoke()
+    for index in range(count):
+        await c.invoke(f"cleanup-node-{index}")
+    for _ in range(3):
+        result = await c.invoke()
+        if result["cleanup_confirmed"]:
+            break
+    assert result["cleanup_confirmed"]
+    assert not c.cloud.exists and not c.kube.nodes
+    assert not c.cloud.activations and not c.cloud.managed
+    assert c.provider_calls.count("/down") == 1
+    assert c.cloud.launches == 1
+    async with c.composition.domain_connect() as connection:
+        assert source_metadata == await connection.fetchval(
+            "SELECT observation::text FROM controller_execution_accounting WHERE operation_id=$1",
+            original.operation_id,
+        )
+
+
 @pytest.fixture
 async def management_run(nebius_run, monkeypatch, tmp_path):  # noqa: F811
     c = nebius_run
@@ -55,7 +149,10 @@ async def management_run(nebius_run, monkeypatch, tmp_path):  # noqa: F811
     original_target = registered_target.require_current
 
     async def member_target(*args, **kwargs):
-        binding, _ = await original_target(*args, **kwargs)
+        result = await original_target(*args, **kwargs)
+        if not kwargs.get("with_membership", False):
+            return result
+        binding, _ = result
         return binding, {
             "cluster_id": metadata["cluster_id"],
             "membership_credential": deepcopy(metadata),

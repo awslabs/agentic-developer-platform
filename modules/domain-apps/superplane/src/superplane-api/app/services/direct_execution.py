@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -247,6 +248,7 @@ class Context:
         self.request, self.db, self.intent = request, db, intent
         self.owner = deployment_operations.composition(request)
         self.original = deployment_operations.stored_preview(intent)
+        self.source = self.original
         self.issue = dict(getattr(request.state, "issue_admission", {}) or {})
         self.operation = self.target = self.record = self.runtime = None
         self._session = None
@@ -291,7 +293,7 @@ class Context:
             compute_connection=from_operation(self.original.request),
         )
         current = self.request.state.issue_admission
-        if deployment_operations.stored_preview(self.intent) != self.original:
+        if deployment_operations.stored_preview(self.intent) != self.source:
             raise OperationRefused("original deployment intent changed")
         if (
             any(
@@ -326,7 +328,8 @@ class Context:
                 with_membership=True,
             )
             registration = await domain.fetchrow(
-                "SELECT * FROM controller_deployment_operations WHERE deployment_id=$1 AND org_id=$2 AND workspace_id=$3 AND action='provision'",
+                "SELECT * FROM controller_deployment_operations WHERE deployment_id=$1 AND org_id=$2 AND workspace_id=$3 "
+                "ORDER BY CASE WHEN action='teardown' THEN 0 ELSE 1 END LIMIT 1",
                 str(self.intent.id),
                 str(self.intent.org_id),
                 str(self.intent.workspace_id),
@@ -348,12 +351,54 @@ class Context:
             lease = await read_lease(
                 connection, operation_id=registration["operation_id"]
             )
+        approval_id = self.intent.controller_approval_id
+        if (
+            registration["action"] == "teardown"
+            and record is not None
+            and budget is not None
+        ):
+            from superplane_executor.cleanup_binding import source_for, validate
+            from harness_jobs.identity import decode_payload
+
+            teardown = record.admitted_request()
+            async with (
+                self.owner.domain_connect() as domain,
+                self.owner.operation_connect() as shared,
+            ):
+                source = await source_for(
+                    domain,
+                    operation_connection=shared,
+                    org_id=principal.org_id,
+                    workspace_id=principal.workspace_id,
+                    deployment_id=str(self.intent.id),
+                    source_id=registration["source_operation_id"],
+                )
+                if decode_payload(source["request_payload"]) != self.source.request:
+                    raise OperationRefused("teardown source changed")
+                await validate(
+                    domain,
+                    source,
+                    teardown,
+                    operation_connection=shared,
+                    approval_id=budget["approval_id"],
+                    require_binding=True,
+                )
+            if (
+                teardown.action != "teardown"
+                or registration["plan_digest"] != record.plan_digest
+                or registration["request_id"] != teardown.idempotency_key
+                or registration["allocation_id"]
+                != self.source.request.parameters["allocation_id"]
+            ):
+                raise OperationRefused("teardown registration changed")
+            self.original = replace(self.source, request=teardown)
+            approval_id = budget["approval_id"]
         if (
             record is None
             or budget is None
             or record.admitted_request() != self.original.request
             or budget["plan_digest"] != record.plan_digest
-            or budget["approval_id"] != self.intent.controller_approval_id
+            or budget["approval_id"] != approval_id
             or (not record.is_terminal and budget["reservation_state"] != "confirmed")
             or (not record.is_terminal and cancelled)
         ):
@@ -366,16 +411,21 @@ class Context:
                 org_id=self.intent.org_id,
                 workspace_id=self.intent.workspace_id,
                 request=self.original.request,
-                approval_id=self.intent.controller_approval_id,
+                approval_id=approval_id,
             )
         if operation_id is not None and operation_id != record.operation_id:
             raise OperationRefused("execution operation identity differs")
         if self.operation is not None and not self.terminal:
             old = self.operation.grant.lease
-            if lease is None or (lease.holder, lease.attempt_id, lease.fence_token) != (
-                old.holder,
-                old.attempt_id,
-                old.fence_token,
+            if (
+                lease is None
+                or lease.operation_id != old.operation_id
+                or (lease.holder, lease.attempt_id, lease.fence_token)
+                != (
+                    old.holder,
+                    old.attempt_id,
+                    old.fence_token,
+                )
             ):
                 raise OperationRefused("original execution lease changed")
             async with (
@@ -481,13 +531,17 @@ class Context:
             self.operation.grant.lease, connect=self.owner.operation_connect
         )
 
-    async def journal(self):
+    async def journal(self, *, source=False):
         async with self.owner.domain_connect() as connection:
             return [
                 dict(row)
                 for row in await connection.fetch(
                     "SELECT * FROM controller_provider_requests WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3 ORDER BY CASE WHEN operation_kind='launch' THEN 0 ELSE 1 END",
-                    self.record.operation_id,
+                    self.original.request.parameters.get(
+                        "controller_source_operation_id", self.record.operation_id
+                    )
+                    if source
+                    else self.record.operation_id,
                     str(self.intent.org_id),
                     str(self.intent.workspace_id),
                 )

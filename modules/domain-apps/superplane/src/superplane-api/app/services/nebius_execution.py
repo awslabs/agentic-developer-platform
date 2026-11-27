@@ -175,7 +175,9 @@ class IssueNebiusProvider(Provider):
             "org_id": lease.org_id,
             "workspace_id": lease.workspace_id,
             "allocation_id": context.original.request.parameters["allocation_id"],
-            "operation_id": lease.operation_id,
+            "operation_id": context.original.request.parameters.get(
+                "controller_source_operation_id", lease.operation_id
+            ),
             "cluster_name": plan.cluster_name,
         }
         self.meta = {}
@@ -185,10 +187,22 @@ class IssueNebiusProvider(Provider):
         async with self.domain_pool.acquire() as connection:
             raw = await connection.fetchval(
                 "SELECT observation FROM controller_execution_accounting WHERE operation_id=$1 AND org_id::text=$2 AND workspace_id::text=$3",
-                self.scope["operation_id"],
+                self.context.record.operation_id,
                 self.scope["org_id"],
                 self.scope["workspace_id"],
             )
+            if (
+                raw is None
+                and self.scope["operation_id"] != self.context.record.operation_id
+            ):
+                # The new approved teardown owns its own journal and lease.
+                # Retain only the fenced source's original resource identities.
+                raw = await connection.fetchval(
+                    "SELECT observation FROM controller_execution_accounting WHERE operation_id=$1 AND org_id::text=$2 AND workspace_id::text=$3",
+                    self.scope["operation_id"],
+                    self.scope["org_id"],
+                    self.scope["workspace_id"],
+                )
         if isinstance(raw, str):
             raw = json.loads(raw)
         self.meta = (raw or {}).get(self.metadata_key, {})
@@ -205,7 +219,7 @@ class IssueNebiusProvider(Provider):
             async with self.domain_pool.acquire() as connection:
                 await connection.execute(
                     "INSERT INTO controller_execution_accounting(operation_id,org_id,workspace_id,observation) VALUES($1,$2::text::uuid,$3::text::uuid,$4::json) ON CONFLICT(operation_id) DO UPDATE SET observation=(controller_execution_accounting.observation::jsonb || EXCLUDED.observation::jsonb)::json",
-                    self.scope["operation_id"],
+                    self.context.record.operation_id,
                     self.scope["org_id"],
                     self.scope["workspace_id"],
                     json.dumps({self.metadata_key: self.meta}),
@@ -504,7 +518,15 @@ class NebiusFinalizer(Finalizer):
             operation.grant.lease, operation.request.parameters["allocation_id"]
         )
         bykind = {c["operation_kind"]: c["idempotency_key"] for c in calls}
-        launch = frozenset({bykind["launch"]}) if "launch" in bykind else frozenset()
+        removal = operation.request.action == "teardown"
+        launch_key = "delete_cluster" if removal else "launch"
+        launch = (
+            frozenset({bykind[launch_key]}) if launch_key in bykind else frozenset()
+        )
+
+        def node_call(index):
+            return bykind[("cleanup-node-" if removal else "join-node-") + str(index)]
+
         for kind, provider_id, region in self.provider.retained_resources():
             ref = plan.resource_reference(kind, provider_id, region)
             resources.setdefault(
@@ -523,7 +545,7 @@ class NebiusFinalizer(Finalizer):
                         "aws",
                         ref,
                         "hybrid_activation",
-                        frozenset({bykind[f"join-node-{i}"]}),
+                        frozenset({node_call(i)}),
                     ),
                 )
         for i, node in self.provider.meta.get("nodes", {}).items():
@@ -535,7 +557,7 @@ class NebiusFinalizer(Finalizer):
                     "aws",
                     ref,
                     "kubernetes_node",
-                    frozenset({bykind[f"join-node-{i}"]}),
+                    frozenset({node_call(i)}),
                 ),
             )
         # Cleanup can learn a managed node's name after a failed join without
@@ -550,7 +572,7 @@ class NebiusFinalizer(Finalizer):
                     "aws",
                     ref,
                     "kubernetes_node",
-                    frozenset({bykind[f"join-node-{i}"]}),
+                    frozenset({node_call(i)}),
                 ),
             )
         for i, s in self.provider.meta.get("steps", {}).items():
@@ -559,7 +581,13 @@ class NebiusFinalizer(Finalizer):
                 resources.setdefault(
                     ref,
                     AllocationResource(
-                        ref, "aws", ref, "gateway_binding", frozenset({bykind[i]})
+                        ref,
+                        "aws",
+                        ref,
+                        "gateway_binding",
+                        frozenset(
+                            {node_call(i.rsplit("-", 1)[1]) if removal else bykind[i]}
+                        ),
                     ),
                 )
         return resources
@@ -1454,6 +1482,7 @@ async def submit(provider, action):
         )
     await context.verify()
     if kind == "delete_cluster":
+        rows = await context.journal(source=True)
         require(
             any(row["operation_kind"] == "launch" for row in rows),
             "Original launch has not been attempted",
