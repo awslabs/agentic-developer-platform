@@ -22,6 +22,8 @@ spec:
         metadata:
           labels:
             app: ingestion-refresh
+          annotations:
+            karpenter.sh/do-not-disrupt: 'true'
         spec:
           serviceAccountName: ingestion-refresh
           securityContext:
