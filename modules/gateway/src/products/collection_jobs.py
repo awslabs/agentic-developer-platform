@@ -1086,7 +1086,14 @@ async def insights_readback(tenant: str, job_id: str, request: Request, response
             or await collection_connection_access(db, owner, binding, product.id) is None
         ):
             raise HTTPException(409, detail={"code": "stale_insights_policy"})
-    return await observe_job(product.id, job.project_id, job.id, response, db, owner)
+    result = await observe_job(product.id, job.project_id, job.id, response, db, owner)
+    # A sealed batch may outlive its authority to export. Tell the controller
+    # the handoff expired so the next slot recollects under fresh policy checks.
+    # Preserve the durable collection receipt and never extend old grants.
+    unpublished = result.get("publication_required") and not result.get("published_version")
+    if _aware(job.expires_at) <= utcnow() and (job.state in ("pending", "running") or job.state == "succeeded" and unpublished):
+        result.update(state="expired", collection_state=job.state, reason="collection_authority_expired")
+    return result
 
 
 async def owned_operation(db, request, tenant, job_id, *, controller=False):
