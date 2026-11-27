@@ -5,12 +5,15 @@ proxy. The Product session and the namespace member token never enter it.
 """
 
 import asyncio
+from datetime import UTC, datetime
 import ipaddress
 import re
+from threading import Event
 from urllib.parse import quote
 
 import httpx
 from harness_jobs.identity import OperationRefused
+from superplane_executor.plan import Plan
 from superplane_executor.serving_csr import approval, validate_node
 
 
@@ -74,37 +77,96 @@ async def request(context, method, path, *, body=None, content_type=None):
     )
     require(allowed)
     loop = asyncio.get_running_loop()
+    deadline = min(
+        context.operation.grant.lease.expires_at,
+        Plan.operation_deadline(context.operation),
+    )
+    stopped = Event()
 
-    def verify():
-        asyncio.run_coroutine_threadsafe(context.verify(), loop).result(timeout=30)
+    def verify_setup():
+        # Transport construction performs only issuer/entry/cluster and policy
+        # reads. Preserve their checks without repeating full native admission
+        # for every setup callback. Never extend this request's original expiry.
+        require(not stopped.is_set() and datetime.now(UTC) < deadline)
+
+    def verify_request():
+        verify_setup()
+        check = asyncio.run_coroutine_threadsafe(context.verify(), loop)
+        try:
+            check.result(
+                timeout=min(30, (deadline - datetime.now(UTC)).total_seconds())
+            )
+        except BaseException:
+            check.cancel()
+            raise
+        verify_setup()
 
     def execute():
         from kubernetes.client.exceptions import ApiException
 
         with management_clients(
-            config, authority, str(context.intent.workspace_id), verify
+            config, authority, str(context.intent.workspace_id), verify_setup
         ) as (issuer, _):
             issuer._verify_transport()
+            api = issuer.client.client
+            wire = api.rest_client.request
+
+            def authorized_request(*args, **kwargs):
+                # This client belongs only to this request. SDK authentication
+                # refresh/serialization has finished before this wire boundary.
+                verify_request()
+                issuer._verify_transport()
+                verify_setup()
+                kwargs["_request_timeout"] = min(
+                    15, (deadline - datetime.now(UTC)).total_seconds()
+                )
+                return wire(*args, **kwargs)
+
+            api.rest_client.request = authorized_request
             api_path, _, query = path.partition("?")
             try:
-                data, status, _ = issuer.client.client.call_api(
-                    api_path,
-                    method,
+                parameters = dict(
                     query_params=[("limit", "129")] if query else [],
-                    header_params={"Content-Type": content_type or "application/json"},
+                    header_params={
+                        "Content-Type": content_type or "application/json",
+                        "Accept": "application/json",
+                    },
                     body=body,
-                    response_type="object",
                     auth_settings=["BearerToken"],
-                    _return_http_data_only=False,
-                    _request_timeout=15,
                 )
+                if hasattr(api, "param_serialize"):
+                    # Kubernetes 37 separates serialization, HTTP and decoding.
+                    serialized = api.param_serialize(method, api_path, **parameters)
+                    response = api.call_api(*serialized, _request_timeout=15)
+                    response.read()
+                    decoded = api.response_deserialize(
+                        response, response_types_map={"2XX": "object"}
+                    )
+                    data, status = decoded.data, decoded.status_code
+                else:
+                    # Retained installations still use the supported 31 client.
+                    data, status, _ = api.call_api(
+                        api_path,
+                        method,
+                        **parameters,
+                        response_type="object",
+                        _return_http_data_only=False,
+                        _request_timeout=15,
+                    )
                 return httpx.Response(status, json=data)
             except ApiException as exc:
                 if exc.status == 404:
                     return httpx.Response(404)
                 raise OperationRefused("management Node request refused") from None
+            finally:
+                api.rest_client.request = wire
 
-    response = await asyncio.to_thread(execute)
+    try:
+        response = await asyncio.to_thread(execute)
+    finally:
+        # to_thread keeps running after coroutine cancellation. Its next setup
+        # or pre-wire check must refuse before this request's clients are closed.
+        stopped.set()
     require(len(response.content) <= 4 * 2**20)
     await context.verify()
     return response
