@@ -121,7 +121,9 @@ def test_crew_waits_before_install_and_seals_after_bundle_cleanup():
     source = (IMAGE / "crew.pkr.hcl").read_text()
     assert source.index("cloud-init status --wait") < source.index("sudo install -d")
     assert source.index("sudo rm -rf /var/tmp/adp-crew-inputs") < source.index("sudo python3 /tmp/adp-seal-image.py")
-    assert source.index("sudo python3 /tmp/adp-seal-image.py") < source.index('post-processor "manifest"')
+    assert (source.index("sudo python3 /tmp/adp-seal-image.py")
+            < source.index("sudo rm -f /tmp/adp-seal-image.py")
+            < source.index('post-processor "manifest"'))
     assert "sudo reboot" not in source  # do not boot again after removing launch keys
 
 
