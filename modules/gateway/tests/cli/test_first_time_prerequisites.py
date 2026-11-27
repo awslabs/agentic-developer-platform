@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.parametrize("script_name", ["install.sh", "adp", "bg-cognito-auth.sh"])
-def test_old_python_refused_before_install_or_setup_writes(cli_dir, tmp_path, path_without_aws, script_name):
+@pytest.mark.parametrize("script_name,worker", [("install.sh", False), ("adp", False), ("bg-cognito-auth.sh", False), ("adp", True)])
+def test_old_python_refused_before_install_or_setup_writes(cli_dir, tmp_path, path_without_aws, script_name, worker):
     python = Path(path_without_aws) / "python3"
     python.unlink()
     # Execute the actual version expression with an older interpreter version,
@@ -28,12 +28,12 @@ def test_old_python_refused_before_install_or_setup_writes(cli_dir, tmp_path, pa
     prefix = tmp_path / "installed"
     arguments = {
         "install.sh": ["--prefix", str(prefix), "--gateway-url", "https://gw.example.com/api", "--no-path-edit"],
-        "adp": ["claude", "setup"],
+        "adp": ["superplane", "deploy", "profiles"] if worker else ["claude", "setup"],
         "bg-cognito-auth.sh": ["login", "--web", "--gateway-url", "https://gw.example.com/api"],
     }
     result = subprocess.run(
         ["sh" if script_name == "install.sh" else "bash", str(cli_dir / script_name), *arguments[script_name]],
-        env={**os.environ, "HOME": str(home), "PATH": path_without_aws},
+        env={**os.environ, "HOME": str(home), "PATH": path_without_aws, **({"ADP_AGENT_AUTHORITY_ENABLED": "true"} if worker else {})},
         capture_output=True,
         text=True,
         timeout=10,

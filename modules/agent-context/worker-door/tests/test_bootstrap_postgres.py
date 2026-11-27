@@ -98,8 +98,10 @@ def test_non_superuser_bootstrap_retries_and_complete_alembic_schema(postgres):
     database = psycopg2.connect(uri)
     with database.cursor() as cursor:
         cursor.execute("SELECT tenant_id, owner_sub, allowed_principals FROM repositories LIMIT 0")
+        cursor.execute("SELECT staging_manifest FROM understanding_publications LIMIT 0")
+        cursor.execute("SELECT publication_id, page_index, sha256, record_count, byte_count FROM understanding_publication_pages LIMIT 0")
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchone()[0] == "020_product_context_config"
+        assert cursor.fetchone()[0] == "021_understanding_pages"
     database.close()
 
 

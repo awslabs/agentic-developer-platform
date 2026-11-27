@@ -299,6 +299,7 @@ core() {
 }
 
 check_dependencies() {
+    local python_required="${1:-true}"
     local missing=()
     command -v curl >/dev/null 2>&1 || missing+=("curl")
     command -v jq >/dev/null 2>&1 || missing+=("jq")
@@ -307,7 +308,7 @@ check_dependencies() {
         print_error "Missing dependencies: ${missing[*]}"
         exit 1
     fi
-    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    if [ "$python_required" = true ] && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
         print_error "Python 3.11 or newer is required. Install it and ensure python3 on PATH selects it."
         exit 1
     fi
@@ -2367,8 +2368,6 @@ reject_post_verb_deployment() {
 }
 
 main() {
-    check_dependencies
-
     # `--deployment NAME` is a GLOBAL option and must appear BEFORE the verb.
     # It is parsed here, not per-verb, because `codex` and `claude` pass every
     # token they do not own straight through to the tool — accepting it after the
@@ -2423,6 +2422,21 @@ main() {
 
     local command="${1:-}"
     shift || true
+
+    # Hosted-worker status and discovery are shell builtins: they must not
+    # execute interpreters or touch the protected run credential. Every real
+    # operation still checks the supported Python version before dispatch.
+    local python_required=true
+    if [ ! "${ADP_CREW_TOOLS_URL+x}" ] && {
+        [ "${ADP_AGENT_AUTHORITY_ENABLED:-}" = "true" ] || [ -n "${ADP_RUN_CREDENTIAL_FILE:-}" ];
+    }; then
+        case "${command}:${1:-}:${2:-}" in
+            status:*:*|superplane:--help:*|superplane:-h:*|superplane::*) python_required=false ;;
+            superplane:deploy:--help|superplane:deploy:-h|superplane:deploy:|\
+            superplane:capacity:--help|superplane:capacity:-h|superplane:capacity:) python_required=false ;;
+        esac
+    fi
+    check_dependencies "$python_required"
 
     if { [ "${command}" = "codex" ] || [ "${command}" = "claude" ]; } &&
        [ "$#" -eq 2 ] && [ "$1" = "setup" ] && [ "$2" = "--skills-only" ]; then
