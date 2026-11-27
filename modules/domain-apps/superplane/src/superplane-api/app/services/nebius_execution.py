@@ -1121,7 +1121,19 @@ async def execute(context, action, *, provider_type=None):
             try:
                 await provider.load()
                 if action is not None:
-                    await submit(provider, action)
+                    if action.startswith("cleanup-node-"):
+                        # Cleanup may need several original SSM/Node absence
+                        # reads before recording its intent. Keep that finite
+                        # preparation and submission joined under this lock.
+                        await complete_submission(
+                            lambda: submit(provider, action),
+                            deadline=min(
+                                context.operation.grant.lease.expires_at,
+                                plan.operation_deadline(context.operation),
+                            ),
+                        )
+                    else:
+                        await submit(provider, action)
                 observations = []
                 newly_observed = False
                 for row in await context.journal():

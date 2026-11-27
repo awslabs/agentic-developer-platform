@@ -319,3 +319,104 @@ async def test_response_timeout_keeps_finalizer_and_atomic_settlement_joined(
             )
             == 2
         )
+
+
+async def test_response_timeout_during_cleanup_preflight_keeps_original_submission(
+    nebius_run, monkeypatch
+):
+    from fastapi import HTTPException
+    from app.routers import proxy
+
+    c = nebius_run
+    for action in ("launch", "wireguard-node-0", "wireguard-gateway-0"):
+        await c.invoke(action)
+    c.hybrid_status = "FAILED"
+    await c.invoke("join-node-0")
+    await c.invoke("down")
+    commands = len(c.cloud.commands)
+    original_timeout = asyncio.timeout
+    response_timeouts = []
+
+    def controlled_timeout(delay):
+        timer = original_timeout(None if delay == 25 else delay)
+        if delay == 25:
+            response_timeouts.append(timer)
+        return timer
+
+    original_managed = neo.IssueNebiusProvider.managed
+    delayed = False
+
+    async def slow_preflight(self, index):
+        nonlocal delayed
+        if not delayed:
+            delayed = True
+            async with c.connections.connect() as connection:
+                assert (
+                    await connection.fetchval(
+                        "SELECT count(*) FROM harness_provider_call_intent WHERE operation_id=$1 AND operation_kind='cleanup-node-0'",
+                        c.operation_id,
+                    )
+                    == 0
+                )
+            response_timeouts[-1].reschedule(asyncio.get_running_loop().time() + 0.01)
+            await asyncio.sleep(0.05)
+        return await original_managed(self, index)
+
+    monkeypatch.setattr(proxy.asyncio, "timeout", controlled_timeout)
+    monkeypatch.setattr(neo.IssueNebiusProvider, "managed", slow_preflight)
+    with pytest.raises(HTTPException) as failure:
+        await c.invoke("cleanup-node-0")
+    assert failure.value.status_code == 503
+    assert delayed and len(c.cloud.commands) == commands + 1
+    async with c.connections.connect() as connection:
+        rows = await connection.fetch(
+            "SELECT request_id FROM controller_provider_requests WHERE operation_id=$1 AND operation_kind='cleanup-node-0'",
+            c.operation_id,
+        )
+        assert len(rows) == 1 and rows[0]["request_id"]
+    # The original request ID is observed; a retry cannot send a second command.
+    await c.invoke("cleanup-node-0")
+    result = await c.invoke()
+    assert result["operation_state"] == "failed"
+    assert result["cleanup_confirmed"] and result["budget_released"]
+    assert len(c.cloud.commands) == commands + 1
+
+
+async def test_cleanup_preflight_still_stops_at_original_operation_deadline(
+    nebius_run, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+    from fastapi import HTTPException
+
+    c = nebius_run
+    for action in ("launch", "wireguard-node-0", "wireguard-gateway-0"):
+        await c.invoke(action)
+    c.hybrid_status = "FAILED"
+    await c.invoke("join-node-0")
+    await c.invoke("down")
+    commands = len(c.cloud.commands)
+    deadline = datetime.now(UTC) + timedelta(seconds=0.2)
+    entered = False
+    original_managed = neo.IssueNebiusProvider.managed
+
+    async def slow_preflight(self, index):
+        nonlocal entered
+        entered = True
+        await asyncio.sleep(1)
+        return await original_managed(self, index)
+
+    monkeypatch.setattr(neo.Plan, "operation_deadline", lambda *_: deadline)
+    monkeypatch.setattr(neo.IssueNebiusProvider, "managed", slow_preflight)
+    with pytest.raises(HTTPException) as failure:
+        await c.invoke("cleanup-node-0")
+    assert failure.value.status_code == 503
+    assert entered and len(c.cloud.commands) == commands
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_provider_call_intent WHERE operation_id=$1 AND operation_kind='cleanup-node-0'",
+                c.operation_id,
+            )
+            == 0
+        )
+    assert c.cloud.managed
