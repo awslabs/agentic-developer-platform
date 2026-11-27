@@ -88,3 +88,29 @@ async def test_github_projection_requires_exact_native_policy(monkeypatch, kind,
     dependency.state = "active"
     dependency.depends_on = [{**source, "record_revision": "other-revision"}]
     assert await register_pipeline_projection(db, current, root, {}) == {}
+
+
+def test_repository_snapshot_policy_retains_verified_native_revision():
+    source = dict(
+        tenant_id="tenant",
+        project_id="project",
+        source_connection_id="installation",
+        record_type="repository",
+        record_id="42",
+        record_revision="binding-revision",
+    )
+    row = {"id": 42, "updated_at": "2026-11-27T12:16:42Z"}
+
+    def identities():
+        return pipeline_identities(
+            {"provider": "github", "source_selections": [source]},
+            "repository",
+            {"payload": base64.b64encode(json.dumps(row).encode()).decode()},
+            1,
+            None,
+        )
+
+    assert identities() == [(source, []), ({**source, "record_revision": row["updated_at"]}, [source])]
+    row["id"] = 43
+    with pytest.raises(ValueError, match="foreign repository"):
+        identities()

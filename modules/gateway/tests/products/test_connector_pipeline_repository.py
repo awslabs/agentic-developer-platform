@@ -28,7 +28,10 @@ def repository_context():
 
 
 @pytest.mark.asyncio
-async def test_repository_page_registers_exact_export_revision_and_retains_revocation(test_client, db_session, two_sources, app, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("malformed", [False, True])
+async def test_repository_page_registers_exact_export_revision_and_retains_revocation(
+    test_client, db_session, two_sources, app, monkeypatch, malformed  # noqa: F811
+):
     from src.auth.vault_routes import get_secrets_manager
     from src.internal import connector_source_broker as broker
     from src.products.models import ConnectorCollectionGrant, ProductSourceBinding
@@ -47,7 +50,7 @@ async def test_repository_page_registers_exact_export_revision_and_retains_revoc
 
     def upstream(request):
         assert request.url.path == "/repositories/" + source["record_id"]
-        return httpx.Response(200, json=repository)
+        return httpx.Response(200, json=[] if malformed else repository)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
 
@@ -61,6 +64,15 @@ async def test_repository_page_registers_exact_export_revision_and_retains_revoc
         assert resolved.status_code == 201, resolved.text
         endpoint = f"/internal/v1/connector-contexts/{resolved.json()['handle']}"
         result = await test_client.get(endpoint + "/page", params={"kind": "repository", "page": 1, "limit": 100})
+        if malformed:
+            assert result.status_code == 409 and result.json()["detail"]["code"] == "source_read_unavailable", result.text
+            assert (
+                await db_session.scalar(
+                    select(ConnectorEvidenceDependency).where(ConnectorEvidenceDependency.identity_hash == descriptor_digest(root))
+                )
+                is None
+            )
+            return
         assert result.status_code == 200, result.text
         derived = await test_client.post(endpoint + "/derive", json={"root": root})
         assert derived.status_code == 200, derived.text
