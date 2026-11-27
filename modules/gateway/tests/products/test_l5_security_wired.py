@@ -61,6 +61,8 @@ async def app(monkeypatch):
 
     required = {
         "src.products.routes",
+        "src.products.source_routes",
+        "src.products.source_snapshot_routes",
         "src.l5_integration",
         "src.internal.l5_product_routes",
         "src.internal.l5_snapshot_routes",
@@ -71,7 +73,7 @@ async def app(monkeypatch):
     # Unrelated router construction otherwise consumes the security scenario's
     # deadline under coverage. Preserve the real routes, registration order,
     # middleware, dependencies and authority checks used by every case below.
-    modules = [name for name in app_module.UNIT_MODULES if name in required or name.startswith(("src.products.", "src.internal.l5_"))]
+    modules = [name for name in app_module.UNIT_MODULES if name in required]
     with monkeypatch.context() as registration:
         registration.setattr(app_module, "UNIT_MODULES", modules)
         application = app_module.create_app()

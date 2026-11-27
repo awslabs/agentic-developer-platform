@@ -44,6 +44,36 @@ from tests.products.test_i05 import REQUEST
 
 
 @pytest.fixture
+async def app(monkeypatch):
+    """Keep native authentication and only the routes used by these actors."""
+    from src import app as app_module
+
+    required = {
+        "src.cli_capabilities.routes",
+        "src.products.routes",
+        "src.products.source_routes",
+        "src.products.source_snapshot_routes",
+        "src.l5_integration",
+        "src.internal.l5_product_routes",
+        "src.internal.l5_snapshot_routes",
+        "src.internal.l5_credential_routes",
+        "src.internal.assume_role_routes",
+        "src.orchestration.operations_release_job",
+        "src.orchestration.l5_observation_export_routes",
+        "src.orchestration.security_evidence_release",
+    }
+    assert required <= set(app_module.UNIT_MODULES)
+    # Repeated real HTTP calls share the original finite selector deadline.
+    # Preserve router order, middleware and native consent/effect checks while
+    # excluding unrelated application construction and route traversal.
+    modules = [name for name in app_module.UNIT_MODULES if name in required]
+    with monkeypatch.context() as registration:
+        registration.setattr(app_module, "UNIT_MODULES", modules)
+        application = app_module.create_app()
+    yield application
+
+
+@pytest.fixture
 async def test_engine(tmp_path, sqlite_schemas):
     """Human polling and HTTP effects must never share one physical transaction."""
     engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "security.sqlite"), connect_args={"check_same_thread": False})

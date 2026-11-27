@@ -25,6 +25,31 @@ from tests.products.test_l5_devops_setup_activation import (
 __all__ = ["api_setup", "l5_owner"]
 
 
+@pytest.fixture
+async def app(monkeypatch):
+    """Exercise the real Product/L5 endpoints with production middleware."""
+    from src import app as app_module
+
+    required = {
+        "src.products.routes",
+        "src.products.source_routes",
+        "src.products.source_snapshot_routes",
+        "src.l5_integration",
+        "src.internal.l5_product_routes",
+        "src.internal.l5_snapshot_routes",
+        "src.internal.l5_credential_routes",
+        "src.internal.assume_role_routes",
+    }
+    assert required <= set(app_module.UNIT_MODULES)
+    # Unrelated router construction consumes the scenario's deadline under
+    # coverage. Keep registration order and all real authority dependencies.
+    modules = [name for name in app_module.UNIT_MODULES if name in required]
+    with monkeypatch.context() as registration:
+        registration.setattr(app_module, "UNIT_MODULES", modules)
+        application = app_module.create_app()
+    yield application
+
+
 async def assert_report_recovery_after_consent_expiry(client, db, setup, run, original, parent, prior_work):
     from fastapi import HTTPException
     from l5_services.models.work import Work
