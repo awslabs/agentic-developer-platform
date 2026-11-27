@@ -1,6 +1,7 @@
 """Interrupted original callbacks fail their query; only new reads prove absence."""
 
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -137,6 +138,8 @@ async def test_new_observation_defers_finalizer_until_next_get(
     connection.execute = AsyncMock()
     context.record.operation_id = "operation"
     context.record.state = SimpleNamespace(value="running")
+    deadline = datetime.now(timezone.utc) + timedelta(minutes=1)
+    context.operation.grant.lease.expires_at = deadline
     context.intent = SimpleNamespace(id="deployment", workload_kind="batch")
     context.target = {
         "registered_binding": dict.fromkeys(
@@ -157,7 +160,11 @@ async def test_new_observation_defers_finalizer_until_next_get(
         "idempotency_key": "original",
     }
     context.journal = AsyncMock(return_value=[row])
-    plan = SimpleNamespace(cluster_name="cluster", data={"compute_connection": {}})
+    plan = SimpleNamespace(
+        cluster_name="cluster",
+        data={"compute_connection": {}},
+        operation_deadline=lambda _: deadline,
+    )
     monkeypatch.setattr(neo.Plan, "read", lambda *_: plan)
     sky = SimpleNamespace(aclose=AsyncMock())
     monkeypatch.setattr(neo, "SkyPilot", lambda *_args, **_kwargs: sky)

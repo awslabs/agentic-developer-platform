@@ -159,7 +159,17 @@ async def test_expired_cancelled_prejoin_observation(nebius_run, monkeypatch, ch
     monkeypatch.setattr(workload_cancellation, "async_session_factory", c.sessions)
     monkeypatch.setattr(cleanup, "SkyPilot", nebius_execution.SkyPilot)
     monkeypatch.setattr(cleanup.OwnerContext, "consent", AsyncMock())
+    status_reads = []
     async with c.connections.connect() as connection:
+        if change in {"active", "aged-out", "unavailable", "revoked-during-read"}:
+            # Simulate loss of the original down observation. A durable terminal
+            # outcome deliberately bypasses provider polling, so it cannot test
+            # these transport/authorization faults during a fresh observation.
+            await connection.execute(
+                "UPDATE harness_provider_call_intent SET stage='intended',outcome=NULL "
+                "WHERE operation_id=$1 AND operation_kind='delete_cluster'",
+                c.operation_id,
+            )
         await connection.execute(
             "UPDATE harness_operations SET cancel_requested_at=clock_timestamp() WHERE operation_id=$1",
             c.operation_id,
@@ -196,11 +206,15 @@ async def test_expired_cancelled_prejoin_observation(nebius_run, monkeypatch, ch
 
         def sky(*args, **kwargs):
             value = original_status(*args, **kwargs)
+
+            async def observe(request_id):
+                status_reads.append(request_id)
+                if change == "unavailable":
+                    raise OperationRefused("Provider transport unavailable")
+                return None if change == "aged-out" else "RUNNING"
+
             value.status_observation = AsyncMock(
-                return_value=None if change == "aged-out" else "RUNNING",
-                side_effect=OperationRefused("Provider transport unavailable")
-                if change == "unavailable"
-                else None,
+                side_effect=observe,
             )
             return value
 
@@ -213,6 +227,7 @@ async def test_expired_cancelled_prejoin_observation(nebius_run, monkeypatch, ch
             status = value.status_observation
 
             async def revoke(request_id):
+                status_reads.append(request_id)
                 result = await status(request_id)
                 async with c.connections.connect() as connection:
                     await connection.execute(
@@ -285,6 +300,8 @@ async def test_expired_cancelled_prejoin_observation(nebius_run, monkeypatch, ch
                     )
             except OperationRefused:
                 assert change is not None
+    if change in {"active", "aged-out", "unavailable", "revoked-during-read"}:
+        assert status_reads, "The intended provider observation fault was not exercised"
     assert not any(
         p in {"/launch", "/down", "/internal/nebius/hybrid-action"}
         for p in c.provider_calls[len(before) :]
