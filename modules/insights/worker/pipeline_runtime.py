@@ -218,7 +218,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
             pending, _ = publisher._document(
                 storage,
                 bucket,
-                f"pipelines/v1/{tenant_id}/{scope['project_id']}/pending.json",
+                publisher.publication_prefix(storage, bucket, tenant_id, scope["project_id"], scope["source_keys"]) + "pending.json",
             )
             if (
                 pending is not None
@@ -231,6 +231,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
                     tenant_id=tenant_id,
                     project_id=scope["project_id"],
                     authorize=authorized,
+                    sources=scope["source_keys"],
                 )
             prefix = f"pipelines/v1/{tenant_id}/{scope['project_id']}/datasets/{version}/manifest.json"
             manifest = json.loads(
