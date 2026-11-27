@@ -268,7 +268,15 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 					statuses = []json.RawMessage{nil}
 				}
 				for _, status := range statuses {
-					record, item, err := deploymentObservation(source, deployment, status, listed.SourceRepositoryURL, observed.Commit)
+					verifiedDeployment := deployment
+					if len(observed.Deployment) != 0 {
+						verifiedDeployment = observed.Deployment
+					}
+					verifiedID, verifyErr := deploymentID(verifiedDeployment, source, listed.SourceRepositoryURL)
+					if verifyErr != nil || verifiedID != id {
+						return result, nil, "", traceError("deployment_detail_identity", collection.ErrIncomplete)
+					}
+					record, item, err := deploymentObservation(source, verifiedDeployment, status, listed.SourceRepositoryURL, observed.Commit)
 					if err != nil || items[item.Key].Revision != "" {
 						return result, nil, "", traceError("deployment_page_251", collection.ErrIncomplete)
 					}
