@@ -17,7 +17,10 @@ spec.loader.exec_module(migration)
 
 
 def test_revision_has_one_valid_head():
-    assert ScriptDirectory(str(ROOT / "alembic")).get_heads() == [migration.revision]
+    scripts = ScriptDirectory(str(ROOT / "alembic"))
+    assert len(scripts.get_heads()) == 1
+    assert migration.revision in {item.revision for item in scripts.walk_revisions()}
+    assert migration.down_revision == "204_merge_native_collection"
     assert len(migration.revision) <= 32
 
 
