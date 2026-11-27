@@ -374,9 +374,12 @@ async def current_dependency_access(db: AsyncSession, actor: TokenContext, proje
     return True
 
 
-async def pipeline_policy_access(db: AsyncSession, actor: TokenContext, project_id: str, cell: ConnectorCell, bindings, references) -> bool:
+async def pipeline_policy_access(
+    db: AsyncSession, actor: TokenContext, project_id: str, cell: ConnectorCell, bindings, references, *, product_id: str
+) -> bool:
     realm = await db.get(ConnectorPolicyRealm, (actor.org_id, project_id, cell.realm_id, cell.realm_revision), populate_existing=True)
-    if realm is None or not isinstance(realm.descriptor, dict) or realm.descriptor.get("audience_expression") != "current:project-readers":
+    expression = {"shared": "current:project-readers", "private": f"product:{product_id}:project:{project_id}"}.get(cell.audience)
+    if expression is None or realm is None or not isinstance(realm.descriptor, dict) or realm.descriptor.get("audience_expression") != expression:
         return False
     from src.internal.connector_context_routes import _latest_dependencies
 
@@ -402,7 +405,7 @@ async def pipeline_policy_access(db: AsyncSession, actor: TokenContext, project_
                 "record_id": binding.native_id,
                 "record_revision": str(binding.revision),
             }
-            derive_policy_envelope(realm, identity, [PolicyDependency(identity, ())], asserted_audience="shared")
+            derive_policy_envelope(realm, identity, [PolicyDependency(identity, ())], asserted_audience=cell.audience)
         # Legacy selections may have no registered binding root. Returned
         # evidence must always have a complete, current dependency graph.
         from src.products.connector_policy import descriptor_digest
@@ -410,7 +413,7 @@ async def pipeline_policy_access(db: AsyncSession, actor: TokenContext, project_
         for root in [*registered_roots, *references]:
             if root["source_connection_id"] not in connections:
                 return False
-            envelope = derive_current_envelope(realm, root, latest, "shared")
+            envelope = derive_current_envelope(realm, root, latest, cell.audience)
             for identity in envelope["dependency_identities"]:
                 identities[tuple(identity[field] for field in results.projection.REFERENCE_FIELDS)] = identity
     except (PolicyScopeError, KeyError, TypeError, ValueError):
@@ -440,7 +443,7 @@ async def pipeline_sources(
                 ConnectorCell.tenant_id == actor.org_id,
                 ConnectorCell.project_id == project_id,
                 ConnectorCell.state == "active",
-                ConnectorCell.audience == "shared",
+                ConnectorCell.audience.in_(("shared", "private")),
             )
             .limit(2)
             .execution_options(populate_existing=True)
@@ -464,7 +467,7 @@ async def pipeline_sources(
         return None
     if not bindings or any(binding.status == "revoked" for binding in bindings):
         return None
-    if not await pipeline_policy_access(db, actor, project_id, cells[0], bindings, references):
+    if not await pipeline_policy_access(db, actor, project_id, cells[0], bindings, references, product_id=product_id):
         return None
     policy = await db.get(ProductInsightsPolicy, (actor.org_id, product_id, project_id), populate_existing=True)
     feeds = policy.feeds if policy is not None else []

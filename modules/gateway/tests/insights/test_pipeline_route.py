@@ -983,3 +983,41 @@ async def test_malicious_and_oversized_queries_are_rejected_before_worker(test_c
         assert response.status_code == 422, (params, response.text)
         assert response.json()["error"]["code"] == "invalid_query"
     assert visible.await_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial", [
+    None, "foreign_product", "foreign_project", "opaque_audience", "retired_realm", "shared_policy", "revoked_dependency", "source_access",
+])
+async def test_private_pipeline_history_requires_exact_project_and_current_access(
+    db_session, member, monkeypatch, history_selection, denial
+):
+    product_id, project_id, bindings, realm, root = history_selection
+    cell = await db_session.get(ConnectorCell, (member.org_id, "example-cell"))
+    cell.audience = "private"
+    expression = f"product:{product_id}:project:{project_id}"
+    if denial == "foreign_product":
+        expression = f"product:other:project:{project_id}"
+    elif denial == "foreign_project":
+        expression = f"product:{product_id}:project:other"
+    elif denial == "opaque_audience":
+        expression = "private:other-audience"
+    realm.descriptor = {
+        "version": 1, "audience_expression": expression,
+        "policies": [{"ref": ref, "revision": 1,
+                      "visibility": "shared" if denial == "shared_policy" else "private",
+                      "audience_expression": expression}
+                     for ref in (realm.source_policy_ref, realm.evidence_policy_ref)],
+    }
+    realm.descriptor_digest = descriptor_digest(realm.descriptor)
+    if denial == "retired_realm":
+        realm.state = "retired"
+    if denial == "revoked_dependency":
+        root.state = "revoked"
+    if denial == "source_access":
+        monkeypatch.setattr(routes, "connection_access", AsyncMock(return_value=None))
+    await db_session.commit()
+    sources = await routes.pipeline_sources(
+        db_session, member, product_id, project_id, binding_ids=[bindings[0].id], references=[root.identity]
+    )
+    assert (sources is not None) == (denial is None)
