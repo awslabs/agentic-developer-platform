@@ -4,26 +4,15 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { sourceLabel } from './sourceLabel';
+import { sourceFileUrl } from './sourceFileUrl';
 import { IndexedAt } from './IndexedAt';
 import { ProductComponentTrace } from './ProductComponentTrace';
 import { AssetTypeIcon } from './AssetTypeIcon';
 import { ArchitectureDiagram } from './ArchitectureDiagram';
+import { ArchitectureGuides } from './ArchitectureGuides';
 import { ArchitectureInventory } from './ArchitectureInventory';
 import { getProductMap, saveArchitectureView, type ProductMap } from '@/services/knowledge';
 
-function sourceFileUrl(repository: string | undefined, file: string, revision: string, line?: number) {
-  if (!repository) return null;
-  try {
-    const url = new URL(repository);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return null;
-    const segments = url.pathname.split('/').filter(Boolean);
-    const github = url.hostname === 'github.com' && segments.length === 2;
-    const gitlab = (url.hostname === 'gitlab.com' && segments.length >= 2)
-      || (url.origin === window.location.origin && segments[0] === 'gitlab' && segments.length >= 3);
-    if (!github && !gitlab) return null;
-    return `${url.origin}${url.pathname.replace(/\/$/, '').replace(/\.git$/, '')}/${gitlab ? '-/' : ''}blob/${encodeURIComponent(revision)}/${file.split('/').map(encodeURIComponent).join('/')}${line ? `#L${line}` : ''}`;
-  } catch { return null; }
-}
 
 export function ProductExplore({ productId, emptyState, refreshKey = 0, onRefresh, sourceIds, onSaved }: {
   productId: string; emptyState?: ReactNode; refreshKey?: number; onRefresh?: () => void; sourceIds?: string[]; onSaved?: () => void;
@@ -121,6 +110,7 @@ export function ProductExplore({ productId, emptyState, refreshKey = 0, onRefres
         </label>}
         {sourceIds && sourceIds.some(id => !currentMap?.groups.some(group => group.source_id === id)) &&
           <p role="status">Some saved repositories are no longer available in the current index.</p>}
+        {diagram && <ArchitectureGuides productId={productId} groups={selected ? diagram.groups.filter(group => group.id === selected.group_id) : diagram.groups} directory={location.path} file={selected?.file} refreshKey={revision + refreshKey} />}
         {diagram && <>
           {mode === 'overview' && diagram.inventory ? <>
             <p className="mt-3 text-sm text-gray-600 dark:text-gray-400">Open a module to explore its indexed files and recorded calls. File counts include tests. Guides explain documented responsibilities and workflows.</p>

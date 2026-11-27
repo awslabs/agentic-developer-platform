@@ -97,7 +97,7 @@ def test_generation_consumes_frozen_body_not_repository_cache(tmp_path, monkeypa
         assert payload["model"] == "wiki-model"
         snapshot_input = json.loads(payload["messages"][1]["content"])
         inputs.append(snapshot_input)
-        expected = "def serve():\n    return 0\n" if len(inputs) == 1 else "def serve():\n    return 1\n"
+        expected = "1: def serve():\n2:     return 0" if len(inputs) == 1 else "1: def serve():\n2:     return 1"
         assert snapshot_input["files"] == [{"path": "service.py", "content": expected}]
         markdown = f"## Behavior\nReturns {len(inputs) - 1}. [source](service.py#L1-L2)"
         return Mock(status_code=200, json=lambda: {"choices": [{"finish_reason": "stop", "message": {"content": markdown}}]})
@@ -141,7 +141,7 @@ def test_snapshot_generation_excludes_git_links_and_nontext(tmp_path, monkeypatc
     result = generate_snapshot_guide(snapshot=str(snapshot), source_revision="revision-a", source_hash=hash_source(str(snapshot)),
                                     budget_seconds=15, base_url="http://model.invalid", model="wiki-model")
     content = json.loads(post.call_args.kwargs["json"]["messages"][1]["content"])
-    assert content["files"] == [{"path": "service.py", "content": "return 1\n"}]
+    assert content["files"] == [{"path": "service.py", "content": "1: return 1"}]
     assert result.omitted_files == 1
 
 
@@ -204,7 +204,7 @@ def test_snapshot_generation_fails_closed(tmp_path, monkeypatch, failure):
     from guide_adapters import generate_snapshot_guide
 
     source = tmp_path / "service.py"
-    source.write_text("return 1\n" if failure != "oversized" else "x" * (256 * 1024 + 1))
+    source.write_text("return 1\n" if failure != "oversized" else "x" * (4 * 1024 * 1024 + 1))
     source_hash = hash_source(str(tmp_path))
 
     def model_response(*args, **kwargs):
@@ -282,18 +282,21 @@ def test_body_only_refresh_updates_explanations(tmp_path, monkeypatch):
     source = snapshot / "service.py"
     original = b"def serve():\n    return 'old behavior'\n"
     updated = b"def serve():\n    return 'new behavior'\n"
-    markdown = "## Behavior\nThe service is documented. [source](service.py#L1-L2)"
+    markdown = "## Behavior\nThe service returns old behavior. [source](service.py#L1-L2)"
     source.write_bytes(original)
     before = build_sections(str(snapshot), markdown, source_id="asset-a",
                             source_revision="revision-a", producer_version="markdown-v1",
                             configuration_revision=1)["sections"][0]
     source.write_bytes(updated)
+    markdown = "## Behavior\nThe service returns new behavior. [source](service.py#L1-L2)"
     after = build_sections(str(snapshot), markdown, source_id="asset-a",
                            source_revision="revision-b", producer_version="markdown-v1",
                            configuration_revision=1)["sections"][0]
     assert original.splitlines()[0] == updated.splitlines()[0]
     assert "old behavior" in before["body"] and "old behavior" not in after["body"]
-    assert "new behavior" in after["body"] and "revision-b" in after["body"]
+    assert "new behavior" in after["body"] and after["source_revision"] == "revision-b"
+    assert "return 'new behavior'" not in after["body"]
+    assert "return 'new behavior'" in after["source_excerpts"][0]["text"]
     assert after["citations"][0]["sha256"] == hashlib.sha256(updated).hexdigest()
     assert before["citations"][0]["sha256"] != after["citations"][0]["sha256"]
     assert after["citations"][0]["source_revision"] == "revision-b"
@@ -318,7 +321,7 @@ def test_body_only_refresh_updates_explanations(tmp_path, monkeypatch):
 
     def model_response(*args, **kwargs):
         frozen = json.loads(kwargs["json"]["messages"][1]["content"])
-        assert frozen["files"] == [{"path": "service.py", "content": updated.decode()}]
+        assert frozen["files"] == [{"path": "service.py", "content": "1: def serve():\n2:     return 'new behavior'"}]
         return Mock(status_code=200, json=lambda: {"choices": [{"finish_reason": "stop", "message": {"content": markdown}}]})
 
     monkeypatch.setattr(requests, "post", model_response)
@@ -388,7 +391,8 @@ def test_hostile_source_is_display_data_not_an_instruction(tmp_path):
     (snapshot / "service.py").write_text(hostile + "\n")
     result = build_sections(str(snapshot), "## Guide\n[source](service.py#L1)", source_id="asset-a",
                             source_revision="rev-a", producer_version="markdown-v1", configuration_revision=1)
-    assert hostile in result["sections"][0]["body"]
+    assert hostile not in result["sections"][0]["body"]
+    assert hostile in result["sections"][0]["source_excerpts"][0]["text"]
     assert result["sections"][0]["citations"][0]["sha256"] == hashlib.sha256(
         (hostile + "\n").encode()).hexdigest()
 

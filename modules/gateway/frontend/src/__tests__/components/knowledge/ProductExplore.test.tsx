@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ProductExplore } from '@/components/knowledge/ProductExplore';
-import { getProductMap, saveArchitectureView, type ProductMap } from '@/services/knowledge';
+import { getProductMap, saveArchitectureView, listProductGuides, type ProductMap } from '@/services/knowledge';
 
-vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), saveArchitectureView: vi.fn() }));
+vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), saveArchitectureView: vi.fn(), listProductGuides: vi.fn() }));
 
 const architecture: ProductMap = {
   schema_version: 1, product_id: 'product-a',
@@ -27,6 +27,7 @@ const architecture: ProductMap = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
   vi.mocked(getProductMap).mockResolvedValue(architecture);
 });
 

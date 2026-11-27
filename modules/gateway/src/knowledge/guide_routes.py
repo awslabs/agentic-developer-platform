@@ -77,6 +77,8 @@ async def read_guides(context_db, gateway_db, actor, product_id, *, guide_id=Non
                 {
                     "guide_id": row["guide_id"],
                     "source_id": source_id,
+                    "asset_id": row["asset_id"],
+                    "source_url": row.get("source_ref"),
                     "source_name": row.get("display_name") or row.get("source_ref") or "Repository",
                     "indexed_at": row["indexed_at"].isoformat() if row.get("indexed_at") else None,
                     "analyzed_revision": row["source_revision"],

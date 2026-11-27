@@ -15,6 +15,7 @@ import subprocess
 import pgserver
 import psycopg2
 import pytest
+from alembic.script import ScriptDirectory
 
 ROOT = Path(__file__).resolve().parents[4]
 SPEC = importlib.util.spec_from_file_location("door_bootstrap", ROOT / "modules/agent-context/door/bootstrap.py")
@@ -101,7 +102,9 @@ def test_non_superuser_bootstrap_retries_and_complete_alembic_schema(postgres):
         cursor.execute("SELECT staging_manifest FROM understanding_publications LIMIT 0")
         cursor.execute("SELECT publication_id, page_index, sha256, record_count, byte_count FROM understanding_publication_pages LIMIT 0")
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchone()[0] == "021_understanding_pages"
+        assert cursor.fetchone()[0] == ScriptDirectory(str(ROOT / "modules/agent-context/alembic")).get_current_head()
+        cursor.execute("SELECT indisvalid FROM pg_index WHERE indexrelid = 'ix_understanding_map_window'::regclass")
+        assert cursor.fetchone() == (True,)
     database.close()
 
 

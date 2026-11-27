@@ -9,6 +9,7 @@ vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), listArchitectur
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
   vi.mocked(listArchitectureViews).mockResolvedValue([]);
   vi.mocked(getProductMap).mockResolvedValue({ schema_version: 1, product_id: 'product', groups: [], components: [], edges: [],
     coverage: { status: 'partial', omissions: ['no_current_publications'], source_count: 0, analyzed_revisions: [], max_nodes: 200, truncated: false } });
@@ -44,7 +45,8 @@ it('opens guides from Architecture and keeps Chat bound to the same Product', as
   await userEvent.click(screen.getByRole('button', { name: 'Guides', exact: true }));
   expect(await screen.findByText(/Guides are off for this Product/)).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Explore Product architecture' })).not.toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'Ask about this Product' })).toHaveAttribute('href', '/chat?product=product&project=project');
+  expect(screen.getByRole('link', { name: 'Open Product chat' })).toHaveAttribute('href', '/chat?product=product&project=project');
+  expect(screen.getByRole('button', { name: 'Ask Knowledge' })).toBeVisible();
 });
 
 it('opens a saved repository selection and reports missing current indexes', async () => {

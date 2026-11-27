@@ -41,7 +41,8 @@ def configured_product(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_multi_source_answer_api(monkeypatch):
+@pytest.mark.parametrize("legacy_excerpt", ["", "\n\nCurrent cited source (README.md):\n```\nraw source details\n```"])
+async def test_multi_source_answer_api(monkeypatch, legacy_excerpt):
     app = FastAPI()
     app.include_router(product_explain.router)
     actor = SimpleNamespace(account_type="human", org_id="tenant-one")
@@ -76,7 +77,7 @@ async def test_multi_source_answer_api(monkeypatch):
     monkeypatch.setattr(product_explain, "search_knowledge", search)
     monkeypatch.setattr(product_explain, "read_guides", AsyncMock(return_value=[{
         "source_id": "doc-one", "analyzed_revision": "guide-v2", "sections": [
-            {"body": "Setup documents the architecture", "citations": [{"start": 0, "end": 32, "version_id": "v2"}],
+            {"body": "Setup documents the architecture" + legacy_excerpt, "citations": [{"start": 0, "end": 32, "version_id": "v2"}],
              "coverage": {"status": "complete"}}
         ],
     }]))
@@ -542,3 +543,39 @@ async def test_all_source_kinds_do_not_hide_reader_omissions(monkeypatch, partia
         "source_id": {"repository": REPOSITORIES[0], "service": "contribution-a", "guide": "doc-one"}[partial_kind],
         "kind": partial_kind, "coverage": coverage,
     }]
+
+
+def test_question_relevance_precedes_unrelated_guide_under_output_bound():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r", "evidence": [{"version_id": "v"}], "coverage": {}}
+    unrelated = {**base, "text": "The package initializer exposes development metadata."}
+    relevant = {**base, "text": "Mastery uses completed practice and readiness; learner progress is saved locally."}
+    body = product_explain.ExplainRequest(question="How does progress determine mastery?", max_items=1)
+    chosen, bounds = product_explain._bound_claims([unrelated, relevant], body, 8000)
+    assert chosen == [relevant]
+    assert bounds["truncated"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored_available", [True, False])
+async def test_search_guard_preserved_while_current_stored_evidence_remains_readable(monkeypatch, stored_available):
+    actor = SimpleNamespace(org_id="tenant-one")
+    access = AsyncMock()
+    search = AsyncMock(side_effect=product_explain.SearchBudgetUnavailable())
+    claim = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+             "text": "The worker publishes repository knowledge for retrieval.", "evidence": [{"version_id": "v"}], "coverage": {}}
+    collect = AsyncMock(return_value=([claim] if stored_available else [], []))
+    monkeypatch.setattr(product_explain, "require_product_access", access)
+    monkeypatch.setattr(product_explain, "search_knowledge", search)
+    monkeypatch.setattr(product_explain, "_collect_claims", collect)
+    body = product_explain.ExplainRequest(question="How is repository knowledge published?")
+    if not stored_available:
+        with pytest.raises(product_explain.SearchBudgetUnavailable):
+            await product_explain.assemble_answer(body, object(), object(), actor, PRODUCT, object())
+    else:
+        response = await product_explain.assemble_answer(body, object(), object(), actor, PRODUCT, object())
+        assert response["sections"][0]["claims"][0]["text"] == claim["text"]
+        assert response["coverage"]["status"] == "partial"
+        assert "indexed_search" in response["coverage"]["missing_sources"]
+        assert collect.await_args.kwargs == {"lock": True}
+        assert access.await_count == 2
+    assert search.await_count == 1
