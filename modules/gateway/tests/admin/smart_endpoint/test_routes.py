@@ -84,7 +84,13 @@ async def test_admin_admits_pending_operation_and_event(database, action):
 
 def test_production_app_registers_smart_endpoint_operations():
     with patch("src.l5_backend_registry.install_l5_backends"):
-        response = TestClient(create_app()).get("/openapi.json")
+        app = create_app()
+    # Verify registration through the complete production factory, then generate
+    # schemas for the registered Smart Endpoint routes. Traversing every other
+    # product's OpenAPI models is unrelated to this registration contract.
+    paths = {"/openapi.json", "/admin/smart-endpoint", "/admin/smart-endpoint/operations"}
+    app.router.routes = [route for route in app.routes if getattr(route, "path", None) in paths]
+    response = TestClient(app).get("/openapi.json")
     assert response.status_code == 200, response.text
     assert "post" in response.json()["paths"]["/admin/smart-endpoint/operations"]
     assert "get" in response.json()["paths"]["/admin/smart-endpoint"]

@@ -674,11 +674,24 @@ async def test_original_selector_readback_and_partial_receipts(
                         completed_captures.append(job)
 
             async def human_actions():
+                expected = {"credential_" + slot for slot in ("api", "cli", "mcp", "legacy_ui")}
                 while True:
                     async with c.factory() as db:
-                        requests = list(await db.scalars(select(SecurityEvidenceEvent).where(SecurityEvidenceEvent.kind == "request")))
+                        events = list(await db.scalars(select(SecurityEvidenceEvent).where(SecurityEvidenceEvent.kind.in_({"request", *expected}))))
+                    requests = [event for event in events if event.kind == "request"]
+                    credential_kinds = {}
+                    for event in events:
+                        if event.kind.startswith("credential_"):
+                            credential_kinds.setdefault((event.tenant_id, event.request_id), set()).add(event.kind)
                     for request in requests:
                         if request.id in processed:
+                            continue
+                        # Wake the human actor when the committed credential
+                        # receipts exist. Repeated HTTP polling while the four
+                        # real clients register only competes with those calls
+                        # under coverage. Still read and validate the complete
+                        # protected status through the actor's actual JWT below.
+                        if not expected <= credential_kinds.get((request.tenant_id, request.request_id), set()):
                             continue
                         case = next(item for item in c.cases if item.actor.org_id == request.tenant_id)
                         path = case.path + "/release-evidence/requests/" + request.request_id

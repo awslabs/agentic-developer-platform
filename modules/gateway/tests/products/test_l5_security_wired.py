@@ -100,6 +100,21 @@ def _archive_runtime(tmp_path):
     return archive_runtime
 
 
+@pytest.fixture
+async def packaged_runtime(provider_boundary, tmp_path):
+    """Build the accepted-case archive during independent admission checks."""
+    if provider_boundary != "accepted":
+        yield None
+        return
+    build = asyncio.create_task(asyncio.to_thread(_archive_runtime, tmp_path))
+    try:
+        yield build
+    finally:
+        # Drain the real build before fixture cleanup, including failed tests.
+        # Shielding also prevents a cancelled await from abandoning its thread.
+        await asyncio.shield(build)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "provider_boundary",
@@ -126,7 +141,7 @@ def _archive_runtime(tmp_path):
     ],
 )
 async def test_mounted_security_code_review_admission(
-    test_client, test_engine, db_session, app, source_member, monkeypatch, provider_boundary, tmp_path
+    test_client, test_engine, db_session, app, source_member, monkeypatch, provider_boundary, tmp_path, packaged_runtime
 ):
     async with test_engine.begin() as connection:
         await connection.run_sync(L5Base.metadata.create_all)
@@ -1385,7 +1400,7 @@ async def test_mounted_security_code_review_admission(
             return test_client.stream(*args, **kwargs)
 
     transport = TakeoverTransport()
-    selected_runtime = _archive_runtime(tmp_path) if provider_boundary == "accepted" else runtime
+    selected_runtime = await asyncio.shield(packaged_runtime) if provider_boundary == "accepted" else runtime
     if selected_runtime is not runtime:
         monkeypatch.setitem(sys.modules, selected_runtime.__name__, selected_runtime)
     monkeypatch.setenv("L5_WORKER_FACTORY", selected_runtime.__name__ + ":factory")
