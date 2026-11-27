@@ -123,7 +123,7 @@ class DailyScheduler:
                     return self.missed(slot_key, slot, "overlap", scheduled_etag)
                 if state not in ("succeeded", "failed", "cancelled", "expired"):
                     raise ValueError("native job terminal state unavailable")
-                if state == "succeeded" and self.resume_job is not None:
+                if state in ("succeeded", "expired") and self.resume_job is not None:
                     resumed_request = self.resume_job(old)
             elif old["state"] != "missed":
                 raise ValueError("unexpected previous slot state")

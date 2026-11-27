@@ -379,7 +379,7 @@ async def test_story_history_job_requires_selected_provider_and_preserves_claim_
 
 
 @pytest.mark.asyncio
-async def test_story_refresh_requires_publication_readback(test_client, two_sources):
+async def test_story_refresh_requires_publication_readback(test_client, two_sources, db_session):
     selected = {
         **two_sources,
         "body": {**two_sources["body"], "grant_ids": two_sources["body"]["grant_ids"][1:], "source_refresh": True, "story_history": True},
@@ -402,6 +402,23 @@ async def test_story_refresh_requires_publication_readback(test_client, two_sour
     assert observed.json()["backfill"]["complete"] is True
     assert observed.json()["publication_required"] is True
     assert "published_version" not in observed.json()
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+    assert observed.json()["publication_recovery"] == {"expires_at": _aware(job.expires_at).isoformat(), "expired": False}
+    job.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await db_session.commit()
+    expired_at, receipt, attempts = job.expires_at, dict(job.receipt), job.attempt_count
+    expired = await test_client.get(selected["path"] + "/" + created["job_id"])
+    assert expired.status_code == 200, expired.text
+    assert expired.json()["state"] == "succeeded"
+    assert expired.json()["publication_recovery"] == {"expires_at": _aware(expired_at).isoformat(), "expired": True}
+    await db_session.refresh(job)
+    assert job.state == "succeeded" and job.receipt == receipt and job.attempt_count == attempts
+    assert _aware(job.expires_at) == _aware(expired_at)
+    job.request = {**job.request, "published_version": "c" * 64}
+    await db_session.commit()
+    published = await test_client.get(selected["path"] + "/" + created["job_id"])
+    assert published.json()["published_version"] == "c" * 64
+    assert "publication_recovery" not in published.json()
 
 
 @pytest.mark.asyncio

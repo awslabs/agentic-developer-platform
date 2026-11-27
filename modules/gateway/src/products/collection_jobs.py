@@ -976,6 +976,12 @@ async def observe_job(
             )
             if isinstance(job.request.get("published_version"), str):
                 result["published_version"] = job.request["published_version"]
+            elif result["publication_required"] and result["backfill"]["complete"]:
+                # Completed collection does not extend its publication authority.
+                # Consumers need this boundary to request fresh work instead of
+                # waiting forever for a job that pickup can no longer recover.
+                deadline = _aware(job.expires_at)
+                result["publication_recovery"] = {"expires_at": deadline.isoformat(), "expired": deadline <= utcnow()}
         pins_version = job.request.get("source_pins_version")
         if pins_version is not None and (type(pins_version) is not int or pins_version != 1):
             raise HTTPException(404, detail={"code": "not_found"})

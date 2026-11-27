@@ -158,6 +158,11 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
 
                 def resume_job(old, grant_id=feed["grant_id"], story_history=story_history):
                     observed = selected_native.observe(old["job_id"])
+                    # Service readback separates expired publication authority
+                    # from the durable collection state. Only completed work
+                    # has a window or continuation to recover here.
+                    if observed.get("state") == "expired" and observed.get("collection_state") != "succeeded":
+                        return None
                     backfill = observed.get("backfill")
                     if not isinstance(backfill, dict) or type(backfill.get("complete")) is not bool:
                         raise ValueError("native completion readback unavailable")
@@ -165,6 +170,19 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                         prior = freshness(sink.client, sink.bucket, freshness_key, now,
                                           {"state": "started", "job_id": old["job_id"]}, observed)
                         if prior["handoff"] != "complete":
+                            recovery = observed.get("publication_recovery")
+                            if isinstance(recovery, dict) and recovery.get("expired") is True:
+                                deadline = datetime.fromisoformat(recovery["expires_at"])
+                                cutoff = datetime.fromisoformat(old["native_request"]["body"]["cutoff"])
+                                if (observed.get("publication_required") is not True or
+                                        deadline.tzinfo is None or deadline.utcoffset() != timedelta(0) or deadline > now or
+                                        cutoff.tzinfo is None or cutoff.utcoffset() != timedelta(0) or cutoff > now or
+                                        datetime.fromisoformat(backfill["cutoff"]) != cutoff):
+                                    raise ValueError("native publication expiry or cutoff changed")
+                                # Use current admission authority and retain the entire
+                                # unpublished window. The prior sealed job/slot stays intact.
+                                return selected_native.prepare(grant_ids=[grant_id], cutoff=cutoff,
+                                                               story_history=story_history)
                             raise PublicationPending(old["job_id"])
                         return None
                     cutoff = old["native_request"]["body"]["cutoff"]
