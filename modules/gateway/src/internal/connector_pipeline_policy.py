@@ -17,7 +17,14 @@ def pipeline_identities(current, kind, result, limit, native_rows):
     source = current["source_selections"][0]
     payload = base64.b64decode(result["payload"], validate=True)
     candidates = [(source, [])]
-    if current["provider"] == "gitlab" and kind == "pipeline_detail":
+    if current["provider"] == "github" and kind == "repository":
+        row = json.loads(payload)
+        if type(row.get("id")) is not int or str(row["id"]) != source["record_id"]:
+            raise ValueError("foreign repository")
+        identity = {**source, "record_revision": story_revision(row, payload)}
+        if identity != source:
+            candidates.append((identity, [source]))
+    elif current["provider"] == "gitlab" and kind == "pipeline_detail":
         for row, raw in native_rows(payload, limit):
             if type(row.get("id")) is not int or not 0 < row["id"] < 2**63 or str(row.get("project_id")) != source["record_id"]:
                 raise ValueError("invalid pipeline identity")
