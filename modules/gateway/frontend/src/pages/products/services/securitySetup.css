@@ -66,8 +66,7 @@
 .security-workspace .security-capability-scope { font-size: 13px; color: var(--security-muted); margin: 0 0 16px; }
 .security-workspace .security-capability-summary { margin: 12px 0; font-size: 13px; color: var(--security-muted); overflow-wrap: anywhere; }
 .security-workspace .security-capability-card .security-note { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--security-muted); }
-.security-workspace .security-capability-fields { border-top: 1px solid var(--security-line); padding: 0; }
-.security-workspace .security-capability-fields > summary { padding: 12px 0; cursor: pointer; font-weight: 600; }
+.security-workspace .security-capability-fields { border-top: 1px solid var(--security-line); padding: 16px 0 0; }
 .security-workspace .security-capability-fields > fieldset { border: 0; padding: 0 0 16px; margin: 0; min-width: 0; display: grid; gap: 20px; }
 .security-workspace .security-capability-fields :is(details, fieldset) { min-width: 0; }
 .security-workspace .security-capability-fields details > summary { cursor: pointer; font-size: 13px; font-weight: 600; }

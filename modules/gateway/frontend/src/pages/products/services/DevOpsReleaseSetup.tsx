@@ -29,7 +29,7 @@ export default function DevOpsReleaseSetup(props: Props) {
 }
 
 export function ReleaseForm({ productId, projectId, capability, incident, security, children, compact = false }: Props & { capability: SetupCapability; compact?: boolean; children?: ReactNode;
-  security?: { values: SetupValues; selection: (options: SetupOption[]) => SetupSelection | undefined; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> };
+  security?: { values: SetupValues; selection: (options: SetupOption[]) => SetupSelection; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> };
   incident?: { values: SetupValues; environment?: { connectionId: string; accountId: string; region: string }; canExecute?: boolean; onSetupComplete?: () => Promise<void>; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
   const isIncident = capability === 'investigation';
   const isSecurity = isSecuritySetup(capability);
@@ -43,7 +43,10 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
   const boundEnvironments = incident?.environment ? draft?.options.filter(option => option.kind === 'environment'
     && option.connection_id === incident.environment!.connectionId && option.namespace === incident.environment!.accountId
     && option.native_id === incident.environment!.region) ?? [] : [];
-  const selection = incident?.environment ? { ...draftSelection, environment_binding_id: boundEnvironments.length === 1 ? boundEnvironments[0].binding_id : '' } : draftSelection;
+  // Security uses the visible capability form on every render. A saved setup
+  // Task must not replace its current repository, branch or shared AWS target.
+  const selection = security && draft ? security.selection(draft.options) : incident?.environment
+    ? { ...draftSelection, environment_binding_id: boundEnvironments.length === 1 ? boundEnvironments[0].binding_id : '' } : draftSelection;
   const selectionRef = useRef(selection); selectionRef.current = selection;
   const [values, setValues] = useState<SetupValues>({});
   const valuesRef = useRef(values); valuesRef.current = values;
@@ -80,7 +83,7 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
       setDraft(result); setValues(result.values); edited.current = new Set();
       setSnapshot(null); setNotes([]); setSources({});
       const repos = result.options.filter(o => o.kind === 'repository'), envs = result.options.filter(o => o.kind === 'environment');
-      setSelection(result.selection || securityRef.current?.selection(result.options) || { repository_binding_id: repos.length === 1 ? repos[0].binding_id : optionalRepository ? null : '',
+      setSelection(result.selection || { repository_binding_id: repos.length === 1 ? repos[0].binding_id : optionalRepository ? null : '',
         environment_binding_id: envs.length === 1 ? envs[0].binding_id : '' });
       setError('');
     }).catch(err => { if (!controller.signal.aborted) setError(explain(err)); });
@@ -251,12 +254,12 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
   const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? appliedTaskId === taskId ? task?.execution ? task.execution.phase === 'ready' ? 'Setup completed' : 'Needs attention' : 'Completed' : resultErrorTaskId === taskId ? 'Result needs attention' : 'Reading result…'
     : reportOnly ? 'Setup complete · summary needs attention' : status === 'failed' ? 'Needs attention' : status === 'cancelled' ? 'Cancelled' : busy ? 'Reading setup evidence…' : 'Fill missing setup values';
   const selectionFields = draft && <>
-      <p className="product-muted">{isSecurity ? 'ADP Agent checks this capability’s repository and Product setup, then fills missing fields below. Existing choices remain editable.' : isIncident ? 'ADP Agent inspects the selected repository and AWS workload to prepare your setup. You can edit the resulting fields.' : 'Select a repository and AWS environment, then populate the fields or enter them yourself.'}</p>
+      <p className="product-muted">{isIncident ? 'ADP Agent inspects the selected repository and AWS workload to prepare your setup. You can edit the resulting fields.' : 'Select a repository and AWS environment, then populate the fields or enter them yourself.'}</p>
       <div className="l5-setup-fields">
         {(!optionalRepository || draft.options.some(o => o.kind === 'repository')) && <label>Repository{optionalRepository ? ' (optional)' : ''} <select value={selection.repository_binding_id || ''} onChange={e => setSelection(s => ({ ...s, repository_binding_id: e.target.value || (optionalRepository ? null : '') }))}>
-          <option value="">{optionalRepository ? isSecurity ? 'Use the Product architecture document' : 'Inspect AWS resources only' : 'Select a Product repository'}</option>{draft.options.filter(o => o.kind === 'repository').map(o => <option key={o.binding_id} value={o.binding_id}>{o.label} · {o.provider}</option>)}
+          <option value="">{optionalRepository ? 'Inspect AWS resources only' : 'Select a Product repository'}</option>{draft.options.filter(o => o.kind === 'repository').map(o => <option key={o.binding_id} value={o.binding_id}>{o.label} · {o.provider}</option>)}
         </select><small>From Product profile</small></label>}
-        {(isIncident || isSecurity) && selection.repository_binding_id && <label>Branch <input value={selection.repository_branch || ''}
+        {isIncident && selection.repository_binding_id && <label>Branch <input value={selection.repository_branch || ''}
           placeholder="Repository default branch" onChange={e => setSelection(s => ({ ...s, repository_branch: e.target.value || null }))} />
           <small>Leave blank to inspect the repository's default branch.</small></label>}
         {!incident?.environment && <label>AWS environment <select value={selection.environment_binding_id} onChange={e => setSelection(s => ({ ...s, environment_binding_id: e.target.value }))}>
@@ -290,7 +293,11 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
       <details className="l5-disclosure l5-setup-agent" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
         <summary><strong>Set up with ADP Agent</strong><span role="status">{header}</span></summary>
         <div className="l5-disclosure-content">
-          {isSecurity && selectionFields}
+          {isSecurity && <>
+            <p className="product-muted">ADP Agent uses the shared AWS setup and this capability’s source above to fill missing fields. You can keep editing while it runs.</p>
+            {!selection.environment_binding_id && <p>Select an AWS account and region in shared setup that match one environment in the Product profile.</p>}
+            {!optionalRepository && !selection.repository_binding_id && <p>Select a repository in this capability card that matches one repository in the Product profile.</p>}
+          </>}
           <label>Instructions for ADP Agent (optional)<textarea value={instructions} onChange={e => setInstructions(e.target.value)} maxLength={4000}
             placeholder={isSecurity ? "For example: use the architecture document for the API service and check the scan prerequisites." : isIncident ? "For example: investigate the API service in the staging environment." : "For example: use the staging deployment and its release pipeline."} disabled={running || busy || continuing} /></label>
           {isIncident && incident?.canExecute && !reportOnly && <>
