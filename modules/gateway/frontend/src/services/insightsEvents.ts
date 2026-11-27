@@ -1,6 +1,16 @@
 import { apiClient, buildQueryString } from './api';
 import type { StoryTrace } from './engineeringInsights';
 
+export async function refreshInsightDataset(productId: string, projectId: string) {
+  const result = await apiClient.post<{ product_id: string; project_id: string; state: 'current' | 'empty'; dataset_version: string | null; generation: number | null }>(
+    `/engineering-insights/v2/projects/${encodeURIComponent(projectId)}/datasets/refresh${buildQueryString({ product_id: productId })}`, {});
+  if (result.product_id !== productId || result.project_id !== projectId || !['current', 'empty'].includes(result.state) ||
+    (result.state === 'current' && (!/^[0-9a-f]{64}$/.test(result.dataset_version ?? '') || !Number.isInteger(result.generation) || result.generation! < 1))) {
+    throw new Error('Refreshed history does not match the selected project.');
+  }
+  return result;
+}
+
 export interface InsightEvent {
   id: string; tenant_id: string; product_id: string; project_id: string;
   source_connection_id: string; source_system: string; source_scope: string | null;
