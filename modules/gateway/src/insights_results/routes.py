@@ -30,6 +30,7 @@ from src.products.models import (
     Product,
     ProductChange,
     ProductOperation,
+    ProductInsightsPolicy,
     ProductProjectBinding,
     ProductSourceBinding,
     Project,
@@ -66,6 +67,7 @@ AUTHORITY_MODELS = (
     Organization,
     Product,
     ProductChange,
+    ProductInsightsPolicy,
     ProductProjectBinding,
     ProductSourceBinding,
     Project,
@@ -376,26 +378,19 @@ async def pipeline_policy_access(db: AsyncSession, actor: TokenContext, project_
     realm = await db.get(ConnectorPolicyRealm, (actor.org_id, project_id, cell.realm_id, cell.realm_revision), populate_existing=True)
     if realm is None or not isinstance(realm.descriptor, dict) or realm.descriptor.get("audience_expression") != "current:project-readers":
         return False
-    rows = (
-        await db.scalars(
-            select(ConnectorEvidenceDependency)
-            .where(
-                ConnectorEvidenceDependency.tenant_id == actor.org_id,
-                ConnectorEvidenceDependency.project_id == project_id,
-                ConnectorEvidenceDependency.cell_id == cell.id,
-            )
-            .order_by(ConnectorEvidenceDependency.identity_hash, ConnectorEvidenceDependency.revision.desc())
-            .limit(101)
-            .execution_options(populate_existing=True)
-        )
-    ).all()
-    if len(rows) > 100:
-        return False
-    latest = {}
-    for row in rows:
-        latest.setdefault(row.identity_hash, row)
+    from src.internal.connector_context_routes import _latest_dependencies
+
     connections = {binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id for binding in bindings}
-    roots = [row.identity for row in latest.values() if isinstance(row.identity, dict) and row.identity.get("source_connection_id") in connections]
+    roots = [{
+        "tenant_id": actor.org_id, "project_id": project_id,
+        "source_connection_id": binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id,
+        "record_type": binding.kind, "record_id": binding.native_id,
+        "record_revision": (binding.observed or {}).get("source_revision") or str(binding.revision),
+    } for binding in bindings]
+    try:
+        latest = await _latest_dependencies(db, actor.org_id, project_id, cell.id, [*roots, *references])
+    except HTTPException:
+        return False
     identities = {}
     try:
         for binding in bindings:
@@ -408,7 +403,11 @@ async def pipeline_policy_access(db: AsyncSession, actor: TokenContext, project_
                 "record_revision": str(binding.revision),
             }
             derive_policy_envelope(realm, identity, [PolicyDependency(identity, ())], asserted_audience="shared")
-        for root in [*roots, *references]:
+        # Legacy selections may have no registered binding root. Returned
+        # evidence must always have a complete, current dependency graph.
+        from src.products.connector_policy import descriptor_digest
+        registered_roots = [root for root in roots if descriptor_digest(root) in latest]
+        for root in [*registered_roots, *references]:
             if root["source_connection_id"] not in connections:
                 return False
             envelope = derive_current_envelope(realm, root, latest, "shared")
@@ -467,12 +466,20 @@ async def pipeline_sources(
         return None
     if not await pipeline_policy_access(db, actor, project_id, cells[0], bindings, references):
         return None
+    policy = await db.get(ProductInsightsPolicy, (actor.org_id, product_id, project_id), populate_existing=True)
+    feeds = policy.feeds if policy is not None else []
+    if not isinstance(feeds, list) or any(not isinstance(feed, dict) for feed in feeds):
+        return None
     sources = []
     for binding in bindings:
         if binding_view(binding, True)["status"] != "healthy" or await connection_access(db, actor, binding) is None:
             return None
         connection_id = binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id
         if not connection_id:
+            return None
+        enrolled = [feed for feed in feeds if feed.get("binding_id") == binding.id and feed.get("mode") == "pipeline.runs.v1"]
+        if enrolled and (len(enrolled) != 1 or enrolled[0].get("feed") != binding.provider
+                         or enrolled[0].get("binding_generation") != binding.generation):
             return None
         sources.append(
             json.dumps(
@@ -483,6 +490,7 @@ async def pipeline_sources(
                     "Tool": binding.provider,
                     "ConnectionID": connection_id,
                     "Scope": binding.native_id,
+                    **({"FeedMode": "pipeline.runs.v1", "BindingGeneration": binding.generation} if enrolled else {}),
                 },
                 separators=(",", ":"),
                 ensure_ascii=False,

@@ -19,6 +19,7 @@ from src.products.models import (
     ConnectorEvidenceDependency,
     ConnectorPolicyRealm,
     ProductOperation,
+    ProductInsightsPolicy,
     ProductSourceBinding,
     Project,
 )
@@ -162,12 +163,14 @@ async def test_pipeline_policy_revocation_conceals_history(test_client, db_sessi
     assert response.json()["error"]["code"] == "not_found"
     assert "items" not in response.json() and "source_ref" not in response.text
     assert response.headers["cache-control"] == "no-store"
-    assert len(calls) == (1 if phase == "release" else 0)
+    # Record-specific dependencies are checked after reading the bounded page;
+    # realm-wide revocations are checked before any storage read.
+    assert len(calls) == (0 if phase == "before_read" and revocation in ("realm", "audience", "policy") else 1)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("managed", [False, True])
-@pytest.mark.parametrize("selection", ["single", "same_provider", "pair", "legacy"])
+@pytest.mark.parametrize("selection", ["single", "same_provider", "pair", "legacy", "ongoing"])
 async def test_unicode_sources_match_real_published_history(test_client, db_session, member, monkeypatch, history_selection, managed, selection):
     modules = Path(__file__).resolve().parents[3]
     monkeypatch.syspath_prepend(str(modules))
@@ -186,6 +189,20 @@ async def test_unicode_sources_match_real_published_history(test_client, db_sess
     if selection == "same_provider":
         bindings[1].provider = "gitlab"
         bindings[1].kind = "repository"
+    if selection == "ongoing":
+        bindings = bindings[:1]
+        db_session.add(ProductInsightsPolicy(
+            tenant_id=member.org_id, product_id=product_id, project_id=project_id,
+            enabled=True, feeds=[{"feed": "gitlab", "mode": "pipeline.runs.v1",
+                                  "binding_id": bindings[0].id, "binding_generation": bindings[0].generation}],
+        ))
+        for number in range(105):
+            unrelated = {**root.identity, "record_id": f"unrelated-{number}"}
+            db_session.add(ConnectorEvidenceDependency(
+                tenant_id=member.org_id, project_id=project_id, cell_id="example-cell",
+                identity_hash=descriptor_digest(unrelated), identity=unrelated, revision=1,
+                policy_refs=[], depends_on=[], state="active",
+            ))
     await db_session.commit()
     if selection == "single":
         bindings = bindings[:1]
@@ -198,6 +215,7 @@ async def test_unicode_sources_match_real_published_history(test_client, db_sess
                 "Tool": binding.provider,
                 "ConnectionID": binding.credential_id or binding.managed_gitlab_product_id,
                 "Scope": binding.native_id,
+                **({"FeedMode": "pipeline.runs.v1", "BindingGeneration": binding.generation} if selection == "ongoing" else {}),
             }
         )
         for binding in bindings

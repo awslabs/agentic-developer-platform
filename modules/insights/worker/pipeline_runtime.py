@@ -37,7 +37,7 @@ def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener
                 try:
                     selection = json.loads(encoded)
                     if (
-                        set(selection) != {"CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope"}
+                        not isinstance(selection, dict) or not publisher._valid_source_key(encoded, selection.get("CellID"), parameters["tenant_id"], parameters["project_id"])
                         or selection["TenantID"] != parameters["tenant_id"]
                         or selection["ProjectID"] != parameters["project_id"]
                         or selection["Tool"] not in ("gitlab", "jenkins", "github")

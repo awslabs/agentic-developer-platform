@@ -96,6 +96,30 @@ class WorkerReadTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("native_id", revoked.text)
         self.assertEqual(self.storage.writes, before)
 
+    async def test_ongoing_feed_keys_are_validated_and_read_from_published_bytes(self):
+        from insights.pipelines import publisher
+        from test_pipeline_publication import MemoryStorage, source_page
+        source = publisher._source_key({**json.loads(SOURCE_KEY), "FeedMode": "pipeline.runs.v1", "BindingGeneration": 2})
+        page = source_page()[0]
+        binding = page["page"]["items"][0]["observation"]["binding"]
+        self.assertEqual(binding["generation"], 2)
+        self.storage = MemoryStorage()
+        data, manifest = publisher.project_batch(
+            [page], tenant_id="example-tenant", project_id="example-project", cell_id="example-cell",
+            generation=2, window=WINDOW, observed_at=WINDOW["end"], source_keys=[source],
+            source_bindings={source: binding},
+        )
+        publisher.store_projected_batch(self.storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        publisher.publish_version(self.storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        self.params["source"] = [source]
+        response = await self.request(AuthorityOpener(self.log_path))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item["native_id"] for item in response.json()["items"]], ["7"])
+        for change in ({"BindingGeneration": True}, {"BindingGeneration": 0}, {"FeedMode": "repository.deployments.v1"}):
+            self.params["source"] = [publisher._source_key({**json.loads(source), **change})]
+            denied = await self.request(AuthorityOpener(self.log_path))
+            self.assertEqual(denied.status_code, 404, denied.text)
+
     async def test_deadline_includes_authentication_initial_and_release_authority(self):
         for delay_at in (1, 2, 6):
             with self.subTest(delay_at=delay_at), patch.dict(os.environ, {"INSIGHTS_PIPELINE_QUERY_TIMEOUT_SECONDS": "2"}):
