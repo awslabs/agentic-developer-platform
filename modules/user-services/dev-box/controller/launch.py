@@ -667,12 +667,22 @@ async def retreat_failed_replace(db, operation, box, instance):
     ).order_by(previous_machine_order()).limit(1))
     if previous is None or previous.observed_state != "stopped":
         return False
+    current_template = await db.get(DevBoxTemplate, box.template_id)
+    previous_template = await db.scalar(select(DevBoxTemplate).where(
+        DevBoxTemplate.name == current_template.name,
+        DevBoxTemplate.profile == box.profile,
+        DevBoxTemplate.revision == previous.template_revision,
+    )) if current_template else None
+    if previous_template is None:
+        return False
     if instance.provider_instance_id:
         if instance.observed_state != "terminated":
             return False
     else:
         await db.delete(instance)
     box.machine_generation = previous.machine_generation
+    box.template_id = previous_template.id
+    box.template_revision = previous_template.revision
     box.status = "stopped"
     box.observed_state = "stopped"
     box.desired_state = "stopped"

@@ -1884,7 +1884,7 @@ async def test_lifecycle_fence_clears_the_owner_lease_mirror(active_host, monkey
                     machine_generation=box.machine_generation,
                     resource_kind="workspace_disk",
                     provider_resource_id="vol-09b67859b1a446c98",
-                    size_gb=100,
+                    size_gb=30,  # Match the approved template and its storage policy.
                     encrypted=True,
                     retention_state="retained",
                     deletion_state="present",

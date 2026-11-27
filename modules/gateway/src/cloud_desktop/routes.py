@@ -1025,6 +1025,24 @@ async def change_state(
         )
         if box.status != "stopped" or box.observed_state != "stopped" or box.auth_readiness not in ("unknown", "fenced") or disk is None:
             raise HTTPException(409, "Stop and verify the owned workspace before replacement")
+        previous_template = await db.get(DevBoxTemplate, box.template_id)
+        template = await db.scalar(
+            select(DevBoxTemplate)
+            .where(
+                DevBoxTemplate.name == previous_template.name,
+                DevBoxTemplate.profile == box.profile,
+                DevBoxTemplate.approved.is_(True),
+            )
+            .order_by(DevBoxTemplate.revision.desc(), DevBoxTemplate.id)
+        ) if previous_template else None
+        if (template is None or template.instance_size not in policy.allowed_sizes
+                or not 0 < template.disk_gb <= policy.max_disk_gb or template.disk_gb < disk.size_gb):
+            raise HTTPException(403, "Replacement template or retained workspace capacity is not permitted")
+        growth_gb = max(template.disk_gb - previous_template.disk_gb, 0)
+        if growth_gb:
+            # The existing capacity reservation counts the old template until this
+            # transaction switches it. Include the upgrade's extra storage now.
+            await check_capacity(db, policy, deployment, new_box=False, requested_disk_gb=growth_gb)
         if isinstance(request, ReplaceRequest):
             snapshot = await db.scalar(
                 select(DevBoxResource).where(
@@ -1046,6 +1064,10 @@ async def change_state(
         from src.cloud_desktop.host_fencing import fence_host
 
         await fence_host(db, box)
+        # Replace is the normal image-upgrade path. Bind the new generation to the
+        # current approved revision, while the stopped instance keeps its own pins.
+        box.template_id = template.id
+        box.template_revision = template.revision
         box.machine_generation = advance_owner_generation(await lock_owner_generation(db, context.org_id, user_id))
         box.observed_state = "unknown"
         box.status = "requested"

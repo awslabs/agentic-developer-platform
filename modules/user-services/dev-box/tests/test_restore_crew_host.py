@@ -117,7 +117,8 @@ def test_verified_exact_version_writes_root_owned_scope_and_starts_services(host
     profile.write_text(json.dumps({"revision": scope["profile_revision"]}))
     expected = {field: value for field, value in scope.items() if field != "run_id"}
     expected["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
-    active = lambda *_args, **_kwargs: SimpleNamespace(returncode=0)
+    def active(*_args, **_kwargs):
+        return SimpleNamespace(returncode=0)
     assert VERIFY.verify(expected, root=root, profile=profile, uid=os.getuid(), run=active)
     expected["run_id_sha256"] = hashlib.sha256(b"retired-run").hexdigest()
     assert not VERIFY.verify(expected, root=root, profile=profile, uid=os.getuid(), run=active)
@@ -492,7 +493,7 @@ def test_ensure_is_one_idempotent_command_for_every_home_state(host):
     assert not any(home.iterdir()) and not (root / "crew-ready").exists()
     assert RESTORE.ensure_host(scope, grant, **common) == "restored"
     assert (home / "memory.db").read_bytes() == b"verified Crew state"
-    # Same run again within the boot: nothing to do.
+    # Same run again within the boot: receipts stay valid and service starts are idempotent.
     assert RESTORE.ensure_host(scope, None, **common) == "ready"
     # Receipts for another run while this run's receipt is published: refused by name.
     with pytest.raises(RESTORE.InvalidCheckpoint, match="another run"):
@@ -688,3 +689,22 @@ def test_partial_activation_never_adopts_an_untrusted_restore_receipt(host, fore
                             agent_uid=os.getuid(), agent_gid=os.getgid(), opener=opener,
                             run=lambda *a, **k: pytest.fail("untrusted receipt cannot start services"))
     assert partial.exists() and not (root / "crew-ready").exists()
+
+
+def test_service_cleanup_failure_keeps_original_start_error_and_attempts_every_stop(host, capsys):
+    original = subprocess.CalledProcessError(7, ["systemctl", "start", "adp-crew-host.service"])
+    stopped = []
+
+    def service(command, **kwargs):
+        if command[:2] == ["systemctl", "start"]:
+            raise original
+        stopped.append(command[-1])
+        raise OSError("cleanup transport failed")
+
+    root, home, scope, grant, opener = host
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        RESTORE.ensure_host(scope, grant, root=root, home=home, uid=os.getuid(),
+                            agent_uid=os.getuid(), agent_gid=os.getgid(), opener=opener, run=service)
+    assert failure.value is original
+    assert len(stopped) == 4 and capsys.readouterr().err.count("service cleanup failed") == 4
+    assert not (root / "crew-ready").exists() and not (root / "crew-restore.json").exists()
