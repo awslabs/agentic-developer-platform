@@ -601,6 +601,7 @@ fi
 
 echo ""
 ok "Dev Box stage complete for $ENVIRONMENT (deployment $DEPLOYMENT_ID, image $IMAGE_ID, Crew bootstrap $CREW_BOOTSTRAP, release $RELEASE_SHA)"
-echo "  UI: Settings → Runtime → 'Kiro Crew on my EC2 box', then chat → 'Open my EC2 Crew'"
+echo "  UI: Settings → Dev Box → 'Provision and open my Dev Box' (first use)"
+echo "      Existing boxes show 'Start and open my Dev Box' or 'Open my Dev Box'."
 echo "  Controller: kubectl -n $CONTROLLER_NAMESPACE logs deploy/dev-box-controller"
 echo "  Acceptance: $VERIFY_CMD"
