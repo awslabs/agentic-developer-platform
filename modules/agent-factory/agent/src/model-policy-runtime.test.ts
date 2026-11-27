@@ -150,6 +150,31 @@ describe('native GitLab Codex model requests', () => {
     process.env.ADP_REPOSITORY_PROVIDER = 'gitlab'; process.env.AGENT_TYPE = 'agent-codex-product';
     expect(nativeCodexModelPolicyApplies('POST', '/openai/v1/responses')).toBe(false);
   });
+
+  it.each([
+    '/openai/v1/%72esponses', '/%6fpenai/v1/responses', '/openai%2fv1%2fresponses',
+    '/openai/v1/%2572esponses', '/openai/v1/./responses', '/other/../openai/v1/responses',
+    '/../agent/openai/v1/responses', '/openai//v1/responses', '/openai/v1/responses/',
+    '/openai\\v1\\responses', '/openai/v1/responses%3fignored', '/openai/v1/responses%23ignored',
+  ])('refuses the ambiguous native model path %s before admission', path => {
+    expect(() => nativeCodexModelPolicyApplies('POST', path)).toThrow(ModelPolicyRefused);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps canonical model queries and non-model progress/Tools paths distinct', () => {
+    expect(nativeCodexModelPolicyApplies('POST', '/openai/v1/responses?trace=literal%2fvalue')).toBe(true);
+    expect(nativeCodexModelPolicyApplies('POST', '/internal/v1/agent/self/status')).toBe(false);
+    expect(nativeCodexModelPolicyApplies('POST', '/tools/call')).toBe(false);
+  });
+
+  it('refuses missing worker authority even when local configuration claims policy rollback', async () => {
+    process.env.ADP_AGENT_AUTHORITY_ENABLED = 'false';
+    process.env.ADP_MODEL_POLICY_POSTURE = 'disabled';
+    responsePolicy = { posture: 'disabled', posture_verified: true, status: 'unavailable' };
+    expect(nativeCodexModelPolicyApplies('POST', '/openai/v1/responses')).toBe(true);
+    await expect(prepareNativeCodexRequest(request)).rejects.toBeInstanceOf(ModelPolicyRefused);
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
 
 it('reaches the real SDK boundary with the gateway model and no fallback', async () => {

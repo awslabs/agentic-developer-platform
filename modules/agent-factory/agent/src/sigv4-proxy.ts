@@ -280,7 +280,7 @@ const server = http.createServer(async (req, res) => {
     let signed: { headers: Record<string, string> };
     let requestBody = body;
     try {
-      if (nativeCodexModelPolicyApplies(method, req.url || '/')) {
+      if (!toolsRoute && nativeCodexModelPolicyApplies(method, req.url || '/')) {
         // Never reuse the prior decision/body after an admission wait. A live
         // rollback must see the original SDK model, not our last substitution.
         if (req.headers['content-encoding']) throw new ModelPolicyRefused();

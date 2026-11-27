@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import { SignatureV4 } from '@smithy/signature-v4';
 import { Hash } from '@smithy/hash-node';
 
-test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s model requests use refreshed supervisor proof and preserve bytes', async (mode) => {
+test.each(['protected', 'shared', 'protected-responses', 'protected-tools', 'protected-native-paths'])('%s model requests use refreshed supervisor proof and preserve bytes', async (mode) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adp-proxy-identity-'));
   const key = path.join(dir, 'key.pem');
   const cert = path.join(dir, 'cert.pem');
@@ -69,6 +69,8 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
         ADP_WORKER_IRSA_ROLE_ARN: 'arn:aws:iam::123456789012:role/worker', ADP_WORKER_IRSA_TOKEN_FILE: irsa,
         AWS_ROLE_ARN: '', AWS_PROFILE: '', AWS_EC2_METADATA_DISABLED: 'true',
         ADP_AGENT_AUTHORITY_ENABLED: mode.startsWith('protected') ? 'true' : 'false',
+        ADP_REPOSITORY_PROVIDER: mode === 'protected-native-paths' ? 'gitlab' : '',
+        AGENT_TYPE: mode === 'protected-native-paths' ? 'agent-codex-reviewer' : '',
         ADP_TOOLS_GATEWAY_URL: mode === 'protected-tools' ? `https://127.0.0.1:${receiverPort}/api/agent/tools` : '',
         ADP_RUN_CREDENTIAL_FILE: credential, ADP_WORKLOAD_TOKEN_FILE: workload,
         ADP_RUN_REPORT_CREDENTIAL_FILE: mode === 'shared' ? credential : '',
@@ -88,7 +90,8 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
     const responses = mode === 'protected-responses';
     const tools = mode === 'protected-tools';
     const bytes = responses ? Buffer.from('{"model":"openai.gpt-6-sol","input":"hello"}') : Buffer.from('{  "literal": "a\\nb", "messages": [] }');
-    const request = (requestedPath = tools ? '/tools/call' : responses ? '/openai/v1/responses' : '/v1/messages', payload = bytes, method = 'POST') => new Promise<number>((resolve, reject) => {
+    const request = (requestedPath = tools ? '/tools/call' : responses ? '/openai/v1/responses'
+      : mode === 'protected-native-paths' ? '/internal/v1/agent/self/status' : '/v1/messages', payload = bytes, method = 'POST') => new Promise<number>((resolve, reject) => {
       const req = http.request({ hostname: '127.0.0.1', port, path: requestedPath, method, headers: {
         'content-type': 'application/json', 'content-length': payload.length,
         'x-adp-run-credential': 'forged', 'x-adp-workload-token': 'forged', 'x-agent-runid': 'forged',
@@ -197,6 +200,16 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
       expect(assumption.get('Action')).toBe('AssumeRoleWithWebIdentity');
       expect(assumption.get('RoleArn')).toBe('arn:aws:iam::123456789012:role/worker');
       expect(assumption.get('WebIdentityToken')).toBe('platform-irsa-token');
+    }
+    if (mode === 'protected-native-paths') {
+      for (const alias of ['/openai/v1/%72esponses', '/%6fpenai/v1/responses', '/openai%2Fv1%2Fresponses',
+        '/openai/v1/%2572esponses', '/../agent/openai/v1/responses', '/openai/v1/./responses',
+        '/openai//v1/responses', '/openai/v1/responses/']) {
+        expect(await request(alias, Buffer.from('{"model":"openai.gpt-5.6-sol"}'))).toBe(503);
+      }
+      // None of these raw HTTP targets reached the real TLS receiver or used
+      // the disposable transport credentials to bypass native model admission.
+      expect(captures).toHaveLength(2);
     }
     if (tools) {
       expect(await request('/tools/executions/00000000-0000-4000-8000-000000000001/close?tool=browser&tag=b&tag=a&value=a%20b')).toBe(200);

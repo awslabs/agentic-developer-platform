@@ -4,7 +4,7 @@ import * as http from 'node:http';
 import * as vm from 'node:vm';
 import { AddressInfo } from 'node:net';
 import * as ts from 'typescript';
-import { ModelPolicyRefused } from './model-policy-runtime';
+import { ModelPolicyRefused, nativeCodexModelPolicyApplies } from './model-policy-runtime';
 
 jest.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: jest.fn() }));
 
@@ -48,7 +48,8 @@ async function fixture(handler: http.RequestListener, env: Record<string, string
     './lib/proxyPort': { proxyPort: () => '0' },
     './lib/responsesOutputBound': { responsesOutputDefault: () => 1, withResponsesOutputBound: (_path: string, body: Buffer) => body },
     './model-policy-runtime': { ModelPolicyRefused,
-      nativeCodexModelPolicyApplies: (method: string, path: string) => !!modelAdmission && method === 'POST' && path === '/openai/v1/responses',
+      nativeCodexModelPolicyApplies: (method: string, path: string) => nativeCodexModelPolicyApplies(method, path,
+        modelAdmission ? { ...env, ADP_REPOSITORY_PROVIDER: 'gitlab', AGENT_TYPE: 'agent-codex-reviewer' } : env),
       prepareNativeCodexRequest: modelAdmission },
   };
   vm.runInNewContext(production, {
@@ -695,5 +696,33 @@ test('native Codex refusal and encoded input never reach provider transport', as
     expect(admission).toHaveBeenCalledTimes(1);
     expect(upstreamCalls).toBe(0);
     expect(f.signedBodies).toEqual([]);
+  } finally { await f.close(); }
+});
+
+test('production native model path guard rejects aliases and preserves progress/Tools routing', async () => {
+  const upstreamPaths: string[] = [];
+  const admission = jest.fn(async (body: Buffer) => ({ body, evidenceId: 'a'.repeat(64) }));
+  const f = await fixture((req, res) => { upstreamPaths.push(req.url!); res.end('ok'); }, {
+    ADP_AGENT_AUTHORITY_ENABLED: 'true', ADP_TOOLS_GATEWAY_URL: 'https://test.invalid/api/agent/tools',
+  }, admission);
+  const send = (path: string) => new Promise<number>((resolve, reject) => {
+    const req = http.request({ ...f.options, path, method: 'POST' }, res => {
+      res.resume(); res.on('end', () => resolve(res.statusCode!));
+    });
+    req.on('error', reject); req.end('{"model":"openai.gpt-5.6-sol"}');
+  });
+  try {
+    for (const path of ['/openai/v1/%72esponses', '/%6fpenai/v1/responses', '/openai%2fv1%2fresponses',
+      '/openai/v1/%2572esponses', '/openai/v1/./responses', '/../agent/openai/v1/responses',
+      '/openai//v1/responses', '/openai/v1/responses/', '/openai\\v1\\responses']) {
+      expect(await send(path)).toBe(503);
+    }
+    expect(admission).not.toHaveBeenCalled();
+    expect(upstreamPaths).toEqual([]);
+    for (const path of ['/openai/v1/responses?trace=literal%2fvalue', '/internal/v1/agent/self/status',
+      '/tools/call', '/tools/openai/v1/responses']) expect(await send(path)).toBe(200);
+    expect(admission).toHaveBeenCalledTimes(1);
+    expect(upstreamPaths).toEqual(['/agent/openai/v1/responses?trace=literal%2fvalue',
+      '/agent/internal/v1/agent/self/status', '/api/agent/tools/call', '/api/agent/tools/openai/v1/responses']);
   } finally { await f.close(); }
 });
