@@ -1,15 +1,29 @@
+import type { ReactNode } from 'react';
 import type { StoryTrace } from '@/services/engineeringInsights';
 import './deliveryTimeline.css';
 
 type Node = StoryTrace['nodes'][number];
+type DeliveryIconName = 'issue' | 'agent' | 'review' | 'tests' | 'merge' | 'deploy' | 'record';
+function DeliveryIcon({ name }: { name: DeliveryIconName }) {
+  const paths: Record<DeliveryIconName, ReactNode> = {
+    issue: <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 3h6v4H9zM9 12h6M9 16h4" /></>,
+    agent: <><rect x="4" y="7" width="16" height="13" rx="3" /><path d="M12 3v4M1 12v4M23 12v4M9 16h6" /><circle cx="8" cy="12" r="1" /><circle cx="16" cy="12" r="1" /></>,
+    review: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M6 7v10M18 17V9a4 4 0 0 0-4-4h-1m2-2-2 2 2 2" /></>,
+    tests: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 2 2 4-4M7 16h3M14 12h3M14 16h3" /></>,
+    merge: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M6 7v10M18 7v1a5 5 0 0 1-5 5H6m3-3-3 3 3 3" /></>,
+    deploy: <><path d="M12 15V3m-4 4 4-4 4 4M5 13v7h14v-7M9 20v-2h6v2" /></>,
+    record: <><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h4" /></>,
+  };
+  return <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{paths[name]}</svg>;
+}
 const stages = [
-  { name: 'Issue', kinds: ['story_issue'] },
-  { name: 'Agent', kinds: ['native_run_report', 'agent_invocation'] },
-  { name: 'PR / MR', kinds: ['native_pr_binding', 'pull_request', 'story_review'] },
-  { name: 'CI / tests', kinds: ['test_result', 'test_run', 'ci_job'] },
-  { name: 'Merge', kinds: ['story_merge'] },
-  { name: 'Deployment', kinds: ['deployment_attempt'] },
-];
+  { name: 'Issue', icon: 'issue', kinds: ['story_issue'] },
+  { name: 'Agent', icon: 'agent', kinds: ['native_run_report', 'agent_invocation'] },
+  { name: 'PR / MR', icon: 'review', kinds: ['native_pr_binding', 'pull_request', 'story_review'] },
+  { name: 'CI / tests', icon: 'tests', kinds: ['test_result', 'test_run', 'ci_job'] },
+  { name: 'Merge', icon: 'merge', kinds: ['story_merge'] },
+  { name: 'Deployment', icon: 'deploy', kinds: ['deployment_attempt'] },
+] satisfies { name: string; icon: DeliveryIconName; kinds: string[] }[];
 const labels: Record<string, string> = {
   story_issue: 'Issue', story_event: 'Issue update', story_note: 'Comment', story_review: 'Review',
   story_merge: 'Merge', native_run_report: 'Agent run', native_pr_binding: 'Pull / merge request',
@@ -59,26 +73,30 @@ export default function DeliveryTimeline({ trace }: { trace: StoryTrace }) {
   return <section className="delivery-timeline" aria-label="Delivery timeline">
     <header><h3>{nodes.find(node => node.record_type === 'story_issue')?.title || 'Issue delivery timeline'}</h3>
       <p>Follow the recorded work from issue to deployment. Each stage shows evidence on this page.</p>
-      {deployments.length > 0 && <p><strong>{deployments.length} successful deployment{deployments.length === 1 ? '' : 's'} recorded</strong></p>}
+      {deployments.length > 0 && <p className="delivery-success"><span aria-hidden="true">✓ </span><strong>{deployments.length} successful deployment{deployments.length === 1 ? '' : 's'} recorded</strong></p>}
       <p className="product-muted">Source last observed: {date(trace.freshness.source_observed_at)}</p>
     </header>
     {trace.next_cursor && <p role="status">More evidence is available on the next page. Stage summaries cover this page only.</p>}
-    <ol className="delivery-stages" aria-label="Delivery stages">{stages.map(stage => {
+    <ol className="delivery-stages" aria-label="Delivery stages">{stages.map((stage, index) => {
       const rows = nodes.filter(node => stage.kinds.includes(node.record_type));
       const hasFailure = rows.some(failed);
       const successCount = rows.filter(passed).length;
       const state = !rows.length ? 'No evidence on this page' : hasFailure ? 'Includes failed attempts'
         : successCount === rows.length ? 'Successful evidence' : 'Evidence recorded';
       return <li key={stage.name} data-state={!rows.length ? 'missing' : hasFailure ? 'failed' : 'recorded'}>
+        <span className="delivery-stage-icon"><DeliveryIcon name={stage.icon} /><span className="delivery-step-number" aria-hidden="true">{index + 1}</span></span>
         <strong>{stage.name}</strong><span>{state}</span>
         {rows.length > 0 && <small>{rows.length} record{rows.length === 1 ? '' : 's'}{successCount > 0 ? ` · ${successCount} successful` : ''}</small>}
+        {index < stages.length - 1 && <span className="delivery-stage-arrow" aria-hidden="true">→</span>}
       </li>;
     })}</ol>
     {failures.length > 0 && <p className="delivery-attention">{failures.length} failed or blocked record{failures.length === 1 ? '' : 's'} in this history. Later successes do not erase earlier attempts.</p>}
     <ol className="delivery-history" aria-label="Recorded delivery events">{nodes.map((node, index) => {
       const connections = (trace.edges ?? []).filter(edge => deliveryIdentity(edge.to) === deliveryIdentity(node));
-      return <li key={deliveryIdentity(node)} id={`delivery-event-${index}`}>
-        <div><strong>{label(node)}</strong><span className="delivery-outcome">{outcome(node)?.replace(/_/g, ' ') || 'Recorded'}</span></div>
+      const icon = stages.find(stage => stage.kinds.includes(node.record_type))?.icon ?? 'record';
+      return <li key={deliveryIdentity(node)} id={`delivery-event-${index}`} data-outcome={failed(node) ? 'failed' : passed(node) ? 'passed' : 'recorded'}>
+        <span className="delivery-event-icon"><DeliveryIcon name={icon} /></span>
+        <div className="delivery-event-heading"><strong>{label(node)}</strong><span className="delivery-outcome"><span aria-hidden="true">{failed(node) ? '× ' : passed(node) ? '✓ ' : '• '}</span>{outcome(node)?.replace(/_/g, ' ') || 'Recorded'}</span></div>
         <p><time dateTime={node.event_time}>{date(node.event_time)}</time>
           {(node.attempt ?? node.payload?.attempt) != null && ` · Attempt ${node.attempt ?? node.payload?.attempt}`}</p>
         {(node.merge_sha || node.head_sha || node.source_commit) && <p>Commit <code title={node.merge_sha || node.head_sha || node.source_commit || undefined}>{(node.merge_sha || node.head_sha || node.source_commit)!.slice(0, 12)}</code></p>}
