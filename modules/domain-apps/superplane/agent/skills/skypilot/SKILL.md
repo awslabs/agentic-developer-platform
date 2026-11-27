@@ -149,6 +149,14 @@ The builder rejects GPU alternatives below the calculated minimum. Use
 model-specific validated assumptions rather than silently treating this example
 as sizing for another model. Keep the source assumptions with the plan so the
 execution owner can audit how the count was derived.
+`model-workload.json` is a 70B, 16-bit example with two accelerator alternatives,
+not a default for other models. Write the actual workload's assumptions to a new
+file, with `gpu_memory_gb` keys matching the requested `--gpu` names exactly.
+Each `TYPE:COUNT` is GPUs **per node**: `--gpu H100:1 --nodes 2` means two nodes
+with one GPU each; `--gpu H100:2 --nodes 2` means four GPUs in total.
+For the parent `adp superplane capacity preview`, use the request JSON described
+in [flexible serving](references/flexible-serving.md); this task/handoff builder
+is only needed when constructing an individual deployment or child handoff.
 
 When the issue specifies a workspace EKS target, spending limit, deadline and
 retain-or-cleanup preference, write a separate planning handoff; these limits are
@@ -235,7 +243,10 @@ worker, the CLI derives the Product run from that worker and uses its signing
 proxy; it does not use a saved human login. An explicitly supplied
 `--product-run-id` must match that run.
 
-Return the preview and exact approval request to the owner. Reuse an approval
+Post the preview and exact approval request as a progress comment to the owner.
+Keep the original worker alive while awaiting the decision using the bounded
+foreground polling described above; posting a preview is not a final answer.
+Reuse an approval
 already granted for this exact plan; the agent cannot approve it for the owner.
 Once approved, call `create` with the returned `--plan-revision`, `--approval-id`
 and `--yes`. Keep the returned deployment UUID with the issue and original run.

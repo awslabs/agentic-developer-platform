@@ -317,13 +317,28 @@ def capacity_task(
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--name", required=True)
-    parser.add_argument("--gpu", dest="gpus", action="append", required=True)
-    parser.add_argument("--nodes", type=int, required=True)
+    parser.add_argument(
+        "--gpu",
+        dest="gpus",
+        action="append",
+        required=True,
+        help="Acceptable TYPE:COUNT per node; repeat for alternatives, not extra nodes",
+    )
+    parser.add_argument(
+        "--nodes",
+        type=int,
+        required=True,
+        help="Number of nodes; H100:1 with --nodes 2 requests two GPUs total",
+    )
     parser.add_argument("--disk-gb", type=int, required=True)
     parser.add_argument("--hold-seconds", type=int, required=True)
     parser.add_argument("--cloud", dest="clouds", action="append", default=[])
     parser.add_argument("--region", action="append", dest="regions", default=[])
-    parser.add_argument("--model-requirements", type=argparse.FileType("r"))
+    parser.add_argument(
+        "--model-requirements",
+        type=argparse.FileType("r"),
+        help="This workload's sizing JSON; gpu_memory_gb must match the --gpu names",
+    )
     parser.add_argument(
         "--workload-kind", choices=("serving", "batch"), default="serving"
     )

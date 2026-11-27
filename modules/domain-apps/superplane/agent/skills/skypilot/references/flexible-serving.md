@@ -22,7 +22,8 @@ the actual provider/region/market selected, without losing the overall goal.
    dry-run is not available GPU capacity. Read each selected provider's execution
    reference: [AWS](aws-hybrid-issue-execution.md) or [Nebius](nebius-issue-execution.md).
    Follow [registered access and node preparation](node-preparation.md) before any
-   child launch; use the existing brokered credentials.
+   child launch; use the namespace credential for management workspaces and the
+   existing brokered credential for dedicated clusters.
    When AWS is allowed without a hard region restriction, try an eligible
    `placement: native-aws-v1` profile before AWS regional alternatives, matching
    the requested purchase preference. Let SkyPilot discover regions. This does
@@ -37,14 +38,18 @@ the actual provider/region/market selected, without losing the overall goal.
    GPUs per replica, tensor parallel size and maximum model length. For this
    path `desired_nodes` equals the replica count. The hosted CLI supplies the
    original `product_run_id`; never copy another worker's run identity.
+   This parent request needs no SkyPilot task, handoff or `capacity_task.py` run.
+   Construct those only for an individual child after parent approval.
 
 ```sh
 adp superplane capacity preview --workspace "$WORKSPACE" \
   --request-file request.json --json
 ```
 
-Present the returned strategy and request its existing standard operation
-approval once. After approval, retain the unchanged request file and revision:
+Post the returned strategy and request its existing standard operation approval
+once. Keep the original worker alive while that decision is pending; use the
+bounded foreground polling in the main skill, not a final answer or a detached
+wakeup. After approval, retain the unchanged request file and revision:
 
 ```sh
 adp superplane capacity create --workspace "$WORKSPACE" \
@@ -64,6 +69,10 @@ installed profile. Give each child its own operation UUID and workload name.
 Build each handoff from that selected profile's returned `cpus`, `memory_gb`
 and `disk_size`: pass them as `capacity_task.py --cpus`, `--memory-gb` and
 `--disk-gb`. CPU and memory become `"<value>+"` in SkyPilot resources.
+`--gpu TYPE:COUNT` specifies GPUs per node, while `--nodes` is the child's node
+count. For two one-GPU replicas use `--gpu TYPE:1 --nodes 2`. Supply this model's
+actual assumptions, with GPU-memory keys matching the chosen accelerator names;
+do not use the bundled 70B example as the default sizing file.
 Do not carry host settings over from a different profile or confuse host RAM
 with the model's GPU-memory estimate. If a profile does not meet the workload's
 actual host requirements, choose a suitable profile; do not lower the requirements.
