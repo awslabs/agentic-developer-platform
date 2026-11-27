@@ -492,7 +492,9 @@ def embed_registered_documents(
     index = _resolve_vector_index(scope.visibility, "", scope.tenant_id, scope.owner_sub, 4, scope.product_id)
     try:
         writer = vector_writer or S3VectorsCodeWriter(bucket, settings.effective_s3_vectors_region)
-        client = embedding_client or LiteLLMEmbeddingClient(settings.llm_base_url, settings.embed_model)
+        client = embedding_client or LiteLLMEmbeddingClient(
+            settings.llm_base_url, settings.embed_model, timeout=settings.request_timeout
+        )
         # Clear leftovers for this attempt; other attempts are rejected by registry checks.
         writer.clear_asset_vectors(index, registry_asset_id, ingestion_attempt_id)
         vectors = []

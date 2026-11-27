@@ -9,7 +9,10 @@ import tarfile
 import tempfile
 import time
 
+import requests
+
 from isolated_runner import ParserBackend
+from job_client import IngestionControlUnavailable
 from parser_transport import CHUNK_BYTES, MAX_BYTES, MAX_OUTPUT_BYTES, unpack
 
 
@@ -31,9 +34,20 @@ class ProductParserBackend(ParserBackend):
         deadline = time.monotonic() + self.timeout
 
         def call(name, arguments):
-            if time.monotonic() >= deadline:
-                raise TimeoutError("Product parser compute budget exhausted")
-            return self.call("parser." + name, arguments)
+            # A new HTTP request can reach a healthy Gateway replica after a
+            # failed Kubernetes connection. Only reads and identical chunks
+            # are replayable; the Gateway revalidates the original Job UID and
+            # receive verifies bytes already present at the original offset.
+            attempts = 3 if name in {"status", "stage", "receipt", "read"} else 1
+            for attempt in range(attempts):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Product parser compute budget exhausted")
+                try:
+                    return self.call("parser." + name, arguments)
+                except (IngestionControlUnavailable, requests.ConnectionError, requests.Timeout):
+                    if attempt + 1 == attempts:
+                        raise
+                    time.sleep(min(attempt + 1, max(0, deadline - time.monotonic())))
 
         with tempfile.TemporaryFile() as source_archive:
             total = 0
@@ -145,7 +159,9 @@ class ProductParserBackend(ParserBackend):
 
     def cleanup(self):
         if self.started:
-            deadline = time.monotonic() + 30
+            # Foreground Job deletion also waits for Pod finalizers. Observed
+            # cleanup can exceed 30 seconds even with a five-second Pod grace.
+            deadline = time.monotonic() + 120
             while time.monotonic() < deadline:
                 result = self.call("parser.cancel", {})
                 if result.get("status") == "deleted":
