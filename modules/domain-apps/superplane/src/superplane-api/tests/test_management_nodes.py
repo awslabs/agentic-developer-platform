@@ -396,3 +396,115 @@ async def test_gpu_readiness_and_default_shared_authority_remain_closed(allocati
         await provider.workspace.ready_nodes(
             provider.context.operation, provider.context.target, provider.plan, []
         )
+
+
+@pytest.fixture
+def serving_request(allocation):
+    import base64
+    import ipaddress
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    _, node, _ = allocation
+    name = node["metadata"]["name"]
+    subject = x509.Name(
+        [
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "system:nodes"),
+            x509.NameAttribute(NameOID.COMMON_NAME, "system:node:" + name),
+        ]
+    )
+    request = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(subject)
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [
+                    x509.DNSName(name),
+                    x509.IPAddress(ipaddress.ip_address("10.20.0.5")),
+                ]
+            ),
+            critical=False,
+        )
+        .sign(
+            rsa.generate_private_key(public_exponent=65537, key_size=2048),
+            hashes.SHA256(),
+        )
+    )
+    return {
+        "apiVersion": "certificates.k8s.io/v1",
+        "kind": "CertificateSigningRequest",
+        "metadata": {"name": "csr-original", "uid": "csr-uid", "resourceVersion": "12"},
+        "spec": {
+            "signerName": "kubernetes.io/kubelet-serving",
+            "username": "system:node:" + name,
+            "groups": ["system:nodes", "system:authenticated"],
+            "usages": ["digital signature", "key encipherment", "server auth"],
+            "request": base64.b64encode(
+                request.public_bytes(serialization.Encoding.PEM)
+            ).decode(),
+        },
+        "status": {},
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", [None, "replaced", "wrong_type", "foreign_requester"])
+async def test_pending_serving_csr_is_read_individually_before_approval(
+    allocation, serving_request, monkeypatch, fault
+):
+    provider, _, _ = allocation
+    # Typed Kubernetes LIST items omit their own TypeMeta. Individual GETs carry it.
+    listed = {
+        k: deepcopy(v)
+        for k, v in serving_request.items()
+        if k not in {"kind", "apiVersion"}
+    }
+    returned = deepcopy(serving_request)
+    if fault == "replaced":
+        returned["metadata"]["uid"] = "replacement"
+    if fault == "wrong_type":
+        returned.pop("kind")
+    if fault == "foreign_requester":
+        returned["spec"]["username"] = "system:node:foreign"
+    original_transport = nodes.request
+    calls = []
+    path = "/apis/certificates.k8s.io/v1/certificatesigningrequests"
+
+    async def transport(ctx, method, url, **kwargs):
+        if url.startswith(path):
+            calls.append((method, url, kwargs))
+            if url == path + "?limit=129":
+                return httpx.Response(
+                    200,
+                    json={
+                        "apiVersion": "certificates.k8s.io/v1",
+                        "kind": "CertificateSigningRequestList",
+                        "items": [listed],
+                    },
+                )
+            if method == "GET":
+                assert url == path + "/csr-original"
+                return httpx.Response(200, json=returned)
+            assert method == "PUT" and url == path + "/csr-original/approval"
+            return httpx.Response(200, json=kwargs["body"])
+        return await original_transport(ctx, method, url, **kwargs)
+
+    monkeypatch.setattr(nodes, "request", transport)
+    if fault:
+        with pytest.raises((OperationRefused, ValueError)):
+            await nodes.prepare(provider, 0)
+        assert not any(method == "PUT" for method, _, _ in calls)
+    else:
+        assert await nodes.prepare(provider, 0)
+        assert [(method, url) for method, url, _ in calls] == [
+            ("GET", path + "?limit=129"),
+            ("GET", path + "/csr-original"),
+            ("PUT", path + "/csr-original/approval"),
+        ]
+        approved = calls[-1][2]["body"]
+        assert approved["metadata"] == serving_request["metadata"]
+        assert approved["spec"] == serving_request["spec"]
+        assert approved["status"]["conditions"][0]["type"] == "Approved"

@@ -58,6 +58,13 @@ async def request(context, method, path, *, body=None, content_type=None):
             == "/apis/certificates.k8s.io/v1/certificatesigningrequests?limit=129"
         )
         or (
+            method == "GET"
+            and re.fullmatch(
+                r"/apis/certificates.k8s.io/v1/certificatesigningrequests/[a-z0-9][a-z0-9.-]{0,252}",
+                path,
+            )
+        )
+        or (
             method == "PUT"
             and re.fullmatch(
                 r"/apis/certificates.k8s.io/v1/certificatesigningrequests/[a-z0-9][a-z0-9.-]{0,252}/approval",
@@ -201,6 +208,24 @@ async def prepare(provider, index):
             or csr.get("status", {}).get("certificate")
         ):
             continue
+        # Typed LIST items omit apiVersion/kind. Read the exact selected CSR,
+        # as the original issue-agent helper does, before validating its type,
+        # requester and certificate contents. Retain the listed incarnation.
+        name = csr.get("metadata", {}).get("name", "")
+        uid = csr.get("metadata", {}).get("uid")
+        require(re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name) and uid)
+        response = await request(
+            provider.context,
+            "GET",
+            "/apis/certificates.k8s.io/v1/certificatesigningrequests/"
+            + quote(name, safe=""),
+        )
+        require(response.status_code == 200)
+        csr = response.json()
+        require(
+            csr.get("metadata", {}).get("name") == name
+            and csr.get("metadata", {}).get("uid") == uid
+        )
         # Same cryptographic, authenticated requester, SAN and live UID checks
         # as the maintained issue-agent helper; never bulk-approve serving CSRs.
         current = await owned_read(provider, receipt["name"])
