@@ -88,11 +88,14 @@ def transport(monkeypatch, tmp_path):
         setup=None,
         refresh=None,
         thread_done=Event(),
+        setups=0,
+        authority=authority,
     )
 
     @contextmanager
     def management_clients(config_arg, authority_arg, workspace, verify):
         assert authority_arg is authority and workspace == "workspace"
+        state.setups += 1
         try:
             # Same read-only setup callback fan-out that caused ~150s of
             # repeated full gateway admission in the real operation.
@@ -129,6 +132,8 @@ def transport(monkeypatch, tmp_path):
 
     monkeypatch.setattr(api.rest_client.pool_manager, "request", http)
     yield state
+    if cached := getattr(context, "_management_node_transport", None):
+        cached.close()
     api.close()
 
 
@@ -272,6 +277,7 @@ async def test_only_actual_request_cancellation_stops_the_thread(
     if protected_cleanup:
         with pytest.raises(asyncio.CancelledError):
             await task
+    await nodes.close(transport.context)
     assert await asyncio.to_thread(transport.thread_done.wait, 5)
     assert len(transport.calls) == int(protected_cleanup)
 
@@ -306,3 +312,27 @@ async def test_terminal_node_reads_survive_but_csr_writes_stop(
                 transport.context, "PUT", CSR + "/csr-original/approval", body={}
             )
         assert transport.calls == []
+
+
+@pytest.mark.asyncio
+async def test_one_request_reuses_setup_but_rechecks_each_wire_call(transport):
+    await nodes.request(transport.context, "GET", NODE)
+    await nodes.request(transport.context, "PATCH", NODE, body=[])
+    assert transport.setups == 1
+    assert transport.context.verify.await_count == 6
+    assert transport.events == ["native", "refresh", "native", "http", "native"] * 2
+    assert not transport.thread_done.is_set()
+    await nodes.close(transport.context)
+    assert transport.thread_done.is_set()
+    with pytest.raises(OperationRefused):
+        await nodes.request(transport.context, "GET", NODE)
+    assert len(transport.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_reused_transport_refuses_changed_installed_authority(transport):
+    await nodes.request(transport.context, "GET", NODE)
+    transport.authority.document["revision"] = "changed"
+    with pytest.raises(OperationRefused):
+        await nodes.request(transport.context, "PATCH", NODE, body=[])
+    assert transport.setups == 1 and len(transport.calls) == 1

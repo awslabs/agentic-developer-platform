@@ -7,8 +7,9 @@ proxy. The Product session and the namespace member token never enter it.
 import asyncio
 from datetime import UTC, datetime
 import ipaddress
+import json
 import re
-from threading import Event
+from threading import Event, Lock
 from urllib.parse import quote
 
 import httpx
@@ -29,12 +30,55 @@ def eligible(target):
     )
 
 
+class _RequestTransport:
+    """One installed client for one execution request; every wire call is checked."""
+
+    def __init__(self, binding, deadline):
+        self.binding, self.deadline = binding, deadline
+        self.lock, self.closed = Lock(), Event()
+        self.active = None
+        self.manager = self.issuer = None
+
+    def verify_setup(self):
+        require(
+            not self.closed.is_set()
+            and self.active is not None
+            and not self.active.is_set()
+            and datetime.now(UTC) < self.deadline
+        )
+
+    def client(self, config, authority, workspace):
+        self.verify_setup()
+        if self.manager is None:
+            from app.services.management_registration import management_clients
+
+            manager = management_clients(config, authority, workspace, self.verify_setup)
+            issuer, _ = manager.__enter__()
+            self.manager, self.issuer = manager, issuer
+        self.issuer._verify_transport()
+        return self.issuer
+
+    def close(self):
+        self.closed.set()
+        # Cancellation can leave to_thread running. Let its bounded wire call
+        # finish before closing the client; its next setup/wire check refuses.
+        with self.lock:
+            if self.manager is not None:
+                self.manager.__exit__(None, None, None)
+                self.manager = None
+
+
+async def close(context):
+    transport = getattr(context, "_management_node_transport", None)
+    if transport is not None:
+        await asyncio.to_thread(transport.close)
+
+
 async def request(context, method, path, *, body=None, content_type=None):
     """Private fixed-resource transport; callers validate original allocation IDs."""
     from app.services.management_registration import (
         configuration,
         installed,
-        management_clients,
     )
 
     await context.verify(require_active=method != "GET")
@@ -82,6 +126,14 @@ async def request(context, method, path, *, body=None, content_type=None):
         Plan.operation_deadline(context.operation),
     )
     stopped = Event()
+    binding = json.dumps(
+        [config, authority.document, str(context.intent.workspace_id)], sort_keys=True
+    )
+    transport = getattr(context, "_management_node_transport", None)
+    if transport is None:
+        transport = _RequestTransport(binding, deadline)
+        context._management_node_transport = transport
+    require(transport.binding == binding)
 
     def verify_setup():
         # Transport construction performs only issuer/entry/cluster and policy
@@ -106,10 +158,9 @@ async def request(context, method, path, *, body=None, content_type=None):
     def execute():
         from kubernetes.client.exceptions import ApiException
 
-        with management_clients(
-            config, authority, str(context.intent.workspace_id), verify_setup
-        ) as (issuer, _):
-            issuer._verify_transport()
+        with transport.lock:
+            transport.active = stopped
+            issuer = transport.client(config, authority, str(context.intent.workspace_id))
             api = issuer.client.client
             wire = api.rest_client.request
 

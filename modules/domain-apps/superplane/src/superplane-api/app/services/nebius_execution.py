@@ -1293,7 +1293,12 @@ async def execute(context, action, *, provider_type=None):
                     "SELECT pg_advisory_unlock(hashtextextended($1,0))", key
                 )
     finally:
-        await sky.aclose()
+        from app.services.management_nodes import close
+
+        try:
+            await close(context)
+        finally:
+            await sky.aclose()
 
 
 async def provider_private_routes(provider, inventory):
