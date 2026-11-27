@@ -17,7 +17,7 @@ import time
 import pyarrow as arrow
 import pyarrow.parquet as parquet
 
-from insights.pipelines.publisher import MAX_MANIFEST_BYTES, utc_timestamp, validate_source_bindings
+from insights.pipelines.publisher import MAX_MANIFEST_BYTES, selection_prefix, utc_timestamp, validate_source_bindings
 
 
 MAX_SCAN_BYTES = 256 * 1024 * 1024
@@ -168,8 +168,12 @@ class PipelineReader:
             raise ReadError(503, "feature_disabled")
         prefix = f"pipelines/v1/{tenant_id}/{project_id}/"
         pointer_bytes = _document(
-            self.storage, self.bucket, prefix + "published.json", 8192, optional=True
+            self.storage, self.bucket, selection_prefix(tenant_id, project_id, sources) + "published.json", 8192, optional=True
         )
+        if pointer_bytes is None:
+            pointer_bytes = _document(
+                self.storage, self.bucket, prefix + "published.json", 8192, optional=True
+            )
         if pointer_bytes is None:
             raise ReadError(503, "dataset_unavailable")
         try:
