@@ -116,5 +116,5 @@ async def resolve_github_run_project(db, *, binding, execution):
         run_id=binding.run_id,
         owner_user_id=binding.root_human_id,
         flow_id=existing.flow_id if existing else None,
-        parent_run_id=captured.parent_run_id if captured else binding.session_id,
+        parent_run_id=captured.parent_run_id if captured else (binding.session_id or binding.correlation_id),
     )
