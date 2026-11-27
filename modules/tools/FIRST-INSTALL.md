@@ -154,6 +154,52 @@ interceptor publication with no verifiable live alias stops with its original
 operation journal for owner reconciliation. Fix the cause and review actual
 state before starting a new operation with a new source revision.
 
+### Browser rejected during its first create
+
+A Browser Deployment rejected by the namespace's restricted PodSecurity policy
+can exist without any Pods while Terraform marks its failed create as tainted.
+Use the fixed source with RuntimeDefault seccomp, dropped capabilities and no
+privilege escalation. The shared module pins Kubernetes provider `~> 3.2.1`:
+this includes the upstream fix for all-null resource identities left by failed
+creates. The three existing Kubernetes addresses remain unchanged.
+
+The installer supports an explicit, state-only recovery for this case:
+
+```bash
+python3 modules/tools/installer.py install \
+  --config /private/tools-fixed-source.json \
+  --work-dir /private/tools-recovery-operation \
+  --recover-failed-browser /private/failed-browser-review.json
+```
+
+Prepare and review the private recovery input from the original failed journal
+and current Kubernetes reads. Its exact fields are `version: 1`, the absolute
+`original_stage_directory` (`attempt-…/shared-…`), `files_sha256`, and `live`.
+The file hashes bind `config.json` in the original operation directory,
+`deployment-verifier.private.json` in its attempt directory, and these original
+stage files: `backend.json`, `before.private.json`, `after.private.json`,
+`variables.tfvars.json`, `plan.tfplan`, `plan.private.json`, and `review.json`.
+`live` contains the actual Deployment `uid`, `generation: 1`, and `spec_sha256`;
+the last is SHA-256 of its JSON `spec`, sorted keys, compact separators, and one
+trailing newline. Do not modify the original journals or supply saved plans to
+the installer.
+
+Recovery requires the unchanged original backend/account/operator, an original
+create-only plan with no prior Browser, exactly one tainted Browser, its reviewed
+UID/spec, zero Pods and the original ReplicaSet's PodSecurity rejection. A fresh
+plan must show only that expected taint replacement. The installer then runs
+native Terraform untaint on that one address, checks that only its taint and the
+state serial changed, and generates a new plan through the unchanged no-delete
+gate. It never applies the replacement preview, edits raw state, imports a
+resource, or relaxes namespace security. The Deployment UID is retained.
+
+The operation records `failed-browser-state-recovery.private.json` before the
+state write. An interrupted recovery is not replayed automatically. Reconcile
+that receipt and the original backend first; after a verified successful state
+recovery, subsequent retries omit the recovery flag and use the ordinary fresh
+plan path. Any healthy workload, extra taint, changed ownership or different
+failure requires separate owner reconciliation.
+
 Private `prepared.private.json` and attempt evidence contain actual target
 references. Do not publish them. The optional `ADP_TOOLS_PREPARED_BINDINGS` facade
 input reads those private installation bindings without writing or pretending

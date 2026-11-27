@@ -28,6 +28,7 @@ sys.path.insert(0, str(SCRIPTS))
 from release_plan import Refused, require, unique_object  # noqa: E402
 from install_plan import validate as validate_plan  # noqa: E402
 from prepared_runtime import gateway_patch, gateway_readback, validate as validate_runtime  # noqa: E402
+import failed_browser_recovery as browser_recovery  # noqa: E402
 
 ROOTS = {"foundation": "modules/tools/platform/bootstrap", "shared": "modules/tools/agentcore/infra",
          "gateway": "modules/tools/platform/infra", "targets": "modules/tools/platform/infra"}
@@ -166,7 +167,7 @@ def state_resource(state, address):
 
 
 class Installer:
-    def __init__(self, config, work):
+    def __init__(self, config, work, *, recovery=None):
         self.config = configuration(config)
         self.work = Path(work).absolute()
         require(not self.work.is_symlink() and not self.work.is_relative_to(ROOT), "private external work directory required")
@@ -193,6 +194,82 @@ class Installer:
         self.attempt.mkdir(mode=0o700)
         self.states = {}
         self.gateway = None
+        self.recovery = read(recovery) if recovery is not None else None
+        self.recovered_browser_uid = None
+        if self.recovery is not None:
+            path = self.work / "failed-browser-recovery-input.private.json"
+            require(not path.exists() or read(path) == self.recovery, "original recovery input changed")
+            write(path, self.recovery)
+
+    def browser_observation(self):
+        name = f"adp-{self.config['environment']}-shared-tools-browser"
+        namespace = self.config["core"]["browser_namespace"]
+        result = {}
+        for key, kind in (("deployment", "deployment"), ("pods", "pods"), ("replicasets", "replicasets")):
+            selection = [name] if key == "deployment" else ["-l", "app.kubernetes.io/name=" + name]
+            result[key] = json.loads(self.run(["kubectl", "get", kind, *selection, "-n", namespace, "-o", "json"]))
+        sets = result["replicasets"].get("items", [])
+        require(len(sets) == 1, "first-create recovery requires one original ReplicaSet")
+        result["events"] = json.loads(self.run(["kubectl", "get", "events", "-n", namespace,
+                                               "--field-selector", "involvedObject.uid=" + sets[0]["metadata"]["uid"], "-o", "json"]))
+        return result
+
+    def recover_browser(self, directory, env, before, plan, variables, *, apply):
+        """Clear one proven failed-create taint; never execute its replacement plan."""
+        journal = self.work / "failed-browser-state-recovery.private.json"
+        require(not journal.exists(), "state recovery already attempted; reconcile its receipt before retry without the recovery flag")
+        original_work = Path(self.recovery["original_stage_directory"]).parent.parent
+        require(original_work != self.work, "recovery requires a new operation directory")
+        with (original_work / "lock").open("r") as old_lock:
+            try:
+                fcntl.flock(old_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Refused("original failed installer is still running") from None
+            verifier = read(self.attempt / "deployment-verifier.private.json")
+            proof = browser_recovery.review(self.recovery, self.config, verifier, before, plan, variables,
+                                            comparable=comparable_state)
+            observed = self.browser_observation()
+            write(directory / "recovery-live.before.private.json", observed)
+            proof.update(browser_recovery.live_proof(self.recovery, self.config, **observed))
+            result = {**proof, "status": "recovery_planned", "qualification_status": "not_run",
+                      "operation": "state-only untaint then new no-delete plan", "replacement_plan_never_applied": True,
+                      "plan_sha256": digest((directory / "plan.tfplan").read_bytes()),
+                      "source_revision": self.config["source_revision"], "backend": self.config["backends"]["shared"]}
+            write(directory / "recovery-review.private.json", result)
+            if not apply:
+                return result
+            self.source()
+            identity = self.aws("sts", "get-caller-identity")
+            role = self.aws("iam", "get-role", "--role-name", self.config["deployment_verifier_role_arn"].rsplit("/", 1)[1])["Role"]
+            current_verifier = deployment_verifier(self.config, identity, role)
+            require(current_verifier["role_id"] == verifier["role_id"], "recovery operator changed")
+            current = self.state("shared", env)
+            require(comparable_state(current) == comparable_state(before), "state changed after recovery plan")
+            browser_recovery.review(self.recovery, self.config, current_verifier, current, plan, variables,
+                                    comparable=comparable_state)
+            latest = self.browser_observation()
+            write(directory / "recovery-live.recheck.private.json", latest)
+            browser_recovery.live_proof(self.recovery, self.config, **latest)
+            require(digest((directory / "plan.tfplan").read_bytes()) == result["plan_sha256"], "recovery preview artifact changed")
+            result["status"] = "untaint_started"
+            write(journal, result)
+            try:
+                self.tf("shared", env, "untaint", "-lock-timeout=0s", browser_recovery.BROWSER)
+            finally:
+                after = self.state("shared", env)
+                write(directory / "recovery-state.after.private.json", after)
+                self.states["shared"] = after
+            browser_recovery.state_only(before, after, comparable=comparable_state)
+            latest = self.browser_observation()
+            write(directory / "recovery-live.after.private.json", latest)
+            browser_recovery.live_proof(self.recovery, self.config, **latest)
+            result.update(status="state_recovered", after_serial=after["serial"], deployment_uid_preserved=True)
+            write(journal, result)
+            self.recovered_browser_uid = proof["deployment_uid"]
+            self.recovery = None
+        # This calls plan again and retains every normal retained-resource and
+        # no-delete check. The tainted preview cannot reach Terraform apply.
+        return self.stage("shared", variables, apply=True)
 
     def run(self, args, *, env=None, timeout=1200, missing=None):
         result = subprocess.run(args, cwd=ROOT, env=env or self.env, capture_output=True, timeout=timeout, check=False)
@@ -391,6 +468,8 @@ class Installer:
         write(directory / "plan.private.json", plan)
         if name == "shared":
             self.run([sys.executable, str(ROOT / "modules/tools/agentcore/infra/retained_plan.py"), str(directory / "plan.private.json")])
+            if self.recovery is not None:
+                return self.recover_browser(directory, env, before, plan, variables, apply=apply)
         result = validate_plan(plan, stage=name, variables=variables, gateway=self.gateway)
         result.update(plan_sha256=digest(plan_path.read_bytes()), source_revision=self.config["source_revision"],
                       backend=self.config["backends"][BACKEND[name]], status="planned")
@@ -416,6 +495,12 @@ class Installer:
                 self.states[BACKEND[name]] = after
             result["status"] = "applied"
             write(directory / "review.json", result)
+            if name == "shared" and self.recovered_browser_uid is not None:
+                actual = json.loads(self.run(["kubectl", "get", "deployment",
+                                              f"adp-{self.config['environment']}-shared-tools-browser", "-n",
+                                              self.config["core"]["browser_namespace"], "-o", "json"]))
+                write(directory / "recovered-browser.after.private.json", actual)
+                require(actual["metadata"]["uid"] == self.recovered_browser_uid, "recovered Browser Deployment UID changed")
         return result
 
     def image(self, repository, tag):
@@ -653,15 +738,19 @@ def main():
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--work-dir", type=Path)
     parser.add_argument("--stage", choices=tuple(ROOTS))
+    parser.add_argument("--recover-failed-browser", type=Path,
+                        help="reviewed first-create journal and live identity; state-only recovery followed by a new no-delete plan")
     args = parser.parse_args()
     try:
         config = configuration(read(args.config))
+        require(args.recover_failed_browser is None or args.action == "install"
+                or args.action == "plan" and args.stage == "shared", "Browser recovery needs install or shared-stage plan")
         if args.action == "validate":
             print(json.dumps({"status": "configuration_valid", "qualification_status": "not_run"}))
             return 0
         require(args.work_dir is not None, "private operation directory required")
         require(args.action != "install" or args.stage is None, "install runs the complete dependency sequence")
-        installer = Installer(config, args.work_dir)
+        installer = Installer(config, args.work_dir, recovery=args.recover_failed_browser)
         result = installer.execute(apply=args.action == "install", stage=args.stage)
         print(json.dumps({"status": result["status"], "qualification_status": "not_run", "work_directory": str(installer.work)}))
         return 0
