@@ -577,3 +577,13 @@ func TestCompletedRefreshManifestIncludesPriorSealedWindow(t *testing.T) {
 		t.Fatalf("completed manifest lost or superseded a sealed window: %+v", observed)
 	}
 }
+
+func TestCompletedRefreshPrefersCurrentOriginForUnchangedRecord(t *testing.T) {
+	key := collection.NativeKey{Tool: "gitlab", NativeID: "42"}
+	prior := collection.BatchItem{Key: key, Revision: "same", NativeConnectionID: 1}
+	currentItem := collection.BatchItem{Key: key, Revision: "same", NativeConnectionID: 2}
+	got := completedRefreshItems(nil, []collection.BatchItem{prior}, collection.Reconciled{Allowed: []collection.NativeRecord{{Key: key}}}, map[collection.NativeKey]collection.BatchItem{key: currentItem})
+	if len(got) != 1 || got[0].NativeConnectionID != 2 {
+		t.Fatal("unchanged record reused stale origin")
+	}
+}

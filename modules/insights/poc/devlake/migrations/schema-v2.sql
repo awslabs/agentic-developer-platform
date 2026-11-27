@@ -27,7 +27,8 @@ BEGIN
                  '063c5665b420f80b123d8580fc56fe7ca2d30b85454feb6053b3f65e8c5878ff',
                  '44bbfa76c120e37f90b132917114f2a2ec5794d341226b09789da20a0bc412ac',
                  '57a353db189cf9dec23a74bd2bbe19cd9414b93c5c64c68686789f925f910d9f',
-                 'cf5c2d3956487ef2b2b07c02219e7d24de91b99e84a7b893bfdbbec222b7d748')
+                 'cf5c2d3956487ef2b2b07c02219e7d24de91b99e84a7b893bfdbbec222b7d748',
+                 '4a05df024609c665d0caa7da791b66ef5ff091fbca9ab6b53361bb53e7e536a8')
            OR status <> 'applied') THEN
         RAISE EXCEPTION 'incompatible schema receipt' USING ERRCODE = '55000';
     END IF;
@@ -472,7 +473,7 @@ BEGIN
                left(coalesce(doc->'RawDataOrigin'->>'_raw_data_table', ''), length('_raw_' || (key->>'Tool') || '_')) <> '_raw_' || (key->>'Tool') || '_' OR
                coalesce((doc->'RawDataOrigin'->>'_raw_data_id')::bigint, 0) <= 0 OR
                coalesce(doc->'RawDataOrigin'->>'_raw_data_params', '') = '' OR
-               NOT EXISTS (
+               (NOT EXISTS (
                    SELECT 1 FROM devlake_meta.native_connections AS mapping
                    WHERE mapping.cell_id = requested_cell AND mapping.tenant_id = active.tenant_id AND
                          mapping.project_id = active.project_id AND mapping.tool = key->>'Tool' AND
@@ -481,7 +482,23 @@ BEGIN
                          mapping.native_connection_id::text = coalesce(
                              (doc->'RawDataOrigin'->>'_raw_data_params')::jsonb->>'connectionId',
                              (doc->'RawDataOrigin'->>'_raw_data_params')::jsonb->>'ConnectionId')
-               ) OR
+               ) AND NOT EXISTS (
+                   -- Completed windows retain prior pages byte-for-byte. Their
+                   -- original raw origin must already be sealed for this exact
+                   -- feed and source binding; an arbitrary old origin is denied.
+                   SELECT 1 FROM devlake_meta.collection_batch_items AS retained
+                   JOIN devlake_meta.collection_batch_manifests AS sealed USING (batch_id)
+                   CROSS JOIN LATERAL jsonb_array_elements_text(
+                       convert_from(sealed.manifest_payload, 'UTF8')::jsonb->'SourceKeys') AS source(value)
+                   WHERE sealed.cell_id = requested_cell AND sealed.generation < requested_generation
+                     AND retained.item_key = key::text AND retained.item_payload = item
+                     AND retained.payload_digest = sha256(item)
+                     AND sealed.content_digest = sha256(sealed.manifest_payload)
+                     AND manifest->'SourceKeys' ? source.value
+                     AND source.value::jsonb - 'FeedMode' - 'BindingGeneration' = key - 'Kind' - 'NativeID'
+                     AND convert_from(sealed.manifest_payload, 'UTF8')::jsonb->'SourceBindings'->source.value
+                         = manifest->'SourceBindings'->source.value
+               )) OR
                (doc->'Links' IS NOT NULL AND doc->'Links' NOT IN ('null'::jsonb, '[]'::jsonb)) THEN
                 RAISE EXCEPTION 'expanded native record requires scoped raw origin without inferred links';
             END IF;

@@ -289,6 +289,44 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
                     stored = reader.execute("SELECT item_payload FROM devlake_meta.collection_batch_items WHERE batch_id=%s", (base[0],)).fetchone()[0]
                     self.assertEqual(bytes(stored), valid[1][0])
 
+    def test_completed_window_can_retain_only_exact_scoped_previously_sealed_items(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+            native_id = writer.execute("SELECT devlake_meta.native_connection('fixture-cell', 'tenant-one', 'project-one', 'gitlab', 'connection-one', 1)").fetchone()[0]
+            batch, checkpoints = self.feed_batch("repository.story_history.v1")
+            item = json.loads(batch[1][0])
+            item["Key"].update(Tool="gitlab", Kind="story_issue")
+            item.update(NativeConnectionID=native_id, FieldMapVersion="story-history/1",
+                        RawDataOrigin={"_raw_data_table": "_raw_gitlab_api_issues", "_raw_data_id": 1,
+                                       "_raw_data_params": json.dumps({"connectionId": native_id})})
+            payload = encoded(item)
+            manifest = json.loads(batch[2])
+            old_key = manifest["SourceKeys"][0]
+            source = json.loads(old_key)
+            source["Tool"] = "gitlab"
+            source_key = encoded(source).decode()
+            manifest["SourceKeys"] = [source_key]
+            manifest["SourceBindings"] = {source_key: manifest["SourceBindings"][old_key]}
+            manifest["ItemDigests"] = [dict(Key=item["Key"], SHA256=hashlib.sha256(payload).hexdigest())]
+            checkpoints[0]["source_key"] = source_key
+            self.seal(writer, (batch[0], [payload], encoded(manifest)), checkpoints=checkpoints)
+            self.begin(writer, 1, "window-complete")
+            manifest.update(BatchID=str(uuid4()), Generation=2)
+            checkpoints[0].update(expected_cursor="page-2", next_cursor="complete")
+            # A carried record must retain the exact immutable payload and binding.
+            for change in ("bytes", "binding"):
+                invalid = json.loads(encoded(manifest))
+                candidate = payload
+                if change == "bytes":
+                    candidate = encoded({**item, "Revision": "invented"})
+                    invalid["ItemDigests"][0]["SHA256"] = hashlib.sha256(candidate).hexdigest()
+                else:
+                    invalid["SourceBindings"][source_key]["revision"] += 1
+                with self.assertRaises(self.pg.Error):
+                    self.seal(writer, (manifest["BatchID"], [candidate], encoded(invalid)), 2, checkpoints)
+            final = (manifest["BatchID"], [payload], encoded(manifest))
+            self.assertEqual(self.seal(writer, final, 2, checkpoints), hashlib.sha256(final[2]).digest())
+
     def test_feed_contract_upgrade_retains_legacy_batch_and_checkpoint(self):
         legacy, checkpoints = self.feed_batch("")
         with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:

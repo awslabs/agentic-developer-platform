@@ -376,16 +376,16 @@ func completedRefreshItems(items, history []collection.BatchItem, current collec
 	for _, record := range current.Exclusions {
 		selected[record.Key] = true
 	}
-	for _, item := range history {
-		if !selected[item.Key] {
-			items = append(items, item)
-			selected[item.Key] = true
-		}
-	}
 	for _, record := range current.Allowed {
 		if !selected[record.Key] {
 			items = append(items, normalized[record.Key])
 			selected[record.Key] = true
+		}
+	}
+	for _, item := range history {
+		if !selected[item.Key] {
+			items = append(items, item)
+			selected[item.Key] = true
 		}
 	}
 	return items

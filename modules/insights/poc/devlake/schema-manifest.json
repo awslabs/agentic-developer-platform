@@ -233,5 +233,5 @@
     "write_contract": "workspace triggers; staging writable only through fixed-search-path generation and sealing routines",
     "batch_format": "exact Go BatchItem and manifest JSON bytes, SHA-256 verified in SQL; non-native RemovalReason records; SourceKeys bind empty results to atomic checkpoints"
   },
-  "migration_sql_sha256": "ffa2b9e8c2785357c06f4a09b7953a0d50f93333b522f804770cfe18f2d110e6"
+  "migration_sql_sha256": "64e37b1dc6446001dd3bd1afa068db8ff047db18bab193bcac65aec51228a886"
 }
