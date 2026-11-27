@@ -1,10 +1,13 @@
 """Deliver admitted domain outbox rows to the protected ADP operation producer."""
 
 import asyncio
+import contextvars
+import copy
 import json
 import logging
 import re
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -26,6 +29,27 @@ from app.operation_activation import dispatch_enabled
 
 logger = logging.getLogger(__name__)
 PREFIX = "/internal/v1/controller-execution"
+
+# One current verification can traverse the same identity/issue readers several
+# times. Reuse only identical upstream reads within that verification; a later
+# phase (including the final provider-effect check) always starts empty.
+_verification_reads = contextvars.ContextVar(
+    "superplane_verification_reads", default=None
+)
+_VERIFICATION_ROUTES = frozenset({"/issue-admission", "/current-identity"})
+
+
+@contextmanager
+def verification_reads():
+    scope = SimpleNamespace(owner=asyncio.current_task(), active=True, answers={})
+    token = _verification_reads.set(scope)
+    try:
+        yield
+    finally:
+        scope.active = False
+        scope.answers.clear()
+        _verification_reads.reset(token)
+
 
 # Candidate selection reads only the shared authority. Domain registration and
 # budget remain independent owner reads before dispatch; Gateway rechecks both
@@ -149,8 +173,32 @@ class ProducerTransport:
     async def post(self, route, payload, *, distinguish_denial=False):
         url = self.endpoint + PREFIX + route
         encoded = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
-        headers = await asyncio.to_thread(self._headers, url, encoded)
-        response = await self.client.post(url, content=encoded, headers=headers)
+        scope = _verification_reads.get()
+        reads = (
+            scope.answers
+            if scope is not None
+            and scope.active
+            and scope.owner is asyncio.current_task()
+            and route in _VERIFICATION_ROUTES
+            else None
+        )
+        key = (self, route, encoded, distinguish_denial)
+        if reads is not None and key in reads:
+            return copy.deepcopy(reads[key])
+        started = time.monotonic()
+        outcome = "failed"
+        try:
+            headers = await asyncio.to_thread(self._headers, url, encoded)
+            response = await self.client.post(url, content=encoded, headers=headers)
+            outcome = str(response.status_code)
+        finally:
+            if reads is not None:
+                logger.info(
+                    "execution verification upstream: stage=%s duration_ms=%.1f outcome=%s",
+                    route,
+                    (time.monotonic() - started) * 1000,
+                    outcome,
+                )
         if distinguish_denial and response.status_code == 403:
             raise ProducerRefusedError("operation producer refused")
         if response.status_code != 200 or len(response.content) > 65536:
@@ -174,6 +222,8 @@ class ProducerTransport:
         value = response.json()
         if not isinstance(value, dict):
             raise RuntimeError("operation producer response is invalid")
+        if reads is not None:
+            reads[key] = copy.deepcopy(value)
         return value
 
     async def aclose(self):
