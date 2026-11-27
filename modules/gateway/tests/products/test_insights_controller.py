@@ -1,5 +1,7 @@
 """Controller admission must not confer collector credentials or lease authority."""
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi import Request
 
@@ -56,6 +58,27 @@ async def test_controller_admits_and_observes_but_only_collector_can_claim(test_
     lease = {key: claim.json()[key] for key in ("attempt_id", "lease_fence")}
     assert (await test_client.post(path + "/renew", json=lease)).status_code == 404
     assert (await test_client.post(path + "/finish", json={**lease, "state": "failed"})).status_code == 404
+
+    # Expired publication must release the scheduler, retaining real collection evidence.
+    job.state = "succeeded"
+    job.receipt = {"content_digest": "a" * 64, "batch_id": "12345678-1234-1234-1234-123456789abc", "items": 1}
+    job.request = {**job.request, "source_refresh": True, "jira_publication_required": True}
+    await db_session.commit()
+    assert (await test_client.get(path + "/insights-readback")).json()["state"] == "succeeded"
+    deadline = job.expires_at
+    job.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await db_session.commit()
+    expired = await test_client.get(path + "/insights-readback")
+    assert expired.status_code == 200, expired.text
+    assert expired.json()["state"] == "expired" and expired.json()["collection_state"] == "succeeded"
+    assert expired.json()["receipt"] == job.receipt
+    assert job.state == "succeeded" and job.expires_at != deadline
+    # Already published history remains complete even after its grant expires.
+    job.request = {**job.request, "published_version": "b" * 64}
+    await db_session.commit()
+    assert (await test_client.get(path + "/insights-readback")).json()["state"] == "succeeded"
+    job.expires_at = deadline
+    await db_session.commit()
 
     # A foreign service gets neither discovery nor access to an existing job.
     caller[0] = controller.model_copy(update={"agent_registry_id": "foreign-controller"})
