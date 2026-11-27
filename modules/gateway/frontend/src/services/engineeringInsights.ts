@@ -8,6 +8,7 @@ export interface StoryTrace {
   nodes: Array<{ tenant_id: string; project_id: string; source_connection_id: string; record_type: string;
     record_id: string; record_revision: string; event_time: string; historical_membership?: string;
     title?: string; state?: string; reviewed_sha?: string; merge_sha?: string; head_sha?: string; gaps?: string[];
+    url?: string; environment?: string | null; source_commit?: string | null; observation_basis?: string;
     payload?: { attempt?: number; terminal_receipt?: { outcome?: string }; action_kind?: string; detail?: { deployment_receipt?: { operation_key?: string } } };
     attempt?: number; outcome?: string; report?: { artifact_id: string; version_id: string; sha256: string }; evidence_token?: string;
     coverage?: { covered: number; total: number } | null; deployment_id?: string; receipt_sha256?: string }>;

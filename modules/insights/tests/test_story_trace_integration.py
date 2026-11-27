@@ -90,6 +90,65 @@ class StoryTraceIntegrationTest(unittest.TestCase):
             stale = self.client.get(f"/internal/v2/stories/{token}/trace", params={**params, "cursor": cursor})
             self.assertEqual(stale.status_code, 409)
             self.assertNotIn("nodes", stale.text)
+    def test_unrelated_revoked_source_is_not_a_story_dependency(self):
+        import os
+        from unittest.mock import patch
+        from insights.datasets import publisher
+        import pyarrow.parquet as parquet
+
+        self._publish_historical_trace()
+        selected = {"source_connection_id": "source-a", "source_system": "github",
+                    "source_scope": "42", "native_number": "3"}
+        token = base64.urlsafe_b64encode(json.dumps(selected).encode()).decode().rstrip("=")
+        params = {"tenant_id": "tenant-a", "project_id": "project-a", "product_id": "product-a",
+                  "start": "2026-11-01T00:00:00Z", "end": "2026-11-22T00:00:00Z"}
+        original_upload = self.source.sink.upload_manifest
+        original_manifest = publisher.verified_manifest
+        original_table = parquet.read_table
+        linked = False
+
+        def upload(*args, **kwargs):
+            value, receipt = original_upload(*args, **kwargs)
+            return {**value, "sources": [*value["sources"], "source-b"]}, receipt
+
+        def manifest(*args, **kwargs):
+            value = original_manifest(*args, **kwargs)
+            value["history"]["row_count"] += 1
+            return value
+
+        def table(*args, **kwargs):
+            rows = original_table(*args, **kwargs).to_pylist()
+            root = json.loads(rows[0]["record_json"])
+            extra = {**root, "source_connection_id": "source-b", "source_scope": "99",
+                     "record_id": "other-issue", "native_number": "99"}
+            if linked:
+                extra["parent_ref"] = {key: root[key] for key in (
+                    "tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision")}
+            rows.append({"record_json": json.dumps(extra)})
+            class History:
+                def to_pylist(self):
+                    return rows
+            return History()
+
+        with patch.dict(os.environ, {"INSIGHTS_PIPELINE_CURSOR_SECRET": "fixture-secret"}), \
+                patch.object(self.source.sink, "upload_manifest", side_effect=upload), \
+                patch.object(publisher, "verified_manifest", side_effect=manifest), \
+                patch.object(parquet, "read_table", side_effect=table):
+            response = self.client.get(f"/internal/v2/stories/{token}/trace", params=params)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["dependencies"], ["source-a"])
+            self.assertNotIn("other-issue", response.text)
+            linked = True
+            denied = self.client.get(f"/internal/v2/stories/{token}/trace", params=params)
+            self.assertEqual(denied.status_code, 403)
+            self.assertNotIn("nodes", denied.text)
+            self.allowed_sources.add("source-b")
+            allowed = self.client.get(f"/internal/v2/stories/{token}/trace", params=params)
+            self.assertEqual(allowed.status_code, 200, allowed.text)
+            self.assertEqual(allowed.json()["dependencies"], ["source-a", "source-b"])
+            self.allowed_sources.remove("source-b")
+            self.assertEqual(self.client.get(f"/internal/v2/stories/{token}/trace", params=params).status_code, 403)
+
     def test_native_admission_accepts_continuation_and_rejects_foreign_pages(self):
         from insights.adapters.native_lineage import normalize
         from modules.insights.tests.test_lineage_export import FixtureSource

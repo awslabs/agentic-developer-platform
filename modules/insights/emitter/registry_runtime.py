@@ -94,6 +94,42 @@ class GatewayAuthority:
             raise HTTPException(403, detail="access_denied")
         return token, actor
 
+    def grants(self, token, actor, tenant_id, project_id, product_id, sources):
+        """One fresh profile/binding read per authorization pass, for repository sources."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        if (tenant_id != actor["org_id"] or not sources or len(sources) > 100
+                or any(not isinstance(source, str) or not source for source in sources)):
+            return False
+        if any(source.startswith("adp.") for source in sources):
+            return all(self.grant(token, actor, tenant_id, project_id, product_id, source)
+                       for source in sources)
+        path = "/v1/products/{}/projects/{}".format(quote(product_id, safe=""), quote(project_id, safe=""))
+        try:
+            # Both endpoints independently enforce project access. Their results
+            # are used only after the profile scope has also been checked.
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                profile_read = executor.submit(self.get, path, token)
+                bindings_read = executor.submit(self.get, path + "/bindings", token)
+                profile, page = profile_read.result(), bindings_read.result()
+            if (profile.get("tenant_id") != tenant_id or profile.get("project_id") != project_id):
+                return False
+            remaining, seen = set(sources), set()
+            while True:
+                for item in page["items"]:
+                    selection = item.get("selection") or {}
+                    if item.get("status") in ("healthy", "degraded", "unverified"):
+                        remaining.discard(selection.get("connection_ref", {}).get("id"))
+                if not remaining:
+                    return True
+                cursor = page.get("next_cursor")
+                if not cursor or cursor in seen:
+                    return False
+                seen.add(cursor)
+                page = self.get(path + "/bindings?" + urlencode({"cursor": cursor}), token)
+        except (HTTPError, ValueError, KeyError, TypeError):
+            return False
+
     def grant(self, token, actor, tenant_id, project_id, product_id, source, reference=None):
         if (tenant_id != actor["org_id"] or not isinstance(source, str) or not source):
             return False

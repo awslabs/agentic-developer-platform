@@ -113,6 +113,15 @@ class EventReader:
             "record_id": record_id, "record_revision": revision, "receipt_id": receipt,
             "stage": stage, "dependencies": dependencies,
         }
+        # Native issue numbers are distinct from global record IDs. Preserve the
+        # qualified source identity so the UI can open the existing story reader.
+        number = record.get("native_number")
+        if (kind == "story_issue" and record.get("source_system") in ("github", "gitlab")
+                and isinstance(number, str) and re.fullmatch(r"[1-9][0-9]*", number)
+                and scope and re.fullmatch(r"[1-9][0-9]*", scope)):
+            row["story_ref"] = {"source_connection_id": source,
+                                "source_system": record["source_system"],
+                                "source_scope": scope, "native_number": number}
         self.rows.append(row)
         self.budget()
 

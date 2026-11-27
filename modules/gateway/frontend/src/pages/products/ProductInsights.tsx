@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { Modal } from '@/components/ui';
 import { deploymentSetting } from '@/config/runtime';
-import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, getStoryEvidence, getStoryTrace, isPipelinePublished, pipelineGrantRequest, pipelineJobRequest, preparePipelineSources } from '@/services/engineeringInsights';
-import type { PipelineGrantRequest, PipelineHistory as PipelineHistoryResponse, PipelineJob, PipelineJobRequest, StoryTrace as StoryTraceResponse } from '@/services/engineeringInsights';
-import { getProduct, listSourceBindings, verifySourceBinding } from '@/services/products';
+import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, isPipelinePublished, pipelineGrantRequest, pipelineJobRequest, preparePipelineSources } from '@/services/engineeringInsights';
+import type { PipelineGrantRequest, PipelineHistory as PipelineHistoryResponse, PipelineJob, PipelineJobRequest } from '@/services/engineeringInsights';
+import { listSourceBindings } from '@/services/products';
 import { workspacePath } from './productWorkspaceNavigation';
 import ProductInsightEvents from './ProductInsightEvents';
 import ProductDora from './ProductDora';
+import StoryTrace from './ProductStoryTrace';
+import ProductDeliveries from './ProductDeliveries';
 
 const reports = {
   delivery: { title: 'Delivery performance', source: 'DevLake', description: 'PR cycle time, throughput and production delivery metrics.', metrics: [
@@ -35,108 +37,6 @@ const reports = {
 type Report = keyof typeof reports;
 type Props = { productId: string; projectId: string };
 
-function StoryTrace({ productId, projectId }: Props) {
-  const { user } = useAuth();
-  const [bindingId, setBindingId] = useState('');
-  const [nativeId, setNativeId] = useState('');
-  const [end, setEnd] = useState(() => new Date().toISOString());
-  const [cursor, setCursor] = useState<string | undefined>();
-  const [requested, setRequested] = useState(false);
-  const [readVersion, setReadVersion] = useState(0);
-  const [evidenceError, setEvidenceError] = useState('');
-  const [checkingSource, setCheckingSource] = useState(false);
-  const [sourceError, setSourceError] = useState('');
-  const start = new Date(new Date(end).getTime() - 29 * 86400000).toISOString();
-  const bindings = useQuery({ queryKey: ['story-bindings', user?.orgId, user?.id, productId, projectId],
-    queryFn: () => listSourceBindings(productId, projectId), enabled: !!user, retry: false, gcTime: 0 });
-  const eligible = bindings.data?.items.filter(item => ['healthy', 'degraded', 'unverified'].includes(item.status) && item.selection?.kind === 'repository' &&
-    ['github', 'gitlab'].includes(item.selection.provider) && /^[1-9][0-9]*$/.test(item.selection.native_id) &&
-    item.selection.connection_ref?.id) ?? [];
-  const selected = eligible.find(item => item.id === bindingId);
-  const source: StoryTraceResponse['subject_ref'] | null = selected?.selection?.connection_ref?.id && selected.selection
-    ? { source_connection_id: selected.selection.connection_ref.id,
-        source_system: selected.selection.provider as 'github' | 'gitlab', source_scope: selected.selection.native_id, native_number: nativeId } : null;
-  const query = useQuery({ queryKey: ['story-trace', user?.orgId, user?.id, productId, projectId, source, start, end, cursor, readVersion],
-    queryFn: ({ signal }) => getStoryTrace(productId, projectId, source!, start, end, cursor, signal),
-    enabled: requested && !!user && !!source && /^[1-9][0-9]*$/.test(nativeId), retry: false, gcTime: 0 });
-  const status = (query.error as { status?: number } | null)?.status;
-  const errorCode = (query.error as { error?: { code?: string } } | null)?.error?.code;
-  async function readStory() {
-    if (!selected || checkingSource) return;
-    setSourceError('');
-    setCheckingSource(true);
-    setRequested(false);
-    try {
-      // Recheck on each explicit read: a tab may have outlived the source's
-      // verification window. This does not grant collection or start a job.
-      const profile = await getProduct(productId, projectId);
-      const verified = await verifySourceBinding(productId, projectId, selected.id, profile.revision);
-      const current = await bindings.refetch();
-      if (verified.status !== 'succeeded' || current.data?.items.find(item => item.id === selected.id)?.status !== 'healthy') throw new Error('verification_incomplete');
-      setCursor(undefined);
-      setReadVersion(value => value + 1);
-      setRequested(true);
-    } catch {
-      setSourceError('Could not verify repository access. Review the Product connection and try again.');
-    } finally { setCheckingSource(false); }
-  }
-  async function downloadEvidence(node: StoryTraceResponse['nodes'][number]) {
-    if (!source) return;
-    setEvidenceError('');
-    try {
-      const blob = await getStoryEvidence(productId, projectId, source, start, end, cursor, node);
-      const url = URL.createObjectURL(blob);
-      try {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = node.report?.artifact_id ?? 'report';
-        link.click();
-      } finally { URL.revokeObjectURL(url); }
-    } catch (error) {
-      if ((error as { status?: number }).status === 403) setRequested(false);
-      setEvidenceError((error as { status?: number }).status === 403 ? 'Report access denied.' : 'Report unavailable or verification failed.');
-    }
-  }
-  return <section className="product-lifecycle" aria-label="Story trace"><h3>Story trace</h3>
-    <label>Repository <select disabled={checkingSource} value={bindingId} onChange={event => { setBindingId(event.target.value); setRequested(false); setCursor(undefined); }}><option value="">Select a repository</option>
-      {eligible.map(item => <option key={item.id} value={item.id}>{item.selection?.provider} · {item.selection?.namespace}/{item.selection?.native_id}{item.status === 'healthy' ? '' : ' · Recheck needed'}</option>)}</select></label>
-    <label>Story number <input disabled={checkingSource} value={nativeId} onChange={event => { setNativeId(event.target.value); setRequested(false); setCursor(undefined); }} /></label>
-    <label>Window end <input disabled={checkingSource} aria-label="Story window end" type="datetime-local" value={end.slice(0, 16)} onChange={event => { setEnd(new Date(event.target.value).toISOString()); setRequested(false); setCursor(undefined); }} /></label>
-    <button disabled={checkingSource || !source || !/^[1-9][0-9]*$/.test(nativeId)} onClick={() => void readStory()}>Read story trace</button>
-    {bindings.isPending && <p role="status">Loading repositories…</p>}
-    {bindings.isSuccess && !eligible.length && <p>No accessible GitHub or GitLab repositories are connected to this Product project. <Link to={`${workspacePath(productId, projectId, 'profile')}#product-connections`}>Review Product connections</Link></p>}
-    {checkingSource && <p role="status">Checking repository access…</p>}
-    {sourceError && <p role="alert">{sourceError} <Link to={`${workspacePath(productId, projectId, 'profile')}#product-connections`}>Review Product connections</Link></p>}
-    {bindings.isError && <p role="alert">Story sources are unavailable for this scope.</p>}
-    {requested && query.isPending && <p role="status">Loading story evidence…</p>}
-    {requested && query.isError && <p role="alert">{status === 403 ? 'Story access denied.'
-      : status === 409 ? errorCode === 'stale_cursor' ? 'Story cursor stale. Read the story again.' : 'Story snapshot pending.'
-        : status === 429 ? 'Story trace exceeds the read limit.' : 'Story trace unavailable.'}</p>}
-    {evidenceError && <p role="alert">{evidenceError}</p>}
-    {query.data && requested && !query.isError && !query.isFetching && <><p>Dataset {query.data.dataset_version} · {query.data.gaps.length ? 'Partial evidence' : 'Published evidence'}</p>
-      <p>Source observed: {query.data.freshness.source_observed_at ?? 'Unknown'} · Aggregated: {query.data.freshness.aggregated_at ?? 'Unknown'} · Published: {query.data.freshness.published_at ?? 'Unknown'}</p>
-      {Object.entries(query.data.accounting_by_currency_and_basis).map(([currency, bases]) =>
-        Object.entries(bases).map(([basis, value]) => <p key={`${currency}:${basis}`}>
-          {currency} · {basis}: {value.known_subtotal} known{value.complete ? '' : ' · Total unknown (partial evidence)'}
-        </p>))}
-      {query.data.nodes.length ? <ul>{query.data.nodes.map((node, index) => <li key={`${node.record_id}:${node.record_revision}:${index}`}>
-        <details><summary>{node.record_type} · {node.record_id} · {node.event_time}</summary>
-          <p>State: {node.state ?? 'Unknown'} · Current-scope backfill: {node.historical_membership ?? 'Historical Product membership unknown'}</p>
-          <p>Revision: {node.record_revision} · Head SHA: {node.head_sha || 'Unknown'} · Reviewed SHA: {node.reviewed_sha || 'Unknown'} · Merge SHA: {node.merge_sha || 'Unknown'}</p>
-          {node.record_type === 'native_run_report' && <p>Developer/reviewer attempt {node.payload?.attempt ?? 'Unknown'} · Outcome: {node.payload?.terminal_receipt?.outcome ?? 'Unknown'}</p>}
-          {node.record_type === 'native_action' && node.payload?.action_kind === 'deployment_verification' && <p>Deployment observation: {node.payload.detail?.deployment_receipt?.operation_key ?? 'Unknown'}</p>}
-          {node.record_type === 'test_result' && <p>Test attempt {node.attempt ?? 'Unknown'} · Outcome: {node.outcome ?? 'Unknown'}</p>}
-          {node.report && <p>Admitted report: {node.report.artifact_id} · SHA-256 {node.report.sha256}</p>}
-          {node.report && node.evidence_token && <button onClick={() => void downloadEvidence(node)}>Download admitted report</button>}
-          {node.coverage && <p>Code coverage: {node.coverage.covered}/{node.coverage.total}</p>}
-          {node.record_type === 'deployment_attempt' && <p>Deployment attempt: {node.deployment_id} · Outcome: {node.outcome ?? 'Unknown'} · Receipt SHA-256: {node.receipt_sha256 ?? 'Unknown'}</p>}
-          {node.gaps?.length ? <p>Missing: {node.gaps.join(', ')}</p> : null}</details></li>)}</ul> : <p>{query.data.gaps.length
-        ? 'No admitted story records in this window; evidence is incomplete.' : 'No admitted story records in this window.'}</p>}
-      {query.data.gaps.length > 0 && <p>Missing: {query.data.gaps.join(', ')}</p>}
-      <button disabled={!query.data.next_cursor} onClick={() => setCursor(query.data?.next_cursor ?? undefined)}>Next story events</button>
-    </>}
-  </section>;
-}
 
 function BusinessEvidence({ productId, projectId }: Props) {
   const { user } = useAuth();
@@ -466,7 +366,14 @@ function PipelineHistory({ productId, projectId }: Props) {
 
 export default function ProductInsights(props: Props) {
   const { user } = useAuth();
-  const [tab, setTab] = useState<'overview' | 'events'>('overview');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = searchParams.get('view');
+  const tab = view === 'deliveries' || view === 'events' ? view : 'overview';
+  const setTab = (next: 'overview' | 'deliveries' | 'events') => setSearchParams(current => {
+    const params = new URLSearchParams(current);
+    params.set('view', next);
+    return params;
+  });
   const [report, setReport] = useState<Report | null>(null);
   const [metric, setMetric] = useState<number | null>(null);
   const [sources, setSources] = useState(false);
@@ -482,14 +389,16 @@ export default function ProductInsights(props: Props) {
     <nav className="product-build-tabs" role="tablist" aria-label="Insights views" onKeyDown={event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      const next = event.key === 'Home' ? 'overview' : event.key === 'End' ? 'events' : tab === 'overview' ? 'events' : 'overview';
+      const tabs = ['overview', 'deliveries', 'events'] as const;
+      const index = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (tabs.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : 2)) % 3;
+      const next = tabs[index];
       setTab(next);
-      (event.currentTarget.querySelectorAll('button')[next === 'events' ? 1 : 0] as HTMLButtonElement).focus();
+      (event.currentTarget.querySelectorAll('button')[index] as HTMLButtonElement).focus();
     }}>
-      {(['overview', 'events'] as const).map(value => <button key={value} id={`insights-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls="insights-view-panel" tabIndex={tab === value ? 0 : -1} onClick={() => setTab(value)}>{value === 'events' ? 'Events' : 'Overview'}</button>)}
+      {(['overview', 'deliveries', 'events'] as const).map(value => <button key={value} id={`insights-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls="insights-view-panel" tabIndex={tab === value ? 0 : -1} onClick={() => setTab(value)}>{value === 'events' ? 'Events' : value === 'deliveries' ? 'Deliveries' : 'Overview'}</button>)}
     </nav>
     <div role="tabpanel" id="insights-view-panel" aria-labelledby={`insights-${tab}-tab`}>
-    {tab === 'events' ? <ProductInsightEvents key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : <>
+    {tab === 'deliveries' ? <ProductDeliveries key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : tab === 'events' ? <ProductInsightEvents key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : <>
     <p className="product-muted">Team-level reporting · Current product and project</p>
     <button className="product-action-link" onClick={() => setHistory(value => !value)} aria-expanded={history}>Pipeline history</button>
     {history && <PipelineHistory key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} />}

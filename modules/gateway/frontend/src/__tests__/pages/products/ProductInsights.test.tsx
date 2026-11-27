@@ -4,9 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ProductInsights from '@/pages/products/ProductInsights';
+import { getInsightEvents } from '@/services/insightsEvents';
 import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, getStoryEvidence, getStoryTrace, preparePipelineSources } from '@/services/engineeringInsights';
 import { getProduct, listSourceBindings, verifySourceBinding } from '@/services/products';
 import traceOracle from '../../fixtures/story-trace-oracle.json';
+
+vi.mock('@/services/insightsEvents', () => ({ getInsightEvents: vi.fn() }));
 
 const auth = vi.hoisted(() => ({ user: { id: 'owner', orgId: 'tenant' } }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: auth.user }) }));
@@ -44,9 +47,9 @@ function preparationFor(state: 'usable' | 'absent' | 'expired' | 'revoked' | 'st
     consent: { state, grant_id: state === 'usable' ? 'gitlab-grant' : null,
       expires_at: state === 'usable' ? ready.sources[0].consent.expires_at : null } }, ready.sources[1]], refresh };
 }
-function mount() {
+function mount(initialEntry = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId="product" projectId="project" /></MemoryRouter></QueryClientProvider>);
+  const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[initialEntry]}><ProductInsights productId="product" projectId="project" /></MemoryRouter></QueryClientProvider>);
   return { ...view, client, changeScope: (projectId: string) => view.rerender(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId="product" projectId={projectId} /></MemoryRouter></QueryClientProvider>),
     changeProduct: (productId: string) => view.rerender(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId={productId} projectId="project" /></MemoryRouter></QueryClientProvider>) };
 }
@@ -54,6 +57,14 @@ beforeEach(() => { auth.user = { id: 'owner', orgId: 'tenant' }; vi.resetAllMock
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('Product Insights', () => {
+  it('opens the shared Deliveries view directly from its URL', async () => {
+    vi.mocked(getInsightEvents).mockResolvedValue({ items: [], next_cursor: null } as never);
+    mount('/products/product/projects/project/insights?view=deliveries');
+    expect(screen.getByRole('tab', { name: 'Deliveries' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('region', { name: 'Project deliveries' })).toBeVisible();
+    await waitFor(() => expect(getInsightEvents).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Pipeline history' })).not.toBeInTheDocument();
+  });
   it('keeps the optional story reader off without changing the existing pipeline control', () => {
     mount();
     expect(screen.queryByRole('button', { name: 'Story trace' })).not.toBeInTheDocument();
@@ -72,8 +83,8 @@ describe('Product Insights', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
     expect(await screen.findByRole('option', { name: /Recheck needed/ })).toBeVisible();
     await userEvent.selectOptions(screen.getByLabelText('Repository'), 'github');
-    await userEvent.type(screen.getByLabelText('Story number'), '3');
-    await userEvent.click(screen.getByRole('button', { name: 'Read story trace' }));
+    await userEvent.type(screen.getByLabelText('Issue number'), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Show delivery' }));
     await waitFor(() => expect(getStoryTrace).toHaveBeenCalled());
     expect(verifySourceBinding).toHaveBeenCalledWith('product', 'project', 'github', 4);
     expect(vi.mocked(verifySourceBinding).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(getStoryTrace).mock.invocationCallOrder[0]);
@@ -86,8 +97,8 @@ describe('Product Insights', () => {
     mount();
     await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
     await userEvent.selectOptions(await screen.findByLabelText('Repository'), 'github');
-    await userEvent.type(screen.getByLabelText('Story number'), '3');
-    await userEvent.click(screen.getByRole('button', { name: 'Read story trace' }));
+    await userEvent.type(screen.getByLabelText('Issue number'), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Show delivery' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not verify repository access');
     expect(getStoryTrace).not.toHaveBeenCalled();
   });
@@ -101,10 +112,11 @@ describe('Product Insights', () => {
     mount();
     await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
     await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
-    await userEvent.type(screen.getByLabelText('Story number'), '3');
-    const read = screen.getByRole('button', { name: 'Read story trace' });
+    await userEvent.type(screen.getByLabelText('Issue number'), '3');
+    const read = screen.getByRole('button', { name: 'Show delivery' });
     await userEvent.click(read);
-    expect(await screen.findByText(/Dataset old-revision/)).toBeVisible();
+    await userEvent.click(await screen.findByText('Technical evidence and downloads'));
+    expect(screen.getByText(/Dataset old-revision/)).toBeVisible();
     vi.mocked(verifySourceBinding).mockRejectedValueOnce({ status: 403 });
     await userEvent.click(read);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not verify repository access');
@@ -124,8 +136,8 @@ describe('Product Insights', () => {
     mount();
     await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
     await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
-    await userEvent.type(screen.getByLabelText('Story number'), '3');
-    await userEvent.click(screen.getByRole('button', { name: 'Read story trace' }));
+    await userEvent.type(screen.getByLabelText('Issue number'), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Show delivery' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.queryByText(/No admitted story records in this window/)).not.toBeInTheDocument();
   });
@@ -143,23 +155,27 @@ describe('Product Insights', () => {
     mount();
     await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
     await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
-    await userEvent.type(screen.getByLabelText('Story number'), '3');
-    const read = screen.getByRole('button', { name: 'Read story trace' });
+    await userEvent.type(screen.getByLabelText('Issue number'), '3');
+    const read = screen.getByRole('button', { name: 'Show delivery' });
     await userEvent.click(read);
     expect(await screen.findByRole('alert')).toHaveTextContent('Story snapshot pending.');
     await userEvent.click(read);
-    expect(await screen.findByText(/revision-one/)).toBeVisible();
+    await userEvent.click(await screen.findByText('Technical evidence and downloads'));
+    expect(screen.getByText(/revision-one/)).toBeVisible();
     await userEvent.click(read);
-    expect(await screen.findByText(/revision-two/)).toBeVisible();
+    await userEvent.click(await screen.findByText('Technical evidence and downloads'));
+    expect(screen.getByText(/revision-two/)).toBeVisible();
     expect(getStoryTrace).toHaveBeenCalledTimes(3);
     await userEvent.click(screen.getByRole('button', { name: 'Next story events' }));
-    expect(await screen.findByText(/page-two/)).toBeVisible();
+    await userEvent.click(await screen.findByText('Technical evidence and downloads'));
+    expect(screen.getByText(/page-two/)).toBeVisible();
     expect(vi.mocked(getStoryTrace).mock.calls[3][5]).toBe('next-page');
     await userEvent.click(read);
-    expect(await screen.findByText(/revision-three/)).toBeVisible();
+    await userEvent.click(await screen.findByText('Technical evidence and downloads'));
+    expect(screen.getByText(/revision-three/)).toBeVisible();
     expect(getStoryTrace).toHaveBeenCalledTimes(5);
     expect(vi.mocked(getStoryTrace).mock.calls[4][5]).toBeUndefined();
-    await userEvent.type(screen.getByLabelText('Story number'), '4');
+    await userEvent.type(screen.getByLabelText('Issue number'), '4');
     expect(getStoryTrace).toHaveBeenCalledTimes(5);
     expect(screen.queryByText(/revision-three/)).not.toBeInTheDocument();
   });
@@ -192,10 +208,11 @@ describe('Product Insights', () => {
     expect(getStoryTrace).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
     await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
-    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    await userEvent.type(screen.getByLabelText('Issue number'), '3');
     expect(getStoryTrace).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: 'Read story trace' }));
-    expect(await screen.findByText(/story_issue · github:42:story_issue:100/)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Show delivery' }));
+    await userEvent.click(await screen.findByText('Technical evidence and downloads'));
+    expect(screen.getByText(/story_issue · github:42:story_issue:100/)).toBeVisible();
     await userEvent.click(screen.getByText(/story_issue · github:42:story_issue:100/));
     expect(screen.getByText(/Reviewed SHA: reviewed-sha/)).toBeVisible();
     expect(screen.getByText(/Missing: earlier_body_unavailable/)).toBeVisible();

@@ -121,6 +121,22 @@ class EventTests(unittest.TestCase):
                 self.read(limit=2, cursor=first["next_cursor"], **changes) if "cursor" not in changes else self.read(limit=2, **changes)
             self.assertEqual(error.exception.status_code, 409)
 
+    def test_issue_drilldown_preserves_native_number_and_repository_scope(self):
+        for scope in ("42", "43"):
+            self.admit([self.record("connection", "story_issue", "global-" + scope) | {
+                "source_system": "github", "source_scope": scope, "native_number": "7",
+            }], key=scope)
+        rows = self.read()["items"]
+        self.assertEqual({row["story_ref"]["source_scope"] for row in rows}, {"42", "43"})
+        self.assertTrue(all(row["story_ref"]["native_number"] == "7" for row in rows))
+        self.assertTrue(all(row["story_ref"]["source_connection_id"] == "connection" for row in rows))
+        self.authority.denied.add("connection")
+        self.assertEqual(self.read()["items"], [])
+
+    def test_issue_drilldown_does_not_guess_from_record_id(self):
+        self.admit([self.record("github", "story_issue", "123") | {"source_scope": "42"}])
+        self.assertNotIn("story_ref", self.read()["items"][0])
+
     def test_new_commit_invalidates_cursor_and_keeps_same_number_in_other_repository(self):
         first_record = self.record("github", "issue", "42") | {"source_scope": "repository-a"}
         second_record = self.record("github", "issue", "42") | {"source_scope": "repository-b"}

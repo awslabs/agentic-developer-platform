@@ -22,6 +22,7 @@ export default function ProductDora({ productId, projectId }: { productId: strin
   const [bindingId, setBindingId] = useState('');
   const [environment, setEnvironment] = useState('production');
   const [days, setDays] = useState(14);
+  const [includeToday, setIncludeToday] = useState(true);
   const [requested, setRequested] = useState<{ subject: DoraSubject; environment: string; start: string; end: string } | null>(null);
   const bindings = useQuery({ queryKey: ['dora-bindings', user?.orgId, user?.id, productId, projectId],
     queryFn: () => listSourceBindings(productId, projectId), enabled: !!user, retry: false, gcTime: 0 });
@@ -35,7 +36,7 @@ export default function ProductDora({ productId, projectId }: { productId: strin
   function read() {
     if (!selected?.connection_ref?.id || !environment.trim()) return;
     const end = new Date();
-    end.setUTCHours(0, 0, 0, 0);
+    if (!includeToday) end.setUTCHours(0, 0, 0, 0);
     setRequested({ subject: { source_connection_id: selected.connection_ref.id,
       source_system: selected.provider as 'github' | 'gitlab', source_scope: selected.native_id },
       environment: environment.trim(), start: new Date(end.getTime() - days * 86400000).toISOString(), end: end.toISOString() });
@@ -44,7 +45,7 @@ export default function ProductDora({ productId, projectId }: { productId: strin
   const data = !result.isFetching && !result.isError ? result.data : undefined;
   return <section className="product-lifecycle" aria-label="DORA metrics">
     <h3>DORA metrics</h3>
-    <p>Delivery measurements from GitHub and GitLab, with evidence and coverage for each value. Reporting windows end at midnight UTC.</p>
+    <p>How often changes ship, how long they take, and how reliably they reach the selected environment.</p>
     <label>Repository <select value={bindingId} onChange={event => { setBindingId(event.target.value); setRequested(null); }}>
       <option value="">Select a repository</option>{eligible.map(item => <option value={item.id} key={item.id}>
         {item.selection?.provider} · {item.selection?.namespace}/{item.selection?.native_id}
@@ -53,6 +54,8 @@ export default function ProductDora({ productId, projectId }: { productId: strin
     <label>Reporting window <select value={days} onChange={event => { setDays(Number(event.target.value)); setRequested(null); }}>
       <option value={7}>Last 7 days</option><option value={14}>Last 14 days</option><option value={30}>Last 30 days</option>
     </select></label>
+    <label><input type="checkbox" checked={includeToday} onChange={event => { setIncludeToday(event.target.checked); setRequested(null); }} /> Include activity through now</label>
+    <p className="product-muted">{includeToday ? 'Includes today. Values can change as more evidence arrives.' : 'Uses complete days ending at midnight UTC.'}</p>
     <button disabled={!selected || !environment.trim() || result.isFetching} onClick={read}>Read DORA metrics</button>
     {bindings.isSuccess && !eligible.length && <p>Connect a GitHub or GitLab repository to this project.</p>}
     {bindings.isError && <p role="alert">Repository connections are unavailable.</p>}

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -49,6 +50,18 @@ REFERENCE_LINKS = ("story_ref", "parent_ref", "run_ref", "run_test_ref", "test_r
                    "requirement_ref", "criterion_refs", "scenario_refs")
 
 
+def source_grants(authority, token, actor, tenant_id, project_id, product_id, sources):
+    """Check independent sources concurrently; never cache across release checks."""
+    if callable(getattr(authority, "grants", None)):
+        return authority.grants(token, actor, tenant_id, project_id, product_id, sources)
+    def allowed(source):
+        return authority.grant(token, actor, tenant_id, project_id, product_id, source)
+    if len(sources) <= 1:
+        return all(allowed(source) for source in sources)
+    with ThreadPoolExecutor(max_workers=min(4, len(sources))) as executor:
+        return all(executor.map(allowed, sources))
+
+
 def references(record):
     result = set()
     for field in REFERENCE_LINKS:
@@ -65,6 +78,14 @@ def dependency_identities(records):
         source = record["source_connection_id"]
         kind, identifier = record["record_type"], record["record_id"]
         if record.get("source_system") in ("github", "gitlab"):
+            kind, identifier = "repository", record["source_scope"]
+        elif (kind == "deployment_attempt"
+              and record.get("source_document", {}).get("native_kind") in ("github", "gitlab")
+              and record.get("source_scope") == record["source_document"].get("source_native_id")
+              and isinstance(record.get("source_scope"), str)
+              and re.fullmatch(r"[1-9][0-9]*", record["source_scope"])):
+            # Provider deployment envelopes use source_system=deployment.
+            # Authorize the exact retained repository, not the deployment ID.
             kind, identifier = "repository", record["source_scope"]
         elif source in ("adp.delivery", "adp.usage"):
             kind, identifier = "source", source
@@ -287,11 +308,11 @@ def trace_router(authority, sink, *, enabled, clock=time.monotonic):
                 raise HTTPException(409, detail="snapshot_pending")
             if clock() - entered >= 10:
                 raise HTTPException(503, detail="reader_deadline")
-            sources = sorted({source for admitted in manifest["inputs"] for source in
-                              sink.upload_manifest(tenant_id, project_id, admitted["admission_id"])[0]["sources"]})
-            if (selected["source_connection_id"] not in sources or not sources
-                    or not all(authority.grant(token, actor, tenant_id, project_id, product_id, source)
-                               for source in sources)):
+            sealed_sources = {source for admitted in manifest["inputs"] for source in
+                              sink.upload_manifest(tenant_id, project_id, admitted["admission_id"])[0]["sources"]}
+            sources = [selected["source_connection_id"]]
+            if (selected["source_connection_id"] not in sealed_sources
+                    or not source_grants(authority, token, actor, tenant_id, project_id, product_id, sources)):
                 raise HTTPException(403, detail="access_denied")
             if selected["source_system"] == "gitlab" and (
                 not repository_instance or not hasattr(authority, "source_instance")
@@ -311,10 +332,15 @@ def trace_router(authority, sink, *, enabled, clock=time.monotonic):
                 raise ValueError("history row count changed")
             connected, _native_id, _capped, unqualified_ci = selected_story(
                 records, selected, product_id, repository_instance, expired=lambda: clock() - entered >= 10)
+            # A project snapshot can contain unrelated repositories. Only the
+            # selected story's full connected graph is an access dependency,
+            # including records outside this page/window.
+            sources = sorted({selected["source_connection_id"],
+                              *(record["source_connection_id"] for record in connected)})
             identities = dependency_identities(connected)
             nodes = []
             for record in connected:
-                if record["source_connection_id"] not in sources:
+                if record["source_connection_id"] not in sealed_sources:
                     raise ValueError("unsealed source")
                 event_time = datetime.fromisoformat(record["event_time"].replace("Z", "+00:00"))
                 if start_at <= event_time <= end_at:
@@ -368,13 +394,15 @@ def trace_router(authority, sink, *, enabled, clock=time.monotonic):
                 next_cursor = part + "." + hmac.new(secret, part.encode(), hashlib.sha256).hexdigest()
             if clock() - entered >= 10:
                 raise HTTPException(503, detail="reader_deadline")
-            if not all(authority.grant(token, actor, tenant_id, project_id, product_id, source) for source in sources):
+            if not source_grants(authority, token, actor, tenant_id, project_id, product_id, sources):
                 raise HTTPException(403, detail="access_denied")
             if selected["source_system"] == "gitlab" and authority.source_instance(
                 token, actor, tenant_id, project_id, product_id,
                 selected["source_connection_id"], selected["source_scope"]
             ) != repository_instance:
                 raise HTTPException(403, detail="access_denied")
+            if clock() - entered >= 10:
+                raise HTTPException(503, detail="reader_deadline")
             result = {"schema_version": "story-trace/1.0", "dataset_version": version,
                       "product_id": product_id, "project_id": project_id, "subject_ref": selected,
                       "profile_revision": None, "binding_revisions": [],
