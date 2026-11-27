@@ -442,6 +442,8 @@ class IssueNebiusProvider(Provider):
         }
         self.meta["nodes"][str(index)] = result
         await self.save()
+        if hasattr(self, "_node_documents"):
+            self._node_documents[name] = node
         # Preparation can use this same fresh, validated read. Do not persist
         # the document or reuse it across execution requests.
         return (result, node) if include_document else result
@@ -1132,6 +1134,8 @@ async def execute(context, action, *, provider_type=None):
         client=httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False),
     )
     provider = (provider_type or IssueNebiusProvider)(context, sky, plan)
+    provider._node_documents = {}
+    provider._node_preparation_attempted = False
     finalizer = provider.finalizer()
     try:
         async with context.owner.operation_connect() as lock:
@@ -1249,6 +1253,7 @@ async def execute(context, action, *, provider_type=None):
                     if (
                         action is None
                         and finalized_nodes
+                        and not provider._node_preparation_attempted
                         and not context.record.is_terminal
                         and not getattr(context, "settled", False)
                         and not any(
@@ -1264,8 +1269,15 @@ async def execute(context, action, *, provider_type=None):
                         )
                     ):
                         await context.verify(require_active=True)
-                        for index in finalized_nodes:
-                            await prepare(provider, index)
+                        # Rotate the late-CSR check across original nodes. Do
+                        # not multiply preparation work by the allocation size.
+                        cursor = provider.meta.get("node_preparation_cursor", 0)
+                        index = finalized_nodes[cursor % len(finalized_nodes)]
+                        await prepare(provider, index)
+                        provider.meta["node_preparation_cursor"] = (cursor + 1) % len(
+                            finalized_nodes
+                        )
+                        await provider.save()
                     node_observations = {
                         "node_observations": await observe_nodes(provider)
                     }
@@ -2037,8 +2049,18 @@ async def observe(provider, row, status, result):
             if context.target.get("membership_credential") is not None:
                 from app.services.management_nodes import prepare
 
-                if not await prepare(provider, int(kind.rsplit("-", 1)[1])):
+                if getattr(provider, "_node_preparation_attempted", False):
                     return
+                step = provider.meta["steps"][kind]
+                if not step.get("node_prepared"):
+                    if await prepare(provider, int(kind.rsplit("-", 1)[1])):
+                        step["node_prepared"] = True
+                        await provider.save()
+                    # Routing/readiness gets its own poll, including when no
+                    # certificate needed approval. Original UID checks remain
+                    # fresh there; late CSRs are handled after finalization.
+                    return
+                provider._node_preparation_attempted = True
             if "remote_pod_cidr" in plan.hybrid:
                 require(
                     context.target.get("membership_credential") is not None,

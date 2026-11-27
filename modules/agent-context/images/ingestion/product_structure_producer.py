@@ -16,6 +16,7 @@ from product_parser_backend import ProductParserBackend
 from scip_structure_wire import StructuralSCIPReader
 from scip_indexer import _consolidate_languages, detect_languages
 from scope import asset_storage_prefix, parse_scope_from_env
+from source_snapshot import regular_source_snapshot
 
 log = logging.getLogger(__name__)
 
@@ -72,18 +73,22 @@ def produce_structure(
         raise ValueError("Product structural budget exhausted")
     backend = ProductParserBackend(timeout=min(int(budget_seconds), 3600))
     runner = IsolatedParserRunner(backend=backend, authorizer=ProductJobAuthorizer(job, budget_seconds))
-    parsed = runner.run(snapshot, job["source"], allowed_languages=["python", "typescript", "javascript"],
-                        asset_id=job["registry_asset_id"], attempt_id=job["ingestion_attempt_id"],
-                        resource_limits=ResourceLimits(deadline_seconds=min(int(budget_seconds), 3600)))
+    with regular_source_snapshot(snapshot) as (parser_source, omitted_links):
+        if hash_source(parser_source) != source_hash:
+            raise ValueError("Product parser source differs from admitted regular files")
+        expected = set(_consolidate_languages([
+            language for language in detect_languages(parser_source)
+            if language in {"python", "typescript", "javascript"}
+        ]))
+        log.info("Product structure: parsing regular source files; omitted %d symlink aliases", len(omitted_links))
+        parsed = runner.run(parser_source, job["source"], allowed_languages=["python", "typescript", "javascript"],
+                            asset_id=job["registry_asset_id"], attempt_id=job["ingestion_attempt_id"],
+                            resource_limits=ResourceLimits(deadline_seconds=min(int(budget_seconds), 3600)))
     try:
         if parsed.status != "complete" or not parsed.scip_files:
             raise ValueError("Isolated Product structural parsing unavailable: " + parsed.status)
         # Recompute expected families from the admitted source. An old parser's
         # overall status can incorrectly report complete after one indexer dies.
-        expected = set(_consolidate_languages([
-            language for language in detect_languages(snapshot)
-            if language in {"python", "typescript", "javascript"}
-        ]))
         manifest = parsed.output_manifest
         if (not expected or manifest is None or manifest.status != "complete"
                 or len(manifest.languages) != len(expected)
@@ -134,6 +139,9 @@ def produce_structure(
         )
         if not records:
             raise ValueError("No supported Product structural records")
+        if omitted_links:
+            for record in records:
+                record["coverage"].update(status="partial", omitted_source_symlinks=len(omitted_links))
         log.info("Product structure: publishing %d records", len(records))
         header = {
             "source_revision": plan["source_revision"],

@@ -174,7 +174,7 @@ def test_typescript_and_javascript_definition_spans(tmp_path):
             if record["payload"]["type"] == "symbol" for ref in record["evidence_refs"]] == [b"parse", b"send"]
 
 
-@pytest.mark.parametrize("fault", [None, "failed", "omitted", "missing-manifest", "missing-output", "duplicate"])
+@pytest.mark.parametrize("fault", [None, "links", "failed", "omitted", "missing-manifest", "missing-output", "duplicate"])
 def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monkeypatch, fault):
     import job_client
     from config import settings
@@ -187,6 +187,9 @@ def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monke
     (tmp_path / "src").mkdir()
     (tmp_path / "src/a.py").write_text(
         "import os\n\ndef f():\n    return g()\n\ndef g():\n    return 1\n")
+    if fault == "links":
+        (tmp_path / "src/alias.py").symlink_to("a.py")
+        (tmp_path / "src/external.ts").symlink_to("/outside/admitted/source")
     plan = {"source_revision": "r1", "binding_generation": 3}
     job = {"context_plan": plan, "registry_asset_id": "asset-one", "ingestion_attempt_id": "attempt-one",
            "callback_grant": "fixture-grant", "source": "fixture/service"}
@@ -211,7 +214,12 @@ def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monke
         manifest.languages.append(manifest.languages[0])
     cleaned = []
     monkeypatch.setattr(parsed, "cleanup", lambda: cleaned.append(True))
-    monkeypatch.setattr(producer.IsolatedParserRunner, "run", lambda self, *args, **kwargs: parsed)
+    def parse(self, snapshot, *args, **kwargs):
+        assert not any(path.is_symlink() for path in Path(snapshot).rglob("*"))
+        assert Path(snapshot, "src/a.py").read_bytes() == (tmp_path / "src/a.py").read_bytes()
+        return parsed
+
+    monkeypatch.setattr(producer.IsolatedParserRunner, "run", parse)
     writes = {}
 
     class Objects:
@@ -235,7 +243,7 @@ def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monke
         return {"publication_id": "publication-one"}
 
     monkeypatch.setattr(job_client, "call", call)
-    if fault is not None:
+    if fault not in {None, "links"}:
         with pytest.raises(ValueError, match="Incomplete Product structural language coverage"):
             producer.produce_structure(
                 snapshot=str(tmp_path), configuration_revision=7, producer_version="scip-v1",
@@ -251,6 +259,9 @@ def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monke
     assert receipt.analyzed_revision == "r1"
     assert writes["Key"].startswith("tenants/tenant-one/products/product-one/content/assets/asset-one/attempts/attempt-one/")
     assert hashlib.sha256(writes["Body"]).hexdigest() == admitted[0].artifacts[0].sha256
+    if fault == "links":
+        assert all(record.coverage == {"dynamic_calls": "unknown", "status": "partial", "omitted_source_symlinks": 2}
+                   for record in admitted[0].records)
 
 
 @pytest.mark.parametrize("record_count", [5, 1307, MAX_UNDERSTANDING_RECORDS, MAX_UNDERSTANDING_RECORDS + 1])
