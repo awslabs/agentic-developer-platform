@@ -4,6 +4,7 @@
 
 import json
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import select, update
@@ -38,6 +39,16 @@ async def test_historical_handoff_preserves_distinct_earlier_source(merge, monke
         action = await db.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "review_cycle_dispatch"))
         action.detail = dict(action.detail, source_run_id=earlier_source)
         await db.commit()
+    # This scenario checks provenance, so keep the finite recovery window
+    # stable while preview and acceptance perform their independent reads.
+    observed = datetime.now(UTC)
+
+    class RecoveryClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return observed.astimezone(tz) if tz is not None else observed.replace(tzinfo=None)
+
+    monkeypatch.setattr("src.orchestration.released_reviewer_recovery.datetime", RecoveryClock)
     preview = await call(merge, req)
     assert preview["retired_handoff"]["decision_id"] == decision_id
     req.expected_snapshot = preview["snapshot"]
