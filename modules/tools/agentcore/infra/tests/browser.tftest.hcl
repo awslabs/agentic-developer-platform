@@ -79,6 +79,17 @@ run "browser_consumer_is_scoped_without_direct_route" {
     error_message = "Only one browser process may own interactive sessions."
   }
   assert {
+    condition = (
+      kubernetes_deployment.browser[0].spec[0].template[0].spec[0].security_context[0].run_as_non_root &&
+      tostring(kubernetes_deployment.browser[0].spec[0].template[0].spec[0].security_context[0].run_as_user) == "1001" &&
+      tostring(kubernetes_deployment.browser[0].spec[0].template[0].spec[0].security_context[0].run_as_group) == "1001" &&
+      kubernetes_deployment.browser[0].spec[0].template[0].spec[0].security_context[0].seccomp_profile[0].type == "RuntimeDefault" &&
+      !kubernetes_deployment.browser[0].spec[0].template[0].spec[0].container[0].security_context[0].allow_privilege_escalation &&
+      toset(kubernetes_deployment.browser[0].spec[0].template[0].spec[0].container[0].security_context[0].capabilities[0].drop) == toset(["ALL"])
+    )
+    error_message = "The Browser consumer must run as its image's non-root user and satisfy restricted Pod Security admission."
+  }
+  assert {
     condition     = anytrue([for env in kubernetes_deployment.browser[0].spec[0].template[0].spec[0].container[0].env : env.name == "AWS_DEFAULT_REGION" && env.value == "us-east-1"])
     error_message = "Boto3 needs AWS_DEFAULT_REGION outside the Lambda runtime."
   }
