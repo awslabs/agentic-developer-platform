@@ -293,7 +293,12 @@ async def test_unicode_sources_match_real_published_history(test_client, db_sess
         assert source["binding_generation"] == (None if selection == "legacy" else binding.generation)
         assert source["binding_revision"] == (None if selection == "legacy" else binding.revision)
         assert source["input_receipts"] == ([] if selection == "legacy" else [{"content_digest": "b" * 64, "batch_id": exported["page"]["batch_id"]}])
-    if not managed:
+    if selection == "ongoing":
+        policy = await db_session.get(ProductInsightsPolicy, (member.org_id, product_id, project_id))
+        policy.feeds = [{**policy.feeds[0], "binding_generation": bindings[0].generation + 1}]
+        await db_session.commit()
+        assert await routes.pipeline_sources(db_session, member, product_id, project_id, binding_ids=[bindings[0].id]) is None
+    if not managed and selection != "ongoing":
         normalized = response.json()
         normalized["dataset_version"] = "0" * 64
         encoded = json.dumps(normalized)

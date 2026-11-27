@@ -46,7 +46,12 @@ func TestConcurrentPollersDoNotShareActiveClaim(test *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/internal/v1/collection-jobs/pickup":
-			if pickups.Add(1) == 2 {
+			pickup := pickups.Add(1)
+			if pickup > 2 {
+				_, _ = response.Write([]byte(`{"job":null}`))
+				return
+			}
+			if pickup == 2 {
 				close(ready)
 			}
 			select {
@@ -66,6 +71,11 @@ func TestConcurrentPollersDoNotShareActiveClaim(test *testing.T) {
 			}
 			mutex.Lock()
 			defer mutex.Unlock()
+			defer func() {
+				if admitted+rejected == 2 {
+					cancel()
+				}
+			}()
 			if activeKey == "" {
 				activeKey = body.ClaimKey
 			}
@@ -94,8 +104,8 @@ func TestConcurrentPollersDoNotShareActiveClaim(test *testing.T) {
 		}()
 	}
 	for range 2 {
-		if err := <-finished; err == nil {
-			test.Fatal("poller unexpectedly completed without a valid claim")
+		if err := <-finished; err != nil {
+			test.Fatalf("poller did not wait through a rejected claim until cancellation: %v", err)
 		}
 	}
 	mutex.Lock()
