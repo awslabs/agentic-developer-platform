@@ -27,7 +27,7 @@ POD = VerifiedPod("pod-uid", "worker", "adp-agents", "adp-agent", "10.1.1.1")
 
 
 @pytest.fixture
-def pending(store, monkeypatch):
+def pending(store, monkeypatch, request):
     monkeypatch.setenv("WEBHOOK_EVENTS_TABLE", "events-test")
     store.client.create_table(
         TableName="events-test",
@@ -43,6 +43,8 @@ def pending(store, monkeypatch):
         "persona": "agent-codex-developer",
         "source_ref": {"repo": "group/repo", "issue": 1},
     }
+    if getattr(request, "param", None) is not None:
+        envelope["repository_context"] = request.param
     context = {
         "source": "gitlab",
         "tenant_id": "tenant",
