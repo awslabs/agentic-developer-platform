@@ -96,6 +96,12 @@ try {
       './lib/proxyPort': { proxyPort: () => '0' },
       './lib/responsesOutputBound': { responsesOutputDefault: () => 1, withResponsesOutputBound: (_path, body) => body },
       './lib/modelAdmissionProgress': admissionProgress,
+      './model-policy-runtime': {
+        // This fixture exercises SDK retries without native GitLab identity.
+        ModelPolicyRefused: class extends Error {},
+        nativeCodexModelPolicyApplies: () => false,
+        prepareNativeCodexRequest: () => assert.fail('Unexpected native GitLab model admission'),
+      },
     })[name] ?? (() => { throw new Error(`Unexpected proxy dependency: ${name}`); })(),
     process: { argv: ['node', 'proxy', '--target', 'https://test.invalid/agent', '--port', '0'], env: { ADP_BUDGET_WAIT_MAX_SECONDS: '4200' } },
     console: { log() {}, error(message) { failures.push(new Error(message)); } }, setTimeout, clearTimeout,
