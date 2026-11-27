@@ -1,6 +1,6 @@
 {
   "scenario": "test_isolation",
-  "schema_manifest_sha256": "cf5c2d3956487ef2b2b07c02219e7d24de91b99e84a7b893bfdbbec222b7d748",
+  "schema_manifest_sha256": "1135c64a6d217c534dca8fd8bf3251f30a10eb5fe4992f1ab03a96e2e4fa6a22",
   "scope": "offline-contract-only",
   "checks": [
     "modules.insights.tests.devlake_poc.test_s02.CellRolePolicyTest.test_only_registered_cell_tables_receive_scoped_dml_and_read_grants",
