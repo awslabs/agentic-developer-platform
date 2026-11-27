@@ -87,7 +87,7 @@ func (connection domainConnection) QueryContext(_ context.Context, query string,
 	}
 	if !strings.Contains(query, "FROM devlake_meta.collection_batch_manifests AS manifest") ||
 		!strings.Contains(query, "item.item_key::jsonb->>'ConnectionID'") || !strings.Contains(query, "LIMIT 100001") ||
-		len(arguments) < 9 || len(arguments) > 30 || (len(arguments)-3)%3 != 0 || arguments[0].Value != "cell" {
+		len(arguments) < 6 || len(arguments) > 30 || (len(arguments)-3)%3 != 0 || arguments[0].Value != "cell" {
 		return nil, errors.New("unscoped read")
 	}
 	result := &domainRows{}
@@ -388,5 +388,45 @@ func TestCollectedDomainNormalizedNativeRoundTrip(t *testing.T) {
 				t.Fatalf("unchanged native record failed incremental planning: %+v, %+v, %v", plan, update, err)
 			}
 		})
+	}
+}
+
+func TestFeedHistoryExcludesOtherFeedAndBindingGeneration(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	prior, sources := domainBatches(t, start)
+	for _, mode := range []string{"repository.story_history.v1", "pipeline.runs.v1"} {
+		selected := sources[0]
+		selected.FeedMode = mode
+		item := prior[0].Items[0]
+		own, err := PrepareSourceBatch("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "cell", 1, []BatchItem{item}, []Source{selected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, changedGeneration := range []bool{false, true} {
+			foreign := selected
+			if changedGeneration {
+				foreign.BindingGeneration++
+			} else {
+				foreign.FeedMode = "repository.deployments.v1"
+			}
+			other := item
+			other.Revision = "foreign"
+			var issue CommonIssue
+			_ = json.Unmarshal(other.NormalizedBytes, &issue)
+			issue.Revision = "foreign"
+			other.NormalizedBytes, _ = json.Marshal(issue)
+			newer, err := PrepareSourceBatch("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "cell", 2, []BatchItem{other}, []Source{foreign})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader := sql.OpenDB(domainConnector{&domainFixture{batches: []PreparedBatch{newer, own}}})
+			got, err := ReadCollectedDomainHistory(t.Context(), reader, []Source{selected}, &fixtureAuthority{}, start, start.Add(time.Hour))
+			reader.Close()
+			if err != nil || len(got.Items) != 1 || got.Items[0].Revision != item.Revision {
+				t.Fatalf("feed imported foreign history: %+v %v", got, err)
+			}
+		}
 	}
 }

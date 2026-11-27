@@ -411,7 +411,13 @@ func jiraSnapshotSelection(sources []collection.Source) bool {
 	return len(sources) == 1 && sources[0].Tool == "jira" && sources[0].FeedMode == "backlog.issue_snapshot.v1"
 }
 
-func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open OpenPool, existing *sql.DB, receipt Result) error {
+func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open OpenPool, existing *sql.DB, receipt Result) (returned error) {
+	stage := "publication_export"
+	defer func() {
+		if returned != nil {
+			returned = traceError(stage, returned)
+		}
+	}()
 	continuation, sources, err := gateway.Export(ctx, receipt)
 	if err != nil {
 		return err
@@ -425,6 +431,7 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 	} else if !pipelineSelection(sources) && !jiraSnapshotSelection(sources) {
 		return nil
 	}
+	stage = "publication_reader"
 	reader := existing
 	if reader == nil {
 		target, err := selectCell(collection.Job{Sources: sources}, gateway.Contexts, config.Cells)
@@ -438,6 +445,7 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 		}
 		defer reader.Close()
 	}
+	stage = "publication_batch"
 	batch, err := collection.LoadSealedBatch(ctx, reader, continuation.CellID, receipt.BatchID)
 	if err != nil || batch.ContentSHA256 != receipt.ContentDigest || len(batch.Items) != receipt.Items || len(batch.SourceKeys) != len(sources) {
 		return ErrWork
@@ -451,6 +459,7 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 			return ErrWork
 		}
 	}
+	stage = "publication_pages"
 	var pages []collection.AuthorizedExportPage
 	var cursor string
 	items, totalBytes := 0, 0
@@ -482,6 +491,7 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 	if items != receipt.Items {
 		return ErrWork
 	}
+	stage = "publication_upload"
 	return gateway.Publish(ctx, continuation.PublicationURL, continuation.PublicationToken, batch.Generation, pages)
 }
 
