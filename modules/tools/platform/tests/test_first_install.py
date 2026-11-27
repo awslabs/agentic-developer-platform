@@ -351,9 +351,43 @@ def test_each_retry_generates_a_new_plan_and_reconciles_partial_apply(tmp_path):
     owner.lock.close()
 
 
-def test_stale_state_is_refused_before_apply(tmp_path):
+@pytest.mark.parametrize("change", ["check_order", "object_order", "serial", "lineage", "check_status", "object_status",
+                                  "check_address", "check_removed", "check_duplicate", "object_removed", "object_duplicate",
+                                  "object_null", "resource", "output", "resource_order"])
+def test_state_comparison_ignores_only_check_order_before_apply(tmp_path, change):
     owner = installer.Installer(config(), tmp_path / "operation")
     calls = []
+    before = {"lineage": "original", "serial": 1, "outputs": {"value": "original"},
+              "resources": [{"id": "first"}, {"id": "second"}], "check_results": [
+                  {"object_kind": "resource", "config_addr": "aws_kms_key.gateway", "status": "pass", "objects": [
+                      {"object_addr": "aws_kms_key.gateway[0]", "status": "pass"},
+                      {"object_addr": "aws_kms_key.gateway[1]", "status": "pass"}]},
+                  {"object_kind": "check", "config_addr": "check.target", "status": "pass", "objects": None}]}
+    current = deepcopy(before)
+    if change == "check_order":
+        current["check_results"].reverse()
+    elif change == "object_order":
+        current["check_results"][0]["objects"].reverse()
+    elif change in {"serial", "lineage"}:
+        current[change] = 2 if change == "serial" else "foreign"
+    elif change == "check_status":
+        current["check_results"][0]["status"] = "fail"
+    elif change == "object_status":
+        current["check_results"][0]["objects"][0]["status"] = "fail"
+    elif change == "check_address":
+        current["check_results"][0]["config_addr"] = "aws_kms_key.other"
+    elif change in {"check_removed", "check_duplicate", "object_removed", "object_duplicate"}:
+        items = current["check_results"] if change.startswith("check_") else current["check_results"][0]["objects"]
+        items.pop() if change.endswith("removed") else items.append(deepcopy(items[0]))
+    elif change == "object_null":
+        current["check_results"][1]["objects"] = []
+    elif change == "resource":
+        current["resources"][0]["id"] = "changed"
+    elif change == "output":
+        current["outputs"]["value"] = "changed"
+    elif change == "resource_order":
+        current["resources"].reverse()
+    order_only = change in {"check_order", "object_order"}
 
     def initialize(stage, directory):
         directory.mkdir()
@@ -369,10 +403,14 @@ def test_stale_state_is_refused_before_apply(tmp_path):
 
     with patch.object(owner, "source"), patch.object(owner, "aws", return_value={"Account": ACCOUNT}), \
          patch.object(owner, "initialize", side_effect=initialize), \
-         patch.object(owner, "state", side_effect=[{"lineage": "original", "serial": 1}, {"lineage": "original", "serial": 2}]), \
-         patch.object(owner, "tf", side_effect=tf), pytest.raises(Refused, match="state changed"):
-        owner.stage("foundation", VARIABLES, apply=True)
-    assert not any(call[0] == "apply" for call in calls)
+         patch.object(owner, "state", side_effect=[before, current, current]), patch.object(owner, "tf", side_effect=tf):
+        if order_only:
+            assert owner.stage("foundation", VARIABLES, apply=True)["status"] == "applied"
+        else:
+            with pytest.raises(Refused, match="state changed"):
+                owner.stage("foundation", VARIABLES, apply=True)
+    assert any(call[0] == "apply" for call in calls) == order_only
+    assert json.loads(next(owner.attempt.glob("foundation-*/before.private.json")).read_text()) == before
     owner.lock.close()
 
 

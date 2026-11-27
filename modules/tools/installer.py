@@ -57,6 +57,22 @@ def read(path):
     return json.loads(Path(path).read_text(), object_pairs_hook=unique_object)
 
 
+def comparable_state(state):
+    """Terraform emits its unordered check maps as arrays on each state pull.
+
+    Normalize only those arrays; preserve their values, duplicates, and every
+    other state field so real changes still refuse the freshly planned apply.
+    The original snapshots stay untouched for reconciliation.
+    """
+    value = deepcopy(state)
+    if isinstance(value, dict) and isinstance(value.get("check_results"), list):
+        for check in value["check_results"]:
+            if isinstance(check, dict) and isinstance(check.get("objects"), list):
+                check["objects"].sort(key=encoded)
+        value["check_results"].sort(key=encoded)
+    return value
+
+
 def configuration(value):
     require(isinstance(value, dict) and set(value) == {
         "version", "aws_profile", "account", "region", "environment", "source_revision",
@@ -384,7 +400,7 @@ class Installer:
             # Any interrupted process starts here again with a fresh plan.
             self.source()
             require(self.aws("sts", "get-caller-identity")["Account"] == self.config["account"], "profile target changed")
-            require(self.state(name, env) == before, "state changed after fresh plan")
+            require(comparable_state(self.state(name, env)) == comparable_state(before), "state changed after fresh plan")
             require(digest(plan_path.read_bytes()) == result["plan_sha256"], "fresh plan artifact changed")
             result["status"] = "applying"
             write(directory / "review.json", result)
