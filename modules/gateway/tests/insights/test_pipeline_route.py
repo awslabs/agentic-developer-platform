@@ -1021,3 +1021,47 @@ async def test_private_pipeline_history_requires_exact_project_and_current_acces
         db_session, member, product_id, project_id, binding_ids=[bindings[0].id], references=[root.identity]
     )
     assert (sources is not None) == (denial is None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["gitlab", "github"])
+async def test_full_pipeline_page_authorizes_each_graph_and_canonical_attempt_identity(
+    db_session, member, monkeypatch, history_selection, provider
+):
+    product_id, project_id, bindings, realm, root = history_selection
+    binding = bindings[0]
+    binding.provider = provider
+    repository = {**root.identity, "record_type": binding.kind, "record_id": binding.native_id,
+                  "record_revision": binding.observed.get("source_revision") or str(binding.revision)}
+    db_session.add(ConnectorEvidenceDependency(
+        tenant_id=member.org_id, project_id=project_id, cell_id="example-cell",
+        identity_hash=descriptor_digest(repository), identity=repository,
+        revision=1, policy_refs=[], depends_on=[], state="active",
+    ))
+    references = []
+    for number in range(1000, 1100):
+        identity = {**root.identity, "record_id": f"github:{number}:2" if provider == "github" else str(number)}
+        native = {**identity, "record_type": "pipeline" if provider == "gitlab" else "workflow_run"}
+        db_session.add(ConnectorEvidenceDependency(
+            tenant_id=member.org_id, project_id=project_id, cell_id="example-cell",
+            identity_hash=descriptor_digest(native), identity=native,
+            revision=1, policy_refs=[], depends_on=[repository], state="active",
+        ))
+        db_session.add(ConnectorEvidenceDependency(
+            tenant_id=member.org_id, project_id=project_id, cell_id="example-cell",
+            identity_hash=descriptor_digest(identity), identity=identity,
+            revision=1, policy_refs=[], depends_on=[native], state="active",
+        ))
+        references.append({**identity, **({"run_id": str(number), "run_attempt": 2} if provider == "github" else {})})
+    await db_session.commit()
+    assert await routes.pipeline_sources(db_session, member, product_id, project_id,
+                                         binding_ids=[binding.id], references=references) is not None
+    # A changed immutable revision must still be denied, including on GitHub attempts.
+    references[-1] = {**references[-1], "record_revision": "unregistered-revision"}
+    assert await routes.pipeline_sources(db_session, member, product_id, project_id,
+                                         binding_ids=[binding.id], references=references) is None
+    references[-1] = {**references[-1], "record_revision": root.identity["record_revision"]}
+    binding.native_id = "another-repository"
+    await db_session.commit()
+    assert await routes.pipeline_sources(db_session, member, product_id, project_id,
+                                         binding_ids=[binding.id], references=references) is None

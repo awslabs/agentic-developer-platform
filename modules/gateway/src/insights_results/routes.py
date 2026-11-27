@@ -323,7 +323,9 @@ async def current_policy_access(db: AsyncSession, actor: TokenContext, project_i
     return await current_dependency_access(db, actor, project_id, identities)
 
 
-async def current_dependency_access(db: AsyncSession, actor: TokenContext, project_id: str, identities: list[dict], *, include_managed=False) -> bool:
+async def current_dependency_access(
+    db: AsyncSession, actor: TokenContext, project_id: str, identities: list[dict], *, include_managed=False, selection_identities=None
+) -> bool:
     profile_identities = [identity for identity in identities if identity["source_connection_id"] == "adp.profile"]
     if profile_identities and not await current_profile_access(db, actor, project_id, profile_identities):
         return False
@@ -361,7 +363,7 @@ async def current_dependency_access(db: AsyncSession, actor: TokenContext, proje
             return False
         selections = {
             (identity["record_type"], identity["record_id"])
-            for identity in identities
+            for identity in identities if selection_identities is None or identity in selection_identities
             if identity["source_connection_id"] == source and identity["record_type"] in get_args(KINDS)
         }
         if selections:
@@ -383,6 +385,12 @@ async def pipeline_policy_access(
         return False
     from src.internal.connector_context_routes import _latest_dependencies
 
+    try:
+        # Provider attempt metadata is display provenance; policy identities
+        # retain the complete canonical record ID and immutable revision.
+        references = [{field: reference[field] for field in results.projection.REFERENCE_FIELDS} for reference in references]
+    except (KeyError, TypeError):
+        return False
     connections = {binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id for binding in bindings}
     roots = [{
         "tenant_id": actor.org_id, "project_id": project_id,
@@ -413,12 +421,30 @@ async def pipeline_policy_access(
         for root in [*registered_roots, *references]:
             if root["source_connection_id"] not in connections:
                 return False
-            envelope = derive_current_envelope(realm, root, latest, cell.audience)
+            # Enforce the dependency limit for each record's reachable graph,
+            # rather than counting unrelated records on the same result page.
+            reachable = {}
+            pending = [root]
+            while pending:
+                key = descriptor_digest(pending.pop())
+                if key in reachable or key not in latest:
+                    continue
+                row = reachable[key] = latest[key]
+                if not isinstance(row.depends_on, list):
+                    return False
+                pending.extend(row.depends_on)
+            envelope = derive_current_envelope(realm, root, reachable, cell.audience)
             for identity in envelope["dependency_identities"]:
                 identities[tuple(identity[field] for field in results.projection.REFERENCE_FIELDS)] = identity
     except (PolicyScopeError, KeyError, TypeError, ValueError):
         return False
-    return not identities or await current_dependency_access(db, actor, project_id, list(identities.values()), include_managed=True)
+    # Native GitLab pipeline records are derived evidence, although "pipeline"
+    # is also a selectable source kind. Check source bindings at graph leaves;
+    # every contributing connection still requires current access.
+    selections = [identity for identity in identities.values() if not latest[descriptor_digest(identity)].depends_on]
+    return not identities or await current_dependency_access(
+        db, actor, project_id, list(identities.values()), include_managed=True, selection_identities=selections
+    )
 
 
 class PipelineSelectionRequiredError(Exception):
