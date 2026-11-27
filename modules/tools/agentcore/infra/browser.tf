@@ -108,6 +108,7 @@ resource "kubernetes_deployment" "browser" {
           image   = var.browser_service_image
           command = ["python3", "-m", "agentcore_tools.browser_http"]
           security_context {
+            run_as_non_root            = true
             allow_privilege_escalation = false
             capabilities { drop = ["ALL"] }
           }

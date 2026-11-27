@@ -32,7 +32,8 @@ def case(tmp_path):
     ]}
     desired = {"security_context": [{"run_as_non_root": True, "run_as_user": "1001", "run_as_group": "1001",
                                     "seccomp_profile": [{"type": "RuntimeDefault", "localhost_profile": None}]}],
-               "container": [{"name": "browser", "security_context": [{"allow_privilege_escalation": False,
+               "container": [{"name": "browser", "security_context": [{"run_as_non_root": True,
+                                                                         "allow_privilege_escalation": False,
                                                                          "capabilities": [{"drop": ["ALL"]}]}]}]}
     browser = resource(BROWSER, ["delete", "create"], {"spec": [{"template": [{"spec": [desired]}]}]})
     browser["change"]["before"] = deepcopy(attributes)
@@ -154,6 +155,19 @@ def test_fresh_plan_cannot_expand_recovery_or_skip_pod_security_fix(case, change
     else:
         browser["change"]["after"]["spec"][0]["template"][0]["spec"][0]["container"][0]["security_context"][0]["allow_privilege_escalation"] = True
     with pytest.raises(Refused):
+        inspect(case)
+
+
+@pytest.mark.parametrize("non_root", [False, None, "missing"])
+def test_container_override_cannot_bypass_pod_non_root_requirement(case, non_root):
+    desired = case["plan"]["resource_changes"][0]["change"]["after"]["spec"][0]["template"][0]["spec"][0]
+    assert desired["security_context"][0]["run_as_non_root"] is True
+    container_security = desired["container"][0]["security_context"][0]
+    if non_root == "missing":
+        container_security.pop("run_as_non_root")
+    else:
+        container_security["run_as_non_root"] = non_root
+    with pytest.raises(Refused, match="fixed Browser PodSecurity"):
         inspect(case)
 
 

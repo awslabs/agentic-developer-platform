@@ -139,6 +139,7 @@ def review(request, config, verifier, current, plan, variables, *, comparable):
             and str(security.get("run_as_group")) == "1001"
             and security.get("seccomp_profile") == [{"type": "RuntimeDefault", "localhost_profile": None}]
             and len(containers) == 1 and containers[0].get("name") == "browser"
+            and containers[0]["security_context"][0].get("run_as_non_root") is True
             and containers[0]["security_context"][0].get("allow_privilege_escalation") is False
             and containers[0]["security_context"][0].get("capabilities", [{}])[0].get("drop") == ["ALL"],
             "fixed Browser PodSecurity configuration required before recovery")
