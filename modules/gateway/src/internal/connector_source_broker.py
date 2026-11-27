@@ -1705,4 +1705,11 @@ async def read_page(
         if current != after:
             raise HTTPException(409, detail={"code": "stale_connector_context"})
         await register_story_page(db, current, operation_id, kind, result, limit, story_native_rows, parent_id)
+    elif (after["provider"], kind) in (("gitlab", "pipeline_detail"), ("github", "workflow_run")):
+        from src.internal.connector_pipeline_policy import register_pipeline_page
+
+        current = await read_context(handle, request, response, db, authorizer)
+        if current != after:
+            raise HTTPException(409, detail={"code": "stale_connector_context"})
+        await register_pipeline_page(db, current, operation_id, kind, result, limit, story_native_rows)
     return result
