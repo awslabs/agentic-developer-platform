@@ -166,7 +166,7 @@ def test_postgres_head_refusal_and_reupgrade_preserve_plan_and_publication(pg_ur
 
 
 @pytest.mark.asyncio
-async def test_postgres_outbox_sql_failure_keeps_tick_transaction_usable(pg_url, monkeypatch):
+async def test_postgres_outbox_sql_failure_keeps_tick_transaction_usable(pg_head_url, monkeypatch):
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     from src.orchestration import repository_binding, tick_handler
@@ -174,11 +174,10 @@ async def test_postgres_outbox_sql_failure_keeps_tick_transaction_usable(pg_url,
     from src.orchestration.models import OrchestrationFlow, OrchestrationTrackerPublication
     from src.orchestration.tracker_outbox import stage_tracker_publications
     from src.orchestration.tracker_provider import GitHubTrackerProvider
-    from tests.migrations.conftest_postgres import to_async_url, upgrade
+    from tests.migrations.conftest_postgres import to_async_url
     from tests.orchestration.test_tick_tracker_projection import _seed
 
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+    engine = create_async_engine(to_async_url(pg_head_url))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         await _seed(factory, states=["running"])

@@ -16,7 +16,7 @@ from src.admin.connections import oauth_apps
 from src.shared.identity import atlassian_client_registration
 from src.shared.models.oauth_setup import OAuthRecoveryJob, OAuthSetupState
 from tests.migrations.atlassian_worker_fixture import FileBackedTransport, initial_record
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 
 GATEWAY_ROOT = Path(__file__).resolve().parents[2]
 RUN_WORKER = """
@@ -73,9 +73,8 @@ def run_worker(*, ledger_path: Path, postgres_url: str, now: datetime, fail_repa
 
 
 @pytest.mark.asyncio
-async def test_packaged_setup_consumer_survives_failed_repair_and_restart(pg_url, monkeypatch, tmp_path, record_property):
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_packaged_setup_consumer_survives_failed_repair_and_restart(pg_head_url, monkeypatch, tmp_path, record_property):
+    engine = create_async_engine(to_async_url(pg_head_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     ledger_path = tmp_path / "independent-provider-ledger.json"
     ledger_path.write_text(json.dumps(initial_record()))
@@ -95,7 +94,7 @@ async def test_packaged_setup_consumer_survives_failed_repair_and_restart(pg_url
             job = await db.get(OAuthRecoveryJob, job_id)
             assert job.state == "pending" and job.last_error_category == "uncertain"
             first_restart = job.due_at + timedelta(seconds=1)
-        first = run_worker(ledger_path=ledger_path, postgres_url=to_async_url(pg_url), now=first_restart, fail_repair=True)
+        first = run_worker(ledger_path=ledger_path, postgres_url=to_async_url(pg_head_url), now=first_restart, fail_repair=True)
         assert first.returncode != 0 and "controlled failed SQL repair" in first.stderr
         assert "sentinel-not-a-user-token" not in first.stdout + first.stderr
         async with sessions() as db:
@@ -104,7 +103,7 @@ async def test_packaged_setup_consumer_survives_failed_repair_and_restart(pg_url
             assert job.state == "leased" and job.terminal_at is None and state.phase == "pending"
             failed_repair_state = job.state
         assert len(transport.read()["registration_requests"]) == 1
-        second = run_worker(ledger_path=ledger_path, postgres_url=to_async_url(pg_url), now=first_restart + timedelta(seconds=46))
+        second = run_worker(ledger_path=ledger_path, postgres_url=to_async_url(pg_head_url), now=first_restart + timedelta(seconds=46))
         assert second.returncode == 0, second.stderr
         assert json.loads(second.stdout) == {"status": "resolved"}
         assert "sentinel-not-a-user-token" not in second.stdout + second.stderr

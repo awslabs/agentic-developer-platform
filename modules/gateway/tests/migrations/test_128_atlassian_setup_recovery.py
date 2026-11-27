@@ -93,9 +93,8 @@ async def test_atlassian_setup_transactional_enqueue_and_leased_recovery(pg_url)
 
 
 @pytest.mark.asyncio
-async def test_tenant_policy_readback_is_pinned_fresh_and_isolated(pg_url):
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_tenant_policy_readback_is_pinned_fresh_and_isolated(pg_head_url):
+    engine = create_async_engine(to_async_url(pg_head_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with sessions() as db:

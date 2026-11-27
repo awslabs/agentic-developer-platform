@@ -35,12 +35,10 @@ def test_local_ledger_is_append_only_even_through_raw_sql():
         engine.dispose()
 
 
-def test_postgres_head_retains_immutable_security_evidence(pg_url):
-    from tests.migrations.conftest_postgres import upgrade
+def test_postgres_head_retains_immutable_security_evidence(pg_head_url):
     from tests.migrations.head_contract import GATEWAY_HEAD
 
-    upgrade(pg_url, "head")
-    engine = create_engine(pg_url)
+    engine = create_engine(pg_head_url)
     try:
         with engine.begin() as connection:
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD

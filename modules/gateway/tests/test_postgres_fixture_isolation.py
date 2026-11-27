@@ -26,19 +26,24 @@ def test_reexported_fixtures_share_one_server_per_worker_and_clean_up(tmp_path, 
             "        log.write('migrated\\n')\n"
             "fixtures.upgrade = upgrade\n"
         )
+    url_fixture = "pg_head_url" if migrated else "pg_url"
+    connection_fixture = "pg_head_connect as connect" if migrated else "connect"
     for index in range(4):
         (tmp_path / f"test_alias_{index}.py").write_text(
             "import json, os, pathlib, psycopg2\n"
-            f"from tests.migrations.conftest_postgres import pg_server, {'pg_head_url as pg_url' if migrated else 'pg_url'}\n"
-            "def test_isolated_database(pg_server, pg_url):\n"
-            "    with psycopg2.connect(pg_url) as connection:\n"
+            f"from tests.migrations.conftest_postgres import pg_server, {url_fixture}, {connection_fixture}\n"
+            f"def test_isolated_database(pg_server, {url_fixture}, connect):\n"
+            "    with connect(autocommit=False) as connection:\n"
             "        with connection.cursor() as cursor:\n"
             "            cursor.execute(\"SELECT to_regclass('leaked_data')\")\n"
             "            assert cursor.fetchone()[0] is None\n"
             "            cursor.execute('CREATE TABLE leaked_data (value integer)')\n"
             "            cursor.execute('INSERT INTO leaked_data VALUES (42)')\n"
+            f"    with psycopg2.connect({url_fixture}) as connection, connection.cursor() as cursor:\n"
+            "        cursor.execute('SELECT value FROM leaked_data')\n"
+            "        assert cursor.fetchall() == [(42,)]\n"
             f"    pathlib.Path('result-{index}.json').write_text(json.dumps(\n"
-            "        dict(worker=os.getpid(), server=pg_server.get_uri(), database=pg_url)))\n"
+            f"        dict(worker=os.getpid(), server=pg_server.get_uri(), database={url_fixture})))\n"
         )
     env = {
         **os.environ,
