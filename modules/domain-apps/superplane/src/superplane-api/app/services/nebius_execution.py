@@ -127,6 +127,9 @@ class IssueNebiusProvider(Provider):
         resolved, changed = await reconcile_failed_launch(self, observations)
         if resolved:
             return resolved, changed
+        resolved, changed = await reconcile_unstarted_hybrid(self, observations)
+        if resolved:
+            return resolved, changed
         return await reconcile_failed_step(self, observations)
 
     def finalizer(self):
@@ -465,6 +468,8 @@ class NebiusFinalizer(Finalizer):
     async def accounting_with_costs(self, operation, target, calls, assessment=None):
         result = self.accounting(operation, calls, assessment)
         result[self.provider.metadata_key] = self.provider.meta
+        if self.provider.meta.get("unstarted_hybrid_cost_unknown"):
+            result["release_permitted"] = False
         return result
 
     async def discover(self, operation, target, plan, calls):
@@ -720,6 +725,187 @@ async def capture_failed_launch_membership(provider, rows, statuses):
         "membership": sorted(resources),
     }
     await provider.save()
+
+
+def unused_cleanup_journal(rows):
+    return tuple(
+        sorted(
+            tuple(
+                row[key]
+                for key in (
+                    "idempotency_key",
+                    "operation_id",
+                    "org_id",
+                    "workspace_id",
+                    "operation_kind",
+                    "cluster_name",
+                    "request_id",
+                )
+            )
+            for row in rows
+        )
+    )
+
+
+async def unstarted_hybrid_absent(provider, *, inventory=None):
+    """Prove no hybrid submission and fresh compute absence; preserve all journals."""
+    context = provider.context
+    if any(
+        provider.meta.get(key)
+        for key in (
+            "steps",
+            "activations",
+            "nodes",
+            "cleanup_node_names",
+        )
+    ):
+        return False
+    rows = await context.journal()
+    bykind = {row["operation_kind"]: row for row in rows}
+    if (
+        len(bykind) != len(rows)
+        or not {"launch", "delete_cluster"} <= set(bykind)
+        or any(
+            kind not in {"launch", "delete_cluster"}
+            and not kind.startswith("cleanup-node-")
+            for kind in bykind
+        )
+        or any(not bykind[kind]["request_id"] for kind in ("launch", "delete_cluster"))
+        or any(
+            row["request_id"]
+            for kind, row in bykind.items()
+            if kind.startswith("cleanup-node-")
+        )
+    ):
+        return False
+    expected = {
+        step_key(context.record, step): step for step in admitted_steps(context.record)
+    }
+    journal = {row["idempotency_key"]: row for row in rows}
+    async with context.owner.operation_connect() as connection:
+        calls = await connection.fetch(
+            "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
+            context.record.operation_id,
+        )
+        if {call["idempotency_key"] for call in calls} != {
+            row["idempotency_key"] for row in rows
+        }:
+            return False
+        for call in calls:
+            step = expected.get(call["idempotency_key"])
+            row = journal[call["idempotency_key"]]
+            if (
+                step is None
+                or (call["org_id"], call["workspace_id"])
+                != (provider.scope["org_id"], provider.scope["workspace_id"])
+                or (call["provider"], call["operation_kind"], call["target"])
+                != (step.provider, step.operation_kind, step.target)
+                or (row["operation_kind"], row["cluster_name"])
+                != (call["operation_kind"], call["target"])
+            ):
+                return False
+        if await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM harness_allocation_resource WHERE org_id=$1 AND workspace_id=$2 AND allocation_id=$3 AND (provider<>$4 OR kind<>ALL($5::text[])))",
+            provider.scope["org_id"],
+            provider.scope["workspace_id"],
+            provider.scope["allocation_id"],
+            provider.compute_provider,
+            [kind for _, kind in provider.kinds.values()],
+        ):
+            return False
+    proof = unused_cleanup_journal(rows)
+    if getattr(provider, "unused_cleanup_proof", None) != proof:
+        # A terminal down response alone is insufficient. Read both original
+        # requests and a fresh complete provider listing before closing a step.
+        for kind in ("launch", "delete_cluster"):
+            if await provider.sky.status(bykind[kind]["request_id"]) not in {
+                "FAILED",
+                "SUCCEEDED",
+            }:
+                return False
+        if inventory is None:
+            inventory = await provider.inventory(fresh=True)
+        if any(inventory[kind] for kind in provider.kinds):
+            return False
+    # Provider instances live for one advisory-locked API invocation only.
+    # Recheck journals, workloads and authority even when reusing that proof.
+    async with context.owner.domain_connect() as connection:
+        if await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM controller_workload_submissions WHERE operation_id=$1 OR (org_id=$2 AND workspace_id=$3 AND allocation_id=$4))",
+            context.record.operation_id,
+            provider.scope["org_id"],
+            provider.scope["workspace_id"],
+            provider.scope["allocation_id"],
+        ):
+            return False
+    await context.verify()
+    provider.unused_cleanup_proof = proof
+    return True
+
+
+async def observe_unused_cleanup(provider, row):
+    if row["request_id"] or not await unstarted_hybrid_absent(provider):
+        return False
+    await record_unused_cleanup(provider, row)
+    return True
+
+
+async def record_unused_cleanup(provider, row):
+    await provider.context.runtime.observe(
+        idempotency_key=row["idempotency_key"],
+        outcome=CallOutcome.ABSENT,
+        detail="No hybrid submission; original terminal down and fresh compute absence",
+        provider_ref=None,
+    )
+
+
+async def reconcile_unstarted_hybrid(provider, observations):
+    """Close failed startup without inventing historical resources or spend."""
+    # AWS already has its own two-request empty-launch settlement proof.
+    # Extend that provider only when an unused cleanup intent needs resolution.
+    if len(observations) == 2 and provider.compute_provider != "nebius":
+        return False, False
+    byaction = {item["action"]: item for item in observations}
+    launch, down = byaction.get("launch", {}), byaction.get("down", {})
+    if (
+        launch.get("status") not in {"FAILED", "SUCCEEDED"}
+        or down.get("status") not in {"FAILED", "SUCCEEDED"}
+        or (launch["status"] == "SUCCEEDED" and not launch.get("observed"))
+        or (down["status"] == "SUCCEEDED" and not down.get("observed"))
+        or any(
+            item["status"] != "ABSENT"
+            for name, item in byaction.items()
+            if name not in {"launch", "down"}
+        )
+        or (launch["status"] == "SUCCEEDED" and len(observations) == 2)
+        or not await unstarted_hybrid_absent(provider)
+    ):
+        return False, False
+    if launch["status"] == "FAILED":
+        provider.meta["unstarted_hybrid_cost_unknown"] = True
+        await provider.save()
+    changed = False
+    for row in await provider.context.journal():
+        action = (
+            "down"
+            if row["operation_kind"] == "delete_cluster"
+            else row["operation_kind"]
+        )
+        if byaction[action]["status"] != "FAILED":
+            continue
+        async with provider.context.owner.operation_connect() as connection:
+            call = await read_call(connection, idempotency_key=row["idempotency_key"])
+        if call.outcome is CallOutcome.ABSENT:
+            continue
+        require(call.outcome is None, "Original failed request outcome changed")
+        await provider.context.runtime.observe(
+            idempotency_key=row["idempotency_key"],
+            outcome=CallOutcome.ABSENT,
+            detail="Original terminal failed request; no hybrid submission and fresh compute absence",
+            provider_ref=None,
+        )
+        changed = True
+    return True, changed
 
 
 async def reconcile_failed_launch(provider, observations):
@@ -1130,7 +1316,13 @@ async def submit(provider, action):
                 # down remains unresolved until the full resource finalizer.
                 continue
             require(
-                call is not None and call.outcome is CallOutcome.SUCCEEDED,
+                call is not None
+                and (
+                    call.outcome is CallOutcome.SUCCEEDED
+                    or kind.startswith("cleanup-node-")
+                    and previous.operation_kind.startswith("cleanup-node-")
+                    and call.outcome is CallOutcome.ABSENT
+                ),
                 "Observe the preceding original action before advancing",
             )
         require(
@@ -1183,6 +1375,7 @@ async def submit(provider, action):
         # before adding WireGuard; neither the signed tunnel scope nor the
         # provider allocation changes. Later steps retain the same collision check.
         provider.private_route_ips = await provider_private_routes(provider, inventory)
+    unused_cleanup = False
     if kind.startswith("cleanup-node-"):
         require(
             not any(inventory[k] for k in provider.kinds),
@@ -1235,8 +1428,15 @@ async def submit(provider, action):
                 response.status_code == 404,
                 "Delete the original UID-bound Kubernetes node before hybrid cleanup",
             )
+        unused_cleanup = await unstarted_hybrid_absent(provider, inventory=inventory)
+        if not unused_cleanup:
+            # Missing gateway prerequisites must fail before a new cleanup
+            # intent is committed. Existing uncertain intents remain intact.
+            gateway_command(plan, provider.scope, provider.meta, index, remove=True)
     await complete_submission(
-        lambda: submit_recorded(provider, selected, index),
+        lambda: submit_recorded(
+            provider, selected, index, unused_cleanup=unused_cleanup
+        ),
         deadline=min(
             context.operation.grant.lease.expires_at,
             plan.operation_deadline(context.operation),
@@ -1244,7 +1444,7 @@ async def submit(provider, action):
     )
 
 
-async def submit_recorded(provider, selected, index):
+async def submit_recorded(provider, selected, index, *, unused_cleanup=False):
     context, plan = provider.context, provider.plan
     kind = selected.operation_kind
     call = await context.runtime.record_intent(
@@ -1290,6 +1490,17 @@ async def submit_recorded(provider, selected, index):
         provider.observation = None
         return
     if kind.startswith(("wireguard-gateway-", "cleanup-node-")):
+        if kind.startswith("cleanup-node-"):
+            rows = await context.journal()
+            row = next(
+                row for row in rows if row["idempotency_key"] == call.idempotency_key
+            )
+            if unused_cleanup:
+                # Preflight proved absence before this no-effect intent. The
+                # only journal addition is the cleanup row just remembered.
+                await record_unused_cleanup(provider, row)
+                provider.unused_cleanup_proof = unused_cleanup_journal(rows)
+                return
         await gateway_submit(
             provider, call, index, remove=kind.startswith("cleanup-node-")
         )
@@ -1614,6 +1825,11 @@ async def status_for(provider, row):
         call = await read_call(connection, idempotency_key=row["idempotency_key"])
     if call and call.outcome is CallOutcome.SUCCEEDED:
         return "SUCCEEDED", None
+    if row["operation_kind"].startswith("cleanup-node-"):
+        if call and call.outcome is CallOutcome.ABSENT:
+            return "ABSENT", None
+        if not row["request_id"] and await observe_unused_cleanup(provider, row):
+            return "ABSENT", None
     if not row["request_id"]:
         return "UNKNOWN", None
     kind = row["operation_kind"]

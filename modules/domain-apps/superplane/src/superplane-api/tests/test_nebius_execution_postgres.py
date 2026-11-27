@@ -1727,26 +1727,34 @@ async def test_original_close_and_receipt_roll_back_together(nebius_run, monkeyp
     assert result["operation_state"] == "failed" and result["budget_released"]
 
 
-async def test_failed_launch_without_predown_handles_stays_unresolved(nebius_run):
+async def test_failed_launch_without_predown_handles_retains_unknown_cost(nebius_run):
+    from app.models.controller_workload_submission import ControllerWorkloadSubmission
+
     c = nebius_run
+    async with c.sessions.kw["bind"].begin() as connection:
+        await connection.run_sync(ControllerWorkloadSubmission.__table__.create)
     c.launch_status = "FAILED"
     await c.invoke("launch")
-    # Provider already cleaned up before our first owned inventory. Do not invent
-    # historical handles or an empty complete inventory to obtain settlement.
+    # Provider already cleaned up before our first owned inventory. Fresh absence
+    # may close the failed operation, but cannot establish historical zero spend.
     c.cloud.exists = False
     await c.invoke("down")
     result = await c.invoke()
-    assert result["operation_state"] == "running"
+    assert result["operation_state"] == "failed"
+    assert result["cleanup_confirmed"] and not result["budget_released"]
     async with c.connections.connect() as connection:
         assert (
             await connection.fetchval("SELECT count(*) FROM harness_allocation_seal")
-            == 0
+            == 1
         )
         assert (
             await connection.fetchval(
-                "SELECT stage FROM harness_provider_call_intent WHERE operation_kind='launch'"
+                "SELECT outcome FROM harness_provider_call_intent WHERE operation_kind='launch'"
             )
-            == "intended"
+        ).startswith("absent:")
+        assert (
+            await connection.fetchval("SELECT state FROM operation_budget_reservations")
+            == "retained"
         )
 
 
