@@ -107,7 +107,7 @@ export interface ProductAnswer {
 
 export async function askProductKnowledge(productId: string, question: string, signal?: AbortSignal): Promise<ProductAnswer> {
   const result = await apiClient.post<ProductAnswer>(`/agent-context/products/${encodeURIComponent(productId)}/explain`, {
-    question, max_items: 5, max_tokens: 4000, freshness_policy: 'current',
+    question, max_items: 5, max_tokens: 8192, freshness_policy: 'current',
   }, signal);
   if (!Array.isArray(result?.sections) || !result.coverage || result.sections.some(section =>
     !Array.isArray(section.claims) || section.claims.some(claim => typeof claim.text !== 'string'

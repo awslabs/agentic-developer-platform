@@ -15,7 +15,7 @@ import boto3
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import String, and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -842,6 +842,8 @@ async def native_delivery_access(db: AsyncSession, actor: TokenContext, product_
                 CredentialServiceDelegation.tenant_id == actor.org_id,
                 CredentialServiceDelegation.product_id == product_id,
                 CredentialServiceDelegation.project_id == project_id,
+                CredentialServiceDelegation.sources.cast(String).contains(json.dumps(source)),
+                CredentialServiceDelegation.operations.cast(String).contains('"product:read"'),
                 CredentialServiceDelegation.revoked_at.is_(None),
                 CredentialServiceDelegation.expires_at > datetime.now(UTC),
             )
@@ -1152,6 +1154,13 @@ async def read_product_story_trace(
                 statement = statement.where(columns.id == project_id)
             if model is UserCredential:
                 statement = statement.where(columns.id.in_(credential_ids))
+            if model is CredentialServiceDelegation:
+                # Human story access uses only native lineage/usage read grants.
+                # Collector leases must not invalidate a reader or exhaust its bound.
+                statement = statement.where(
+                    columns.operations.cast(String).contains('"product:read"'),
+                    or_(columns.sources.cast(String).contains('"adp.delivery"'), columns.sources.cast(String).contains('"adp.usage"')),
+                )
             if model is ProductProjectBinding:
                 statement = statement.where(columns.valid_to.is_(None))
             if model is ProductSourceBinding:

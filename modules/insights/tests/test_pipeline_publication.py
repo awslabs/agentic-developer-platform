@@ -117,6 +117,32 @@ class MemoryStorage:
 
 
 class PipelinePublicationTest(unittest.TestCase):
+    def test_independent_source_publications_keep_separate_monotonic_pointers(self):
+        from insights.pipelines.reader import PipelineReader
+        storage = MemoryStorage()
+        other = SOURCE_KEY.replace('"Tool":"gitlab"', '"Tool":"github"').replace('example-scope', '123')
+        versions = {}
+        for key, generation in ((SOURCE_KEY, 5), (other, 1), (SOURCE_KEY, 6), (other, 2)):
+            page = source_page(generation=generation)[0]
+            page["page"]["items"], page["policies"] = [], []
+            data, manifest = publisher.project_batch(
+                [page], tenant_id="example-tenant", project_id="example-project", cell_id="example-cell",
+                generation=generation, window=WINDOW, observed_at=WINDOW["end"], source_keys=[key])
+            version = publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+            pointer = publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+            self.assertEqual(pointer["dataset_version"], version)
+            self.assertEqual(pointer["sources"], [key])
+            versions[key] = version
+            with self.assertRaises(PermissionError):
+                publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: False)
+        self.assertNotEqual(versions[SOURCE_KEY], versions[other])
+        for key in (SOURCE_KEY, other):
+            result = PipelineReader(storage, "example-bucket", "secret").read(
+                tenant_id="example-tenant", viewer_id="viewer", product_id="product", project_id="example-project",
+                sources=[key], start=WINDOW["start"], end=WINDOW["end"], authorized=lambda: True)
+            self.assertEqual(result["coverage"]["sources"], [key])
+            self.assertEqual(result["items"], [])
+
     def test_real_mixed_github_export_publishes_only_pipeline_rows(self):
         from insights.pipelines.reader import PipelineReader
 

@@ -163,3 +163,49 @@ func TestDeploymentCommitRetainedUnderSameSealedRevision(t *testing.T) {
 		t.Fatalf("changed commit retained the original seal: %v", err)
 	}
 }
+
+func TestDeploymentContinuationPinsIdentitiesRatherThanMutableFields(t *testing.T) {
+	source := collection.Source{CellID: "cell", TenantID: "tenant", ProjectID: "project", Tool: "gitlab", ConnectionID: "source", Scope: "5", FeedMode: "repository.deployments.v1", BindingGeneration: 2}
+	listing := `[{"id":10,"status":"running"},{"id":13,"status":"running"}]`
+	read := func(kind string, page int, id string) (Page, error) {
+		if page != 1 {
+			return Page{}, collection.ErrIncomplete
+		}
+		if kind == "deployment" {
+			return Page{Payload: []byte(listing), SourceNativeID: "5", Complete: true}, nil
+		}
+		return Page{Payload: []byte(`{"id":` + id + `,"status":"success"}`), SourceNativeID: "5", Complete: true}, nil
+	}
+	job := collection.Job{PageLimit: 2, PageSize: 2}
+	first, _, cursor, err := collectDeploymentPages(source, job, "", read)
+	if err != nil || len(first.Allowed) != 1 || cursor == "" {
+		t.Fatalf("initial collection: %v %s", err, cursor)
+	}
+	listing = `[{"status":"success","id":10},{"id":13,"status":"success","user":{"last_activity_on":"2026-11-27"}}]`
+	resumed, _, next, err := collectDeploymentPages(source, job, cursor, read)
+	if err != nil || len(resumed.Allowed) != 1 || next != "" || !strings.HasPrefix(resumed.Allowed[0].Key.NativeID, "13:") {
+		t.Fatalf("mutable fields blocked continuation: %v %s %+v", err, next, resumed)
+	}
+	for _, changed := range []string{
+		`[{"id":13},{"id":10}]`, `[{"id":10},{"id":14}]`, `[{"id":10}]`, `[{"id":10},{"id":10}]`, `[{"id":10},{"id":13,"project_id":6}]`,
+	} {
+		listing = changed
+		denied, _, _, err := collectDeploymentPages(source, job, cursor, read)
+		if !errors.Is(err, collection.ErrIncomplete) || len(denied.Allowed) != 0 {
+			t.Fatalf("changed identities accepted: %s %v", changed, err)
+		}
+	}
+	// A legacy cursor cannot prove stable identities. Recollect from the start;
+	// do not silently drop earlier identities when upgrading its digest format.
+	var legacy deploymentCursor
+	if json.Unmarshal([]byte(cursor), &legacy) != nil {
+		t.Fatal("invalid cursor")
+	}
+	legacy.DigestVersion = ""
+	legacy.Page, legacy.ListingPage, legacy.StatusPage = 1, 7, 1
+	listing = `[{"id":10},{"id":13}]`
+	replay, _, migrated, err := collectDeploymentPages(source, job, legacy.encode(), read)
+	if err != nil || len(replay.Allowed) != 1 || !strings.HasPrefix(replay.Allowed[0].Key.NativeID, "10:") || !strings.Contains(migrated, `"digest_version":"ordered-ids-v1"`) {
+		t.Fatalf("legacy cursor did not restart safely: %v %s %+v", err, migrated, replay)
+	}
+}
