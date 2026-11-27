@@ -110,7 +110,8 @@ def stage(tmp_path):
             # Exercise the real top-level --update --dev-box-only config route.
             # Halt at the subsequent Terraform helper boundary, then use the
             # same rendered files in the actual module stage below.
-            for name in ('deploy-all.sh', 'deploy-prerequisites.sh', 'gateway-rollout.sh', 'load-deploy-config.sh'):
+            for name in ('deploy-all.sh', 'deploy-prerequisites.sh', 'gateway-rollout.sh', 'load-deploy-config.sh',
+                         'crew_dashboard_inputs.py'):
                 shutil.copy(ROOT / 'platform/scripts' / name, platform / name)
             (platform / 'terraform-update.sh').write_text('exit 79\n')
             shutil.copy(MODULE / 'scripts/prepare-config.py', scripts)

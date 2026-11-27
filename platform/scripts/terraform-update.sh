@@ -59,6 +59,7 @@ PY
   # the desired schedule setting independently so retries don't enable a schedule
   # the operator had intentionally disabled before this upgrade.
   if [ "$CONTEXT_MODULE" = gateway ]; then
+    PLAN_ARGS+=(${GATEWAY_CREW_ARGS[@]+"${GATEWAY_CREW_ARGS[@]}"})
     case "${PRODUCT_PROFILE_MODE:-}" in
       on) PLAN_ARGS+=(-var product_profile_enabled=true) ;;
       off) PLAN_ARGS+=(-var product_profile_enabled=false) ;;

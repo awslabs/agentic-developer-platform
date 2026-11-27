@@ -72,8 +72,6 @@ async def get_features(_current_user=Depends(get_current_user)):
             "assistant_ui": _is_enabled_strict("FEATURE_ASSISTANT_UI_ENABLED") and _is_enabled("FEATURE_CHAT_ENABLED"),
             "crew_dashboard": (
                 _is_enabled_strict("FEATURE_CREW_DASHBOARD")
-                and _is_enabled_strict("FEATURE_ASSISTANT_UI_ENABLED")
-                and _is_enabled("FEATURE_CHAT_ENABLED")
                 and _is_enabled_strict("CREW_PROXY_ENABLED")
                 and bool(os.environ.get("CREW_DASHBOARD_ORIGIN"))
             ),

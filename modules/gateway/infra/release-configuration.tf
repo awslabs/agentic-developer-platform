@@ -21,6 +21,10 @@ output "release_configuration" {
     cognito_custom_domain                        = var.cognito_custom_domain
     cost_center                                  = var.cost_center
     create_test_users                            = var.create_test_users
+    crew_dashboard_edge                          = var.crew_dashboard_edge
+    crew_dashboard_enabled                       = var.crew_dashboard_enabled
+    crew_dashboard_hostname                      = var.crew_dashboard_hostname
+    crew_dashboard_zone_id                       = var.crew_dashboard_zone_id
     enable_agent_context_sqs                     = var.enable_agent_context_sqs
     enable_api_gateway                           = var.enable_api_gateway
     enable_chat_logging                          = var.enable_chat_logging

@@ -98,6 +98,14 @@ future bindings for a fresh full-platform installation. Pass the same reviewed
 JSON on future published-release Dev Box updates; the launcher does not copy a dirty checkout's
 inputs. `--dev-box off` skips the module and cannot combine with its config.
 
+With `dashboard_enabled=true`, the installer also updates the existing gateway
+and frontend through their normal release checks. It creates the Crew dashboard
+edge through gateway Terraform, using CloudFront's hostname for a first setup,
+and reuses an existing configured Crew edge on updates. The selection and origin
+are retained for later upgrades. Dev Box works independently of the chat surface;
+the account's chat settings are preserved. Keep the release checkout and wait
+for the complete installer result before opening the Dev Box.
+
 The JSON's account, environment and region must match the active target before
 any provisioning. The release checkout retains rendered private inputs and the
 module's receipts under `.adp-dev-box/<env>/release`. The existing canonical
@@ -114,6 +122,15 @@ the JSON is rendered again. The config renderer leaves bootstrap mode omitted;
 the stage uses the live SSM selection and defaults to image only when absent.
 No recursive stage apply or manual second image command is needed for a
 first image-mode install.
+
+The image release can publish `crew-model-id` before the foundation exists.
+The installer verifies that pin against the selected account, model, image,
+profile and image source, then adopts only that parameter into the original
+foundation state before planning. Adoption leaves its live value, version and
+metadata unchanged; the normal plan adds the foundation ownership tags.
+Already-managed parameters follow ordinary Terraform updates, including an
+explicit model change. Conflicting pins are refused without overwriting them.
+The private release directory retains `crew-model-pin-adoption.json`.
 
 ## Owner setup and a real query
 

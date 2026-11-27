@@ -92,8 +92,8 @@ jobs:
       - name: Verify portable config and default Crew installation
         run: |
           # Config fixtures use real Terraform fmt; stage fixtures replace cloud/build commands.
-          ruff check modules/user-services/dev-box/scripts/prepare-config.py modules/user-services/dev-box/tests/test_prepare_config.py modules/user-services/dev-box/tests/test_stage_crew_image.py
-          python -m pytest -q modules/user-services/dev-box/tests/test_prepare_config.py modules/user-services/dev-box/tests/test_stage_crew_image.py
+          ruff check modules/user-services/dev-box/scripts/prepare-config.py modules/user-services/dev-box/scripts/adopt-crew-model-pin.py modules/user-services/dev-box/tests/test_prepare_config.py modules/user-services/dev-box/tests/test_stage_crew_image.py modules/user-services/dev-box/tests/test_adopt_crew_model_pin.py
+          python -m pytest -q modules/user-services/dev-box/tests/test_prepare_config.py modules/user-services/dev-box/tests/test_stage_crew_image.py modules/user-services/dev-box/tests/test_adopt_crew_model_pin.py
       - name: Validate private infrastructure with mock provider
         run: |
           terraform fmt -check -recursive modules/user-services/dev-box/infra
