@@ -24,7 +24,7 @@ ATLASSIAN_READS = frozenset({
 })
 STATELESS_READ_TOOLS = frozenset({
     "websearch___search", "websearch___answer", "knowledge___search", "knowledge___understand",
-    "knowledge___impact", "knowledge___browse", "knowledge___secure",
+    "knowledge___impact", "knowledge___browse", "knowledge___secure", "knowledge___explain",
 }) | ATLASSIAN_READS
 ATLASSIAN_WRITES = frozenset({
     "atlassian___create_jira_issue", "atlassian___update_jira_issue",
