@@ -169,6 +169,31 @@ def launch(monkeypatch, github, db_session_factory):
     return SimpleNamespace(call=call, runtime=runtime, checked=checked)
 
 
+async def test_normal_mention_records_event_required_by_product_aws_broker(db_session, github):
+    from src.agentauth.grants import AuthorityReference
+    from src.auth.product_aws_authority import worker_product_scope
+
+    assert github.binding.session_id is None
+    await resolve(db_session, github)
+    await db_session.commit()
+    # Repeated model requests must preserve the original attribution.
+    await resolve(db_session, github)
+    await db_session.commit()
+    grant = SimpleNamespace(
+        tenant_id=github.binding.tenant_id,
+        flow_id=github.binding.correlation_id,
+        authority=AuthorityReference(
+            kind="github_event",
+            reference_id=github.binding.correlation_id,
+            org_id=github.binding.tenant_id,
+            human_id=github.binding.root_human_id,
+        ),
+    )
+    run = await worker_product_scope(db_session, grant=grant, invocation_id=github.binding.run_id)
+    assert run.product_id == github.product["product_id"]
+    assert run.flow_id is None and run.parent_run_id == github.binding.correlation_id
+
+
 async def test_normal_mention_enforces_project_cap_and_is_visible_in_product_activity(
     test_client, app, db_session, source_member, github, meter, launch
 ):
