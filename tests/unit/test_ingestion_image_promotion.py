@@ -25,7 +25,7 @@ OLD, NEW = (PREFIX + 'sha256:' + c * 64 for c in ('a', 'b'))
 def document(target, image=OLD):
     kind, name, path, container = target
     spec = {'template': {'spec': {'containers': [{'name': container, 'image': image, 'env': [{'name': 'KEEP', 'value': 'yes'}]}]}}}
-    return {'kind': 'ScaledJob' if kind == 'scaledjob' else 'CronJob', 'metadata': {'resourceVersion': '7'},
+    return {'kind': 'ScaledJob' if kind == 'scaledjob' else 'CronJob', 'metadata': {'uid': name + '-uid', 'resourceVersion': '7'},
             'spec': {'jobTargetRef': spec} if kind == 'scaledjob' else {'schedule': '0 0 * * *', 'jobTemplate': {'spec': spec}}}
 
 
@@ -50,7 +50,8 @@ def test_all_targets_preflight_and_partial_failure_rollback(monkeypatch, tmp_pat
     monkeypatch.setattr(promotion, 'get', lambda kind, name: copy.deepcopy(live[name]))
     def apply(t, d, expected, candidate, dry_run=False):
         patch = promotion.image_patch(d, t[2], t[3], expected, candidate)
-        assert patch[0]['path'] == '/metadata/resourceVersion'
+        assert patch[0]['path'] == '/metadata/uid'
+        assert patch[1]['path'] == '/spec'
         calls.append((t[1], dry_run, candidate))
         if failure == 'preflight' and t[1] == 'vuln-scan':
             raise RuntimeError('preflight')
@@ -110,6 +111,27 @@ def test_stale_image_or_container_fails():
         promotion.image_patch(document(t, NEW), t[2], t[3], OLD, NEW)
     with pytest.raises(ValueError):
         promotion.image_patch(document(t), t[2], 'other', OLD, NEW)
+
+
+@pytest.mark.parametrize('change', ['status', 'replacement', 'image', 'environment', 'rollout'])
+def test_patch_allows_status_churn_but_rejects_replacement_and_configuration_changes(change):
+    target = promotion.TARGETS[2]
+    before = document(target)
+    patch = promotion.image_patch(before, target[2], target[3], OLD, NEW)
+    live = copy.deepcopy(before)
+    live['metadata']['resourceVersion'] = '8'
+    live['status'] = {'lastActiveTime': '2026-01-01T00:00:00Z'}
+    container = promotion.value_at(live, target[2].rsplit('/', 1)[0])
+    if change == 'replacement':
+        live['metadata']['uid'] = 'replacement-uid'
+    elif change == 'image':
+        container['image'] = NEW
+    elif change == 'environment':
+        container['env'] = [{'name': 'KEEP', 'value': 'changed'}]
+    elif change == 'rollout':
+        live['spec']['rollout'] = {'strategy': 'default'}
+    accepted = all(promotion.value_at(live, op['path']) == op['value'] for op in patch if op['op'] == 'test')
+    assert accepted is (change == 'status')
 
 
 @pytest.mark.parametrize('mode', ['built', 'unbuilt', 'denied', 'mixed', 'wrong-repo'])
