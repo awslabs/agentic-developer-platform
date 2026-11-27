@@ -331,7 +331,12 @@ resource "kubernetes_deployment_v1" "worker" {
     replicas = 1
     selector { match_labels = { app = "devlake-${var.cell_id}-worker" } }
     template {
-      metadata { labels = { app = "devlake-${var.cell_id}-worker" } }
+      metadata {
+        labels = { app = "devlake-${var.cell_id}-worker" }
+        # The singleton holds collection leases across provider pagination.
+        # Routine consolidation must not repeatedly interrupt those batches.
+        annotations = var.enable_dns_egress ? { "karpenter.sh/do-not-disrupt" = "true" } : {}
+      }
       spec {
         service_account_name = kubernetes_service_account_v1.worker[0].metadata[0].name
         node_selector        = var.enable_dns_egress ? { "eks.amazonaws.com/compute-type" = "auto" } : null
