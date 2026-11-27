@@ -56,6 +56,11 @@ variable "allowed_egress_cidrs" {
     error_message = "Specify bounded CIDRs for the selected Gateway, database, DNS and IAM endpoints."
   }
 }
+variable "enable_dns_egress" {
+  type        = bool
+  default     = false
+  description = "Use installed EKS Auto Mode DNS policies for the exact Gateway, STS and database hosts during ongoing collection."
+}
 variable "gateway_api_id" {
   type    = string
   default = ""
@@ -329,6 +334,7 @@ resource "kubernetes_deployment_v1" "worker" {
       metadata { labels = { app = "devlake-${var.cell_id}-worker" } }
       spec {
         service_account_name = kubernetes_service_account_v1.worker[0].metadata[0].name
+        node_selector        = var.enable_dns_egress ? { "eks.amazonaws.com/compute-type" = "auto" } : null
         security_context {
           run_as_non_root = true
           seccomp_profile { type = "RuntimeDefault" }
@@ -423,7 +429,7 @@ resource "kubernetes_deployment_v1" "worker" {
       }
     }
   }
-  depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.worker_egress]
+  depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.worker_egress, kubernetes_manifest.worker_dns_egress]
 }
 output "cell_worker_role_arn" {
   value = var.enabled ? aws_iam_role.worker[0].arn : null

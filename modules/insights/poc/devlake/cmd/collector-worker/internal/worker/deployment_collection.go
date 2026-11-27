@@ -118,7 +118,7 @@ func deploymentObservation(source collection.Source, deployment json.RawMessage,
 func collectDeployments(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source,
 	job collection.Job, generation int64, saved string) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, string, error) {
 	if !gateway.Claim.SourceRefresh {
-		return collection.Reconciled{}, nil, "", collection.ErrIncomplete
+		return collection.Reconciled{}, nil, "", traceError("deployment_page_121", collection.ErrIncomplete)
 	}
 	return collectDeploymentPages(source, job, saved, func(kind string, page int, id string) (Page, error) {
 		var response Page
@@ -136,7 +136,7 @@ func collectDeployments(ctx context.Context, gateway *Gateway, writer *sql.DB, s
 				}
 				return collection.NativePage{}, readErr
 			})
-		return response, err
+		return response, traceError("deployment_page_139", err)
 	})
 }
 
@@ -146,7 +146,7 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 	items := map[collection.NativeKey]collection.BatchItem{}
 	if source.FeedMode != "repository.deployments.v1" || readPage == nil ||
 		(source.Tool != "github" && source.Tool != "gitlab") || job.PageLimit < 2 || job.PageLimit > 5 || job.PageSize < 1 || job.PageSize > 100 {
-		return result, nil, "", collection.ErrIncomplete
+		return result, nil, "", traceError("deployment_page_149", collection.ErrIncomplete)
 	}
 	position := deploymentCursor{Kind: "deployment", Page: 1, FeedMode: source.FeedMode, FeedGeneration: source.BindingGeneration}
 	if saved != "" {
@@ -158,7 +158,7 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 			(position.Kind == "deployment" && (position.ListingPage != 0 || position.StatusPage != 0)) ||
 			(position.StatusPage > 0 && position.AfterID == "") ||
 			(position.AfterID != "" && len(position.ListDigest) != 64) {
-			return result, nil, "", collection.ErrIncomplete
+			return result, nil, "", traceError("deployment_page_161", collection.ErrIncomplete)
 		}
 		if position.Kind == "deployment_status" {
 			position.Page = position.ListingPage
@@ -170,7 +170,7 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 	read := func(kind string, page int, id string) (Page, error) {
 		used++
 		if used > job.PageLimit || page < 1 || page > 10000 {
-			return Page{}, collection.ErrIncomplete
+			return Page{}, traceError("deployment_page_173", collection.ErrIncomplete)
 		}
 		return readPage(kind, page, id)
 	}
@@ -179,23 +179,23 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 		if err != nil || listed.SourceNativeID != source.Scope ||
 			source.Tool == "github" && listed.SourceRepositoryURL == "" ||
 			source.Tool == "gitlab" && listed.SourceRepositoryURL != "" {
-			return result, nil, "", collection.ErrIncomplete
+			return result, nil, "", traceError("deployment_page_182", collection.ErrIncomplete)
 		}
 		fingerprint := sha256.Sum256(listed.Payload)
 		listDigest := hex.EncodeToString(fingerprint[:])
 		if position.ListDigest != "" && position.ListDigest != listDigest {
-			return result, nil, "", collection.ErrIncomplete
+			return result, nil, "", traceError("deployment_page_187", collection.ErrIncomplete)
 		}
 		var deployments []json.RawMessage
 		if json.Unmarshal(listed.Payload, &deployments) != nil || deployments == nil || len(deployments) > job.PageSize ||
 			!listed.Complete && len(deployments) != job.PageSize {
-			return result, nil, "", collection.ErrIncomplete
+			return result, nil, "", traceError("deployment_page_192", collection.ErrIncomplete)
 		}
 		found := position.AfterID == ""
 		for _, deployment := range deployments {
 			id, err := deploymentID(deployment, source, listed.SourceRepositoryURL)
 			if err != nil {
-				return result, nil, "", err
+				return result, nil, "", traceError("deployment_page_198", err)
 			}
 			if !found {
 				if id != position.AfterID {
@@ -224,23 +224,23 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 				observed, err := read(kind, statusPage, id)
 				if err != nil || observed.SourceNativeID != source.Scope ||
 					(source.Tool == "github" && observed.SourceRepositoryURL != listed.SourceRepositoryURL) {
-					return result, nil, "", collection.ErrIncomplete
+					return result, nil, "", traceError("deployment_page_227", collection.ErrIncomplete)
 				}
 				var statuses []json.RawMessage
 				if kind == "deployment_detail" {
 					if !observed.Complete || statusPage != 1 {
-						return result, nil, "", collection.ErrIncomplete
+						return result, nil, "", traceError("deployment_page_232", collection.ErrIncomplete)
 					}
 					statuses = []json.RawMessage{observed.Payload}
 				} else if json.Unmarshal(observed.Payload, &statuses) != nil || statuses == nil || len(statuses) > 10 {
-					return result, nil, "", collection.ErrIncomplete
+					return result, nil, "", traceError("deployment_page_236", collection.ErrIncomplete)
 				}
 				limit := job.PageSize
 				if limit > 10 {
 					limit = 10
 				}
 				if !observed.Complete && len(statuses) != limit {
-					return result, nil, "", collection.ErrIncomplete
+					return result, nil, "", traceError("deployment_page_243", collection.ErrIncomplete)
 				}
 				if len(statuses) == 0 && observed.Complete && statusPage == 1 {
 					statuses = []json.RawMessage{nil}
@@ -248,11 +248,11 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 				for _, status := range statuses {
 					record, item, err := deploymentObservation(source, deployment, status, listed.SourceRepositoryURL, observed.Commit)
 					if err != nil || items[item.Key].Revision != "" {
-						return result, nil, "", collection.ErrIncomplete
+						return result, nil, "", traceError("deployment_page_251", collection.ErrIncomplete)
 					}
 					total += len(record.Payload)
 					if total > 64*1024*1024 {
-						return result, nil, "", collection.ErrIncomplete
+						return result, nil, "", traceError("deployment_page_255", collection.ErrIncomplete)
 					}
 					result.Allowed = append(result.Allowed, record)
 					items[item.Key] = item
@@ -270,7 +270,7 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 			position.AfterID, position.StatusPage, position.ListDigest = id, 0, listDigest
 		}
 		if !found {
-			return result, nil, "", collection.ErrIncomplete
+			return result, nil, "", traceError("deployment_page_273", collection.ErrIncomplete)
 		}
 		position.AfterID, position.StatusPage, position.ListDigest = "", 0, ""
 		if listed.Complete {
@@ -281,5 +281,5 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 			return result, items, position.encode(), nil
 		}
 	}
-	return result, nil, "", collection.ErrIncomplete
+	return result, nil, "", traceError("deployment_page_284", collection.ErrIncomplete)
 }

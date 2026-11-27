@@ -21,7 +21,10 @@ func collectAndProcessNativeWindow(ctx context.Context, gateway *Gateway, writer
 	job collection.Job, generation int64, cursor string, refresh bool) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, string, error) {
 	raw, _, next, err := collectWindow(ctx, gateway, writer, source, job, generation, cursor, refresh)
 	if err != nil {
-		return collection.Reconciled{}, nil, "", err
+		return collection.Reconciled{}, nil, "", traceError("native_process_24", err)
+	}
+	if len(raw.Allowed) == 0 {
+		return raw, map[collection.NativeKey]collection.BatchItem{}, next, nil
 	}
 	var converted []collection.BatchItem
 	_, _, err = stageAndProcessNativeRows(ctx, writer, source, generation, gateway, raw.Allowed,
@@ -38,13 +41,13 @@ func collectAndProcessNativeWindow(ctx context.Context, gateway *Gateway, writer
 			return err
 		})
 	if err != nil {
-		return collection.Reconciled{}, nil, "", err
+		return collection.Reconciled{}, nil, "", traceError("native_process_41", err)
 	}
 	result := collection.Reconciled{Allowed: make([]collection.NativeRecord, 0, len(converted))}
 	items := make(map[collection.NativeKey]collection.BatchItem, len(converted))
 	for _, item := range converted {
 		if _, exists := items[item.Key]; exists {
-			return collection.Reconciled{}, nil, "", collection.ErrIncomplete
+			return collection.Reconciled{}, nil, "", traceError("native_process_47", collection.ErrIncomplete)
 		}
 		items[item.Key] = item
 		result.Allowed = append(result.Allowed, collection.NativeRecord{Key: item.Key, Revision: item.Revision, Payload: item.NativeBytes})
@@ -54,15 +57,22 @@ func collectAndProcessNativeWindow(ctx context.Context, gateway *Gateway, writer
 
 func collectAndProcessStory(ctx context.Context, gateway *Gateway, writer, reader *sql.DB, source collection.Source,
 	job collection.Job, generation int64) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, error) {
+	current, items, _, err := collectAndProcessStoryWindow(ctx, gateway, writer, reader, source, job, generation, "", false)
+	return current, items, err
+}
+
+func collectAndProcessStoryWindow(ctx context.Context, gateway *Gateway, writer, reader *sql.DB, source collection.Source,
+	job collection.Job, generation int64, cursor string, refresh bool) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, string, error) {
+
 	if !job.StoryHistory || source.Tool != "github" && source.Tool != "gitlab" {
-		return collection.Reconciled{}, nil, collection.ErrIncomplete
+		return collection.Reconciled{}, nil, "", traceError("native_process_58", collection.ErrIncomplete)
 	}
-	raw, normalized, err := collect(ctx, gateway, writer, source, job, generation)
+	raw, normalized, next, err := collectWindow(ctx, gateway, writer, source, job, generation, cursor, refresh)
 	if err != nil || len(raw.Allowed) == 0 {
-		return raw, normalized, err
+		return raw, normalized, next, traceError("native_process_62", err)
 	}
 	if err := collection.VerifyStoryRevisions(ctx, reader, source, gateway, normalized); err != nil {
-		return collection.Reconciled{}, nil, err
+		return collection.Reconciled{}, nil, "", traceError("native_process_65", err)
 	}
 	parents := make(map[collection.NativeKey]StoryParent)
 	for key, item := range normalized {
@@ -71,12 +81,12 @@ func collectAndProcessStory(ctx context.Context, gateway *Gateway, writer, reade
 		}
 		var review, parent sourceapi.Record
 		if json.Unmarshal(item.NormalizedBytes, &review) != nil || review.Story == nil {
-			return collection.Reconciled{}, nil, collection.ErrIncomplete
+			return collection.Reconciled{}, nil, "", traceError("native_process_74", collection.ErrIncomplete)
 		}
 		parentKey := key
 		parentKey.Kind, parentKey.NativeID = "story_merge", review.Story.ParentID
 		if json.Unmarshal(normalized[parentKey].NormalizedBytes, &parent) != nil || parent.Story == nil || parent.ID != review.Story.ParentID {
-			return collection.Reconciled{}, nil, collection.ErrIncomplete
+			return collection.Reconciled{}, nil, "", traceError("native_process_79", collection.ErrIncomplete)
 		}
 		parents[key] = StoryParent{ID: parent.ID, Number: parent.Story.NativeNumber}
 	}
@@ -109,7 +119,7 @@ func collectAndProcessStory(ctx context.Context, gateway *Gateway, writer, reade
 			return nil
 		})
 	if err != nil || nativeID == 0 {
-		return collection.Reconciled{}, nil, collection.ErrIncomplete
+		return collection.Reconciled{}, nil, "", traceError("native_process_112", collection.ErrIncomplete)
 	}
 	for _, record := range raw.Allowed {
 		origin, exists := origins[record.Key]
@@ -118,7 +128,7 @@ func collectAndProcessStory(ctx context.Context, gateway *Gateway, writer, reade
 		if !exists || !selected || origin.RawDataId == 0 || json.Unmarshal(item.NormalizedBytes, &decoded) != nil ||
 			decoded.Story == nil || decoded.Story.SourceID != source.Scope || decoded.ID != record.Key.NativeID ||
 			decoded.Kind != record.Key.Kind || decoded.Revision != record.Revision || string(decoded.Raw) != string(record.Payload) {
-			return collection.Reconciled{}, nil, collection.ErrIncomplete
+			return collection.Reconciled{}, nil, "", traceError("native_process_121", collection.ErrIncomplete)
 		}
 		item.NativeConnectionID = nativeID
 		item.RawDataOrigin = &origin
@@ -126,20 +136,19 @@ func collectAndProcessStory(ctx context.Context, gateway *Gateway, writer, reade
 		item.PolicyVersion = fmt.Sprint(gateway.Contexts[source].PolicyRevision)
 		normalized[record.Key] = item
 	}
-	return raw, normalized, nil
+	return raw, normalized, next, nil
 }
-
 func collectAndProcessGithub(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source,
 	job collection.Job, generation int64) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, error) {
 	result, items, _, err := collectAndProcessGithubWindow(ctx, gateway, writer, source, job, generation, "", false)
-	return result, items, err
+	return result, items, traceError("native_process_135", err)
 }
 
 func collectAndProcessGithubWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source,
 	job collection.Job, generation int64, cursor string, refresh bool) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, string, error) {
 	raw, normalized, next, err := collectWindow(ctx, gateway, writer, source, job, generation, cursor, refresh)
 	if err != nil {
-		return collection.Reconciled{}, nil, "", err
+		return collection.Reconciled{}, nil, "", traceError("native_process_142", err)
 	}
 	var actions []collection.NativeRecord
 	legacy := raw.Allowed[:0:0]
@@ -158,7 +167,7 @@ func collectAndProcessGithubWindow(ctx context.Context, gateway *Gateway, writer
 	}
 	groups, err := githubAttemptGroups(actions)
 	if err != nil {
-		return collection.Reconciled{}, nil, "", collection.ErrIncomplete
+		return collection.Reconciled{}, nil, "", traceError("native_process_161", collection.ErrIncomplete)
 	}
 	var converted []collection.BatchItem
 	for _, group := range groups {
@@ -182,13 +191,13 @@ func collectAndProcessGithubWindow(ctx context.Context, gateway *Gateway, writer
 				return nil
 			})
 		if err != nil {
-			return collection.Reconciled{}, nil, "", err
+			return collection.Reconciled{}, nil, "", traceError("native_process_185", err)
 		}
 	}
 	raw.Allowed = legacy
 	for _, item := range converted {
 		if _, exists := normalized[item.Key]; exists {
-			return collection.Reconciled{}, nil, "", collection.ErrIncomplete
+			return collection.Reconciled{}, nil, "", traceError("native_process_191", collection.ErrIncomplete)
 		}
 		normalized[item.Key] = item
 		raw.Allowed = append(raw.Allowed, collection.NativeRecord{Key: item.Key, Revision: item.Revision, Payload: item.NativeBytes})

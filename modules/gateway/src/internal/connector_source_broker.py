@@ -1342,13 +1342,15 @@ async def provider_page(
                 ):
                     raise ValueError()
                 base = "https://api.github.com/repos/" + owner + "/" + name + "/actions/runs"
+                # One run per page allows all five supported attempts to fit.
+                call_limit = 11 if limit == 1 else 5
                 calls, total_bytes = 0, 0
                 deadline = time.monotonic() + 30
 
                 async def actions_read(url, *, params=None):
                     nonlocal calls, total_bytes
                     remaining = deadline - time.monotonic()
-                    if calls >= 5 or remaining <= 0:
+                    if calls >= call_limit or remaining <= 0:
                         raise HTTPException(409, detail={"code": "collection_incomplete"})
                     calls += 1
                     try:
@@ -1556,10 +1558,14 @@ async def read_page(
         or kind == "deployment_detail"
         and page != 1
         or limit
-        != (
-            min(job.request["page_size"], 10)
-            if (binding.provider, kind) in (("gitlab", "pipeline_detail"), ("github", "workflow_run"), ("github", "deployment_status"))
-            else job.request["page_size"]
+        not in (
+            (1, min(job.request["page_size"], 10))
+            if (binding.provider, kind) == ("github", "workflow_run")
+            else (
+                min(job.request["page_size"], 10)
+                if (binding.provider, kind) in (("gitlab", "pipeline_detail"), ("github", "workflow_run"), ("github", "deployment_status"))
+                else job.request["page_size"],
+            )
         )
         or operation.request.get("read_count", 0) >= job.request["page_limit"]
     ):

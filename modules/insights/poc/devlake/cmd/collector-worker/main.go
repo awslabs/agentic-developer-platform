@@ -72,7 +72,7 @@ func run(arguments []string, output, errors io.Writer, gatewayFactory func(strin
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			if err := worker.Poll(ctx, config, gateway, open, 15*time.Second); err != nil {
-				fmt.Fprintln(errors, "collection_failed")
+				fmt.Fprintln(errors, "collection_failed", worker.FailureStage(err))
 				return 1
 			}
 			return 0
@@ -81,7 +81,7 @@ func run(arguments []string, output, errors io.Writer, gatewayFactory func(strin
 		defer cancel()
 		result, err := worker.Run(ctx, config, gateway, open)
 		if err != nil {
-			fmt.Fprintln(errors, "collection_failed")
+			fmt.Fprintln(errors, "collection_failed", worker.FailureStage(err))
 			return 1
 		}
 		if json.NewEncoder(output).Encode(result) != nil {

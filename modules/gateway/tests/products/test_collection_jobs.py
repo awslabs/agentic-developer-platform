@@ -305,6 +305,9 @@ async def test_source_refresh_continuation_claim_and_readback(test_client, two_s
         "items": 5,
         "continuation_cursor": json.dumps({"kind": "issue", "page": 6, "until": claim["window_end"]}),
     }
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+    job.request = {**job.request, "story_publication_required": True}
+    await db_session.commit()
     assert (await test_client.post(path + "/finish", json={**partial, "batch_id": None, "items": None})).status_code == 422
     finished = await test_client.post(path + "/finish", json=partial)
     assert finished.status_code == 200, finished.text
@@ -317,6 +320,11 @@ async def test_source_refresh_continuation_claim_and_readback(test_client, two_s
     assert datetime.fromisoformat(observed.json()["backfill"]["cutoff"]) == datetime.fromisoformat(selected["body"]["cutoff"])
     assert (await test_client.post(path + "/finish", json=partial)).status_code == 200
     assert (await test_client.post(path + "/export", json=lease)).status_code == 409
+    # Old partial story jobs must not monopolize publication recovery either.
+    job.request = {**job.request, "story_publication_required": True}
+    await db_session.commit()
+    pickup = await test_client.post("/internal/v1/collection-jobs/pickup", json={"cell_id": "cell-one"})
+    assert pickup.status_code == 200 and pickup.json() == {"job": None}
 
     resumed = {
         **selected,

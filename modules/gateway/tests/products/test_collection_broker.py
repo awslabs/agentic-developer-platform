@@ -878,7 +878,8 @@ async def test_github_app_broker_denies_cross_tenant_or_owner_before_token(bound
 
 
 @pytest.mark.asyncio
-async def test_github_actions_read_uses_only_selected_repository_and_attempts():
+@pytest.mark.parametrize("limit,attempt_count", [(10, 2), (1, 5)])
+async def test_github_actions_read_uses_only_selected_repository_and_attempts(limit, attempt_count):
     connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
     binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
     selected = {"id": 42, "owner": {"id": 27, "login": "example-org"}, "name": "ci-repo", "full_name": "example-org/ci-repo", "private": False}
@@ -893,33 +894,29 @@ async def test_github_actions_read_uses_only_selected_repository_and_attempts():
         assert request.url.host == "api.github.com" and request.headers["Authorization"] == "Bearer fixture-only"
         path = request.url.path
         if path == root:
-            assert dict(request.url.params) == {"per_page": "10", "page": "1"}
-            return httpx.Response(200, json={"total_count": 1, "workflow_runs": [{"id": 91, "run_attempt": 2, "repository": {"id": 42}}]})
-        if path in (root + "/91/attempts/1", root + "/91/attempts/2"):
+            assert dict(request.url.params) == {"per_page": str(limit), "page": "1"}
+            return httpx.Response(200, json={"total_count": 1, "workflow_runs": [{"id": 91, "run_attempt": attempt_count, "repository": {"id": 42}}]})
+        if path in [root + f"/91/attempts/{a}" for a in range(1, attempt_count + 1)]:
             attempt = int(path[-1])
             return httpx.Response(200, json={"id": 91, "run_attempt": attempt, "repository": {"id": 42}, "name": "CI", "status": "completed"})
-        if path in (root + "/91/attempts/1/jobs", root + "/91/attempts/2/jobs"):
+        if path in [root + f"/91/attempts/{a}/jobs" for a in range(1, attempt_count + 1)]:
             attempt = int(path.split("/")[-2])
             assert dict(request.url.params) == {"per_page": "100", "page": "1"}
             return httpx.Response(200, json={"total_count": 1, "jobs": [{"id": attempt + 100, "run_id": 91, "run_attempt": attempt}]})
         raise AssertionError(f"unexpected provider URL: {request.url}")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
-        result = await provider_page(binding, connection, None, "workflow_run", 1, 10, client=client, github_client=github)
+        result = await provider_page(binding, connection, None, "workflow_run", 1, limit, client=client, github_client=github)
         runs = json.loads(base64.b64decode(result["payload"]))["workflow_runs"]
         assert result["complete"] and runs[0]["attempts"][0]["jobs"][0]["id"] == 101
-        assert [path for path, _ in calls] == [
-            root,
-            root + "/91/attempts/1",
-            root + "/91/attempts/1/jobs",
-            root + "/91/attempts/2",
-            root + "/91/attempts/2/jobs",
+        assert [path for path, _ in calls] == [root] + [
+            path for a in range(1, attempt_count + 1) for path in (root + f"/91/attempts/{a}", root + f"/91/attempts/{a}/jobs")
         ]
         assert "fixture-only" not in result["payload"]
         binding.native_id = "43"
         with pytest.raises(HTTPException):
-            await provider_page(binding, connection, None, "workflow_run", 1, 10, client=client, github_client=github)
-        assert len(calls) == 5
+            await provider_page(binding, connection, None, "workflow_run", 1, limit, client=client, github_client=github)
+        assert len(calls) == 1 + 2 * attempt_count
 
 
 @pytest.mark.asyncio
@@ -1055,7 +1052,8 @@ async def test_broker_read_budget_and_current_authority(test_client, db_session,
 
 
 @pytest.mark.asyncio
-async def test_actions_page_route_reuses_selected_source_and_shared_budget(test_client, db_session, app, two_sources, monkeypatch):
+@pytest.mark.parametrize("limit", [1, 10])
+async def test_actions_page_route_reuses_selected_source_and_shared_budget(test_client, db_session, app, two_sources, monkeypatch, limit):
     _, _, claim = await admit(test_client, two_sources)
     github = next(context for context in claim["contexts"] if context["grant_id"] == two_sources["body"]["grant_ids"][1])
     resolved = await test_client.post("/internal/v1/connector-contexts/resolve", json=github)
@@ -1068,11 +1066,11 @@ async def test_actions_page_route_reuses_selected_source_and_shared_budget(test_
     invalid = await test_client.get(prefix + "100")
     assert invalid.status_code == 409 and provider.await_count == 0
     for _ in range(5):
-        page = await test_client.get(prefix + "10")
+        page = await test_client.get(prefix + str(limit))
         assert page.status_code == 200, page.text
-    assert (await test_client.get(prefix + "10")).status_code == 409
+    assert (await test_client.get(prefix + str(limit))).status_code == 409
     assert provider.await_count == 5
-    assert all(call.args[2:5] == (None, "workflow_run", 1) and call.args[5] == 10 for call in provider.await_args_list)
+    assert all(call.args[2:5] == (None, "workflow_run", 1) and call.args[5] == limit for call in provider.await_args_list)
 
 
 @pytest.mark.asyncio
