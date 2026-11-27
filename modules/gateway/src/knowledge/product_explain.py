@@ -2,8 +2,9 @@
 
 import hashlib
 import json
+import math
 import re
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from datetime import UTC, datetime
@@ -290,6 +291,9 @@ async def _collect_claims(body, context_db, gateway_db, actor, product_id, resul
                 coverage=section["coverage"],
             )
             if claim:
+                # Section titles carry intent absent from terse section prose.
+                # Use them for selection only; preserve the cited answer text.
+                claim["_retrieval_title"] = section.get("title", "")
                 if guide_count < 50 and section.get("record_id"):
                     annotation = await understanding_corrections.read(context_db, actor.org_id, product_id, section["record_id"])
                     if annotation["corrections"]:
@@ -334,8 +338,34 @@ def _partial_coverage(coverage):
     )
 
 
+def _retrieval_terms(value):
+    # Small inflection normalization keeps the fallback dependency-free. These
+    # are retrieval terms only: returned claims and evidence remain unchanged.
+    forms = {
+        "repo": "repository",
+        "repositories": "repository",
+        "retrieval": "retrieve",
+        "retrieving": "retrieve",
+        "searchable": "search",
+        "enforcement": "enforce",
+        "generation": "generate",
+        "generating": "generate",
+        "calculation": "calculate",
+        "calculating": "calculate",
+        "saved": "save",
+        "saving": "save",
+    }
+    terms = []
+    for term in re.findall(r"[a-z0-9]+", value.lower()):
+        term = forms.get(term, term)
+        if len(term) > 4 and term.endswith("s") and not term.endswith("ss"):
+            term = term[:-1]
+        terms.append(term)
+    return terms
+
+
 def _rank_claims(claims, question=""):
-    words = set(re.findall(r"[a-z0-9_]+", question.lower())) - {
+    words = set(_retrieval_terms(question)) - {
         "a",
         "an",
         "and",
@@ -364,13 +394,25 @@ def _rank_claims(claims, question=""):
         "where",
         "which",
         "with",
+        "would",
+        "become",
     }
 
-    # Rank within each source before the existing fair source interleave.
-    # Evidence text/identities and the conservative output bound remain intact.
+    # Distinctive terms beat ubiquitous Product vocabulary; length normalization
+    # prevents a long overview winning simply by mentioning more query words.
+    documents = [_retrieval_terms(claim["text"]) for claim in claims]
+    titles = [set(_retrieval_terms(claim.get("_retrieval_title", ""))) for claim in claims]
+    frequencies = Counter(term for terms, title in zip(documents, titles) for term in set(terms) | title)
+    weights = {term: math.log(1 + (len(claims) - count + 0.5) / (count + 0.5)) for term, count in frequencies.items()}
+    average_length = sum(map(len, documents)) / max(1, len(documents)) or 1
+    scores = {}
+    for claim, terms, title in zip(claims, documents, titles):
+        counts = Counter(terms)
+        length_penalty = 1.2 * (0.25 + 0.75 * len(terms) / average_length)
+        scores[id(claim)] = sum(weights.get(term, 0) * (2.2 * counts[term] / (counts[term] + length_penalty) + 2 * (term in title)) for term in words)
+
     def relevance(claim):
-        tokens = set(re.findall(r"[a-z0-9_]+", claim["text"].lower()))
-        return len(words & tokens)
+        return scores[id(claim)]
 
     claims = sorted(claims, key=relevance, reverse=True)
     groups = {}
@@ -378,7 +420,7 @@ def _rank_claims(claims, question=""):
         groups.setdefault(claim["source_id"], deque()).append(claim)
     ranked = []
     while groups:
-        for source_id in sorted(groups):
+        for source_id in sorted(groups, key=lambda source: (-relevance(groups[source][0]), source)):
             ranked.append(groups[source_id].popleft())
             if not groups[source_id]:
                 del groups[source_id]
@@ -391,6 +433,7 @@ def _bound_claims(claims, body, model_token_limit):
     used_bytes = 0
     omissions = {"items": 0, "tokens": 0}
     for claim in _rank_claims(claims, body.question):
+        claim = {key: value for key, value in claim.items() if key != "_retrieval_title"}
         size = len(json.dumps(claim, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         if len(selected) >= body.max_items:
             omissions["items"] += 1
