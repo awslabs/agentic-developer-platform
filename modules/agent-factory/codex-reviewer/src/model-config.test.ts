@@ -43,7 +43,8 @@ for (const host of ['reviewer', 'developer'] as const) {
     } finally {
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
-      await rm(directory, { recursive: true, force: true });
+      // SDK teardown kills the CLI without awaiting exit; plugin writes can race rm.
+      await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     }
   });
 }
