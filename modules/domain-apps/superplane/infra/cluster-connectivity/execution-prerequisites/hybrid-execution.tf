@@ -100,16 +100,18 @@ resource "aws_iam_policy" "hybrid" {
         ]
         Condition = { StringEquals = { "aws:RequestedRegion" = var.region } }
       }
-      ], local.activation_cleanup_window == null ? [] : [{
-        # AWS has no per-activation ARN/tag authorization for deletion. The
-        # regional permission is absent unless an explicit time window is set.
+      ], [{
+        # Install cleanup with activation creation so ordinary runs need no IAM
+        # update. AWS has no per-activation ARN/tag authorization for deletion.
+        # Temporary installations may still select an explicit time window.
         Sid    = "DeleteRecordedRegionalActivation", Effect = "Allow"
         Action = "ssm:DeleteActivation", Resource = "*"
-        Condition = {
-          StringEquals          = { "aws:RequestedRegion" = var.region }
+        Condition = merge({
+          StringEquals = { "aws:RequestedRegion" = var.region }
+          }, local.activation_cleanup_window == null ? {} : {
           DateGreaterThanEquals = { "aws:CurrentTime" = local.activation_cleanup_window.starts_at }
           DateLessThan          = { "aws:CurrentTime" = local.activation_cleanup_window.ends_at }
-        }
+        })
     }])
   })
   lifecycle {

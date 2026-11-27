@@ -103,6 +103,11 @@ that gateway. After gateway creation, set this root's `connection_name` and
 `hybrid_execution` using these actual identities, then review the two additive
 policy/attachment resources. This composition avoids creating the unrelated
 native-role and singleton SSM-document resources from the original root.
+For repeatable workloads, omit `hybrid_execution.activation_cleanup_window`:
+setup grants regional activation cleanup together with activation creation.
+An existing temporary window requires one reviewed policy update to remove it;
+subsequent workload runs need no IAM expiry extension. Native request, ownership
+and budget validation remain unchanged.
 Preserve existing native/other-connection state and inputs. No AWS
 regional compute prerequisites are needed for an all-Nebius run.
 

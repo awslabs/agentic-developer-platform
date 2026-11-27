@@ -68,10 +68,21 @@ run "existing_hybrid_identity_only" {
       jsondecode(aws_iam_policy.hybrid[0].policy).Statement[4].Condition.StringEquals["aws:RequestTag/superplane-workspace"] == var.hybrid_execution.workspace_id &&
       toset(jsondecode(aws_iam_policy.hybrid[0].policy).Statement[5].NotResource) == toset(["arn:aws:ssm:*:*:*", "arn:aws:ec2:*:*:*", "arn:aws:ecs:*:*:*"]) &&
       jsondecode(aws_iam_policy.hybrid[0].policy).Statement[6].Condition.StringEquals["ssm:resourceTag/superplane-workspace"] == var.hybrid_execution.workspace_id &&
-      !contains([for statement in jsondecode(aws_iam_policy.hybrid[0].policy).Statement : statement.Sid], "DeleteRecordedRegionalActivation") &&
       jsondecode(aws_iam_policy.hybrid[0].policy).Statement[5].Condition.StringEquals["aws:RequestedRegion"] == var.region
     )
     error_message = "Activation tags and managed-node cleanup must bind the workspace; unsupported activation ARN scoping must not be invented."
+  }
+  assert {
+    condition = (
+      length(jsondecode(aws_iam_policy.hybrid[0].policy).Statement) == 9 &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[8].Sid == "DeleteRecordedRegionalActivation" &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[8].Effect == "Allow" &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[8].Action == "ssm:DeleteActivation" &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[8].Resource == "*" &&
+      keys(jsondecode(aws_iam_policy.hybrid[0].policy).Statement[8].Condition) == ["StringEquals"] &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[8].Condition.StringEquals["aws:RequestedRegion"] == var.region
+    )
+    error_message = "Hybrid setup must include regional activation cleanup without a per-run expiry or additional IAM actions."
   }
 }
 
