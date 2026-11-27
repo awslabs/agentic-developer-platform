@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ProductExplore } from '@/components/knowledge/ProductExplore';
@@ -28,6 +28,25 @@ const architecture: ProductMap = {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(getProductMap).mockResolvedValue(architecture);
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+it.each([
+  ['https://adp.example/gitlab/tenant/product/coach', 'https://adp.example/gitlab/tenant/product/coach/-/blob/rev-a/src/service.py#L2'],
+  ['https://gitlab.com/team/subgroup/coach', 'https://gitlab.com/team/subgroup/coach/-/blob/rev-a/src/service.py#L2'],
+  ['https://unrelated.example/gitlab/team/coach', null],
+  ['https://user:password@adp.example/gitlab/team/coach', null],
+])('links an indexed file through its supported repository host: %s', async (sourceUrl, expected) => {
+  vi.stubGlobal('location', new URL('https://adp.example'));
+  vi.mocked(getProductMap).mockResolvedValue({ ...architecture,
+    groups: architecture.groups.map(group => ({ ...group, source_url: sourceUrl })),
+  });
+  render(<ProductExplore productId="product-a" />);
+  await userEvent.click(await screen.findByRole('button', { name: 'start symbol' }));
+  const link = screen.queryByRole('link', { name: 'Open file at indexed revision' });
+  if (expected) expect(link).toHaveAttribute('href', expected);
+  else expect(link).not.toBeInTheDocument();
 });
 
 it('uses keyboard-accessible component buttons, follows supported calls and shows qualified evidence', async () => {
