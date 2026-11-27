@@ -1,141 +1,130 @@
-"""Bind GitLab deployment observations to both broker-verified response snapshots."""
+"""Bind deployment observations to the exact bytes returned by the source broker."""
 
 import base64
 import hashlib
 import json
+import re
 
 from fastapi import HTTPException
-from sqlalchemy import select
 
-from src.products.connector_policy import descriptor_digest
-from src.products.models import ConnectorEvidenceDependency, ProductOperation
-
-MAX_PAGE_BYTES = 8 * 1024 * 1024
+from src.internal.connector_pipeline_policy import register_verified_identities
+from src.products.models import ProductOperation
 
 
-def _invalid_constant(value):
-    raise ValueError("invalid JSON constant")
+def encoded(value):
+    # Match encoding/json for the collector's compact native observation.
+    return (
+        json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+        .encode()
+    )
 
 
-def compact_native_json(raw):
-    """Match encoding/json's RawMessage compaction without reserializing numbers."""
+def compact(raw):
+    # Preserve JSON string/number spelling; encoding/json compacts RawMessage this way.
     text = raw.decode("utf-8")
-    json.loads(text, parse_constant=_invalid_constant)
-    result = []
-    quoted = escaped = False
-    for char in text:
-        if quoted:
-            result.append(char)
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                quoted = False
-        elif char == '"':
-            quoted = True
-            result.append(char)
-        elif char not in " \t\r\n":
-            result.append(char)
-    compact = "".join(result)
-    for char, replacement in (("<", r"\u003c"), (">", r"\u003e"), ("&", r"\u0026"), ("\u2028", r"\u2028"), ("\u2029", r"\u2029")):
-        compact = compact.replace(char, replacement)
-    return compact.encode("utf-8")
-
-
-def _deployment_id(row, source):
-    value = row.get("id") if isinstance(row, dict) else None
-    if type(value) is not int or not 0 < value < 2**63 or "project_id" in row and str(row["project_id"]) != source["record_id"]:
-        raise ValueError("foreign deployment")
-    return str(value)
-
-
-def deployment_observation_identity(source, listing, detail):
-    listed, observed = json.loads(listing), json.loads(detail)
-    identifier = _deployment_id(listed, source)
-    if _deployment_id(observed, source) != identifier or not isinstance(observed.get("status"), str) or not observed["status"]:
-        raise ValueError("invalid deployment detail")
-    # Preserve listing and detail independently: a deployment may change between reads.
-    payload = (
-        b'{"provider":"gitlab","source_native_id":'
-        + json.dumps(source["record_id"]).encode()
-        + b',"source_repository_url":null,"deployment":'
-        + compact_native_json(listing)
-        + b',"status":'
-        + compact_native_json(detail)
-        + b"}"
+    json.loads(text)
+    text = re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda match: match[1] or "", text)
+    return (
+        text.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+        .encode()
     )
-    revision = hashlib.sha256(payload).hexdigest()
-    return {**source, "record_type": "deployment_observation", "record_id": f"{identifier}:{identifier}:{revision[:16]}", "record_revision": revision}
 
 
-async def register_gitlab_deployment_page(db, current, operation_id, kind, result, limit, native_rows, deployment_id=None):
-    from src.internal.connector_context_routes import _latest_dependencies
+def deployment_identities(current, kind, result, limit):
+    source = current["source_selections"][0]
+    provider = current["provider"]
+    payload_bytes = base64.b64decode(result["payload"], validate=True)
+    payload = json.loads(payload_bytes)
+    repository = result.get("source_repository_url") if provider == "github" else None
+    if provider == "gitlab" and kind == "deployment_detail":
+        deployment_bytes = payload_bytes
+        deployment, statuses = payload, [(payload, payload_bytes)]
+    elif provider == "github" and kind == "deployment_status":
+        from src.internal.connector_source_broker import story_native_rows
 
-    (source,) = current["source_selections"]
-    operation = await db.scalar(
-        select(ProductOperation)
-        .where(ProductOperation.tenant_id == current["tenant_id"], ProductOperation.id == operation_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+        deployment_bytes = base64.b64decode(result["deployment"], validate=True)
+        deployment = json.loads(deployment_bytes)
+        if not isinstance(payload, list) or len(payload) > min(limit, 10):
+            raise ValueError("invalid deployment statuses")
+        statuses = story_native_rows(payload_bytes, min(limit, 10)) or ([(None, b"null")] if result["complete"] else [])
+        if not repository or deployment.get("repository_url") != repository:
+            raise ValueError("foreign deployment repository")
+    else:
+        raise ValueError("unsupported deployment page")
+    identifier = deployment.get("id")
     if (
-        current["provider"] != "gitlab"
-        or current["purpose"] != "collection"
-        or operation is None
+        type(identifier) is not int
+        or not 0 < identifier < 2**63
+        or result["source_native_id"] != source["record_id"]
+        or provider == "gitlab"
+        and str(deployment.get("project_id", source["record_id"])) != source["record_id"]
+    ):
+        raise ValueError("foreign deployment")
+    commit = json.loads(base64.b64decode(result["commit"], validate=True)) if result.get("commit") else None
+    if commit is not None and (
+        provider != "github" or commit.get("sha") != deployment.get("sha") or commit.get("url") != repository + "/commits/" + deployment["sha"]
+    ):
+        raise ValueError("foreign deployment commit")
+    candidates = [(source, [])]
+    for status, status_bytes in statuses:
+        status_id = identifier if status is None else status.get("id")
+        if (
+            type(status_id) is not int
+            or not 0 < status_id < 2**63
+            or provider == "gitlab"
+            and (status_id != identifier or not status.get("status"))
+            or provider == "github"
+            and status is not None
+            and (status.get("deployment_url") != repository + "/deployments/" + str(identifier) or not status.get("state"))
+        ):
+            raise ValueError("foreign deployment status")
+        observation = (
+            b'{"provider":'
+            + encoded(provider)
+            + b',"source_native_id":'
+            + encoded(source["record_id"])
+            + b',"source_repository_url":'
+            + encoded(repository)
+            + b',"deployment":'
+            + compact(deployment_bytes)
+            + b',"status":'
+            + compact(status_bytes)
+        )
+        if commit is not None:
+            observation += b',"commit":' + compact(base64.b64decode(result["commit"], validate=True))
+        revision = hashlib.sha256(observation + b"}").hexdigest()
+        identity = {
+            **source,
+            "record_type": "deployment_observation",
+            "record_id": f"{identifier}:{status_id}:{revision[:16]}",
+            "record_revision": revision,
+        }
+        candidates.append((identity, [source]))
+    # The collector combines these same verified bytes, rather than the earlier list snapshot.
+    result["deployment"] = base64.b64encode(deployment_bytes).decode()
+    return candidates
+
+
+async def register_deployment_page(db, current, operation_id, kind, result, limit):
+    operation = await db.get(ProductOperation, (current["tenant_id"], operation_id), populate_existing=True)
+    if (
+        operation is None
         or operation.operation != "collectConnectorSource"
         or operation.state != "running"
         or operation.lease_owner != current["attempt_id"]
     ):
         raise HTTPException(409, detail={"code": "stale_connector_context"})
     try:
-        payload = base64.b64decode(result["payload"], validate=True)
-        if len(payload) > MAX_PAGE_BYTES or result.get("source_native_id") != source["record_id"]:
-            raise ValueError("foreign deployment source")
-        if kind == "deployment":
-            listed = {}
-            for row, raw in native_rows(payload, limit):
-                identifier = _deployment_id(row, source)
-                if identifier in listed:
-                    raise ValueError("duplicate deployment")
-                listed[identifier] = base64.b64encode(raw).decode()
-            # Only the current listing page is needed by the collector; bound this cache.
-            operation.request = {**operation.request, "gitlab_deployment_policy_page": {"source": source, "listed": listed}}
-            await db.commit()
-            return
-        if kind != "deployment_detail":
-            raise ValueError("unsupported deployment page")
-        cached = operation.request.get("gitlab_deployment_policy_page", {})
-        if not cached or deployment_id not in cached.get("listed", {}):
-            # Standalone detail reads still work, but cannot authorize an unobserved pair.
-            return
-        if cached.get("source") != source:
-            raise ValueError("deployment source changed")
-        listing = base64.b64decode(cached["listed"][deployment_id], validate=True)
-        if _deployment_id(json.loads(payload), source) != deployment_id:
-            raise ValueError("wrong deployment detail")
-        root = deployment_observation_identity(source, listing, payload)
-    except (ValueError, KeyError, TypeError, UnicodeError):
+        candidates = deployment_identities(current, kind, result, limit)
+    except (ValueError, TypeError, KeyError, AttributeError):
         raise HTTPException(409, detail={"code": "source_read_unavailable"}) from None
-    candidates = [(source, []), (root, [source])]
-    latest = await _latest_dependencies(db, current["tenant_id"], current["project_id"], current["cell_id"], [source, root])
-    for identity, parents in candidates:
-        existing = latest.get(descriptor_digest(identity))
-        if existing is not None:
-            if existing.state != "active":
-                raise HTTPException(409, detail={"code": "policy_denied"})
-            continue
-        db.add(
-            ConnectorEvidenceDependency(
-                tenant_id=current["tenant_id"],
-                project_id=current["project_id"],
-                cell_id=current["cell_id"],
-                identity_hash=descriptor_digest(identity),
-                revision=1,
-                identity=identity,
-                policy_refs=[],
-                depends_on=parents,
-                state="active",
-            )
-        )
-    await db.commit()
+    await register_verified_identities(db, current, candidates)

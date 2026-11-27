@@ -56,6 +56,28 @@ func TestDeploymentObservationsRetainStatusRevisionsAndRejectForeignScope(t *tes
 	}
 }
 
+func TestDeploymentUsesBrokerVerifiedDetailAndMatchesPolicyIdentity(t *testing.T) {
+	source := collection.Source{CellID: "cell", TenantID: "tenant", ProjectID: "project", Tool: "gitlab", ConnectionID: "source", Scope: "42", FeedMode: "repository.deployments.v1", BindingGeneration: 1}
+	detail := []byte(`{ "id":91,"project_id":42,"status":"success","name":"é <&" }`)
+	read := func(kind string, page int, id string) (Page, error) {
+		if kind == "deployment" {
+			return Page{Payload: []byte(`[{"id":91,"status":"running"}]`), SourceNativeID: "42", Complete: true}, nil
+		}
+		return Page{Payload: detail, Deployment: detail, SourceNativeID: "42", Complete: true}, nil
+	}
+	result, _, cursor, err := collectDeploymentPages(source, collection.Job{PageLimit: 2, PageSize: 10}, "", read)
+	if err != nil || len(result.Allowed) != 1 || cursor != "" {
+		t.Fatalf("verified detail not collected: %v", err)
+	}
+	if result.Allowed[0].Revision != "8185576f6a510f5315d72c1923c933d184ef33b94181647e4c6b96ffb1a4fe0e" {
+		t.Fatalf("native bytes differ from broker policy: %s", result.Allowed[0].Payload)
+	}
+	detail = []byte(`{"id":92,"project_id":42,"status":"success"}`)
+	if _, _, _, err := collectDeploymentPages(source, collection.Job{PageLimit: 2, PageSize: 10}, "", read); err == nil {
+		t.Fatal("detail from a different listing ID was accepted")
+	}
+}
+
 func TestDeploymentCursorRejectsForeignFeedAndMalformedNestedPageBeforeRead(t *testing.T) {
 	source := collection.Source{Tool: "github", FeedMode: "repository.deployments.v1", BindingGeneration: 2}
 	gateway := &Gateway{Claim: Claim{SourceRefresh: true}}

@@ -1170,6 +1170,7 @@ async def provider_page(
     close_github = False
     source_repository_url = None
     deployment_commit = None
+    deployment_detail = None
     try:
         if not 1 <= page <= 10000 or not 1 <= limit <= 100 or binding.provider == "linear" and page > 5:
             raise ValueError()
@@ -1256,6 +1257,7 @@ async def provider_page(
                 deadline = time.monotonic() + 30
                 detail, _ = await bounded_read(client, base, headers=headers_auth)
                 selected = json.loads(detail)
+                deployment_detail = detail
                 if selected.get("id") != int(deployment_id) or selected.get("repository_url") != source_repository_url:
                     raise ValueError()
                 remaining = deadline - time.monotonic()
@@ -1502,6 +1504,8 @@ async def provider_page(
         result = {"payload": base64.b64encode(payload).decode(), "complete": complete, "private": private}
         if source_repository_url is not None:
             result.update(source_native_id=binding.native_id, source_repository_url=source_repository_url)
+        if deployment_detail is not None:
+            result["deployment"] = base64.b64encode(deployment_detail).decode()
         if deployment_commit is not None:
             result["commit"] = base64.b64encode(deployment_commit).decode()
         return result
@@ -1698,20 +1702,20 @@ async def read_page(
             "jira_seen_tokens": stored_request.get("jira_seen_tokens", []) + ([next_token] if next_token else []),
         }
         await db.commit()
-    if kind.startswith("story_"):
+    if (after["provider"], kind) in (("gitlab", "deployment_detail"), ("github", "deployment_status")):
+        from src.internal.connector_deployment_policy import register_deployment_page
+
+        current = await read_context(handle, request, response, db, authorizer)
+        if current != after:
+            raise HTTPException(409, detail={"code": "stale_connector_context"})
+        await register_deployment_page(db, current, operation_id, kind, result, limit)
+    elif kind.startswith("story_"):
         from src.internal.connector_story_policy import register_story_page
 
         current = await read_context(handle, request, response, db, authorizer)
         if current != after:
             raise HTTPException(409, detail={"code": "stale_connector_context"})
         await register_story_page(db, current, operation_id, kind, result, limit, story_native_rows, parent_id)
-    elif after["provider"] == "gitlab" and kind in ("deployment", "deployment_detail"):
-        from src.internal.connector_deployment_policy import register_gitlab_deployment_page
-
-        current = await read_context(handle, request, response, db, authorizer)
-        if current != after:
-            raise HTTPException(409, detail={"code": "stale_connector_context"})
-        await register_gitlab_deployment_page(db, current, operation_id, kind, result, limit, story_native_rows, deployment_id)
     elif (after["provider"], kind) in (("gitlab", "pipeline_detail"), ("github", "workflow_run"), ("github", "repository")):
         from src.internal.connector_pipeline_policy import register_pipeline_page
 
