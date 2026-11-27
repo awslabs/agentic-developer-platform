@@ -3904,10 +3904,17 @@ async def test_controller_tick_recovers_run_activation_without_owner_or_rebootst
         instance = await db.scalar(select(DevBoxInstance))
         instance.enrollment_public_key = b"already-attested-enrollment-key"
     monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", "false")
-    template = LaunchTemplate("lt", "4", "us-east-1", image_id="ami-approved", revision="r1",
-                              profile_revision="crew-r1", source_revision="a" * 40,
-                              gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:api/dev",
-                              crew_model_id="example-model")
+    template = LaunchTemplate(
+        "lt",
+        "4",
+        "us-east-1",
+        image_id="ami-approved",
+        revision="r1",
+        profile_revision="crew-r1",
+        source_revision="a" * 40,
+        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:api/dev",
+        crew_model_id="example-model",
+    )
 
     class Owned(Instance):
         def describe_instances(self, **kwargs):

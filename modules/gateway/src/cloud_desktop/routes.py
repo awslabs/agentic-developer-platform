@@ -1026,17 +1026,25 @@ async def change_state(
         if box.status != "stopped" or box.observed_state != "stopped" or box.auth_readiness not in ("unknown", "fenced") or disk is None:
             raise HTTPException(409, "Stop and verify the owned workspace before replacement")
         previous_template = await db.get(DevBoxTemplate, box.template_id)
-        template = await db.scalar(
-            select(DevBoxTemplate)
-            .where(
-                DevBoxTemplate.name == previous_template.name,
-                DevBoxTemplate.profile == box.profile,
-                DevBoxTemplate.approved.is_(True),
+        template = (
+            await db.scalar(
+                select(DevBoxTemplate)
+                .where(
+                    DevBoxTemplate.name == previous_template.name,
+                    DevBoxTemplate.profile == box.profile,
+                    DevBoxTemplate.approved.is_(True),
+                )
+                .order_by(DevBoxTemplate.revision.desc(), DevBoxTemplate.id)
             )
-            .order_by(DevBoxTemplate.revision.desc(), DevBoxTemplate.id)
-        ) if previous_template else None
-        if (template is None or template.instance_size not in policy.allowed_sizes
-                or not 0 < template.disk_gb <= policy.max_disk_gb or template.disk_gb < disk.size_gb):
+            if previous_template
+            else None
+        )
+        if (
+            template is None
+            or template.instance_size not in policy.allowed_sizes
+            or not 0 < template.disk_gb <= policy.max_disk_gb
+            or template.disk_gb < disk.size_gb
+        ):
             raise HTTPException(403, "Replacement template or retained workspace capacity is not permitted")
         growth_gb = max(template.disk_gb - previous_template.disk_gb, 0)
         if growth_gb:

@@ -3358,11 +3358,20 @@ async def test_replace_uses_new_approved_image_and_preserves_owned_workspace(dat
         if revision == "r1":
             previous.image_ref, previous.tools_revision = "ami-upgraded", "tools-new"
         else:
-            db.add(DevBoxTemplate(id=template_id, name=previous.name, revision=revision, profile=previous.profile,
-                                  instance_size=previous.instance_size, disk_gb=previous.disk_gb,
-                                  image_ref="ami-upgraded", tools_revision="tools-new", approved=True))
-    upgraded = replace(launch_template, revision=revision, image_id="ami-upgraded", profile_revision="crew-new",
-                       source_revision="b" * 40)
+            db.add(
+                DevBoxTemplate(
+                    id=template_id,
+                    name=previous.name,
+                    revision=revision,
+                    profile=previous.profile,
+                    instance_size=previous.instance_size,
+                    disk_gb=previous.disk_gb,
+                    image_ref="ami-upgraded",
+                    tools_revision="tools-new",
+                    approved=True,
+                )
+            )
+    upgraded = replace(launch_template, revision=revision, image_id="ami-upgraded", profile_revision="crew-new", source_revision="b" * 40)
     response = http.post(f"/cloud-desktops/{identifier}/replace", headers={"Idempotency-Key": "upgrade-replace"})
     assert response.status_code == 202, response.text
     async with database() as db:
@@ -3384,9 +3393,16 @@ async def test_replace_uses_new_approved_image_and_preserves_owned_workspace(dat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("replacement", [
-    {"disk_gb": 20}, {"disk_gb": 60}, {"instance_size": "large"}, {"disk_gb": 40, "max_storage_gb": 35},
-], ids=["cannot-shrink-workspace", "per-disk-limit", "instance-size-policy", "total-storage-limit"])
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        {"disk_gb": 20},
+        {"disk_gb": 60},
+        {"instance_size": "large"},
+        {"disk_gb": 40, "max_storage_gb": 35},
+    ],
+    ids=["cannot-shrink-workspace", "per-disk-limit", "instance-size-policy", "total-storage-limit"],
+)
 async def test_replace_refuses_incompatible_template_without_switching_generation(database, monkeypatch, replacement):
     http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
     identifier = setup["desktop_id"]
@@ -3396,9 +3412,18 @@ async def test_replace_refuses_incompatible_template_without_switching_generatio
         box = await db.get(DevBox, identifier)
         previous = await db.get(DevBoxTemplate, box.template_id)
         original = (box.template_id, box.template_revision, box.machine_generation)
-        db.add(DevBoxTemplate(id="incompatible-template", name=previous.name, revision="r2", profile=previous.profile,
-                              instance_size=replacement.get("instance_size", previous.instance_size),
-                              disk_gb=replacement.get("disk_gb", previous.disk_gb), image_ref="ami-upgraded", approved=True))
+        db.add(
+            DevBoxTemplate(
+                id="incompatible-template",
+                name=previous.name,
+                revision="r2",
+                profile=previous.profile,
+                instance_size=replacement.get("instance_size", previous.instance_size),
+                disk_gb=replacement.get("disk_gb", previous.disk_gb),
+                image_ref="ami-upgraded",
+                approved=True,
+            )
+        )
         if "max_storage_gb" in replacement:
             (await db.get(DevBoxPolicy, "p1")).max_storage_gb = replacement["max_storage_gb"]
     response = http.post(f"/cloud-desktops/{identifier}/replace", headers={"Idempotency-Key": "refused-upgrade"})
