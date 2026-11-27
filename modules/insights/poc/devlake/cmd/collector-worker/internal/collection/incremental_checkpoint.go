@@ -59,9 +59,22 @@ func PlanPersistedIncremental(ctx context.Context, writer, sealedReader *sql.DB,
 		ExpectedCursor: previousCursor, NextCursor: plan.ProposedCursor}, nil
 }
 
+// CheckpointReadError reports only a fixed validation stage. Database errors,
+// source identities and cursor contents never enter collector diagnostics.
+type CheckpointReadError struct{ stage string }
+
+func (e *CheckpointReadError) Error() string { return e.DiagnosticStage() }
+func (e *CheckpointReadError) Unwrap() error { return ErrIncomplete }
+func (e *CheckpointReadError) DiagnosticStage() string {
+	if e.stage == "" {
+		return "checkpoint"
+	}
+	return "checkpoint_" + e.stage
+}
+
 func ReadVerifiedCheckpoint(ctx context.Context, writer, sealedReader *sql.DB, source Source) (*string, error) {
 	if writer == nil || sealedReader == nil || source.CellID == "" {
-		return nil, ErrIncomplete
+		return nil, &CheckpointReadError{stage: "context"}
 	}
 	var cursor, batchID string
 	err := writer.QueryRowContext(ctx,
@@ -70,12 +83,15 @@ func ReadVerifiedCheckpoint(ctx context.Context, writer, sealedReader *sql.DB, s
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
-	if err != nil || cursor == "" || !batchIDPattern.MatchString(batchID) {
-		return nil, ErrIncomplete
+	if err != nil {
+		return nil, &CheckpointReadError{stage: "query"}
+	}
+	if cursor == "" || !batchIDPattern.MatchString(batchID) {
+		return nil, &CheckpointReadError{stage: "reference"}
 	}
 	sealed, readErr := LoadSealedBatch(ctx, sealedReader, source.CellID, batchID)
 	if readErr != nil {
-		return nil, ErrIncomplete
+		return nil, &CheckpointReadError{stage: "sealed_batch"}
 	}
 	if !containsSourceKey(sealed.SourceKeys, SourceCheckpointKey(source)) {
 		found := false
@@ -83,7 +99,7 @@ func ReadVerifiedCheckpoint(ctx context.Context, writer, sealedReader *sql.DB, s
 			found = found || belongsToSources(item.Key, []Source{source})
 		}
 		if !found {
-			return nil, ErrIncomplete
+			return nil, &CheckpointReadError{stage: "source"}
 		}
 	}
 	return &cursor, nil

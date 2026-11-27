@@ -27,6 +27,10 @@ func FailureStage(err error) string {
 	if errors.As(err, &batch) {
 		return batch.DiagnosticStage()
 	}
+	var checkpoint *collection.CheckpointReadError
+	if errors.As(err, &checkpoint) {
+		return checkpoint.DiagnosticStage()
+	}
 	return "pickup"
 }
 

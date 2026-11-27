@@ -7,6 +7,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -209,5 +210,67 @@ func TestPersistedIncrementalPlansFromSealedHistoryWithoutAdvancingCursor(t *tes
 	generation.generation = 3
 	if _, _, err := plan(&expiringAuthority{revokeAt: 6}, false); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("revoked source planned: %v", err)
+	}
+}
+
+func TestVerifiedCheckpointDiagnosticsKeepInvalidEvidenceClosed(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	batches, sources := domainBatches(t, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
+	const privateCursor = "private-cursor-and-payload"
+	for _, scenario := range []struct {
+		name, stage string
+	}{
+		{"missing database", "checkpoint_context"},
+		{"query unavailable", "checkpoint_query"},
+		{"invalid reference", "checkpoint_reference"},
+		{"missing sealed evidence", "checkpoint_sealed_batch"},
+		{"foreign source", "checkpoint_source"},
+		{"no checkpoint", ""},
+		{"verified checkpoint", ""},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			source := sources[0]
+			if scenario.name == "foreign source" {
+				source.Scope = "private-foreign-scope"
+			}
+			fixture := &domainFixture{batches: batches}
+			if scenario.name == "missing sealed evidence" {
+				fixture.batches = nil
+			}
+			reader := sql.OpenDB(domainConnector{fixture})
+			defer reader.Close()
+			checkpoint := &receiptConnector{sourceKey: SourceCheckpointKey(source), cursor: privateCursor, batchID: batches[0].BatchID}
+			if scenario.name == "invalid reference" {
+				checkpoint.batchID = "private-invalid-batch"
+			}
+			if scenario.name == "no checkpoint" {
+				checkpoint.cursor = ""
+			}
+			writer := sql.OpenDB(checkpoint)
+			defer writer.Close()
+			selectedWriter := writer
+			if scenario.name == "missing database" {
+				selectedWriter = nil
+			}
+			if scenario.name == "query unavailable" {
+				writer.Close()
+			}
+			cursor, err := ReadVerifiedCheckpoint(context.Background(), selectedWriter, reader, source)
+			if scenario.stage == "" {
+				if err != nil || (scenario.name == "no checkpoint" && cursor != nil) ||
+					(scenario.name == "verified checkpoint" && (cursor == nil || *cursor != privateCursor)) {
+					t.Fatalf("valid continuation changed: %v", err)
+				}
+				return
+			}
+			var diagnostic interface{ DiagnosticStage() string }
+			if cursor != nil || !errors.Is(err, ErrIncomplete) || !errors.As(err, &diagnostic) || diagnostic.DiagnosticStage() != scenario.stage {
+				t.Fatalf("invalid evidence was accepted or lost diagnostic %s: %v", scenario.stage, err)
+			}
+			if strings.Contains(err.Error(), "private-") {
+				t.Fatal("checkpoint details leaked into diagnostics")
+			}
+		})
 	}
 }
