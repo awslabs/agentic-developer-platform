@@ -390,7 +390,7 @@ class IssueNebiusProvider(Provider):
         )
         return item
 
-    async def observe_node(self, index):
+    async def observe_node(self, index, *, include_document=False):
         managed = await self.managed(index)
         if managed is None:
             return None
@@ -442,7 +442,9 @@ class IssueNebiusProvider(Provider):
         }
         self.meta["nodes"][str(index)] = result
         await self.save()
-        return result
+        # Preparation can use this same fresh, validated read. Do not persist
+        # the document or reuse it across execution requests.
+        return (result, node) if include_document else result
 
 
 class NebiusFinalizer(Finalizer):

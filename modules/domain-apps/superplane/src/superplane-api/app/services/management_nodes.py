@@ -282,13 +282,11 @@ def evidence(receipt):
 
 
 async def prepare(provider, index):
-    receipt = await provider.observe_node(index)
-    if receipt is None:
+    observed = await provider.observe_node(index, include_document=True)
+    if observed is None:
         return False
+    receipt, node = observed
     original = evidence(receipt)
-    response = await owned_read(provider, receipt["name"])
-    require(response.status_code == 200)
-    node = response.json()
     validate_node(node, original)
     labels = node["metadata"].get("labels", {})
     wanted = {
@@ -413,12 +411,11 @@ def validate_pod_range(document, receipt, pool):
 
 async def pod_range(provider, index):
     pool = provider.plan.hybrid["remote_pod_cidr"]
-    receipt = await provider.observe_node(index)
-    if receipt is None:
+    observed = await provider.observe_node(index, include_document=True)
+    if observed is None:
         return None
-    current = await owned_read(provider, receipt["name"])
-    require(current.status_code == 200)
-    validate_node(current.json(), evidence(receipt))
+    receipt, node = observed
+    validate_node(node, evidence(receipt))
     response = await request(
         provider.context, "GET", "/apis/cilium.io/v2/ciliumnodes/" + receipt["name"]
     )
