@@ -58,6 +58,22 @@ export default function ClaudeSetup() {
           Owns ScriptDownloadList and ConnectCliPanel (Issue #4159). */}
       <SetupInstructions />
 
+      <Card>
+        <CardTitle>GitLab CLI setup (optional)</CardTitle>
+        <div className="mt-2 text-sm space-y-2 text-gray-700 dark:text-gray-300">
+          <p>
+            If your deployment provides GitLab, install Git and <code>glab</code> 1.125.0 or newer on your computer
+            before <code>adp login</code>. ADP configures GitLab access automatically. If already signed in,
+            run <code>adp gitlab setup</code>.
+          </p>
+          <p>
+            The managed Dev Box includes Git and glab and configures them when you open its enrolled shell.
+            Use the HTTPS clone URL from your Product&apos;s GitLab home. See the{' '}
+            <a href="https://docs.gitlab.com/editor_extensions/gitlab_cli/" className="underline">GitLab CLI installation documentation</a>.
+          </p>
+        </div>
+      </Card>
+
       {/* Troubleshooting */}
       <Card>
         <CardTitle>Troubleshooting</CardTitle>

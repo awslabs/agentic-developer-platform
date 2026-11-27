@@ -163,13 +163,17 @@ those tests only when that lifecycle is intended.
    SSH** instructions. They include OpenSSH (with `ssh-keygen`), AWS CLI v2, the
    Session Manager plugin, normal `adp login`/`adp status`, and
    `adp devbox ssh-config <box-name-or-id>` / `adp devbox ssh <box-name-or-id>`.
+   For SSH-only use, local Claude Code, Codex and Node.js are unnecessary.
    The guest already has the tools, and its managed wrapper provides the
    enrolled host's model binding; a guest `adp login` or tool reinstallation is
-   unnecessary.
-4. Run a bounded real query on that host, for example
+   unnecessary. In the first guest shell, run `adp status --json` before either
+   client and require `mode: host-run`. Check `claude --version` and
+   `codex --version`, then use the bundled client commands.
+4. Run a short real query on that host, for example
    `claude --print --max-turns 1 --tools '' 'Reply with exactly: ADP-DEVBOX-OK'`.
    Require the actual reply plus matching owner/host-run usage in the gateway.
-   Also submit a bounded message in the Crew dashboard if testing that surface.
+   Operator tests can use the [controlled Claude acceptance example](../kiro-crew/ssh-audit.md#model-reply-acceptance).
+   Also submit a short message in the Crew dashboard if testing that surface.
    Installed binaries, EC2 readiness and HTTP success alone do not prove a
    model answered. The transport-only `owner_paths_host.py` probe is supplemental.
 5. Record release/source, image/profile, box/generation, ready target, actual
