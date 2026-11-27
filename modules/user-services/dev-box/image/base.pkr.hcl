@@ -129,11 +129,49 @@ build {
   }
   provisioner "shell" {
     inline = [
+      "sudo cloud-init status --wait",
       "sudo bash /tmp/adp-prepare-ssh.sh",
       "sudo install -d -m 0755 -o root -g root /opt/adp/crew",
       "sudo install -m 0700 -o root -g root /tmp/adp-publish-shell-model.py /opt/adp/crew/publish_shell_model.py",
       "sudo bash /tmp/adp-prepare-shell.sh",
       "rm -f /tmp/adp-prepare-ssh.sh /tmp/adp-prepare-shell.sh /tmp/adp-publish-shell-model.py",
+    ]
+  }
+  # The initial Packer connection used the distribution's running sshd. Prove
+  # the baked loopback/auth configuration through a new connection after boot,
+  # using Packer's same EC2 launch key and Session Manager transport.
+  provisioner "shell" {
+    expect_disconnect = true
+    inline = [
+      "umask 077; cat /proc/sys/kernel/random/boot_id > /var/tmp/adp-image-pre-reboot-id",
+      "sudo reboot",
+    ]
+  }
+  provisioner "shell" {
+    pause_before   = "10s"
+    inline_shebang = "/bin/sh -eu"
+    inline = [
+      "image_boot_id=$(cat /proc/sys/kernel/random/boot_id)",
+      "image_previous_boot_id=$(cat /var/tmp/adp-image-pre-reboot-id)",
+      "test -n \"$image_boot_id\"",
+      "test -n \"$image_previous_boot_id\"",
+      "test \"$image_boot_id\" != \"$image_previous_boot_id\"",
+      "rm -f /var/tmp/adp-image-pre-reboot-id",
+      "sudo cloud-init status --wait",
+      "sudo /usr/sbin/sshd -t",
+      "echo 'Hardened SSH reboot and reconnect verified'",
+    ]
+  }
+  # AL2023 /tmp is tmpfs: upload the finalizer only after the reboot.
+  provisioner "file" {
+    source      = "${path.root}/seal_image.py"
+    destination = "/tmp/adp-seal-image.py"
+  }
+  provisioner "shell" {
+    inline = [
+      # This is the last guest work; do not reboot after clearing launch keys.
+      "sudo python3 /tmp/adp-seal-image.py",
+      "sudo rm -f /tmp/adp-seal-image.py",
     ]
   }
   post-processor "manifest" {

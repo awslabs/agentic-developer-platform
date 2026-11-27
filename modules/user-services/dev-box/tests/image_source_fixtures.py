@@ -24,6 +24,8 @@ def source_tree(root):
             shutil.copy(original, target)
     pins = f"{SOURCE.MODULE}/image/crew-bundle.pins"
     shutil.copy(ROOT / pins, root / pins)
+    wrapper = f"{SOURCE.MODULE}/image/run_packer.py"
+    shutil.copy(ROOT / wrapper, root / wrapper)
     # Concrete runtime inputs, including additions inside inventoried roots.
     for name in (
         f"{SOURCE.MODULE}/image/restore_crew_host.py",

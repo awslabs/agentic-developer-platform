@@ -269,8 +269,8 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
         "/tmp/adp-crew.tar.gz",
     ):
         assert forbidden not in source.lower()
-    # Eight root-only helpers plus profile.json travel through the tunnel; the bundle does not.
-    assert source.count('provisioner "file"') == 8
+    # Guest helpers, image sealer and profile travel through the tunnel; the bundle does not.
+    assert source.count('provisioner "file"') == 9
     assert "crew.tar.gz" not in "".join(
         re.findall(r'provisioner "file" \{[^}]*\}', source)
     )
@@ -336,7 +336,7 @@ def test_image_buildspec_uses_authenticated_caller_and_exact_image_root():
     build = spec["phases"]["build"]["commands"][0]
     assert 'export PKR_VAR_environment="$ENVIRONMENT"' in build
     caller = "PKR_VAR_build_caller=$(aws sts get-caller-identity --query UserId --output text)"
-    assert build.index(caller) < build.index("packer build")
+    assert build.index(caller) < build.index("python3 ./run_packer.py")
     assert "export PKR_VAR_build_caller" in build
     for source_ami, template in (("$SOURCE_AMI", "base.pkr.hcl"), ("$BASE_AMI", "crew.pkr.hcl")):
         lookup = f'--image-ids "{source_ami}" --query \'Images[0].RootDeviceName\''

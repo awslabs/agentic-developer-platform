@@ -189,12 +189,17 @@ build {
     source      = var.crew_manifest_path
     destination = "/tmp/adp-crew-profile.json"
   }
+  provisioner "file" {
+    source      = "${path.root}/seal_image.py"
+    destination = "/tmp/adp-seal-image.py"
+  }
 
   # The bundle is fetched by the instance into disk-backed /var/tmp (AL2023's
   # /tmp is RAM-sized tmpfs) and checked against the pinned digest before the
   # installer runs; the installer re-checks it against the manifest.
   provisioner "shell" {
     inline = [
+      "sudo cloud-init status --wait",
       "sudo install -d -m 0700 -o root -g root /var/tmp/adp-crew-inputs",
       "sudo aws s3 cp --region ${var.region} --only-show-errors ${var.crew_bundle_s3_uri} /var/tmp/adp-crew-inputs/crew.tar.gz",
       "echo '${var.crew_bundle_sha256}  /var/tmp/adp-crew-inputs/crew.tar.gz' | sudo sha256sum -c --quiet -",
@@ -224,7 +229,9 @@ build {
       "sudo unlink /tmp/adp-checkpoint-crew-host.py",
       "sudo unlink /tmp/adp-crew-checkpoint.py",
       "sudo unlink /tmp/adp-crew-profile.json",
-      "sudo rm -rf /var/tmp/adp-crew-inputs"
+      "sudo rm -rf /var/tmp/adp-crew-inputs",
+      "sudo python3 /tmp/adp-seal-image.py",
+      "sudo rm -f /tmp/adp-seal-image.py",
     ]
   }
 
