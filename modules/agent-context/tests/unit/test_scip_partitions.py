@@ -98,3 +98,61 @@ def test_partition_input_and_retained_output_have_independent_bounds(tmp_path, m
     else:
         assert result == str(output) and error is None
         assert output.read_bytes() == metadata + b"".join(documents)
+
+
+@pytest.mark.parametrize("failed_offset", [0, 200])
+def test_heap_exhaustion_splits_only_failed_batch_without_losing_documents(tmp_path, monkeypatch, failed_offset):
+    files = [f"f{n:04}.py" for n in range(401)]
+    output = tmp_path / "index.scip"
+    calls = []
+    metadata = field(1, field(3, b"file:///repo"))
+
+    def execute(command, **kwargs):
+        selected = json.loads((tmp_path / "scip-pyrightconfig.json").read_text())["include"]
+        assert kwargs["env"]["NODE_OPTIONS"] == "--max-old-space-size=2560"
+        calls.append(selected)
+        if selected == files[failed_offset:failed_offset + 200]:
+            output.write_bytes(b"incomplete output must not survive")
+            return SimpleNamespace(returncode=-6, stderr=b"FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory")
+        output.write_bytes(metadata + b"".join(field(2, field(1, p.encode())) for p in selected))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(scip_indexer.subprocess, "run", execute)
+    result, error = scip_indexer._index_python_partitions(str(tmp_path), files, ["indexer"], {}, str(output))
+    assert result == str(output) and error is None
+    assert len(calls) == 5
+    assert output.read_bytes() == metadata + b"".join(field(2, field(1, p.encode())) for p in files)
+    assert not (tmp_path / "scip-pyrightconfig.json").exists()
+
+
+def test_heap_exhaustion_has_a_minimum_batch_and_remains_a_failure(tmp_path, monkeypatch):
+    calls = []
+    def execute(command, **kwargs):
+        selected = json.loads((tmp_path / "scip-pyrightconfig.json").read_text())["include"]
+        calls.append(len(selected))
+        return SimpleNamespace(returncode=-6, stderr=b"JavaScript heap out of memory")
+    monkeypatch.setattr(scip_indexer.subprocess, "run", execute)
+    result, error = scip_indexer._index_python_partitions(str(tmp_path), [f"f{n}.py" for n in range(200)], ["indexer"], {}, str(tmp_path / "index.scip"))
+    assert result is None and "heap out of memory" in error
+    assert calls == [200, 100, 50, 25]
+    assert not (tmp_path / "index.scip.partitions").exists()
+
+
+def test_partition_merge_compacts_documentation_before_retained_bound(tmp_path, monkeypatch):
+    files = [f"f{n}.py" for n in range(201)]
+    output = tmp_path / "index.scip"
+    metadata = field(1, field(3, b"file:///repo"))
+    symbol = field(1, b"symbol") + field(3, b"documentation" * 100) + field(99, b"unknown")
+    def execute(command, **kwargs):
+        selected = json.loads((tmp_path / "scip-pyrightconfig.json").read_text())["include"]
+        output.write_bytes(metadata + b"".join(field(2, field(1, p.encode()) + field(3, symbol)) for p in selected))
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(scip_indexer.subprocess, "run", execute)
+    result, error = scip_indexer._index_python_partitions(str(tmp_path), files, ["indexer"], {}, str(output))
+    assert result == str(output) and error is None
+    data = output.read_bytes()
+    assert b"documentation" not in data
+    assert data.count(b"unknown") == 201
+    parsed = Index()
+    parsed.ParseFromString(data)
+    assert sorted(d.relative_path for d in parsed.documents) == sorted(files)
