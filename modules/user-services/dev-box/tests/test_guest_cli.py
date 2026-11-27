@@ -102,6 +102,67 @@ def test_first_owner_command_has_host_binding_without_a_model_client(guest):
     assert not (home / ".adp/crew-owner-session.json").exists()
 
 
+def test_gitlab_startup_uses_host_owner_session_without_laptop_login(guest, tmp_path):
+    _, home, _, configure, run = guest
+    # The real image includes glab, so the profile runs GitLab setup before the
+    # first command. A shell fixture without glab never exercises that path.
+    config = home / ".config/glab-cli/config.yml"
+    glab = tmp_path / "bin/glab"
+    glab.write_text(f'''#!/bin/sh
+case "$*" in
+  version) echo 'glab version 1.125.0' ;;
+  'config path') echo '{config}' ;;
+  *) exit 99 ;;
+esac
+''')
+    glab.chmod(0o755)
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            calls.append((self.path, self.headers.get("Authorization"), self.headers.get("X-Agent-RunId")))
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert body == {}
+            if self.path == "/agent/orchestration/owner-session":
+                status, value = 201, {"access_token": "synthetic-owner-session", "gateway_url": url,
+                    "expires_at": "2099-01-01T00:00:00Z", "delegation": "dev-box:synthetic:" + RUN_ID}
+            else:
+                # A real gateway refusal must reach the user without falling
+                # back to Cognito login or storing a GitLab credential.
+                assert self.path == "/auth/gitlab-cli"
+                status, value = 503, {"detail": {"error": "gitlab_unavailable"}}
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(value).encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    url = f"http://127.0.0.1:{server.server_port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        configure(url)
+        result = run("adp", "status", "--json")
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == {"mode": "host-run", "run_id": RUN_ID}
+        assert calls == [("/agent/orchestration/owner-session", "Bearer " + SECRET, RUN_ID),
+                         ("/auth/gitlab-cli", "Bearer synthetic-owner-session", None)]
+        assert "adp login" not in result.stderr and "adp tenant" not in result.stderr
+        assert "503" in result.stderr
+        assert SECRET not in result.stdout + result.stderr
+        assert "synthetic-owner-session" not in result.stdout + result.stderr
+        assert not (home / ".bedrock-gateway").exists()
+        assert not config.exists()
+        assert not (config.parent / ".adp-gitlab-hosts.json").exists()
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+
+
 @pytest.mark.parametrize("invalid", ["missing", "mode", "link", "directory_mode"])
 def test_first_shell_refuses_untrusted_runtime_and_clears_inherited_binding(guest, invalid):
     _, _, runtime, _, run = guest

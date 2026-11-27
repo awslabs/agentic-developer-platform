@@ -2479,6 +2479,7 @@ main() {
             product) exec_python_helper "adp-product.py" "$@"; return $? ;;
             flow) exec_python_helper "adp-flow.py" "$@"; return $? ;;
             github) exec_python_helper "adp-github.py" "$@"; return $? ;;
+            gitlab) exec_python_helper "adp-gitlab.py" gitlab "$@"; return $? ;;
             # A box has no deployment registry and host run never selects one, so
             # the general path's resolve_deployment() only printed "No ADP
             # deployment is configured" to stderr ahead of the real answer.
