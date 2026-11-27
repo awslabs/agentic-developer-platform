@@ -54,6 +54,30 @@ from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegatio
 from tests.products.test_i01 import HEADERS, REQUEST
 
 
+@pytest.fixture
+async def app(monkeypatch):
+    """Keep production middleware and Product/L5 routes in this integration test."""
+    from src import app as app_module
+
+    required = {
+        "src.products.routes",
+        "src.l5_integration",
+        "src.internal.l5_product_routes",
+        "src.internal.l5_snapshot_routes",
+        "src.internal.l5_credential_routes",
+        "src.internal.assume_role_routes",
+    }
+    assert required <= set(app_module.UNIT_MODULES)
+    # Unrelated router construction otherwise consumes the security scenario's
+    # deadline under coverage. Preserve the real routes, registration order,
+    # middleware, dependencies and authority checks used by every case below.
+    modules = [name for name in app_module.UNIT_MODULES if name in required or name.startswith(("src.products.", "src.internal.l5_"))]
+    with monkeypatch.context() as registration:
+        registration.setattr(app_module, "UNIT_MODULES", modules)
+        application = app_module.create_app()
+    yield application
+
+
 def _archive_runtime(tmp_path):
     module_root = Path(__file__).resolve().parents[4] / "modules/L5-services"
     wheel_output = subprocess.run(
