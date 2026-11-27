@@ -19,10 +19,11 @@ def failure_categories(path):
         "ssh_algorithm_mismatch": ("no common algorithm", "no common host key algorithm"),
         "ssh_connection_refused": ("connection refused",),
         "ssh_connection_reset": ("connection reset by peer",),
-        "ssh_connection_timeout": ("i/o timeout", "connection timed out"),
+        "ssh_connection_timeout": ("i/o timeout", "connection timed out", "timeout during ssh handshake"),
         "ssh_connection_closed": ("eof", "closed network connection"),
     }
-    lines = [line for line in tail.splitlines() if "ssh handshake err:" in line]
+    lines = [line for line in tail.splitlines() if any(marker in line for marker in
+             ("ssh handshake err:", "reconnection error:", "error uploading script:"))]
     return sorted({label for label, terms in patterns.items()
                    if any(term in line for line in lines for term in terms)}) or ["unclassified"]
 

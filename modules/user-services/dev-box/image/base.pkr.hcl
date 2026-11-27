@@ -137,32 +137,28 @@ build {
       "rm -f /tmp/adp-prepare-ssh.sh /tmp/adp-prepare-shell.sh /tmp/adp-publish-shell-model.py",
     ]
   }
-  # The initial Packer connection used the distribution's running sshd. Prove
-  # the baked loopback/auth configuration through a new connection after boot,
-  # using Packer's same EC2 launch key and Session Manager transport.
+  # Amazon plugin 1.3.10 cannot reliably recover an SSM tunnel after a guest
+  # reboot. Restart only sshd, then close this provisioner's verified SSH
+  # session; Packer reconnects with its own key through the live SSM tunnel.
+  provisioner "file" {
+    source      = "${path.root}/reconnect_ssh.py"
+    destination = "/tmp/adp-reconnect-ssh.py"
+  }
   provisioner "shell" {
     expect_disconnect = true
     inline = [
-      "umask 077; cat /proc/sys/kernel/random/boot_id > /var/tmp/adp-image-pre-reboot-id",
-      "sudo reboot",
+      "sudo python3 /tmp/adp-reconnect-ssh.py restart --connection \"$SSH_CONNECTION\"",
     ]
   }
   provisioner "shell" {
-    pause_before   = "10s"
     inline_shebang = "/bin/sh -eu"
     inline = [
-      "image_boot_id=$(cat /proc/sys/kernel/random/boot_id)",
-      "image_previous_boot_id=$(cat /var/tmp/adp-image-pre-reboot-id)",
-      "test -n \"$image_boot_id\"",
-      "test -n \"$image_previous_boot_id\"",
-      "test \"$image_boot_id\" != \"$image_previous_boot_id\"",
-      "rm -f /var/tmp/adp-image-pre-reboot-id",
+      "sudo python3 /tmp/adp-reconnect-ssh.py verify --connection \"$SSH_CONNECTION\"",
+      "sudo rm -f /tmp/adp-reconnect-ssh.py",
       "sudo cloud-init status --wait",
-      "sudo /usr/sbin/sshd -t",
-      "echo 'Hardened SSH reboot and reconnect verified'",
     ]
   }
-  # AL2023 /tmp is tmpfs: upload the finalizer only after the reboot.
+  # Seal only after the new connection has proved the active hardened daemon.
   provisioner "file" {
     source      = "${path.root}/seal_image.py"
     destination = "/tmp/adp-seal-image.py"

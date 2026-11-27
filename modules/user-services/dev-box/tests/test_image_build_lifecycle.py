@@ -4,10 +4,11 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import shutil
+import signal
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -16,6 +17,9 @@ IMAGE = Path(__file__).resolve().parents[1] / "image"
 SPEC = importlib.util.spec_from_file_location("dev_box_image_seal", IMAGE / "seal_image.py")
 SEAL = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SEAL)
+SSH_SPEC = importlib.util.spec_from_file_location("dev_box_ssh_reconnect", IMAGE / "reconnect_ssh.py")
+SSH = importlib.util.module_from_spec(SSH_SPEC)
+SSH_SPEC.loader.exec_module(SSH)
 
 
 @pytest.fixture
@@ -100,15 +104,14 @@ def test_machine_id_link_is_replaced_without_writing_its_target(guest):
     assert not (guest / "var/lib/dbus").exists()
 
 
-def test_base_proves_new_hardened_connection_before_final_upload_and_capture():
+def test_base_proves_new_hardened_connection_without_rebooting_ssm():
     source = (IMAGE / "base.pkr.hcl").read_text()
     assert source.index("cloud-init status --wait") < source.index("sudo bash /tmp/adp-prepare-ssh.sh")
-    assert source.index("sudo bash /tmp/adp-prepare-ssh.sh") < source.index("sudo reboot")
+    assert source.index("sudo bash /tmp/adp-prepare-ssh.sh") < source.index("adp-reconnect-ssh.py restart")
     assert "expect_disconnect = true" in source
-    assert source.index("sudo reboot") < source.index('pause_before   = "10s"')
-    assert source.index('pause_before   = "10s"') < source.index("Hardened SSH reboot and reconnect verified")
-    # /tmp is tmpfs: no required finalization script may be uploaded before reboot.
-    assert source.index("Hardened SSH reboot and reconnect verified") < source.index('source      = "${path.root}/seal_image.py"')
+    assert "sudo reboot" not in source
+    assert source.index("adp-reconnect-ssh.py restart") < source.index("adp-reconnect-ssh.py verify")
+    assert source.index("adp-reconnect-ssh.py verify") < source.index('source      = "${path.root}/seal_image.py"')
     assert source.index('source      = "${path.root}/seal_image.py"') < source.index("sudo python3 /tmp/adp-seal-image.py")
     assert source.index("sudo python3 /tmp/adp-seal-image.py") < source.index('post-processor "manifest"')
 
@@ -121,34 +124,165 @@ def test_crew_waits_before_install_and_seals_after_bundle_cleanup():
     assert "sudo reboot" not in source  # do not boot again after removing launch keys
 
 
-@pytest.mark.parametrize("case", ["same", "new", "missing-current", "missing-prior", "empty-current", "empty-prior"])
-def test_qualification_refuses_unproven_reboot(tmp_path, case):
-    source = (IMAGE / "base.pkr.hcl").read_text()
-    assert 'inline_shebang = "/bin/sh -eu"' in source
-    lines = re.findall(r'^      ("(?:image_|test ).*boot_id.*"),$', source, re.M)
-    command = "\n".join(json.loads(line) for line in lines)
-    assert len(lines) == 5
-    current, prior = tmp_path / "current", tmp_path / "prior"
-    if case != "missing-prior":
-        prior.write_text("" if case == "empty-prior" else "old-boot\n")
-    if case != "missing-current":
-        current.write_text("" if case == "empty-current" else "old-boot\n" if case == "same" else "new-boot\n")
-    command = command.replace("/proc/sys/kernel/random/boot_id", str(current))
-    command = command.replace("/var/tmp/adp-image-pre-reboot-id", str(prior))
-    result = subprocess.run(["/bin/sh", "-eu", "-c", command], check=False, capture_output=True)
-    assert (result.returncode == 0) is (case == "new")
+CONNECTION = "127.0.0.1 12345 127.0.0.1 22"
+SETTINGS = "\n".join(("passwordauthentication no", "permitrootlogin no", "allowusers ec2-user",
+                       "pubkeyauthentication yes", "permittunnel no", "listenaddress 127.0.0.1:22",
+                       "authorizedkeyscommand /opt/aws/bin/eic_run_authorized_keys %u %f"))
 
 
+def proc_entry(proc, pid, name, ppid, *, uid=1000, start=200, inode="8001", port=12345):
+    target = proc / str(pid)
+    target.mkdir(exist_ok=True)
+    fields = ["S", str(ppid), *(["0"] * 17), str(start)]
+    (target / "stat").write_text(f"{pid} ({name}) " + " ".join(fields))
+    (target / "status").write_text("Uid:\t" + "\t".join([str(uid)] * 4) + "\n")
+    (target / "fd").mkdir(exist_ok=True)
+    fd = target / "fd/3"
+    fd.unlink(missing_ok=True)
+    fd.symlink_to(f"socket:[{inode}]")
+    (target / "net").mkdir(exist_ok=True)
+    (target / "net/tcp").write_text("header\n" +
+        f"0: 0100007F:0016 0100007F:{port:04X} 01 00000000:00000000 00:00000000 00000000 {uid} 0 {inode} 1\n")
+
+
+@pytest.fixture
+def ssh_guest(tmp_path):
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    for pid, name, ppid, uid in ((400, "python3", 300, 0), (300, "sudo", 200, 0),
+                                (200, "sh", 100, 1000), (100, "sshd", 99, 1000),
+                                (99, "sshd", 1, 0), (101, "sshd", 99, 1000)):
+        proc_entry(proc, pid, name, ppid, uid=uid)
+    calls, pinned, signals = [], [], []
+
+    def run(args, **kwargs):
+        assert kwargs["check"] is True
+        calls.append(args)
+        return SimpleNamespace(stdout="process\n" if args[1] == "show" else SETTINGS)
+
+    def open_pidfd(pid):
+        pinned.append(pid)
+        return os.open("/dev/null", os.O_RDONLY)
+
+    inputs = {"proc": proc, "pid": 400, "uid": 1000, "proof": tmp_path / "proof.json",
+              "run": run, "open_pidfd": open_pidfd, "send_signal": lambda fd, sig: signals.append(sig)}
+    return inputs, calls, pinned, signals
+
+
+@pytest.mark.parametrize("name", ["sshd", "sshd-session"])
+def test_reconnect_pins_and_signals_only_exact_ancestor_then_proves_new_connection(ssh_guest, name):
+    inputs, calls, pinned, signals = ssh_guest
+    proc_entry(inputs["proc"], 100, name, 99)
+    SSH.reconnect("restart", CONNECTION, **inputs)
+    assert pinned == [100]  # unrelated ec2-user SSH session 101 must not be touched
+    assert signals == [signal.SIGTERM]
+    assert inputs["proof"].stat().st_mode & 0o777 == 0o600
+    assert json.loads(inputs["proof"].read_text())["socket"] == "8001"
+    assert [args for args in calls if args[0] == "systemctl"] == [
+        ["systemctl", "show", "--property=KillMode", "--value", "sshd"],
+        ["systemctl", "restart", "sshd"], ["systemctl", "is-active", "--quiet", "sshd"]]
+    proc_entry(inputs["proc"], 200, "sh", 101)
+    proc_entry(inputs["proc"], 101, name, 99, start=201, inode="8002")
+    # A kernel may reuse a TCP tuple; the process start + actual socket inode
+    # must still prove a new connection rather than trusting a changed string.
+    SSH.reconnect("verify", CONNECTION, **inputs)
+    assert not inputs["proof"].exists()
+    assert signals == [signal.SIGTERM]
+
+
+@pytest.mark.parametrize("case", ["wrong-user", "not-ancestor", "wrong-socket", "not-established", "forged-connection"])
+def test_unverified_connection_cannot_restart_or_signal_sshd(ssh_guest, case):
+    inputs, calls, pinned, signals = ssh_guest
+    proc = inputs["proc"]
+    connection = CONNECTION
+    if case == "wrong-user":
+        proc_entry(proc, 100, "sshd", 99, uid=2000)
+    elif case == "not-ancestor":
+        proc_entry(proc, 200, "sh", 1)
+    elif case == "wrong-socket":
+        (proc / "100/fd/3").unlink()
+        (proc / "100/fd/3").symlink_to("socket:[9999]")
+    elif case == "not-established":
+        path = proc / "100/net/tcp"
+        path.write_text(path.read_text().replace(" 01 ", " 06 "))
+    else:
+        connection = "127.0.0.1 9999 127.0.0.1 22"
+    with pytest.raises(RuntimeError):
+        SSH.reconnect("restart", connection, **inputs)
+    assert calls == pinned == signals == []
+    assert not inputs["proof"].exists()
+
+
+@pytest.mark.parametrize("case", ["pid-reused", "socket-changed", "restart-failed", "wrong-kill-mode", "unhardened"])
+def test_changed_process_or_daemon_failure_never_signals_a_session(ssh_guest, case):
+    inputs, calls, pinned, signals = ssh_guest
+    original_run = inputs["run"]
+
+    def run(args, **kwargs):
+        if args[1] == "show" and case == "wrong-kill-mode":
+            return SimpleNamespace(stdout="control-group\n")
+        if args[1] == "restart":
+            if case == "pid-reused":
+                proc_entry(inputs["proc"], 100, "sshd", 99, start=999)
+            if case == "socket-changed":
+                proc_entry(inputs["proc"], 100, "sshd", 99, inode="9999")
+            if case == "restart-failed":
+                raise subprocess.CalledProcessError(1, args)
+        result = original_run(args, **kwargs)
+        if args[0] == "/usr/sbin/sshd" and case == "unhardened":
+            result.stdout = SETTINGS + "\nlistenaddress 0.0.0.0:22\n"
+        return result
+
+    inputs["run"] = run
+    with pytest.raises((RuntimeError, subprocess.CalledProcessError)):
+        SSH.reconnect("restart", CONNECTION, **inputs)
+    assert pinned == [100]
+    assert signals == []
+    assert not inputs["proof"].exists()
+
+
+@pytest.mark.parametrize("case", ["same-session", "same-socket", "missing-proof"])
+def test_verify_requires_new_process_and_actual_socket(ssh_guest, case):
+    inputs, _, _, signals = ssh_guest
+    SSH.reconnect("restart", CONNECTION, **inputs)
+    if case == "same-socket":
+        proc_entry(inputs["proc"], 100, "sshd-session", 99, start=201)
+    elif case == "missing-proof":
+        inputs["proof"].unlink()
+    with pytest.raises((RuntimeError, FileNotFoundError)):
+        SSH.reconnect("verify", CONNECTION, **inputs)
+    assert signals == [signal.SIGTERM]
+
+
+def test_pidfd_fallback_signals_only_an_owned_local_child(monkeypatch):
+    monkeypatch.delattr(os, "pidfd_open", raising=False)
+    monkeypatch.delattr(signal, "pidfd_send_signal", raising=False)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    descriptor = None
+    try:
+        descriptor = SSH.open_process(child.pid)
+        SSH.signal_process(descriptor, signal.SIGTERM)
+        assert child.wait(timeout=5) == -signal.SIGTERM
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=5)
+
+
+@pytest.mark.parametrize("marker", ["SSH handshake err:", "reconnection error:", "Error uploading script:"])
 @pytest.mark.parametrize("message,expected", [
     ("ssh: handshake failed: unable to authenticate", "ssh_authentication_failed"),
     ("ssh: handshake failed: no common algorithm for key exchange", "ssh_algorithm_mismatch"),
     ("read tcp 127.0.0.1:8281: connection reset by peer", "ssh_connection_reset"),
     ("dial tcp 127.0.0.1:8281: connect: connection refused", "ssh_connection_refused"),
     ("ssh: handshake failed: i/o timeout", "ssh_connection_timeout"),
+    ("Timeout during SSH handshake", "ssh_connection_timeout"),
     ("ssh: handshake failed: EOF", "ssh_connection_closed"),
     ("private unrecognized failure", "unclassified"),
 ])
-def test_packer_runs_once_preserves_failure_and_never_prints_private_log(tmp_path, message, expected):
+def test_packer_runs_once_preserves_failure_and_never_prints_private_log(tmp_path, message, expected, marker):
     binary = tmp_path / "packer"
     binary.write_text("""#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -158,14 +292,15 @@ assert log.parent.stat().st_mode & 0o777 == 0o700
 assert os.environ['PACKER_LOG'] == '1'
 with open(os.environ['CALLS'], 'a') as stream:
     stream.write(json.dumps({'args': sys.argv[1:], 'log': str(log)}) + '\\n')
-log.write_text('PRIVATE-KEY-MATERIAL\\n[DEBUG] SSH handshake err: ' + os.environ['FAILURE'] + '\\n')
+log.write_text('PRIVATE-KEY-MATERIAL\\n[DEBUG] ' + os.environ['ERROR_MARKER'] + ' ' + os.environ['FAILURE'] + '\\n')
 sys.exit(42)
 """)
     binary.chmod(0o755)
     calls = tmp_path / "calls.jsonl"
     result = subprocess.run([sys.executable, str(IMAGE / "run_packer.py"), "-var", "source_ami=ami-example", "crew.pkr.hcl"],
                             env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "CALLS": str(calls),
-                                 "FAILURE": message + " SECRET-ON-SAME-LINE", "PACKER_LOG_PATH": "/unused"},
+                                 "FAILURE": message + " SECRET-ON-SAME-LINE", "ERROR_MARKER": marker,
+                                 "PACKER_LOG_PATH": "/unused"},
                             capture_output=True, text=True)
     assert result.returncode == 42
     assert result.stdout == ""
