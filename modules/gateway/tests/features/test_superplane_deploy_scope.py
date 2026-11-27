@@ -73,12 +73,6 @@ case "$1 $2" in
     echo '{"SecretString":"offline-scope-test-signing-key"}' ;;
   "ssm get-parameters")
     case "$*" in
-      */tools/target-role-arn*)
-        echo '{"Parameters":[],"InvalidParameters":[
-          "/adp/dev/tools/target-role-arn",
-          "/adp/dev/tools/caller-role-arn",
-          "/adp/dev/tools/assertion-signing-key-arn"
-        ]}' ;;
       *product-profile-enabled*)
         echo '{"Parameters":[],"InvalidParameters":["/adp/dev/gateway/product-profile-enabled"]}' ;;
       *product-onboarding-enabled*)
@@ -96,6 +90,11 @@ case "$1 $2" in
     esac ;;
   "ssm get-parameter")
     case "$*" in
+      # The Tools resolver reads each binding with the deployment role's GetParameter permission.
+      */tools/target-role-arn*|*/tools/caller-role-arn*|*/tools/assertion-signing-key-arn*)
+        echo "An error occurred (ParameterNotFound) when calling GetParameter" >&2
+        exit 254
+        ;;
       *gateway/tool-adapter-config*|*gateway/platform-operator-role-arns*|*gateway/l5-consumer-targets*)
         echo "An error occurred (ParameterNotFound) when calling GetParameter" >&2
         exit 254
