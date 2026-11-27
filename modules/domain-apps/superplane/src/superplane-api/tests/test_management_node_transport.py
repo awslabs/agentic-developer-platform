@@ -69,7 +69,7 @@ def transport(monkeypatch, tmp_path):
             )
         ),
     )
-    context.verify = AsyncMock(side_effect=lambda: events.append("native"))
+    context.verify = AsyncMock(side_effect=lambda **_: events.append("native"))
     authority = SimpleNamespace(document={"target": {"endpoint": config.host}})
     monkeypatch.setattr(
         registration, "configuration", lambda _: ({}, {"cluster_id": "cluster"})
@@ -204,7 +204,7 @@ async def test_setup_or_auth_change_prevents_requested_wire_call(
 ):
     if fault == "revoked":
 
-        async def native():
+        async def native(**_):
             transport.events.append("native")
             if transport.events.count("native") > 1:
                 raise OperationRefused("native approval revoked")
@@ -274,3 +274,35 @@ async def test_only_actual_request_cancellation_stops_the_thread(
             await task
     assert await asyncio.to_thread(transport.thread_done.wait, 5)
     assert len(transport.calls) == int(protected_cleanup)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+@pytest.mark.parametrize("closed_during_refresh", [False, True])
+async def test_terminal_node_reads_survive_but_csr_writes_stop(
+    transport, method, closed_during_refresh
+):
+    terminal = not closed_during_refresh
+
+    async def verify(*, require_active=False):
+        transport.events.append("native")
+        if require_active and terminal:
+            raise OperationRefused("original execution is terminal")
+
+    def close():
+        nonlocal terminal
+        terminal = True
+
+    transport.context.verify = AsyncMock(side_effect=verify)
+    if closed_during_refresh:
+        transport.refresh = close
+    if method == "GET":
+        transport.status = 404
+        result = await nodes.request(transport.context, "GET", NODE)
+        assert result.status_code == 404 and len(transport.calls) == 1
+    else:
+        with pytest.raises(OperationRefused, match="original execution is terminal"):
+            await nodes.request(
+                transport.context, "PUT", CSR + "/csr-original/approval", body={}
+            )
+        assert transport.calls == []

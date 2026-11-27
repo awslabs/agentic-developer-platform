@@ -83,8 +83,12 @@ rather than guessing cluster identity or its region.
 Post the placement policy, target cluster, GPU requirements, Spot choice,
 workload test, allowance and cleanup deadline before provisioning. Use the
 ordinary registered preview/approval/create flow with the selected profile.
-Verify [registered broker access](node-preparation.md) before a paid launch;
-use the same helper on original node receipts during finalization.
+Follow [node preparation](node-preparation.md) before a paid launch, selecting
+the path from the admitted execution's `management_namespace` flag. Management
+namespaces export a namespace kubeconfig for workloads and let execution GETs
+perform API-owned Node labels and serving CSR approval during finalization;
+do not run `prepare_nodes.py` or request cluster-wide Node credentials. Dedicated
+clusters retain registered broker access and the helper on original node receipts.
 Do not rewrite a previously approved same-region plan to make it hybrid.
 
 Use the same execution actions and node/workload checks as the
@@ -92,14 +96,17 @@ Use the same execution actions and node/workload checks as the
 node's `wireguard-node-N`, `wireguard-gateway-N`, `join-node-N` and
 `finalize-node-N`. Preserve node UIDs, approve only their verified serving CSRs,
 check Ready/GPU capacity, run the approved workload, and retrieve its actual logs
-through the registered cluster. The AWS adapter verifies each EC2 instance's
+through a fresh namespace kubeconfig for management workspaces or the registered
+broker for dedicated clusters. The AWS adapter verifies each EC2 instance's
 account, region, operation ownership, approved purchase lifecycle and SkyPilot SSH runner.
 Activation credentials remain private; never put them in issue comments or YAML.
 
 Use the same operation's `down` and `cleanup-node-N` actions and final observation
 to remove its EC2 capacity, workload/Node objects and gateway/SSM bindings. Keep
-the shared regional network, gateway and other allocations intact. A launch
-that never obtained capacity still needs its original failure/cleanup receipt;
+the shared regional network, gateway and other allocations intact.
+For management workspaces, `cleanup-node-N` also performs the original Node
+deletion; no separate cluster-wide Node delete is needed from the issue agent.
+A launch that never obtained capacity still needs its original failure/cleanup receipt;
 an empty SkyPilot list alone is not settlement proof.
 
 ## Observe one native request

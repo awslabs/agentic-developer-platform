@@ -422,7 +422,9 @@ async def test_direct_disable_preserves_paid_worker_pause(direct_run, monkeypatc
     assert settings.superplane_operation_dispatch_enabled is False
 
 
-async def test_original_failed_launch_without_resources_settles_after_down(direct_run):
+async def test_original_failed_launch_without_resources_settles_after_down(
+    direct_run, monkeypatch
+):
     from app.models.operation_approval import OperationSettlementReceipt
     from app.services.provisioning import get_operation_facade
     from harness_jobs.approval import SpendEnvelope
@@ -489,7 +491,22 @@ async def test_original_failed_launch_without_resources_settles_after_down(direc
             v["billed_cost"]["status"] == "unknown"
             for v in accounting["cost_evidence"]["categories"].values()
         )
+    original_verify = direct.Context.verify
+    terminal_checks = []
+
+    async def verify_terminal_read(self, *args, **kwargs):
+        result = await original_verify(self, *args, **kwargs)
+        if self.terminal:
+            with pytest.raises(
+                OperationRefused, match="original execution is terminal"
+            ):
+                await original_verify(self, require_active=True)
+            terminal_checks.append(self.record.operation_id)
+        return result
+
+    monkeypatch.setattr(direct.Context, "verify", verify_terminal_read)
     terminal = await c.invoke()
+    assert terminal_checks
     assert terminal["operation_state"] == "failed" and terminal["budget_released"]
     assert terminal["requests"][0]["status"] == "FAILED"
 

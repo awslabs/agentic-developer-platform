@@ -281,7 +281,16 @@ exact plan, run the same command with `create` instead of `preview`, adding
 
 ### Before launch: verify the registered connection
 
-Discover the existing connection with `adp-cred list` and use `adp-cred assume
+Read the admitted execution's `management_namespace` flag before choosing
+Kubernetes credentials. For management namespaces, export the short-lived
+namespace kubeconfig using [node preparation](references/node-preparation.md).
+Use it for workload apply, status, logs/exec and cleanup; the execution API owns
+Node labels, serving CSR approval and Node deletion. Do not run the dedicated
+cluster's `prepare_nodes.py` commands or request cluster-wide Node credentials.
+The Product AWS connection still supplies provider credentials.
+
+For dedicated registered clusters, discover the existing connection with
+`adp-cred list` and use `adp-cred assume
 --service aws --label "$CONNECTION_LABEL" --exec aws sts get-caller-identity`.
 Match the actual account and role to the registered target before paying for
 capacity. Use that brokered connection for target AWS and Kubernetes calls, with

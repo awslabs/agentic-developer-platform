@@ -37,7 +37,7 @@ async def request(context, method, path, *, body=None, content_type=None):
         management_clients,
     )
 
-    await context.verify()
+    await context.verify(require_active=method != "GET")
     target = context.target
     require(eligible(target))
     config, entry = configuration(None)
@@ -91,7 +91,9 @@ async def request(context, method, path, *, body=None, content_type=None):
 
     def verify_request():
         verify_setup()
-        check = asyncio.run_coroutine_threadsafe(context.verify(), loop)
+        check = asyncio.run_coroutine_threadsafe(
+            context.verify(require_active=method != "GET"), loop
+        )
         try:
             check.result(
                 timeout=min(30, (deadline - datetime.now(UTC)).total_seconds())

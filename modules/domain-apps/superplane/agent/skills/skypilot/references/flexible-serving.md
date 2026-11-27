@@ -100,10 +100,13 @@ Keep each returned child's deployment, operation, provider request and original
 node identities together. Interleave their progress: poll all admitted children,
 then advance each available next action. Within a node the order remains launch
 observed, WireGuard node observed, gateway observed, join observed, finalize.
-After submitting finalize, GET until the original node receipt appears and run
-`prepare_nodes.py prepare --apply` through the registered broker. Its capacity
-label enables the GPU plugin; it also validates and approves original serving
-CSRs. Continue GET until finalization is observed. Native `SUCCEEDED` alone is
+After submitting finalize, follow the execution's `management_namespace` flag.
+For management namespaces, continue execution GETs: the API applies the capacity
+label and approves validated serving CSRs. Do not run `prepare_nodes.py`.
+For dedicated clusters, GET until the original node receipt appears and run
+`prepare_nodes.py prepare --apply` through the registered broker as described in
+[node preparation](node-preparation.md). Its capacity label enables the GPU plugin.
+Continue GET until finalization is observed. Native `SUCCEEDED` alone is
 not enough. Do not wait for one child to finish its whole workload before
 advancing already provisioned siblings.
 
@@ -126,20 +129,50 @@ ensures that the requested replicas use distinct nodes even when a node has many
 ```sh
 adp superplane capacity workload --workspace "$WORKSPACE" --id "$PARENT" \
   --json > group-workload.json
+```
+
+Set `REGISTERED_CLUSTER_CONTEXT` to the returned target's exact `cluster_arn`.
+For a management namespace, export and select a fresh private namespace kubeconfig
+as described in [node preparation](node-preparation.md), then apply directly:
+
+```sh
+python /app/skills/skypilot/scripts/grouped_serving.py apply \
+  --context "$REGISTERED_CLUSTER_CONTEXT" --manifest-file group-workload.json \
+  --receipt-file group-uids.json
+```
+
+For a dedicated cluster, use its existing broker-delivered kubeconfig:
+
+```sh
 adp-cred assume --service aws --label "$CONNECTION_LABEL" --exec \
   python /app/skills/skypilot/scripts/grouped_serving.py apply \
   --context "$REGISTERED_CLUSTER_CONTEXT" --manifest-file group-workload.json \
   --receipt-file group-uids.json
 ```
 
-Use the existing broker-delivered registered-cluster kubeconfig. The helper
-records pending create intents and observed UIDs through `capacity receipt` in
+Both paths use the same helper, which records pending create intents and observed
+UIDs through `capacity receipt` in
 the parent API, as well as the private local receipt. No confirmed receipt means
 no next create. Adding another child preserves previously created Deployments
 and the Service; do not apply the per-child Services from native execution.
 Never delete a successful child's Deployment merely to make a fallback fit.
 
-Combine the original child execution `nodes` receipts into `nodes.json`, then:
+Combine the original child execution `nodes` receipts into `nodes.json`.
+For management namespaces, refresh the namespace kubeconfig before status and
+repeat `--execution-file` for every original child represented in the group.
+For example, a group with two children uses:
+
+```sh
+python /app/skills/skypilot/scripts/grouped_serving.py status \
+  --context "$REGISTERED_CLUSTER_CONTEXT" --receipt-file group-uids.json \
+  --manifest-file group-workload.json --nodes-file nodes.json \
+  --execution-file child-1-execution.json --execution-file child-2-execution.json
+```
+
+Use the actual saved child responses and actual child count; this is not a fixed
+two-child requirement. The helper uses each original execution API for current
+Node observations because the namespace token cannot read cluster-wide Nodes.
+For dedicated clusters, retain the brokered status command:
 
 ```sh
 adp-cred assume --service aws --label "$CONNECTION_LABEL" --exec \
@@ -153,8 +186,10 @@ Node UIDs/provider IDs. Report the actual distinct Ready node count, separately
 from requested nodes and provisioned VMs. Perform an authenticated inference
 through the returned shared endpoint using the ordinary serving probe; a Ready
 node or created Service is not proof of inference. Keep the credential value out
-of issue comments and logs. Run node preparation again if a new serving CSR is
-pending; never bypass TLS.
+of issue comments and logs. If a serving CSR appears after finalization, continue
+GETs of the original management execution: while it remains active and teardown
+has not started, the API repeats original-node preparation for pending CSRs.
+For dedicated clusters, repeat the node preparation helper. Never bypass TLS.
 
 Follow [serving authentication and inference evidence](serving-inference.md) for
 the existing token header, per-replica checks and real shared-Service routing.
@@ -163,6 +198,15 @@ the existing token header, per-replica checks and real shared-Service routing.
 
 For a finite run, reserve cleanup time inside the one parent deadline. Remove the
 shared endpoint and all recorded child Deployments before native child teardown:
+
+For management namespaces, refresh the namespace kubeconfig and run:
+
+```sh
+python /app/skills/skypilot/scripts/grouped_serving.py cleanup \
+  --context "$REGISTERED_CLUSTER_CONTEXT" --receipt-file group-uids.json
+```
+
+For dedicated clusters, retain the brokered cleanup command:
 
 ```sh
 adp-cred assume --service aws --label "$CONNECTION_LABEL" --exec \
@@ -176,6 +220,8 @@ UID is a refusal, not a target to adopt. Then run each original child's `down`
 and `cleanup-node-N`, verify its nodes, provider resources, SSM registration and
 WireGuard state are absent, and read the parent status. Include failed and
 interrupted children. Do not clear operation records to free an occupied slot.
+For management namespaces, the API's `cleanup-node-N` owns Node deletion;
+do not attempt a separate cluster-wide Node delete with the namespace token.
 
 If the worker restarts, read the same parent's durable `workload_receipt` and
 restore the local receipt with that parent's group ID, workspace, target and

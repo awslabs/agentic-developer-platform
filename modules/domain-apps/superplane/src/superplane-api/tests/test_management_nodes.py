@@ -621,3 +621,184 @@ async def test_pending_serving_csr_is_read_individually_before_approval(
         assert approved["metadata"] == serving_request["metadata"]
         assert approved["spec"] == serving_request["spec"]
         assert approved["status"]["conditions"][0]["type"] == "Approved"
+
+
+@pytest.fixture
+async def finalized_execution(allocation, monkeypatch):
+    from contextlib import asynccontextmanager
+    from harness_jobs.execution import CallOutcome
+    from app.services import nebius_execution as neo
+
+    provider, node, calls = allocation
+    await nodes.prepare(provider, 0)
+    calls.clear()
+    context = provider.context
+    context.intent.id = "original-deployment"
+    context.intent.workload_kind = "serving"
+    context.record = SimpleNamespace(
+        operation_id="original-operation",
+        is_terminal=False,
+        state=SimpleNamespace(value="running"),
+    )
+    context.target["registered_binding"] = {
+        **context.target,
+        "region": "us-east-1",
+        "credential_reference_id": "original",
+        "role_arn": "original-role",
+    }
+    provider.plan.data.update(region="eu-north1", provider_account_id="123456789012")
+    row = {
+        "operation_kind": "finalize-node-0",
+        "idempotency_key": "original-finalize",
+        "request_id": "original-request",
+    }
+    rows = [row]
+    context.journal = AsyncMock(side_effect=lambda: list(rows))
+    lock = SimpleNamespace(
+        fetchval=AsyncMock(side_effect=lambda sql, *_: "EXISTS" not in sql),
+        execute=AsyncMock(),
+    )
+
+    @asynccontextmanager
+    async def acquire():
+        yield lock
+
+    context.owner = SimpleNamespace(operation_connect=acquire)
+    provider.execution_pool = SimpleNamespace(acquire=acquire)
+    provider.load = AsyncMock()
+    provider.finalizer = lambda: AsyncMock()
+    provider.reconcile_failure = AsyncMock(return_value=(False, False))
+    provider.workspace.approved_workload = lambda *_: []
+    context.runtime = SimpleNamespace(observe=AsyncMock())
+    monkeypatch.setattr(
+        neo, "SkyPilot", lambda *a, **kw: SimpleNamespace(aclose=AsyncMock())
+    )
+    monkeypatch.setattr(neo.Plan, "read", lambda *_: provider.plan)
+    monkeypatch.setattr(
+        neo,
+        "read_call",
+        AsyncMock(return_value=SimpleNamespace(outcome=CallOutcome.SUCCEEDED)),
+    )
+    monkeypatch.setattr(
+        neo,
+        "status_for",
+        AsyncMock(
+            return_value=("SUCCEEDED", {"managed_node_id": node["metadata"]["name"]})
+        ),
+    )
+    monkeypatch.setattr(
+        neo,
+        "admitted_steps",
+        lambda _: [
+            SimpleNamespace(operation_kind=k)
+            for k in ("finalize-node-0", "delete_cluster", "cleanup-node-0")
+        ],
+    )
+    monkeypatch.setattr(neo, "submit", AsyncMock())
+
+    async def invoke(action=None):
+        return await neo.execute(context, action, provider_type=lambda *_: provider)
+
+    return provider, node, calls, rows, lock, invoke
+
+
+@pytest.mark.asyncio
+async def test_late_serving_csr_after_observed_finalize_is_approved_once(
+    finalized_execution, serving_request, monkeypatch
+):
+    provider, node, calls, _, _, invoke = finalized_execution
+    # Finalize is already durable SUCCEEDED, but initially no serving CSR existed.
+    assert await invoke()
+    assert not any(method == "PUT" for method, _, _ in calls)
+    original = nodes.request
+    path = "/apis/certificates.k8s.io/v1/certificatesigningrequests"
+    pending = deepcopy(serving_request)
+    approvals = []
+
+    async def request(ctx, method, url, **kwargs):
+        if url == path + "?limit=129":
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            k: v
+                            for k, v in pending.items()
+                            if k not in {"kind", "apiVersion"}
+                        }
+                    ]
+                },
+            )
+        if url == path + "/csr-original":
+            return httpx.Response(200, json=pending)
+        if url == path + "/csr-original/approval":
+            assert method == "PUT"
+            approvals.append(deepcopy(kwargs["body"]))
+            pending.update(kwargs["body"])
+            return httpx.Response(200, json=pending)
+        return await original(ctx, method, url, **kwargs)
+
+    monkeypatch.setattr(nodes, "request", request)
+    result = await invoke()
+    assert result["requests"][0]["observed"]
+    assert len(approvals) == 1
+    assert approvals[0]["metadata"] == serving_request["metadata"]
+    assert approvals[0]["spec"] == serving_request["spec"]
+    assert approvals[0]["status"]["conditions"][0]["type"] == "Approved"
+    await invoke()
+    assert len(approvals) == 1
+    provider.context.runtime.observe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "dedicated",
+        "down",
+        "cleanup",
+        "unresolved_down",
+        "terminal",
+        "settled",
+        "post",
+        "revoked",
+    ],
+)
+async def test_finalized_csr_refresh_preserves_execution_and_cleanup_boundaries(
+    finalized_execution, monkeypatch, mode
+):
+    provider, _, _, rows, lock, invoke = finalized_execution
+    prepare = AsyncMock()
+    monkeypatch.setattr(nodes, "prepare", prepare)
+    if mode == "dedicated":
+        provider.context.target.pop("membership_credential")
+    elif mode in {"down", "cleanup"}:
+        kind = "delete_cluster" if mode == "down" else "cleanup-node-0"
+        rows.append(
+            {
+                "operation_kind": kind,
+                "idempotency_key": "original-cleanup",
+                "request_id": "original-down",
+            }
+        )
+    elif mode == "unresolved_down":
+        # The native teardown intent exists even if submission has no handle yet.
+        lock.fetchval.side_effect = None
+        lock.fetchval.return_value = True
+    elif mode == "terminal":
+        provider.context.record.is_terminal = True
+    elif mode == "settled":
+        provider.context.settled = True
+    elif mode == "revoked":
+
+        async def verify(*, require_active=False):
+            if require_active:
+                raise OperationRefused("original execution lease expired")
+
+        provider.context.verify.side_effect = verify
+    if mode == "revoked":
+        with pytest.raises(OperationRefused, match="lease expired"):
+            await invoke()
+    else:
+        await invoke("finalize-node-0" if mode == "post" else None)
+    prepare.assert_not_awaited()

@@ -356,6 +356,8 @@ class Context:
         ):
             raise OperationRefused("original approval, budget or execution changed")
         self.terminal = record.is_terminal
+        if require_active and self.terminal:
+            raise OperationRefused("original execution is terminal")
         if not self.terminal:
             await require_current_approval(
                 org_id=self.intent.org_id,

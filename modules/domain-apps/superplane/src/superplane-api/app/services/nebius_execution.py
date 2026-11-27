@@ -1136,6 +1136,7 @@ async def execute(context, action, *, provider_type=None):
                         await submit(provider, action)
                 observations = []
                 newly_observed = False
+                finalized_nodes = []
                 for row in await context.journal():
                     status, result = await status_for(provider, row)
                     observations.append(
@@ -1156,6 +1157,14 @@ async def execute(context, action, *, provider_type=None):
                     observations[-1]["observed"] = bool(
                         confirmed and confirmed.outcome is CallOutcome.SUCCEEDED
                     )
+                    if (
+                        not changed
+                        and observations[-1]["observed"]
+                        and row["operation_kind"].startswith("finalize-node-")
+                    ):
+                        finalized_nodes.append(
+                            int(row["operation_kind"].rsplit("-", 1)[1])
+                        )
                 failed_cleaned, failure_changed = await provider.reconcile_failure(
                     observations
                 )
@@ -1200,8 +1209,32 @@ async def execute(context, action, *, provider_type=None):
                 if context.target.get("membership_credential") is not None:
                     from app.services.management_nodes import (
                         observations as observe_nodes,
+                        prepare,
                     )
 
+                    # A serving CSR may arrive after finalize was observed.
+                    # Keep the same original-node preparation on live GETs,
+                    # never on teardown or after the operation has closed.
+                    if (
+                        action is None
+                        and finalized_nodes
+                        and not context.record.is_terminal
+                        and not getattr(context, "settled", False)
+                        and not any(
+                            item["action"] == "down"
+                            or item["action"].startswith("cleanup-node-")
+                            for item in observations
+                        )
+                        and not await lock.fetchval(
+                            "SELECT EXISTS (SELECT 1 FROM harness_provider_call_intent "
+                            "WHERE operation_id=$1 AND (operation_kind='delete_cluster' "
+                            "OR operation_kind LIKE 'cleanup-node-%'))",
+                            context.record.operation_id,
+                        )
+                    ):
+                        await context.verify(require_active=True)
+                        for index in finalized_nodes:
+                            await prepare(provider, index)
                     node_observations = {
                         "node_observations": await observe_nodes(provider)
                     }

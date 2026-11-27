@@ -6,8 +6,11 @@ choice, physical GPU count per node, node count, runtime and budget. AWS credent
 still come from the registered EKS connection. Never export Nebius keys to the
 worker or put SSM activation codes into commands, task files, issues or logs.
 
-Before launch, verify [registered access and node preparation](node-preparation.md)
-through the existing AWS broker connection.
+Before launch, follow [registered access and node preparation](node-preparation.md)
+for the admitted execution's `management_namespace` flag. Management namespaces
+use the exported namespace kubeconfig for workloads and API-owned Node/CSR
+preparation. Dedicated clusters use the existing AWS broker connection for
+Kubernetes access. Provider credentials continue through the existing connection.
 
 Use `adp superplane deploy execution --workspace "$WORKSPACE_ID" --id
 "$DEPLOYMENT_ID" --action ACTION --yes --json` for each action below. Omit
@@ -29,10 +32,13 @@ operation or invent another request ID. Retain the original provider request IDs
    credentials stay in memory and the backend's encrypted native request envelope.
 3. During finalization polling, save the returned execution response as soon as
    its original `nodes` receipts appear, even with zero GPUs and `observed: false`.
-   Run the [node preparation helper](node-preparation.md) through the registered
-   AWS broker. It verifies original node identity, applies the capacity label with
-   the returned **`cluster_name`** and approves only validated original serving
-   CSRs. Do not wait for GPU readiness before this label: the device plugin needs it.
+   For management namespaces, the execution API verifies original node identity,
+   applies the capacity label and approves validated serving CSRs; continue GETs
+   and do not run `prepare_nodes.py`. For dedicated clusters, run the
+   [node preparation helper](node-preparation.md) through the registered AWS
+   broker. It applies the capacity label using the returned **`cluster_name`**
+   and approves validated serving CSRs. Do not wait for GPU readiness before
+   this label: the device plugin needs it.
 4. Continue GET until finalization is `observed: true` and the original node is
    Ready with the approved allocatable GPU count. Preserve distinct instance and
    Node UIDs for every requested node. Interleave independent children while
@@ -40,7 +46,8 @@ operation or invent another request ID. Retain the original provider request IDs
    first usable nodes; a coupled multi-node batch job waits for all its ranks.
 5. Apply the returned approved workload in the registered namespace. Record its
    original Job/Pod UIDs and verify its placement on those exact node UIDs. Use
-   actual `kubectl logs` and `kubectl exec` through the registered connection;
+   actual `kubectl logs` and `kubectl exec` through a fresh namespace kubeconfig
+   for management workspaces or the registered broker for dedicated clusters;
    this exercises the EKS-to-WireGuard kubelet path. CUDA success does not prove
    model inference or distributed training. For serving, use the installed
    [authentication and inference contract](serving-inference.md). Require the requested model's real
@@ -48,8 +55,12 @@ operation or invent another request ID. Retain the original provider request IDs
 6. Remove the operation's own workload objects using UID preconditions. Submit
    `down` and observe the original request. The API checks provider instances,
    disks, security groups and GPU clusters, not just the SkyPilot job status.
-7. After provider absence, delete only the recorded original Kubernetes nodes,
-   with UID preconditions. Submit and observe `cleanup-node-0` for every approved node index. These remove the original gateway peer and the operation-owned SSM
+7. After provider absence, dedicated clusters delete only the recorded original
+   Kubernetes nodes with UID preconditions. For management namespaces, Node
+   deletion belongs to the API's `cleanup-node-N`; do not issue a separate Node
+   delete with the namespace token. For both modes, submit and observe
+   `cleanup-node-N` for every approved node index. These remove the original
+   gateway peer and the operation-owned SSM
    activation/managed registration; they preserve the shared gateway and its
    preconfigured secondary addresses.
 8. Poll with `adp superplane deploy execution --workspace "$WORKSPACE_ID"
@@ -62,9 +73,13 @@ operation or invent another request ID. Retain the original provider request IDs
    is not proof of release. Report failed or uncertain actions and retained
    resource identities without claiming a completed successful test.
 
-The [node preparation helper](node-preparation.md) consumes original API receipts
+For dedicated clusters, the [node preparation helper](node-preparation.md)
+consumes original API receipts
 and reuses `approve_serving_csr.py` for full cryptographic and live identity
-validation. Re-run it against fresh receipts if serving CSRs appear later. It does
+validation. Re-run it against fresh receipts if serving CSRs appear later. Management
+namespaces continue GETs of the original execution: the API repeats preparation
+after finalization while the operation is active and teardown has not started.
+Do not switch to the dedicated helper. Node preparation does
 not replace installed Cilium, CoreDNS, training operators or final execution GETs.
 
 The pinned acceptance helpers ship alongside this skill; no separate checkout is
