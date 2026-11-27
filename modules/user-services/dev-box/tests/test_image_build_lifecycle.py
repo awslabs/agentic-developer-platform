@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -130,7 +131,7 @@ SETTINGS = "\n".join(("passwordauthentication no", "permitrootlogin no", "allowu
                        "authorizedkeyscommand /opt/aws/bin/eic_run_authorized_keys %u %f"))
 
 
-def proc_entry(proc, pid, name, ppid, *, uid=1000, start=200, inode="8001", port=12345):
+def proc_entry(proc, pid, name, ppid, *, uid=1000, start=200, inode="8001", port=12345, ipv6=False):
     target = proc / str(pid)
     target.mkdir(exist_ok=True)
     fields = ["S", str(ppid), *(["0"] * 17), str(start)]
@@ -141,8 +142,10 @@ def proc_entry(proc, pid, name, ppid, *, uid=1000, start=200, inode="8001", port
     fd.unlink(missing_ok=True)
     fd.symlink_to(f"socket:[{inode}]")
     (target / "net").mkdir(exist_ok=True)
-    (target / "net/tcp").write_text("header\n" +
-        f"0: 0100007F:0016 0100007F:{port:04X} 01 00000000:00000000 00:00000000 00000000 {uid} 0 {inode} 1\n")
+    address = "00000000000000000000000001000000" if ipv6 else "0100007F"
+    table = "tcp6" if ipv6 else "tcp"
+    (target / "net" / table).write_text("header\n" +
+        f"0: {address}:0016 {address}:{port:04X} 01 00000000:00000000 00:00000000 00000000 {uid} 0 {inode} 1\n")
 
 
 @pytest.fixture
@@ -170,10 +173,12 @@ def ssh_guest(tmp_path):
 
 
 @pytest.mark.parametrize("name", ["sshd", "sshd-session"])
-def test_reconnect_pins_and_signals_only_exact_ancestor_then_proves_new_connection(ssh_guest, name):
+@pytest.mark.parametrize("ipv6", [False, True])
+def test_reconnect_pins_and_signals_only_exact_ancestor_then_proves_new_connection(ssh_guest, name, ipv6):
     inputs, calls, pinned, signals = ssh_guest
-    proc_entry(inputs["proc"], 100, name, 99)
-    SSH.reconnect("restart", CONNECTION, **inputs)
+    proc_entry(inputs["proc"], 100, name, 99, ipv6=ipv6)
+    before_connection = "::1 12345 ::1 22" if ipv6 else CONNECTION
+    SSH.reconnect("restart", before_connection, **inputs)
     assert pinned == [100]  # unrelated ec2-user SSH session 101 must not be touched
     assert signals == [signal.SIGTERM]
     assert inputs["proof"].stat().st_mode & 0o777 == 0o600
@@ -188,6 +193,51 @@ def test_reconnect_pins_and_signals_only_exact_ancestor_then_proves_new_connecti
     SSH.reconnect("verify", CONNECTION, **inputs)
     assert not inputs["proof"].exists()
     assert signals == [signal.SIGTERM]
+
+
+@pytest.mark.parametrize("connection", [
+    "10.0.0.1 12345 127.0.0.1 22", "127.0.0.1 12345 10.0.0.1 22",
+    "::2 12345 ::1 22", "::1 12345 ::2 22", "::1 12345 127.0.0.1 22",
+    "127.0.0.1 12345 ::1 22", "::ffff:127.0.0.1 12345 ::ffff:127.0.0.1 22",
+])
+def test_non_loopback_and_mixed_family_cannot_select_a_session(ssh_guest, connection):
+    inputs, calls, pinned, signals = ssh_guest
+    with pytest.raises(RuntimeError):
+        SSH.reconnect("restart", connection, **inputs)
+    assert calls == pinned == signals == []
+
+
+def test_ipv6_before_connection_requires_exact_ipv6_socket(ssh_guest):
+    inputs, calls, pinned, signals = ssh_guest
+    proc_entry(inputs["proc"], 100, "sshd-session", 99, ipv6=True)
+    tcp6 = inputs["proc"] / "100/net/tcp6"
+    tcp6.write_text(tcp6.read_text().replace("00000000000000000000000001000000:3039",
+                                           "00000000000000000000000002000000:3039"))
+    with pytest.raises(RuntimeError, match="exact established"):
+        SSH.reconnect("restart", "::1 12345 ::1 22", **inputs)
+    assert calls == pinned == signals == []
+
+
+def test_after_connection_must_be_ipv4_even_with_new_ipv6_session(ssh_guest):
+    inputs, _, _, _ = ssh_guest
+    SSH.reconnect("restart", CONNECTION, **inputs)
+    proc_entry(inputs["proc"], 100, "sshd-session", 99, start=201, inode="8002", ipv6=True)
+    with pytest.raises(RuntimeError, match="loopback SSH"):
+        SSH.reconnect("verify", "::1 12345 ::1 22", **inputs)
+    assert inputs["proof"].exists()
+
+
+@pytest.mark.parametrize("family,address", [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")])
+def test_socket_inode_matches_real_kernel_loopback_connection(family, address):
+    with socket.socket(family) as listener, socket.socket(family) as client:
+        listener.bind((address, 0))
+        listener.listen(1)
+        client.connect(listener.getsockname())
+        server, _ = listener.accept()
+        with server:
+            connection = [address, str(client.getsockname()[1]), address, str(server.getsockname()[1])]
+            inode = SSH.socket_inode(Path("/proc"), os.getpid(), connection)
+            assert os.readlink(f"/proc/self/fd/{server.fileno()}") == f"socket:[{inode}]"
 
 
 @pytest.mark.parametrize("case", ["wrong-user", "not-ancestor", "wrong-socket", "not-established", "forged-connection"])

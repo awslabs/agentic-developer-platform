@@ -3,6 +3,7 @@
 
 import argparse
 import ctypes
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -44,11 +45,20 @@ def signal_process(descriptor, sig):
     return _pidfd_syscall(424, ctypes.c_int(descriptor), ctypes.c_int(sig), None, ctypes.c_uint(0))
 
 
-def connection_fields(value):
+def connection_fields(value, *, hardened=False):
     fields = value.split()
-    if (len(fields) != 4 or fields[0] != "127.0.0.1" or fields[2] != "127.0.0.1"
-            or not fields[1].isdigit() or not 0 < int(fields[1]) < 65536 or fields[3] != "22"):
+    if (len(fields) != 4 or not fields[1].isdigit()
+            or not 0 < int(fields[1]) < 65536 or fields[3] != "22"):
         raise RuntimeError("Expected this builder's loopback SSH connection")
+    try:
+        client, server = (ipaddress.ip_address(fields[index]) for index in (0, 2))
+    except ValueError as error:
+        raise RuntimeError("Invalid SSH connection address") from error
+    if (client.version != server.version or str(client) not in ("127.0.0.1", "::1")
+            or str(server) not in ("127.0.0.1", "::1")
+            or hardened and (str(client), str(server)) != ("127.0.0.1", "127.0.0.1")):
+        raise RuntimeError("Expected this builder's loopback SSH connection")
+    fields[0], fields[2] = str(client), str(server)
     return fields
 
 
@@ -74,12 +84,21 @@ def socket_inode(proc, pid, connection):
         if link.startswith("socket:[") and link.endswith("]"):
             owned.add(link[8:-1])
 
+    ipv6 = ":" in connection[0]
+
     def endpoint(value):
         address, port = value.split(":")
-        return [socket.inet_ntoa(bytes.fromhex(address)[::-1]), str(int(port, 16))]
+        raw = bytes.fromhex(address)
+        # procfs prints each native 32-bit word in host byte order, including
+        # all four words of an IPv6 address. Do not reverse the full 16 bytes.
+        if sys.byteorder == "little":
+            raw = b"".join(raw[index:index + 4][::-1] for index in range(0, len(raw), 4))
+        family = socket.AF_INET6 if ipv6 else socket.AF_INET
+        return [str(ipaddress.ip_address(socket.inet_ntop(family, raw))), str(int(port, 16))]
 
     matches = []
-    for line in (proc / str(pid) / "net/tcp").read_text().splitlines()[1:]:
+    table = "tcp6" if ipv6 else "tcp"
+    for line in (proc / str(pid) / "net" / table).read_text().splitlines()[1:]:
         fields = line.split()
         if (len(fields) >= 10 and fields[3] == "01" and fields[9] in owned
                 and endpoint(fields[1]) == connection[2:] and endpoint(fields[2]) == connection[:2]):
@@ -128,6 +147,7 @@ def reconnect(action, connection, *, proc=Path("/proc"), proof=PROOF, pid=None, 
     uid = pwd.getpwnam("ec2-user").pw_uid if uid is None else uid
     original = session(proc, pid, uid, connection)
     if action == "verify":
+        connection_fields(connection, hardened=True)
         previous = json.loads(proof.read_text())
         if ((original["pid"], original["start"]) == (previous["pid"], previous["start"])
                 or original["socket"] == previous["socket"]):
