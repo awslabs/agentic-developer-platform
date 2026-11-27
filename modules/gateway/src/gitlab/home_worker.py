@@ -69,6 +69,13 @@ async def reconcile_product(db, admin, product, url, developer_bindings=(), auto
         and not product.archived_at
         and product.lifecycle_status != "retired"
     }
+    if automation is not None:
+        # Prepared bot membership is deliberately separate from RootBinding:
+        # retaining an owned bot grants no producer, lease or agent authority.
+        for bot in automation.prepared_bots:
+            if bot.project_id in bots:
+                raise ProvisioningError("registered_product_conflict")
+            bots[bot.project_id] = {"user_id": bot.agent_user_id, "repo": bot.repo}
     await admin.project_boundaries(group["id"], bots)
     native = {}
     for uid, identity in desired.items():
@@ -101,6 +108,11 @@ async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=
     factory = factory or get_session_factory()
     if admin is None:
         from src.agentauth.root_bindings import root_bindings
+        from src.gitlab.automation_credentials import CredentialStore, credential_access, renew_admin
+
+        access = credential_access()  # Partial/malformed configuration fails before native effects.
+        if os.getenv("ADP_GITLAB_AUTOMATION_TABLE") and access is None:
+            raise ProvisioningError("credential_readers_not_configured")
 
         registration = await asyncio.to_thread(
             boto3.client("ssm", region_name=region()).get_parameter, Name=f"/adp/{environment()}/gateway/model-root-bindings"
@@ -109,12 +121,12 @@ async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=
         secret_id = os.getenv("ADP_GITLAB_ADMIN_SECRET", f"adp/{environment()}/gitlab-admin-token")
         response = await asyncio.to_thread(boto3.client("secretsmanager", region_name=region()).get_secret_value, SecretId=secret_id)
         async with GitlabAdmin(url, response["SecretString"]) as client:
-            if os.getenv("ADP_GITLAB_AUTOMATION_TABLE"):
-                from src.gitlab.automation_credentials import CredentialStore, renew_admin
+            if os.getenv("ADP_GITLAB_AUTOMATION_TABLE") or access is not None:
                 from src.gitlab.automation_worker import RepositoryAutomation
 
                 store = CredentialStore()
-                await renew_admin(client, store, secret_id)
+                if os.getenv("ADP_GITLAB_AUTOMATION_TABLE"):
+                    await renew_admin(client, store, secret_id)
                 automation = RepositoryAutomation(developer_bindings, store)
             return await reconcile_once(factory, client, url, developer_bindings, automation)
     async with factory() as db:
@@ -147,7 +159,7 @@ async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=
                     home.error_code = str(error) if isinstance(error, ProvisioningError) else "provisioning_unavailable"
                     home.checked_at = utcnow()
                 config = await db.get(ProductGitlabAutomation, tuple(product_key))
-                if config is not None and config.enabled:
+                if config is not None and (config.enabled or config.credential_preparation_project_id is not None):
                     config.status = "error"
                     config.error_code = home.error_code if home else "provisioning_unavailable"
                     config.checked_at = utcnow()

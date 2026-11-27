@@ -132,7 +132,7 @@ run "internal_plane_alb_gets_vpc_link_ingress_rule" {
   }
 
   assert {
-    condition     = aws_security_group_rule.internal_plane_alb_from_vpc_link[0].from_port == 80
+    condition     = aws_security_group_rule.internal_plane_alb_from_vpc_link["0"].from_port == 80
     error_message = "The internal-plane ALB ingress rule must be on port 80 (the internal Ingress listens on 80)."
   }
 }
@@ -174,7 +174,7 @@ run "shared_sg_between_planes_is_deduplicated" {
   }
 
   assert {
-    condition     = aws_security_group_rule.internal_plane_alb_from_vpc_link[0].security_group_id == "sg-0internalonly"
+    condition     = aws_security_group_rule.internal_plane_alb_from_vpc_link["0"].security_group_id == "sg-0internalonly"
     error_message = "The deduplicated ingress rule must target the internal-plane-only SG, not the shared one."
   }
 }

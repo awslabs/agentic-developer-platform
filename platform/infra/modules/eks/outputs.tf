@@ -88,3 +88,8 @@ output "gateway_service_account_namespace" {
   description = "Namespace of the gateway Kubernetes service account"
   value       = kubernetes_service_account.gateway_service.metadata[0].namespace
 }
+
+output "network_policy_controller_enabled" {
+  description = "Retain controller selection through its scoped saved plan, including rollback."
+  value       = length(kubernetes_config_map.amazon_vpc_cni) > 0
+}

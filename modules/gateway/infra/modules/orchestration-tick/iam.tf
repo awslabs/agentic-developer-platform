@@ -249,6 +249,17 @@ resource "aws_iam_role_policy" "tick" {
           Resource = [var.webhook_events_kms_key_arn]
         }
       ] : [],
+      # GitLab admission reads the same deployment-owned root registry named in
+      # the Lambda environment. Dynamic registrations and project credentials
+      # retain their separate GitLab automation policies and ownership checks.
+      var.gitlab_flow_enabled ? [
+        {
+          Sid      = "ReadGitLabRootBindings"
+          Effect   = "Allow"
+          Action   = ["ssm:GetParameter"]
+          Resource = ["arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:parameter${var.model_root_bindings_parameter}"]
+        }
+      ] : [],
       var.run_report_key_parameter != "" ? [
         {
           Sid      = "ReadRunReportSigningMaterial"

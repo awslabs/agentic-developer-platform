@@ -67,6 +67,39 @@ describe('loopback Responses translation', () => {
     });
   });
 
+  it.each([1, 64, 32_000])('preserves the explicit Responses output bound %i', async (max_output_tokens) => {
+    const response = await post({ ...body, stream: false, max_output_tokens });
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(invokeModel.mock.calls[0][1].max_tokens).toBe(max_output_tokens);
+  });
+
+  it.each([0, -1, 1.5, '64', true, null, 32_001])('refuses an invalid Responses output bound %p before invoking', async (max_output_tokens) => {
+    const response = await post({ ...body, stream: false, max_output_tokens });
+    expect(response.status).toBe(400);
+    await response.text();
+    expect(invokeModel).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('reports output-limit truncation honestly (stream=%s)', async (stream) => {
+    invokeModel.mockResolvedValueOnce({ modelId: model, stopReason: 'max_tokens',
+      content: [{ type: 'text', text: 'partial' }], usage: { input_tokens: 10, output_tokens: 64 } });
+    const response = await post({ ...body, stream, max_output_tokens: 64 });
+    expect(response.status).toBe(200);
+    let result;
+    if (stream) {
+      const frames = (await response.text()).split('\n\n').filter(frame => frame.startsWith('data: {'))
+        .map(frame => JSON.parse(frame.slice(6)));
+      expect(frames.at(-1).type).toBe('response.incomplete');
+      expect(frames.map(frame => frame.type)).not.toContain('response.completed');
+      expect(frames.find(frame => frame.type === 'response.output_item.done').item.status).toBe('incomplete');
+      result = frames.at(-1).response;
+    } else result = await response.json();
+    expect(result).toMatchObject({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' },
+      output: [{ type: 'message', status: 'incomplete', content: [{ text: 'partial' }] }],
+      usage: { input_tokens: 10, output_tokens: 64, total_tokens: 74 } });
+  });
+
   it('accepts the real CLI tool families and returns a custom call in Responses format', async () => {
     invokeModel.mockResolvedValueOnce({ modelId: model, stopReason: 'tool_use',
       content: [{ type: 'tool_use', id: 'call_1', name: 'apply_patch', input: { input: 'patch text' } }],

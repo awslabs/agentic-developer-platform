@@ -316,7 +316,7 @@ class PricingService:
         """
         return max(1, content_length // _CHARS_PER_TOKEN)
 
-    def estimate_cost_from_payload_size(self, model_id: str, content_length: int) -> Decimal:
+    def estimate_cost_from_payload_size(self, model_id: str, content_length: int, *, max_output_tokens: int | None = None) -> Decimal:
         """
         Estimate request cost from the model id and serialized request size.
 
@@ -325,18 +325,22 @@ class PricingService:
         model could overshoot a cap the check had just passed. This makes the
         pre-charge both model-aware and size-aware without reading the body.
 
-        Output tokens fall back to ``DEFAULT_OUTPUT_TOKEN_ESTIMATE``: ``max_tokens``
-        lives in the body, which is unreadable here.
+        When a bounded host request has been inspected, reserve its entire output
+        limit, not the half-limit heuristic in ``estimate_output_tokens``. Other
+        callers retain ``DEFAULT_OUTPUT_TOKEN_ESTIMATE``.
 
         Args:
             model_id: Bedrock model ID or alias (from the request URL path).
             content_length: Value of the ``content-length`` request header.
+            max_output_tokens: Validated positive output ceiling, when available.
 
         Returns:
             Estimated cost in USD.
         """
         input_tokens = self.estimate_input_tokens_from_payload_size(content_length)
-        output_tokens = self.estimate_output_tokens(None)
+        if max_output_tokens is not None and (type(max_output_tokens) is not int or max_output_tokens <= 0):
+            raise ValueError("Output bound must be a positive integer")
+        output_tokens = max_output_tokens if max_output_tokens is not None else self.estimate_output_tokens(None)
 
         estimated_cost = self.calculate_cost(model_id, input_tokens, output_tokens)
 

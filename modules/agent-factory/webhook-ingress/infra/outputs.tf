@@ -103,7 +103,7 @@ output "gitlab_lambda_function_name" {
 
 output "gitlab_webhook_secret_arn" {
   description = "Secrets Manager ARN for the GitLab webhook token (empty when disabled)"
-  value       = var.gitlab_webhook_enabled ? aws_secretsmanager_secret.gitlab_webhook_secret[0].arn : ""
+  value       = local.gitlab_legacy_secret_enabled ? aws_secretsmanager_secret.gitlab_webhook_secret[0].arn : ""
 }
 
 # =============================================================================

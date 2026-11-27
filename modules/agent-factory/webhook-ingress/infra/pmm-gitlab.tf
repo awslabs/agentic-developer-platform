@@ -9,7 +9,9 @@ variable "gitlab_project_registry_enabled" {
   default     = false
 }
 resource "aws_iam_role_policy" "lambda_gitlab_model_root" {
-  count = (var.gitlab_model_policy_enabled || var.gitlab_project_registry_enabled) ? 1 : 0
+  # Automatic registrations also use the protected root-admission endpoint.
+  # They do not enable the legacy shared-token rollout flags above.
+  count = (var.gitlab_model_policy_enabled || var.gitlab_project_registry_enabled || var.gitlab_automation_table != "") ? 1 : 0
   name  = "${local.name_prefix}-gitlab-model-root"
   role  = aws_iam_role.lambda_execution.id
   policy = jsonencode({

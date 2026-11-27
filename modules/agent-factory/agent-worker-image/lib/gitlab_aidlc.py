@@ -94,7 +94,12 @@ def persist(workspace, env, state):
 
 
 def validate_stage(value, stage, repositories):
-    if not isinstance(value, dict) or set(value) != {"report", "questions", "stories"}:
+    if not isinstance(value, dict) or set(value) != {
+        "report",
+        "questions",
+        "stories",
+        "execution_bounds",
+    }:
         raise ValueError("Invalid planning stage output")
     if not isinstance(value["report"], str) or not 0 < len(value["report"]) <= 24000:
         raise ValueError("Planning report missing or oversized")
@@ -104,6 +109,8 @@ def validate_stage(value, stage, repositories):
         or any(not isinstance(q, str) or not 0 < len(q) <= 500 for q in value["questions"])
     ):
         raise ValueError("Invalid prerequisite questions")
+    if value["execution_bounds"] is not None or not value["questions"]:
+        validate_bounds(value["execution_bounds"])
     stories = value["stories"]
     if (
         not isinstance(stories, list)
@@ -167,7 +174,67 @@ def budget_limit(profile):
     return str(limit)
 
 
-def proposal(context, plan, publications, epic, tenant, spend):
+def validate_bounds(bounds):
+    if not isinstance(bounds, dict) or set(bounds) != {"max_spend_usd", "expires_at"}:
+        raise ValueError("Planning needs explicit execution bounds; revise the artifact")
+    spend, expiry = bounds["max_spend_usd"], bounds["expires_at"]
+    if (
+        not isinstance(spend, str)
+        or not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9})?", spend)
+        or Decimal(spend) <= 0
+    ):
+        raise ValueError("Execution spend must be a finite positive decimal string")
+    if not isinstance(expiry, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)",
+        expiry,
+    ):
+        raise ValueError("Execution expiry must be a UTC timestamp")
+    try:
+        timestamp = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("Execution expiry must be a UTC timestamp") from None
+    if timestamp.utcoffset() != timedelta(0):
+        raise ValueError("Execution expiry must be a UTC timestamp")
+    now = datetime.now(timezone.utc)
+    if timestamp <= now:
+        raise ValueError(
+            "Reviewed execution bounds expired; revise the artifact to review a new expiry"
+        )
+    if timestamp > now + timedelta(days=14):
+        raise ValueError("Execution expiry exceeds the 14-day limit")
+    return Decimal(spend), timestamp
+
+
+def current_bounds(bounds, profile):
+    spend, _ = validate_bounds(bounds)
+    if spend > Decimal(budget_limit(profile)):
+        raise ValueError("Reviewed flow exceeds current Project headroom; revise the plan")
+
+
+def reviewed_bounds(state):
+    plan = state.get("approved_plan", {}) if state["stage"] == "loop-proposal" else state
+    bounds = plan.get("execution_bounds")
+    if bounds is None:
+        raise ValueError(
+            "Saved planning artifact lacks reviewed execution bounds. Committed work is retained; use "
+            f"@agent-aidlc revise {state['stage']} {digest(state)} <spend cap and UTC expiry>"
+        )
+    return bounds
+
+
+def default_bounds(profile):
+    # Suggestions are inputs to an explicit artifact review, never emission defaults.
+    try:
+        spend = budget_limit(profile)
+    except ValueError:
+        return None
+    return {
+        "max_spend_usd": spend,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(days=14)).isoformat(),
+    }
+
+
+def proposal(context, plan, publications, epic, tenant):
     instance_key = hashlib.sha256(context["instance"].encode()).hexdigest()[:10]
     slug = f"aidlc-gl-{instance_key}-{context['repository_id']}-issue-{context['issue']['iid']}"
     prefix = f"{slug}/epic-{epic['number']}/wave-1/"
@@ -211,16 +278,24 @@ def proposal(context, plan, publications, epic, tenant, spend):
             "address": prefix + "eval",
             "kind": "eval",
             "title": "Human review of delivered code against approved requirements",
+            "issue_ref": str(publications["eval"]["number"]),
+            "repository_identity": context["repository"],
+            "provider_repository_id": context["repository_id"],
+            "repository_connection": {
+                "provider": "gitlab",
+                "instance": context["instance"],
+                "project_id": context["repository_id"],
+            },
         }
     )
     policy = json.loads((flow_authoring.shared_helpers() / "policy.default.json").read_text())
     policy.update(
         org_id=tenant,
-        repository_ids=sorted({s["repository"] for s in plan["stories"]}),
+        repository_ids=sorted({context["repository"], *(s["repository"] for s in plan["stories"])}),
         evaluation_acceptance={prefix + "eval": "human"},
-        expires_at=(datetime.now(timezone.utc) + timedelta(days=14)).isoformat(),
+        expires_at=plan["execution_bounds"]["expires_at"],
     )
-    policy["limits"]["max_spend_usd"] = spend
+    policy["limits"]["max_spend_usd"] = plan["execution_bounds"]["max_spend_usd"]
     return {
         "flow_slug": slug,
         "title": context["issue"]["title"][:200],
@@ -293,6 +368,7 @@ def run(workspace, env, generate):
     trigger = context.get("trigger") or {}
     body = trigger.get("body", "").strip()
     stage, feedback = STAGES[0], ""
+    advancing = False
     if state:
         stage = state["stage"]
         if stage not in STAGES:
@@ -303,19 +379,40 @@ def run(workspace, env, generate):
             r"@agent-aidlc revise " + re.escape(stage + " " + fingerprint) + r"\s+([\s\S]+)", body
         )
         if approval and not state.get("questions"):
+            bounds = reviewed_bounds(state)
+            current_bounds(bounds, profile)
+            advancing = True
             if stage == "loop-proposal":
-                # Restore exactly the reviewed document; no defaults or new IDs on retry.
-                persist(workspace, env, state)
-                budget = Decimal(budget_limit(profile))
+                policy = state["proposal"]["proposed_execution_policy"]
                 if (
-                    Decimal(
-                        state["proposal"]["proposed_execution_policy"]["limits"]["max_spend_usd"]
-                    )
-                    > budget
+                    policy["limits"]["max_spend_usd"] != bounds["max_spend_usd"]
+                    or policy["expires_at"] != bounds["expires_at"]
                 ):
                     raise ValueError(
-                        "Reviewed flow exceeds current Project headroom; revise the plan"
+                        "Proposal differs from reviewed execution bounds; revise the plan"
                     )
+                evaluation = [node for node in state["proposal"]["nodes"] if node["kind"] == "eval"]
+                if (
+                    len(evaluation) != 1
+                    or any(
+                        evaluation[0].get(key) != value
+                        for key, value in {
+                            "repository_identity": context["repository"],
+                            "provider_repository_id": context["repository_id"],
+                            "repository_connection": {
+                                "provider": "gitlab",
+                                "instance": context["instance"],
+                                "project_id": context["repository_id"],
+                            },
+                        }.items()
+                    )
+                    or not re.fullmatch(r"[1-9][0-9]*", str(evaluation[0].get("issue_ref", "")))
+                ):
+                    raise ValueError(
+                        "Proposal lacks its human evaluation issue binding; revise the plan"
+                    )
+                # Restore exactly the reviewed document; no defaults or new IDs on retry.
+                persist(workspace, env, state)
                 receipt = engine_registration.register_loop_proposal(
                     work_dir=workspace, issue=context["issue"]["iid"]
                 )
@@ -332,11 +429,10 @@ def run(workspace, env, generate):
             return gate(context, state)
     if stage == "loop-proposal":
         validate_stage(
-            {key: state[key] for key in ("report", "questions", "stories")},
+            {key: state[key] for key in ("report", "questions", "stories", "execution_bounds")},
             "delivery-planning",
             {r["repository"] for r in context["repositories"]},
         )
-        spend = budget_limit(profile)
         revision_key = digest(state)
         epic = broker(
             "publish",
@@ -364,7 +460,29 @@ def run(workspace, env, generate):
                 parent=epic["number"],
                 issue=publications[story["key"]]["number"],
             )
-        document = proposal(context, state, publications, epic, env["ADP_TENANT_ID"], spend)
+        approved_commit = git(workspace, env, "log", "-1", "--format=%H", "--", relative)
+        approved_url = (
+            f"{context['instance']}/{context['repository']}/-/blob/{approved_commit}/{relative}"
+        )
+        publications["eval"] = broker(
+            "publish",
+            key=revision_key + ":eval",
+            title="Human review of delivered code against approved requirements",
+            description=(
+                f"Verify delivered code against the [approved delivery plan]({approved_url}) "
+                f"(artifact `{revision_key}`). Record independent verification of the merged revisions "
+                "and acceptance criteria before the Product owner accepts this evaluation in ADP. "
+                "This issue does not authorize deployment or machine evaluation.\n\nStories:\n"
+                + "\n".join(f"- {publications[story['key']]['url']}" for story in state["stories"])
+            ),
+        )
+        broker(
+            "link",
+            key=revision_key + ":eval",
+            parent=epic["number"],
+            issue=publications["eval"]["number"],
+        )
+        document = proposal(context, state, publications, epic, env["ADP_TENANT_ID"])
         flow_authoring.check(document)
         flow_authoring.preview_document(document)
         state = {
@@ -402,6 +520,8 @@ def run(workspace, env, generate):
                     "repositories": context["repositories"],
                     "product_profile": profile,
                     "previous_stage": state,
+                    "reviewed_execution_bounds": reviewed_bounds(state) if advancing else None,
+                    "execution_bounds_defaults": default_bounds(profile) if state is None else None,
                     "feedback": feedback,
                     "repository": repository_snapshot(workspace, env),
                 }
@@ -409,6 +529,10 @@ def run(workspace, env, generate):
         )
         value = generate(prompt)
         validate_stage(value, stage, {r["repository"] for r in context["repositories"]})
+        if advancing and value["execution_bounds"] != reviewed_bounds(state):
+            raise ValueError(
+                "Planning stage changed reviewed execution bounds; use a revision gate"
+            )
         state = {
             "stage": stage,
             **value,
@@ -427,6 +551,16 @@ def gate(context, state):
     excerpt = state["report"].encode()[:2500].decode(errors="ignore")
     questions = questions.encode()[:2500].decode(errors="ignore")
     text = f"AI-DLC **{state['stage']}** is ready for review. [Full planning artifact]({url})\n\n{excerpt}\n\n"
+    plan = state.get("approved_plan", {}) if state["stage"] == "loop-proposal" else state
+    bounds = plan.get("execution_bounds")
+    if bounds:
+        text += f"Execution bounds for review: **USD {bounds['max_spend_usd']}**, expires **{bounds['expires_at']}**.\n\n"
+        try:
+            validate_bounds(bounds)
+        except ValueError as error:
+            questions = "\n".join(filter(None, (questions, str(error))))
+    elif not questions:
+        questions = "This saved artifact needs explicit spend and UTC expiry bounds. Use the revision command below; committed work is retained."
     if questions:
         text += f"Resolve these prerequisites before proceeding:\n{questions}\n\n"
     else:

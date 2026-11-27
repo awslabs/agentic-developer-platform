@@ -28,10 +28,22 @@ variable "codebuild_service_role_arns" {
 
   validation {
     condition = alltrue([
-      for key in ["ingestion", "codegraph-context", "litellm-proxy", "deepwiki", "context-mcp"] :
+      for key in var.image_names :
       contains(keys(var.codebuild_service_role_arns), key)
     ])
-    error_message = "A dedicated CodeBuild role ARN is required for every agent-context image."
+    error_message = "A dedicated CodeBuild role ARN is required for every selected agent-context image."
+  }
+}
+
+variable "image_names" {
+  description = "Explicit image-builder subset; existing full deployments retain all five names."
+  type        = set(string)
+  default     = ["ingestion", "codegraph-context", "litellm-proxy", "deepwiki", "context-mcp"]
+  validation {
+    condition = length(var.image_names) > 0 && alltrue([
+      for name in var.image_names : contains(["ingestion", "codegraph-context", "litellm-proxy", "deepwiki", "context-mcp"], name)
+    ])
+    error_message = "Select at least one supported agent-context image builder."
   }
 }
 

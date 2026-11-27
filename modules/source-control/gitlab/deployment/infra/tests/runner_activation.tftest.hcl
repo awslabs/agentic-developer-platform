@@ -77,7 +77,25 @@ run "versioned_inputs_and_immutable_evidence" {
     }
   }
   assert {
-    condition     = alltrue([for s in jsondecode(aws_iam_policy.runner_evidence[0].policy).Statement : s.Action == "s3:PutObject" ? s.Condition.StringEquals["s3:if-none-match"] == "*" : s.Action == "s3:GetObjectVersion"])
-    error_message = "Every evidence write must be immutable; every input/evidence read must be versioned."
+    condition     = alltrue([for s in jsondecode(aws_iam_policy.runner_evidence[0].policy).Statement : s.Action == "s3:PutObject" ? s.Condition.StringEquals["s3:if-none-match"] == "*" : contains(["s3:GetObjectVersion", "s3:GetObject", "s3:ListBucket"], s.Action)])
+    error_message = "Every evidence write must be immutable; reads must retain the exact versioned or authenticated-context scope."
+  }
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.runner_evidence[0].policy).Statement : s if s.Action == "s3:GetObject"]) == jsonencode([{
+      Sid      = "ReadAuthenticatedRunnerContext", Effect = "Allow", Action = "s3:GetObject"
+      Resource = "arn:aws:s3:::adp-test-deployment-evidence-123456789012/deployment-evidence/v1/123/*/*/context/gitlab-runners-apply.yml.json"
+    }])
+    error_message = "Latest-version reads must grant only this repository's authenticated runner context, not another workflow or evidence prefix."
+  }
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.runner_evidence[0].policy).Statement : s if s.Action == "s3:ListBucket"]) == jsonencode([{
+      Sid      = "FindAuthenticatedRunnerContext", Effect = "Allow", Action = "s3:ListBucket"
+      Resource = "arn:aws:s3:::adp-test-deployment-evidence-123456789012"
+      Condition = {
+        StringLike            = { "s3:prefix" = "deployment-evidence/v1/123/*/*/context/gitlab-runners-apply.yml.json" }
+        NumericLessThanEquals = { "s3:max-keys" = 1 }
+      }
+    }])
+    error_message = "A missing context may be checked only with its exact prefix and at most one result."
   }
 }

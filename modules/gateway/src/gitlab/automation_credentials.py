@@ -9,6 +9,7 @@ fourteen for the administrator); no run ever needs an administrator credential.
 import asyncio
 import json
 import os
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
@@ -22,6 +23,24 @@ from src.gitlab.config import environment, region
 
 def expired_soon(value, days):
     return datetime.fromisoformat(value.replace("Z", "+00:00")).replace(tzinfo=UTC) <= datetime.now(UTC) + timedelta(days=days)
+
+
+def credential_access():
+    """Validate the canonical writer/readers before any provider mutation."""
+    writer = os.getenv("ADP_GITLAB_AUTOMATION_WRITER_ROLE")
+    raw = os.getenv("ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS")
+    if writer is None and raw is None:
+        return None
+    try:
+        readers = json.loads(raw)
+        match = re.fullmatch(r"arn:aws:iam::(\d{12}):role/[A-Za-z0-9+=,.@_/-]+", writer)
+        if not match or not isinstance(readers, list) or not readers or writer not in readers or len(set(readers)) != len(readers):
+            raise ValueError()
+        if any(not isinstance(role, str) or not re.fullmatch(rf"arn:aws:iam::{match[1]}:role/[A-Za-z0-9+=,.@_/-]+", role) for role in readers):
+            raise ValueError()
+    except (TypeError, ValueError):
+        raise ProvisioningError("credential_readers_not_configured") from None
+    return writer, sorted(readers)
 
 
 class CredentialStore:
@@ -51,6 +70,10 @@ class CredentialStore:
             raise ProvisioningError("credential_storage_not_verified")
 
     async def container(self, project_id, product):
+        access = credential_access()
+        if access is None:
+            raise ProvisioningError("credential_readers_not_configured")
+        writer, readers = access
         name = f"adp/{environment()}/gitlab-automation/project-{project_id}"
         tags = {"Module": "gitlab", "Purpose": "product-automation", "ProductId": product.id, "TenantId": product.tenant_id}
         try:
@@ -64,10 +87,6 @@ class CredentialStore:
         actual = {item["Key"]: item["Value"] for item in info.get("Tags", [])}
         if any(actual.get(key) != value for key, value in tags.items()):
             raise ProvisioningError("credential_ownership_conflict")
-        readers = json.loads(os.environ["ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS"])
-        writer = os.environ["ADP_GITLAB_AUTOMATION_WRITER_ROLE"]
-        if not isinstance(readers, list) or not readers or writer not in readers:
-            raise ProvisioningError("credential_readers_not_configured")
         policy = {
             "Version": "2012-10-17",
             "Statement": [

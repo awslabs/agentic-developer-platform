@@ -104,6 +104,8 @@ if [ "$(id -un)" = ec2-user ]; then
   adp_dev_box_model() {
     local directory=/run/adp-dev-box-shell
     local settings="$directory/model.env"
+    unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_MODEL OPENAI_API_KEY ADP_CREW_RUN_ID ADP_CREW_TOOLS_URL ADP_CREW_TOOLS_TOKEN \
+      ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
     if [ ! -d "$directory" ] || [ -L "$directory" ] || [ ! -O "$directory" ] ||
       [ "$(stat -c '%a' "$directory" 2>/dev/null)" != 700 ] ||
       [ ! -f "$settings" ] || [ -L "$settings" ] || [ ! -O "$settings" ] ||
@@ -111,8 +113,6 @@ if [ "$(id -un)" = ec2-user ]; then
       printf '%s\n' 'Dev Box model access unavailable: private runtime configuration missing' >&2
       return 1
     fi
-    unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_MODEL OPENAI_API_KEY ADP_CREW_RUN_ID ADP_CREW_TOOLS_URL ADP_CREW_TOOLS_TOKEN \
-      ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
     . "$settings"
     if [ -z "${ANTHROPIC_API_KEY:-}" ] || [ -z "${ANTHROPIC_MODEL:-}" ] ||
       ! [[ "${ADP_CREW_RUN_ID:-}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
@@ -132,8 +132,8 @@ if [ "$(id -un)" = ec2-user ]; then
     # GitLab CLI and HTTPS Git as the owner, with no separate sign-in or token entry (#9913): the
     # same owner-session binding adp_dev_box_model validates above drives the already-tested
     # `adp gitlab setup` (adp_gitlab_auth.py) once per login, the same way a laptop CLI sign-in
-    # triggers it. Runs in a subshell so the model credential it borrows never lingers in the
-    # login shell. Readiness is never claimed silently: `adp gitlab setup`'s own identity check
+    # triggers it. Runs in a subshell to keep setup's environment changes local.
+    # Readiness is never claimed silently: `adp gitlab setup`'s own identity check
     # (it compares the GitLab identity to the ADP identity) and revoke-on-failure (never leaves a
     # dangling refresh grant) are unchanged, and a refusal prints that command's own reason to
     # this login's stderr rather than a login failure.
@@ -141,6 +141,11 @@ if [ "$(id -un)" = ec2-user ]; then
       ( adp_dev_box_model >/dev/null && adp gitlab setup ) || true
     fi
   fi
+  # Bind the first owner shell too: bare adp and its MCP child use this same
+  # managed host session before either model client has been launched. Keep this
+  # after local skill seeding so login does not request a remote skills refresh.
+  # Nothing is written to the home; the wrappers refresh it on each client start.
+  adp_dev_box_model >/dev/null || true
   claude() {
     adp_dev_box_model || return
     export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1

@@ -69,7 +69,7 @@ resource "aws_kms_key" "assertion" {
   # The façade signs every tool call; the key must exist as soon as the façade
   # identity does, not only once an interceptor verifies the signatures. Its
   # policy names the façade role, which must therefore exist first.
-  depends_on               = [aws_iam_role.facade]
+  depends_on               = [aws_iam_role.facade, data.aws_iam_role.facade]
   count                    = local.assertion_key_count
   description              = "Tools principal assertion signing (${var.environment})"
   key_usage                = "SIGN_VERIFY"

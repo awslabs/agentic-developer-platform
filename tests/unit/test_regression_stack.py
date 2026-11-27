@@ -445,8 +445,15 @@ def test_product_smoke_requires_protected_fixture_instead_of_refresh_token():
     job = smoke["jobs"]["smoke"]
     product = next(step for step in job["steps"] if step.get("id") == "product-smoke")
     assert product["if"] == "inputs.product_profile"
+    resolver = next(step for step in job["steps"] if step.get("uses") == "./.github/actions/aws-workflow-config")
+    assert resolver["with"] == {
+        "profile": "checks",
+        "environment": "${{ inputs.target_environment || inputs.environment || 'dev' }}",
+        "account_id": "${{ inputs.account_id }}",
+    }
+    assert job["steps"].index(resolver) < job["steps"].index(product)
     assert product["env"] == {
-        "ADP_PRODUCT_SMOKE_FIXTURE_ARN": "${{ vars.ADP_PRODUCT_SMOKE_FIXTURE_ARN }}"
+        "ADP_PRODUCT_SMOKE_FIXTURE_ARN": "${{ env.ADP_PRODUCT_SMOKE_FIXTURE_ARN }}"
     }
     assert product["run"] == "python3 platform/scripts/product_authenticated_smoke.py"
     assert not job.get("continue-on-error", False)

@@ -74,9 +74,12 @@ jobs:
 
       - name: Check Postgres (via in-cluster pod)
         run: |
+          set -euo pipefail
+          LIVE_IMAGE=$(kubectl get cronjob ingestion-refresh -n agent-context -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[?(@.name=="refresh")].image}')
+          INGESTION_IMAGE=$(python3 platform/scripts/resolve-ecr-image.py "$LIVE_IMAGE")
           echo "=== Postgres verification ==="
           kubectl run verify-db-$(date +%s) \
-            --image=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-ingestion:latest \
+            --image="$INGESTION_IMAGE" \
             --restart=Never \
             --rm -i \
             --overrides='{"spec":{"serviceAccountName":"agent-context-sa"}}' \

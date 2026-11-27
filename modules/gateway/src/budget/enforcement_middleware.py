@@ -18,7 +18,7 @@ Issue #249: Added agent-level budget checking via X-Agent-BudgetConfigId header.
             Agent budgets are checked BEFORE team/org hierarchy (most specific wins).
 
 Issue #4287: the pre-request estimate is model- and size-aware instead of a flat
-            $0.05. Still no body read — see _estimate_cost.
+            $0.05. Enrolled host Messages requests also reserve their output bound.
 """
 
 import asyncio
@@ -28,7 +28,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 from sqlalchemy import text
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from src.shared.enforced_paths import ENFORCED_PATHS
@@ -38,6 +39,7 @@ from src.shared.schemas.budget import DenyReason, EnforcementResult
 from src.shared.timing import get_timings
 
 from .enforcement_service import BudgetEnforcementService, budget_enforcement_service
+from .host_model_request import HostModelRequestError, read_host_model_request
 from .metering_activation import mark_legacy_cohort_not_dispatched, record_legacy_cohort_admission, require_non_draining_admission
 
 logger = get_logger(__name__)
@@ -62,8 +64,8 @@ class BudgetEnforcementMiddleware:
     """
     Pure ASGI middleware for enforcing budget limits on proxy requests.
 
-    Pre-request: checks budget using model ID from URL path and a fixed
-    cost estimate. Does NOT read the request body.
+    Pre-request: checks model/size estimates. Enrolled IAM hosts on the native
+    Messages routes buffer and replay their bounded body to reserve all output.
 
     When budget is exceeded, writes a 402 response directly via ASGI send()
     — no BaseHTTPMiddleware, no Starlette Response objects, no hanging.
@@ -110,8 +112,6 @@ class BudgetEnforcementMiddleware:
             if token_context._native_test_handoff is not None or any(
                 name.lower() in {b"x-adp-native-test-capability", b"x-adp-native-test-operation"} for name, _ in scope.get("headers", [])
             ):
-                from starlette.responses import JSONResponse
-
                 await JSONResponse({"error": "unsupported_metered_test_scope", "retryable": False}, status_code=403)(scope, receive, send)
                 return
 
@@ -140,8 +140,6 @@ class BudgetEnforcementMiddleware:
                         if record_cohort:
                             state["metering_legacy_cohort_admitted"] = True
             except Exception:
-                from starlette.responses import JSONResponse
-
                 logger.warning("Provider admission refused while metering gate is draining or unavailable")
                 try:
                     message = await asyncio.wait_for(receive(), timeout=0.02)
@@ -168,8 +166,6 @@ class BudgetEnforcementMiddleware:
             return
 
         if any(name.lower() in {b"x-adp-native-test-capability", b"x-adp-native-test-operation"} for name, _ in scope.get("headers", [])):
-            from starlette.responses import JSONResponse
-
             # An asserted test scope without the adopted native middleware may
             # never silently enter ordinary paid admission.
             await self._disposition_if_unsent(state, token_context, "native_header_denied")
@@ -197,6 +193,30 @@ class BudgetEnforcementMiddleware:
             # config id from the agent registry entry (server-side, keyed off
             # the authenticated identity), not from a request header.
             result = await self.enforcement_service.prepare_enforcement_context(token_context, self._asserted_run_id(scope))
+            host_estimate = None
+            if (
+                result is None
+                and token_context._budget_enforcement_enabled
+                and token_context.requires_host_identity
+                and token_context.auth_source == "iam"
+                and token_context.account_type == "service"
+                and scope.get("method") == "POST"
+                and path.startswith("/model/")
+                and path.endswith(("/invoke", "/invoke-with-response-stream"))
+            ):
+                try:
+                    size, output, receive = await read_host_model_request(receive)
+                except ClientDisconnect:
+                    await self._disposition_if_unsent(state, token_context, "host_upload_disconnected")
+                    return
+                except HostModelRequestError as exc:
+                    await self._disposition_if_unsent(state, token_context, "host_output_bound_refused")
+                    headers = {"Connection": "close"} if scope.get("http_version", "1.1").startswith("1.") else None
+                    await JSONResponse({"error": exc.reason, "retryable": False}, status_code=exc.status_code, headers=headers)(scope, receive, send)
+                    return
+                host_estimate = self.enforcement_service.estimate_cost_from_payload_size(
+                    self._extract_model_id_from_path(path) or "default", size, max_output_tokens=output
+                )
             if result is None and not token_context._budget_enforcement_enabled:
                 # An uncapped call still needs a server-owned accounting identity.
                 # Caller trace IDs must never replace another request's charge.
@@ -204,7 +224,9 @@ class BudgetEnforcementMiddleware:
                 state["request_id"] = token_context._policy_request_id
             result = result or await self.enforcement_service.check_budget_hierarchy(
                 token_context,
-                self._estimate_cost(scope, path) if token_context._budget_enforcement_enabled and not metered_responses else Decimal(0),
+                (host_estimate if host_estimate is not None else self._estimate_cost(scope, path))
+                if token_context._budget_enforcement_enabled and not metered_responses
+                else Decimal(0),
                 # Issue #4287: idempotency key for the live-denominator
                 # reservation, so the proxy can adjust THIS request's reservation
                 # to its real cost once the response lands. Set by

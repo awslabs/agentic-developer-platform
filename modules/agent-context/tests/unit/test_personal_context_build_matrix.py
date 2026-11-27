@@ -19,7 +19,7 @@ WORKFLOW = Path(__file__).resolve().parents[4] / ".github/workflows/agent-contex
         ("modules/agent-context/door/server.py", ["context-mcp"], False),
         ("modules/agent-context/pipeline/scan.py", ["ingestion"], False),
         ("modules/agent-context/pipeline/retired.py", ["ingestion"], True),
-        ("modules/agent-context/alembic/versions/019_fixture.py", ["ingestion"], False),
+        ("modules/agent-context/alembic/versions/019_fixture.py", ["context-mcp", "ingestion"], False),
         ("libs/python/adp-common/src/adp_platform_common/fixture.py", ["context-mcp"], False),
         ("modules/agent-context/images/shared/patch.py", ["codegraph-context", "ingestion"], False),
         (".github/workflows/agent-context-images-build.yml", ["codegraph-context", "context-mcp", "deepwiki", "ingestion", "litellm-proxy"], False),

@@ -114,16 +114,18 @@ resource "aws_security_group" "vpc_link" {
   })
 }
 
-# Allow ALB to accept inbound traffic from the VPC Link SG
+# Retain separately owned ingress rules. Auto Mode removes custom rules on its
+# frontend SG during reconciliation; the exact redundant case is verified in
+# alb-ingress-ownership.tf. This does not narrow the controller's own ingress.
 resource "aws_security_group_rule" "alb_from_vpc_link" {
-  count = length(var.alb_security_group_ids)
+  for_each = local.alb_owned_ingress_groups
 
   description              = "Allow inbound from API Gateway VPC Link v2 (Issue #42)"
   type                     = "ingress"
   from_port                = 80
   to_port                  = 80
   protocol                 = "tcp"
-  security_group_id        = var.alb_security_group_ids[count.index]
+  security_group_id        = each.value
   source_security_group_id = aws_security_group.vpc_link.id
 }
 
@@ -131,14 +133,14 @@ resource "aws_security_group_rule" "alb_from_vpc_link" {
 # Both directions are required — the spike confirmed that opening only one side
 # leaves the connection silently dropped rather than refused.
 resource "aws_security_group_rule" "internal_plane_alb_from_vpc_link" {
-  count = length(local.internal_plane_only_sg_ids)
+  for_each = local.internal_plane_owned_ingress_groups
 
   description              = "Allow inbound from API Gateway VPC Link v2 to internal plane (Issue #4010)"
   type                     = "ingress"
   from_port                = 80
   to_port                  = 80
   protocol                 = "tcp"
-  security_group_id        = local.internal_plane_only_sg_ids[count.index]
+  security_group_id        = each.value
   source_security_group_id = aws_security_group.vpc_link.id
 }
 

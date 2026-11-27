@@ -47,6 +47,8 @@ def make_stage(root: Path) -> Path:
         target.write_bytes(b"#!/bin/sh\necho approved\n" if "/bin/" in member else b"approved-crew-artifact")
         if "/bin/" in member:
             target.chmod(0o755)
+    # The installer validates the published CLI's own inventory, not a second list.
+    shutil.copyfile(REPO_ROOT / "modules/gateway/cli/adp", stage / "host/adp/adp")
     cli = stage / "clients/node_modules/@anthropic-ai/claude-code/cli.js"
     cli.parent.mkdir(parents=True)
     cli.write_bytes(b"#!/usr/bin/env node\n")
@@ -107,7 +109,9 @@ def stage(tmp_path):
 
 def test_required_members_are_read_from_the_installer():
     constant = next(c for c in INSTALLER._unpack.__code__.co_consts if isinstance(c, tuple) and "host/node" in c)
-    assert BUNDLE.required_members() == constant, "crew_bundle.py must track install_crew._unpack's required tuple"
+    inventory = INSTALLER.cli_members((REPO_ROOT / "modules/gateway/cli/adp").read_text())
+    expected = tuple(dict.fromkeys((*constant, *("host/adp/" + name for name in inventory))))
+    assert BUNDLE.required_members() == expected, "bundle must track installer requirements and canonical CLI inventory"
     assert {"venv/bin/kirocrew", "clients/node_modules/.bin/claude", "host/node", "host/crew-host-model.js",
             "models/qwen3-embedding-0.6b-q8_0.gguf"} <= set(BUNDLE.required_members())
 
@@ -427,6 +431,7 @@ def test_packed_host_cli_and_skills_match_owner_shell_seeding(stage, tmp_path, c
     assert staging
     subprocess.run(['bash', '-euc', staging.group(1)], check=True, env={
         'PATH': os.environ['PATH'], 'REPO_ROOT': str(fixture_repo),
+        'HELPER': str(SCRIPTS / 'crew_bundle.py'),
         'WORK_DIR': str(tmp_path / 'work'), 'STAGE': str(stage),
     })
     installed = stage / 'host/adp'
@@ -482,9 +487,7 @@ def test_bundle_fetches_the_pinned_glab_release_with_checksum_verification():
 
 def test_bundle_build_stages_the_host_cli_and_reproducible_shared_skills(tmp_path):
     script = BUILD_SCRIPT.read_text()
-    for name in ('adp-flow.py', 'adp-product.py', 'adp-github.py', 'adp-gitlab.py', 'adp_gitlab_auth.py', 'adp_skills.py', 'adp_deployments.py'):
-        assert name in script
-    assert 'install -m 0755 "$REPO_ROOT/modules/gateway/cli/adp" "$STAGE/host/adp/adp"' in script
+    assert '"$HELPER" stage-cli --source "$REPO_ROOT/modules/gateway/cli" --destination "$STAGE/host/adp"' in script
     assert '"$STAGE/host/adp/adp-skills.tar.gz"' in script
     assert '"$STAGE/host/adp/skills"' in script
     assert {'host/adp/adp', 'host/adp/adp-skills.tar.gz', 'host/adp/skills/MANIFEST.json'} <= set(BUNDLE.required_members())

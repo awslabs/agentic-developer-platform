@@ -282,11 +282,9 @@ done
 # own interpreter (venv/bin/python3) with the siblings it imports. Kiro Crew and Claude Code on
 # the box reach ADP tools through it and the loopback model adapter; no `adp login` on the box.
 mkdir -p "$STAGE/host/adp"
-for helper in adp-mcp.py adp_common.py adp_deployments.py adp_native_test.py adp_native_credential_handoff.py \
-  adp-flow.py adp-product.py adp-github.py adp-gitlab.py adp_gitlab_auth.py adp_skills.py; do
-  install -m 0644 "$REPO_ROOT/modules/gateway/cli/$helper" "$STAGE/host/adp/$helper"
-done
-install -m 0755 "$REPO_ROOT/modules/gateway/cli/adp" "$STAGE/host/adp/adp"
+# Use the same inventory as the laptop installer/update. A hand-picked subset left
+# ordinary guest commands such as `adp tools status --access` without their helper.
+python3 "$HELPER" stage-cli --source "$REPO_ROOT/modules/gateway/cli" --destination "$STAGE/host/adp"
 bash "$REPO_ROOT/modules/gateway/scripts/build-skills-archive.sh" --build \
   "$REPO_ROOT/modules/agent-factory/skills" "$WORK_DIR" "$REPO_ROOT/modules/gateway/cli/adp"
 install -m 0644 "$WORK_DIR/adp-skills.tar.gz" "$STAGE/host/adp/adp-skills.tar.gz"

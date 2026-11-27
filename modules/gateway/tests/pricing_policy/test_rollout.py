@@ -543,6 +543,19 @@ def test_partial_recovery_cannot_hide_transport_failure(cli, args):
     assert cli.state == "DISABLED"
 
 
+def test_refused_partial_refresh_preserves_source_gap_evidence(cli, args, capsys):
+    cli.partial = True
+    cli.retained_variants = 99
+    cli.retained_models = ["anthropic.claude-3-haiku-20240307-v1:0"]
+    with pytest.raises(RuntimeError, match="retained older rates"):
+        rollout.finalize(args)
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"immediate_refresh":')]
+    assert len(records) == 1
+    assert records[0]["immediate_refresh"]["retained_variants"] == 99
+    assert records[0]["immediate_refresh"]["retained_models"] == cli.retained_models
+    assert cli.state == "DISABLED"
+
+
 @pytest.mark.parametrize("change", [None, "account", "environment", "region", "count", "models", "failed_source"])
 def test_known_gap_recovery_is_portable_but_rejects_unreviewed_results(cli, args, change):
     cli.partial = True

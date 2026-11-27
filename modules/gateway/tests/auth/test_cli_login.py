@@ -355,6 +355,10 @@ class TestApprove:
         response = _approve(client, body["user_code"])
         assert response.status_code == 403
         assert response.json()["detail"]["error"] == "password_login_required"
+        message = response.json()["detail"]["message"]
+        assert "adp login --method password" in message
+        assert "adp admin login" not in message
+        assert "bg-cognito-auth.sh login" not in message
 
     def test_password_user_can_still_deny(self, db_session: AsyncSession, minter: StubMinter) -> None:
         client = _make_app(db_session, minter, claims=_make_claims(username="alice@example.com"))

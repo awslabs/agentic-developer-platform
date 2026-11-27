@@ -90,7 +90,8 @@ async def optional_portfolio_ui(test_client, db_session, catalog_actor):
     assert unchanged.json()["revision"] == original.json()["revision"]
 
 @pytest.mark.asyncio
-async def initiative_selection_ui(test_client, db_session, catalog_actor):
+async def initiative_selection_ui(test_client, db_session, catalog_actor, monkeypatch):
+    monkeypatch.setenv("BG_PRODUCT_ONBOARDING_ENABLED", "true")
     actor = catalog_actor
     products = [await create_product(test_client, name, f"i20-initiative-product-{index}")
                 for index, name in enumerate(("Checkout", "Accounts"))]

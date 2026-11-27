@@ -188,8 +188,7 @@ def test_owner_profile_sets_up_gitlab_once_per_login_using_the_model_binding(tmp
     result = source_profile()
     assert result.returncode == 0 and 'login-ok' in result.stdout
     assert trace.read_text().strip() == 'http://127.0.0.1:12345|synthetic-boot-key|11111111-2222-4333-8444-555555555555'
-    # The borrowed model credential is confined to the subshell that ran `adp gitlab setup`;
-    # it must not leak into the rest of the interactive login shell.
+    # The host credential is available to owner commands, but never printed at login.
     assert 'ADP_CREW_TOOLS_TOKEN' not in result.stdout
 
 

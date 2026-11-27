@@ -34,6 +34,19 @@ if [[ "$mode" == --push ]]; then
   fi
   actual_account=$(aws sts get-caller-identity --query Account --output text)
   [[ "$actual_account" == "$build_account" ]] || { echo 'ECR account differs from active AWS identity' >&2; exit 2; }
+  # A partially completed shared build may already have published one image.
+  # Reuse its exact source tag; never retry an immutable PutImage blindly.
+  image_error=$(mktemp)
+  trap 'rm -f "$image_error"' EXIT
+  if image_digest=$(aws ecr describe-images --region "$build_region" --repository-name "$build_repository" \
+      --image-ids "imageTag=$image_tag" --query 'imageDetails[0].imageDigest' --output text 2>"$image_error"); then
+    [[ "$image_digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'Source image digest is invalid' >&2; exit 1; }
+    printf '%s@%s\n' "$repo_uri" "$image_digest"
+    exit 0
+  elif ! grep -q 'ImageNotFoundException' "$image_error"; then
+    cat "$image_error" >&2
+    exit 1
+  fi
   aws ecr get-login-password --region "$build_region" | docker login --username AWS --password-stdin "${repo_uri%%/*}"
 fi
 docker build --platform linux/amd64 --provenance=false --label "org.opencontainers.image.revision=$source_sha" \

@@ -196,17 +196,14 @@ describe('SetupInstructions', () => {
     expect(snippets).not.toMatch(/^adp serve\b/m);
   });
 
-  it('notes that bare codex needs the opt-in daemon, and adp claude is optional', async () => {
-    // The asymmetry is documented, not hidden: Claude Code refreshes its own
-    // token per request, so bare `claude` already works and `adp claude` is a
-    // convenience. A user who thinks otherwise files a bug that is not one.
+  it('keeps the bare Codex option and recommends launchers for target selection', async () => {
     render(<SetupInstructions />);
     await openCodexTab();
     const text = document.body.textContent ?? '';
 
     expect(text).toContain('adp daemon install');
     expect(text).toContain('adp claude');
-    expect(text).toMatch(/optional/i);
+    expect(text).toContain('each new session uses your selected target');
   });
 
   it('does not present a manually exported token as the Codex path', async () => {
@@ -481,6 +478,24 @@ describe('SetupInstructions', () => {
 
     await openCodexTab();
     expect(document.body.textContent ?? '').not.toContain('aws');
+  });
+
+  it('includes the fresh-machine prerequisites and supported headless/admin paths on both tabs', async () => {
+    render(<SetupInstructions />);
+    for (const tool of ['claude-code', 'codex']) {
+      if (tool === 'codex') await openCodexTab();
+      const text = document.body.textContent ?? '';
+      expect(text).toContain('Bash');
+      expect(text).toContain('Python 3.11 or newer');
+      expect(text).toContain('Node.js and npm');
+      expect(text).toContain(tool === 'codex' ? 'npm install -g @openai/codex' : 'npm install -g @anthropic-ai/claude-code');
+      expect(text).toContain('adp login --no-browser');
+      expect(text).toContain('short codes match');
+      expect(text).toContain('adp admin login\nadp admin setup');
+      expect(text).toContain('This fallback requires AWS CLI');
+      expect(text).not.toContain('~/.adp/bin/bg-cognito-auth.sh login');
+      expect(text).not.toContain('macOS and Linux ship it');
+    }
   });
 
   it('keeps the raw-script flow available per tab', async () => {

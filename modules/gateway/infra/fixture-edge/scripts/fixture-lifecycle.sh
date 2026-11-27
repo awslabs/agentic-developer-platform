@@ -1534,6 +1534,7 @@ PY
 
   if [ "$DRY_RUN" = 1 ]; then
     note "dry-run: would create Secret/$secret_name and patch deployment/$FIXTURE_DEPLOY"
+    note "dry-run: fixture-only instrumentation opt-out; bounded 180s rollout and current Pod trust proof"
     note "dry-run: no secret value is read"
     return 0
   fi
@@ -1739,8 +1740,10 @@ PY
   # `-` when absent, or replaced at its index when present.
   # ---------------------------------------------------------------------------
   local patch_body
-  patch_body="$(python3 - "$deploy_json" "$deploy_uid" "$deploy_rv" "$secret_name" <<'PY'
+  patch_body="$(python3 - "$deploy_json" "$deploy_uid" "$deploy_rv" "$secret_name" "$HERE" <<'PY'
 import json, sys
+sys.path.insert(0, sys.argv[5])
+from fixture_rollout import instrumentation_patch
 deploy_json, uid, rv, secret = sys.argv[1:5]
 doc = json.load(open(deploy_json))
 containers = doc["spec"]["template"]["spec"]["containers"]
@@ -1786,12 +1789,13 @@ else:
     ops.append({"op": "replace", "path": f"{base}/env/{trust}",
                 "value": {"name": "BG_TRUST_APIGW_HEADERS", "value": "true"}})
 
+ops.extend(instrumentation_patch(doc))
 print(json.dumps(ops))
 PY
   )" || fail "could not build the attach patch; see above. NOTHING was patched."
 
-  kubectl patch deployment "$FIXTURE_DEPLOY" -n "$NAMESPACE" --type=json \
-    -p "$patch_body" \
+  kubectl patch deployment "$FIXTURE_DEPLOY" -n "$NAMESPACE" --type=json -o json \
+    -p "$patch_body" > "$dir/fixture-attachment.json" \
     || fail "could not attach the Secret to $FIXTURE_DEPLOY. If the error mentions a
      failed 'test' operation, the Deployment CHANGED since it was verified as this
      run's fixture -- re-run handoff rather than forcing the patch; nothing was
@@ -1838,8 +1842,23 @@ if len(refs) < 9:
              "The patch dropped references #3968's renderer deliberately carried over.")
 print(f"  [ ok ] attachment verified; {len(refs)} secret-backed env refs intact")
 PY
-  note "the pod must roll before this takes effect:"
-  note "  kubectl rollout status deployment/$FIXTURE_DEPLOY -n $NAMESPACE"
+  step "wait for the current fixture Pod to carry the trust reference"
+  # A healthy old Pod can keep availableReplicas=1 while the replacement is
+  # rejected by admission. Never report a handoff from the desired template alone.
+  local rollout_rc=0
+  kubectl rollout status "deployment/$FIXTURE_DEPLOY" -n "$NAMESPACE" --timeout=180s \
+    > "$dir/handoff-rollout.log" 2>&1 || rollout_rc=$?
+  # Preserve non-secret failure evidence even when rollout times out.
+  kubectl get deployment "$FIXTURE_DEPLOY" -n "$NAMESPACE" -o json > "$dir/handoff-deployment.json"
+  kubectl get replicasets -n "$NAMESPACE" -l "app=$FIXTURE_DEPLOY" -o json > "$dir/handoff-replicasets.json"
+  kubectl get pods -n "$NAMESPACE" -l "app=$FIXTURE_DEPLOY" -o json > "$dir/handoff-pods.json"
+  [ "$rollout_rc" -eq 0 ] || fail "fixture rollout failed (exit $rollout_rc); see $dir/handoff-rollout.log and handoff object evidence. The original Secret/UID ledger is retained. Do NOT proceed to a worker or producer."
+  python3 "$HERE/fixture_rollout.py" "$dir/fixture-attachment.json" \
+    "$dir/handoff-deployment.json" "$dir/handoff-replicasets.json" \
+    "$dir/handoff-pods.json" "$secret_name" > "$dir/handoff-readiness.pending.json" \
+    || fail "current Pod trust verification failed; handoff is NOT ready. See retained handoff object evidence."
+  mv "$dir/handoff-readiness.pending.json" "$dir/handoff-readiness.json"
+  ok "current Ready Pod belongs to the original Deployment and uses the exact fixture trust reference"
 }
 
 # ===========================================================================

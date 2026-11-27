@@ -389,8 +389,11 @@ resource "aws_ssm_parameter" "stage" {
     "workspace-disk-gb"            = tostring(var.workspace_disk_gb)
     "template-revision"            = var.template_revision
     "source-revision"              = var.source_revision
-    "crew-model-id"                = var.crew_model_id != "" ? var.crew_model_id : " "
-    "ssh-grant-role-arn"           = var.gateway_principal_arn == "" ? " " : aws_iam_role.ssh_grant[0].arn
+    # The image bootstrap may publish this before the foundation exists.
+    # deploy-dev-box.sh adopts that verified pin into this exact address before
+    # planning; Terraform owns later model changes and the normal stage tags.
+    "crew-model-id"      = var.crew_model_id != "" ? var.crew_model_id : " "
+    "ssh-grant-role-arn" = var.gateway_principal_arn == "" ? " " : aws_iam_role.ssh_grant[0].arn
     # Crew bootstrap mode (#8055): read by both gateway renderers into
     # BG_DEV_BOX_CREW_BOOTSTRAP and by deploy-dev-box.sh as the default for its next run.
     # The bundle digest and profile revision it consumes are script-owned keys the

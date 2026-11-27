@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import boto3
 import pytest
@@ -29,6 +30,9 @@ model_context = model_context_fixture
 @pytest.fixture
 async def product_root(root_client, db_session, monkeypatch, request):
     persona = getattr(request, "param", "agent-codex-developer")
+    # These fixtures exercise Product admission/cancellation after model setup.
+    # Missing/default/evidence failures have their own readiness boundary tests.
+    monkeypatch.setattr("src.agentauth.gitlab_model_readiness.require_gitlab_model_ready", AsyncMock(return_value=None))
     monkeypatch.setenv("FEATURE_GITLAB_ENABLED", "true")
     db_session.add(Team(id="team", org_id="tenant", department_id="department", name="Development"))
     db_session.add(TeamMembership(user_id="human", org_id="tenant", team_id="team", role="member", is_primary=True))

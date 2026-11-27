@@ -5,14 +5,17 @@ variable "atlassian_mcp_setup_observer_roles_enabled" {
 }
 
 locals {
-  atlassian_setup_workload_arn = "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-oauth-user"
-  atlassian_setup_provider_arn = "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default/oauth2credentialprovider/adp-tools-${var.environment}-atlassian-mcp-user"
-  atlassian_setup_directory    = "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default"
-  atlassian_setup_vault        = "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default"
+  # Import evaluates resource collections before they have known instances.
+  # Keep both resource key sets independent of computed role attributes.
+  atlassian_setup_observer_keys = var.atlassian_mcp_setup_observer_roles_enabled ? toset(["core", "adapter"]) : toset([])
+  atlassian_setup_workload_arn  = "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-oauth-user"
+  atlassian_setup_provider_arn  = "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default/oauth2credentialprovider/adp-tools-${var.environment}-atlassian-mcp-user"
+  atlassian_setup_directory     = "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default"
+  atlassian_setup_vault         = "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default"
 }
 
 resource "aws_iam_role" "atlassian_setup_observer" {
-  for_each = var.atlassian_mcp_setup_observer_roles_enabled ? toset(["core", "adapter"]) : toset([])
+  for_each = local.atlassian_setup_observer_keys
 
   name = "adp-${var.environment}-atlassian-mcp-observer-${each.key}"
   assume_role_policy = jsonencode({
@@ -30,10 +33,10 @@ resource "aws_iam_role" "atlassian_setup_observer" {
 }
 
 resource "aws_iam_role_policy" "atlassian_setup_observer" {
-  for_each = aws_iam_role.atlassian_setup_observer
+  for_each = local.atlassian_setup_observer_keys
 
   name = "atlassian-setup-${each.key}-read"
-  role = each.value.id
+  role = aws_iam_role.atlassian_setup_observer[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = each.key == "core" ? [

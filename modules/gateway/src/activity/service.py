@@ -723,7 +723,12 @@ class ActivityService:
         # liveness.py as OBSERVED_TERMINAL_STATUSES and is imported back, so the
         # completed_at derivation and the liveness verdict cannot disagree about
         # which statuses represent a positively-observed exit.
-        completed_at = item.get("status_updated_at") if status in OBSERVED_TERMINAL_STATUSES else None
+        # Pending GitLab cancellations persist their exact completion time with
+        # the durable receipt. Older rows lack the last-transition attribute (or
+        # still carry its queued value); read that recorded completion without
+        # rewriting the row or replaying cancellation. A timestamp alone never
+        # makes a nonterminal status terminal.
+        completed_at = (item.get("completed_at") or item.get("status_updated_at")) if status in OBSERVED_TERMINAL_STATUSES else None
 
         return InvocationItem(
             # Issue #1756: the DDB webhook-events row keys the invocation by

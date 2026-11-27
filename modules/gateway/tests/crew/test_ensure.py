@@ -14,7 +14,8 @@ from src.shared.database import get_db
 @pytest.fixture
 async def client(monkeypatch):
     monkeypatch.delenv("FEATURE_CREW_DASHBOARD", raising=False)
-    monkeypatch.setenv("FEATURE_ASSISTANT_UI_ENABLED", "true")
+    monkeypatch.setenv("FEATURE_CHAT_ENABLED", "false")
+    monkeypatch.setenv("FEATURE_ASSISTANT_UI_ENABLED", "false")
     monkeypatch.setenv("CREW_PROXY_ENABLED", "true")
     monkeypatch.setenv("CREW_DASHBOARD_ORIGIN", "https://crew.example.test")
     app = FastAPI()

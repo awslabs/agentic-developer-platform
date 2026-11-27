@@ -17,6 +17,8 @@ import sys
 import zipfile
 from urllib.parse import quote
 
+from deployment_scope import FIELDS as DEPLOYMENT_FIELDS, validate as validate_deployment_scope
+
 from registration_delivery import (
     LIVE_CHECKS, check_reviewed_instance_plan, expected_observations,
     observe_ca_root, observe_registration_groups, private_receipt, target_binding, verify,
@@ -61,7 +63,7 @@ def validate_config(config, env):
                 "registrar_role_arn", "exporter_role_arn", "instance_id", "instance_url", "targets", "backend",
                 "artifacts", "product", "qualification", "probe_operation_id", "ca", "admin_secret_arn",
                 "admin_user_id", "secret_policy_sha256", "instance_change_approval"}
-    require(isinstance(config, dict) and set(config) == required and config["schema_version"] == 1,
+    require(isinstance(config, dict) and set(config) - DEPLOYMENT_FIELDS == required and config["schema_version"] == 1,
             "registration_config_schema_invalid")
     for key, variable in (("account_id", "ACCOUNT_ID"), ("region", "AWS_REGION"),
                           ("environment", "ENVIRONMENT"), ("source_revision", "ADP_SOURCE_REVISION"),
@@ -74,12 +76,18 @@ def validate_config(config, env):
             and re.fullmatch(r"[0-9a-f]{40}", config["source_revision"])
             and re.fullmatch(r"i-[0-9a-f]{8,17}", config["instance_id"]), "registration_target_invalid")
     account, region, environment = config["account_id"], config["region"], config["environment"]
+    validate_deployment_scope(config, env, account, environment, region, config["registrar_role_arn"])
     for role in (config["registrar_role_arn"], config["exporter_role_arn"]):
         require(re.fullmatch(fr"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_-]+", role), "registration_role_invalid")
     backend = config["backend"]
-    require(backend == {"bucket": f"adp-terraform-state-{account}",
+    original_backend = {"bucket": f"adp-terraform-state-{account}",
                         "key": f"{environment}/modules/gitlab/terraform.tfstate", "region": region,
-                        "encrypt": True, "dynamodb_table": "adp-terraform-locks"},
+                        "encrypt": True}
+    # Preserve the reviewed backend's locking mode; never migrate it or accept
+    # unlocked/mixed configurations as part of runner registration.
+    require(isinstance(backend, dict) and backend.get("encrypt") is True and (
+                backend == {**original_backend, "dynamodb_table": "adp-terraform-locks"}
+                or (backend.get("use_lockfile") is True and backend == {**original_backend, "use_lockfile": True})),
             "original_gitlab_backend_required")
     targets, _ = target_binding({"ADP_REGISTRATION_TARGETS_JSON": json.dumps(config["targets"])})
     group_fields = {"tenant_id", "group_id", "tag_list", "access_level", "operation_id", "token_secret_arn"}

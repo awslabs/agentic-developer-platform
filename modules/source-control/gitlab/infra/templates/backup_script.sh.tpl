@@ -3,7 +3,7 @@
 # GitLab Backup Script
 # =============================================================================
 # Creates a GitLab backup, uploads to S3, and prunes old local backups.
-# Installed by Terraform; runs daily via cron at 02:00 UTC.
+# Installed by Terraform; invoked by the configured SSM maintenance window.
 # =============================================================================
 set -euo pipefail
 

@@ -24,7 +24,7 @@ beforeEach(() => {
   sessionStorage.clear();
   vi.resetAllMocks();
   vi.mocked(productReceipt).mockReturnValue('browser_receipt_12345');
-  vi.mocked(useFeaturesQuery).mockReturnValue({ data: { devlake_connectors: false }, isError: false } as ReturnType<typeof useFeaturesQuery>);
+  vi.mocked(useFeaturesQuery).mockReturnValue({ data: { product_profile: true, product_onboarding: true, devlake_connectors: false }, isError: false } as ReturnType<typeof useFeaturesQuery>);
   vi.mocked(startOnboarding).mockResolvedValue(saved);
   vi.mocked(guideOnboarding).mockResolvedValue({ revision: 1, message: 'No missing steps', proposals: [], mode: 'deterministic' });
   vi.mocked(getOnboarding).mockResolvedValue(saved);
@@ -78,6 +78,50 @@ it('reads connected document suggestions without writing profile fields and retr
 });
 
 describe('Product onboarding', () => {
+  it('starts a guided session from the Product entry without financial dependencies and resumes in either view', async () => {
+    const information = vi.fn();
+    const financials = vi.fn();
+    const view = render(<ProductOnboarding {...props} variant="guided" onEditInformation={information} onOpenFinancials={financials} />);
+    expect(screen.getByRole('heading', { name: 'Product onboarding' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Product information' }));
+    expect(information).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Start or resume onboarding' }));
+    await waitFor(() => expect(startOnboarding).toHaveBeenCalledWith('product-1', 'project-1', 1, 'browser_receipt_12345', 'guided'));
+    expect(await screen.findByLabelText('Ask for guidance')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Ask for guidance'), { target: { value: 'What comes next?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest next steps' }));
+    expect(await screen.findByText('No missing steps')).toBeVisible();
+    expect(guideOnboarding).toHaveBeenCalledWith('product-1', 'project-1', saved.id, 1, 'What comes next?', 'deterministic');
+    expect(getProduct).not.toHaveBeenCalled();
+    expect(listInitiatives).not.toHaveBeenCalled();
+    expect(screen.queryByRole('form', { name: 'Financials' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Plan financials when ready' }));
+    expect(financials).toHaveBeenCalledOnce();
+    view.unmount();
+    vi.clearAllMocks();
+    render(<ProductOnboarding {...props} />);
+    expect(await screen.findByText(/Session saved-session · Revision 1/)).toBeInTheDocument();
+    expect(startOnboarding).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { data: undefined, isError: false },
+    { data: { product_profile: true, product_onboarding: false }, isError: false },
+    { data: { product_profile: false, product_onboarding: true }, isError: false },
+    { data: { product_profile: true, product_onboarding: true }, isError: true },
+  ])('holds new work closed when feature admission is unavailable: %j', async (features) => {
+    vi.mocked(useFeaturesQuery).mockReturnValue(features as ReturnType<typeof useFeaturesQuery>);
+    sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);
+    render(<ProductOnboarding {...props} />);
+    expect(await screen.findByText(/Session saved-session · Revision 1/)).toBeInTheDocument();
+    const start = screen.getByRole('button', { name: 'Start or resume onboarding' });
+    expect(start).toBeDisabled();
+    fireEvent.click(start);
+    expect(startOnboarding).not.toHaveBeenCalled();
+    expect(screen.getByText(/Guided onboarding is unavailable/)).toBeInTheDocument();
+    expect(getOnboarding).toHaveBeenCalledWith('product-1', 'project-1', 'saved-session');
+  });
+
   it('starts via the shared API, independently reads the server result, and resumes after remount', async () => {
     const view = render(<ProductOnboarding {...props} />);
     fireEvent.click(screen.getByRole('button', { name: 'Start or resume onboarding' }));
@@ -441,8 +485,8 @@ describe('Optional connector discovery', () => {
   it.each([
     { data: undefined, isError: false },
     { data: {}, isError: false },
-    { data: { devlake_connectors: false }, isError: false },
-    { data: { devlake_connectors: true }, isError: true },
+    { data: { product_profile: true, product_onboarding: true, devlake_connectors: false }, isError: false },
+    { data: { product_profile: true, product_onboarding: true, devlake_connectors: true }, isError: true },
   ])('withholds retry on off, missing or failed feature discovery while retaining Profile editing: %j', async (flags) => {
     vi.mocked(useFeaturesQuery).mockReturnValue(flags as ReturnType<typeof useFeaturesQuery>);
     vi.mocked(getOnboarding).mockResolvedValue(connector);
@@ -462,7 +506,7 @@ describe('Optional connector discovery', () => {
   });
 
   it('offers a server-authorized retry when deployed connector discovery is enabled', async () => {
-    vi.mocked(useFeaturesQuery).mockReturnValue({ data: { devlake_connectors: true }, isError: false } as ReturnType<typeof useFeaturesQuery>);
+    vi.mocked(useFeaturesQuery).mockReturnValue({ data: { product_profile: true, product_onboarding: true, devlake_connectors: true }, isError: false } as ReturnType<typeof useFeaturesQuery>);
     vi.mocked(getOnboarding).mockResolvedValue(connector);
     vi.mocked(retryOnboardingDiscovery).mockResolvedValue({ id: 'retry', state: 'failed', coverage: 'unavailable' });
     sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);

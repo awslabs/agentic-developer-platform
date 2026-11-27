@@ -315,6 +315,69 @@ def _approved_chat_crew(metadata: dict, spec: dict, worker: dict, image_digest: 
         return False
 
 
+def _terminated_worker(status, container_name):
+    """Shared positive exit test; elapsed time and absence never prove exit."""
+    workers = [c for c in status.get("containerStatuses", []) if c.get("name") == container_name]
+    terminated = workers[0].get("state", {}).get("terminated") if len(workers) == 1 else None
+    if isinstance(terminated, dict) and type(terminated.get("exitCode")) is int and status.get("phase") in {"Succeeded", "Failed"}:
+        return workers[0]
+    return None
+
+
+class RetainedWorkerExitObserver:
+    """Read only the exit of an already-bound worker; never admit a workload.
+
+    The caller obtains name/UID from protected execution state. Source-owned
+    namespace and service account scope the Kubernetes read. An image admission
+    whitelist is deliberately unnecessary: this object cannot verify tokens,
+    bind a worker, issue credentials, or reach the worker's control listener.
+    """
+
+    def __init__(self, *, client, namespace, service_account, gateway_token_path=_SA_DIRECTORY / "token"):
+        if not _NAME.fullmatch(namespace) or not _NAME.fullmatch(service_account):
+            raise WorkloadRefusedError("invalid retained workload configuration")
+        self._client = client
+        self._namespace = namespace
+        self._service_account = service_account
+        self._gateway_token_path = gateway_token_path
+
+    @classmethod
+    def in_cluster(cls):
+        return cls(
+            client=httpx.Client(
+                base_url="https://kubernetes.default.svc",
+                verify=ssl.create_default_context(cafile=str(_SA_DIRECTORY / "ca.crt")),
+                timeout=5.0,
+                follow_redirects=False,
+                trust_env=False,
+            ),
+            namespace=os.environ.get("AGENT_WORKER_NAMESPACE", "adp-agents"),
+            service_account=os.environ.get("AGENT_WORKER_SERVICE_ACCOUNT", "agent-authority-worker-sa"),
+            gateway_token_path=_SA_DIRECTORY / "token",
+        )
+
+    def has_exited(self, *, name, uid):
+        if not isinstance(name, str) or not _NAME.fullmatch(name) or not isinstance(uid, str) or not uid:
+            return False
+        try:
+            response = self._client.get(
+                f"/api/v1/namespaces/{self._namespace}/pods/{name}",
+                headers={"Authorization": f"Bearer {self._gateway_token_path.read_text().strip()}"},
+            )
+            response.raise_for_status()
+            pod = response.json()
+            metadata, spec, status = pod.get("metadata", {}), pod.get("spec", {}), pod.get("status", {})
+            return (
+                metadata.get("name") == name
+                and metadata.get("namespace") == self._namespace
+                and metadata.get("uid") == uid
+                and spec.get("serviceAccountName") == self._service_account
+                and _terminated_worker(status, "agent-worker") is not None
+            )
+        except (OSError, httpx.HTTPError, ValueError, TypeError, AttributeError):
+            return False
+
+
 class KubernetesWorkloadVerifier:
     def __init__(
         self,
@@ -706,8 +769,7 @@ class KubernetesWorkloadVerifier:
                     or not (_approved_chat_crew if self._chat_crew else _approved_chat_sandbox)(metadata, spec, containers[0], resolved)
                 ):
                     return None
-            terminated = workers[0].get("state", {}).get("terminated") if len(workers) == 1 else None
-            if isinstance(terminated, dict) and type(terminated.get("exitCode")) is int and status.get("phase") in {"Succeeded", "Failed"}:
+            if _terminated_worker(status, container_name) is not None:
                 return resolved, metadata.get("annotations", {}).get("adp.io/run-hash"), metadata.get("uid", "")
             return None
         except (OSError, httpx.HTTPError, ValueError, TypeError, AttributeError):

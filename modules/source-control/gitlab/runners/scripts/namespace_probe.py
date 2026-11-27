@@ -7,6 +7,10 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from deployment_scope import FIELDS as DEPLOYMENT_FIELDS, validate as validate_deployment_scope
 
 from deployment_guard import check_identity
 
@@ -21,10 +25,11 @@ def digest(value):
 
 
 def validate(config, env):
-    require(isinstance(config, dict) and set(config) == {
+    require(isinstance(config, dict) and set(config) - DEPLOYMENT_FIELDS == {
         "schema_version", "account_id", "region", "cluster_name", "role_arn", "run_id",
         "parent_group_id", "product_group_ids", "fixture_group_ids"} and config["schema_version"] == 1,
         "namespace_probe_config_invalid")
+    validate_deployment_scope(config, env, config["account_id"], "dev", config["region"], config["role_arn"])
     require(config["account_id"] == env["ACCOUNT_ID"] and re.fullmatch(r"[0-9]{12}", config["account_id"])
             and config["region"] == env["AWS_REGION"] and re.fullmatch(r"[a-z]{2}(-[a-z]+)+-[0-9]+", config["region"])
             and config["cluster_name"] == "adp-dev-eks-cluster"

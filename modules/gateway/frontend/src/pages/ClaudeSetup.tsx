@@ -30,6 +30,13 @@ export default function ClaudeSetup() {
         </p>
       </div>
 
+      <p className="text-sm text-gray-700 dark:text-gray-300">
+        If your organization provides a managed EC2 Dev Box, open{' '}
+        <a href="/settings/dev-box" className="underline">Settings → Dev Box</a>.
+        It comes with Claude Code, Codex and the ADP CLI. Opening it in the browser starts and enrolls the host automatically;
+        the Dev Box page also has instructions for optional SSH access from your laptop.
+      </p>
+
       {/* Approval note (Issue #4146 / #4144): an approved-but-org-less user, or one
           whose CLI session outlived their org assignment, gets a 409 on every
           inference call. Make that self-explanatory rather than a support ticket. */}
@@ -124,13 +131,12 @@ export default function ClaudeSetup() {
               adp login fails — web sign-in not enabled
             </h4>
             <p className="mt-1">
-              This deployment has not provisioned the CLI sign-in backend yet (an administrator
-              needs to apply the gateway infrastructure). Until then, use the headless fallback in
-              the Sign in step:{' '}
+              If you sign in with an email and password, run{' '}
               <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded font-mono">
-                adp import
+                adp login --method password
               </code>{' '}
-              with a revealed refresh token.
+              in your terminal. If the deployment reports that native CLI login is unavailable,
+              an administrator needs to apply the gateway infrastructure.
             </p>
           </div>
           <div>

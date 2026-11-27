@@ -158,6 +158,9 @@ def verify(fixtures, evidence, *, now=None, final=True):
     require(start <= end <= now and (now - end).total_seconds() <= 3600, "evidence_not_fresh")
     require(evidence["account_id"] == fixtures["account_id"], "wrong_account")
     require(fixtures["group_a"] != fixtures["group_b"], "groups_not_distinct")
+    require(fixtures['qualification_parent']['group_id'] in fixtures['retained_group_ids']
+            and not {fixtures['group_a'], fixtures['group_b']} & set(fixtures['retained_group_ids']),
+            "fixture_groups_overlap_retained_owner")
     targets = by_name(fixtures["network_targets"])
     require(set(targets) == NEGATIVE_TARGETS | POSITIVE_TARGETS, "qualification_targets_missing")
     for name, target in targets.items():
@@ -611,8 +614,8 @@ def verify_ec04(fixtures, evidence, start, end, *, final):
                 and teardown.get("run_id") == fixtures["run_id"]
                 and teardown.get("account_id") == fixtures["account_id"]
                 and teardown.get("source_revision") == fixtures["source_revision"]
-                and teardown.get("owner_parent_group_id") == 106
-                and 106 not in (fixtures["group_a"], fixtures["group_b"])
+                and teardown.get("owner_parent_group_id") == fixtures['qualification_parent']['group_id']
+                and teardown['owner_parent_group_id'] not in (fixtures["group_a"], fixtures["group_b"])
                 and isinstance(teardown.get("backend_key"), str)
                 and re.fullmatch(r"dev/[a-z0-9/-]+/terraform\.tfstate", teardown["backend_key"])
                 and fixtures["run_id"] in teardown["backend_key"].split("/")
@@ -992,6 +995,42 @@ def live_readback(fixtures, evidence, *, aws, gitlab, manager, final=True):
     live_ec02_readback(fixtures, evidence, gitlab)
 
 
+def live_parent_scope(fixtures, session, gitlab):
+    """Verify configured fixture ownership against the original state and live GitLab."""
+    response = session.client('s3').get_object(Bucket='adp-terraform-state-' + fixtures['account_id'],
+        Key='dev/modules/gitlab-runners/terraform.tfstate', ExpectedBucketOwner=fixtures['account_id'])
+    try:
+        raw = response['Body'].read(8 * 1024 * 1024 + 1)
+        require(len(raw) <= 8 * 1024 * 1024, 'live_fixture_original_state_exceeds_bound')
+        state = json.loads(raw)
+    finally:
+        response['Body'].close()
+    retained = state.get('outputs', {}).get('group_tenant_bindings', {}).get('value', {})
+    parent = fixtures['qualification_parent']
+    require(set(retained) == {str(group) for group in fixtures['retained_group_ids']}
+            and retained.get(str(parent['group_id']), {}).get('tenant_id') == parent['tenant_id']
+            and not {str(fixtures['group_a']), str(fixtures['group_b'])} & set(retained),
+            'live_fixture_original_owner_wrong')
+    owner = gitlab('user')
+    require(type(owner.get('id')) is int and owner['id'] > 0 and owner.get('is_admin') is True,
+            'live_fixture_service_owner_wrong')
+    for group_id, tenant, parent_id in [(parent['group_id'], parent['tenant_id'], None), *[
+        (fixtures['group_' + label], f"gitlab-runner-qualification/{fixtures['run_id']}/{label}", parent['group_id'])
+        for label in ('a', 'b')]]:
+        key = hashlib.sha256(tenant.encode()).hexdigest()[:24]
+        group = gitlab(f'groups/{group_id}')
+        parent_path = '' if parent_id is None else 'tenant-' + hashlib.sha256(parent['tenant_id'].encode()).hexdigest()[:24] + '/'
+        require(group.get('id') == group_id and group.get('path') == 'tenant-' + key
+                and group.get('full_path') == parent_path + 'tenant-' + key
+                and group.get('description') == 'ADP tenant ' + key and group.get('parent_id') == parent_id
+                and group.get('visibility') == 'private' and not group.get('shared_with_groups'), 'live_fixture_group_owner_wrong')
+        for kind in ('members', 'members/all'):
+            members = gitlab(f'groups/{group_id}/{kind}')
+            require(isinstance(members, list) and len(members) == 1
+                    and members[0].get('id') == owner['id'] and members[0].get('access_level') == 50,
+                    'live_fixture_group_members_wrong')
+
+
 def live_clients(args, fixtures):
     import boto3
 
@@ -1048,6 +1087,7 @@ def live_clients(args, fixtures):
                           "-n", f"gitlab-runner-{fixtures['group_a']}", "--ignore-not-found", "-o", "json"],
                           check=True, capture_output=True, timeout=20, env=env).stdout
         return json.loads(output) if output.strip() else None
+    live_parent_scope(fixtures, session, gitlab)
     return session, gitlab, manager
 
 

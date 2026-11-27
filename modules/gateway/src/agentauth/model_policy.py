@@ -71,6 +71,8 @@ from src.shared.schemas.auth import TokenContext
 
 logger = logging.getLogger("bedrockgateway.agentauth.model_policy")
 
+NATIVE_CODEX_EXECUTION_PERSONAS = frozenset({"agent-codex-developer", "agent-codex-reviewer"})
+
 SNAPSHOT_SCHEMA_VERSION = 1
 PERSONA_DEFAULTS_SNAPSHOT_VERSION = 2
 #: The model-policy contract a client must declare to be admitted under an
@@ -702,7 +704,7 @@ async def validate_live_decision(
     whether that model is still usable.  This check therefore runs for every
     hop at the trusted gateway bootstrap boundary and reads PMM-03's exact
     destination/harness/request-shape evidence for evidence-gated runtimes.
-    GitHub Codex report personas retain authorization and compatibility
+    GitHub native Codex personas retain authorization and compatibility
     checks without requiring cached probe evidence. It performs no model call,
     STS lookup, or additional HTTP round trip.
 
@@ -770,11 +772,18 @@ async def validate_live_decision(
     account_id = target.account_id or (settings.platform_bedrock_account_id if target.is_platform else None)
     region = target.region or settings.aws_region or None
 
-    # Probe freshness is diagnostic, not authority, for GitHub Codex report
-    # personas. Keep live identity, policy and harness compatibility checks.
+    # Cached probes certify a past SDK call; they are not permission to make the
+    # current one. Native GitHub Developer/Reviewer follow the report adapters'
+    # normal live admission. Provider access and run spend remain enforced at
+    # invocation. Task and chat evidence contracts are unchanged.
     from src.agentauth.codex_github_session import REPORT_PERSONAS
 
-    require_probe_evidence = decision.persona not in REPORT_PERSONAS if require_evidence is None else require_evidence
+    native_personas = REPORT_PERSONAS | NATIVE_CODEX_EXECUTION_PERSONAS
+    if decision.persona in NATIVE_CODEX_EXECUTION_PERSONAS and (
+        not isinstance(account_id, str) or len(account_id) != 12 or not account_id.isdecimal() or not region
+    ):
+        raise ModelPolicyError("destination_unavailable", evidence=revision_evidence)
+    require_probe_evidence = decision.persona not in native_personas if require_evidence is None else require_evidence
     validation = await validate_selection(
         session,
         org_id=snapshot.tenant_id,

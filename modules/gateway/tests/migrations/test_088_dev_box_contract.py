@@ -151,9 +151,8 @@ def test_dev_box_migration_constraints_and_rollback(pg_url):
         engine.dispose()
 
 
-def test_dev_box_head_schema_matches_current_models(pg_url):
-    upgrade(pg_url, "head")
-    engine = create_engine(pg_url)
+def test_dev_box_head_schema_matches_current_models(pg_head_url):
+    engine = create_engine(pg_head_url)
     try:
         with engine.connect() as connection:
             inspector = inspect(connection)

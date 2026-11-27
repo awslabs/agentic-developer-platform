@@ -40,12 +40,35 @@ PY
     esac
   done
 
+  # Internal worker startup overlays follow preserved settings and remain
+  # subordinate to explicit plan inputs. They are bound to the deployment's
+  # private journal; no public activation flag or replacement state is needed.
+  if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ] && \
+     [ -f "$ADP_WORKER_INSTALLATION_DIR/worker-installation-$CONTEXT_MODULE.tfvars.json" ]; then
+    CONTEXT_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-$CONTEXT_MODULE.tfvars.json")
+  fi
+  # The selected GitLab + hosted-agent stage prepares these inputs from the
+  # original automation backend. Keep them after retained empty settings.
+  if [ -n "${ADP_GITLAB_AUTOMATION_DIR:-}" ] && \
+     [ -f "$ADP_GITLAB_AUTOMATION_DIR/$CONTEXT_MODULE.tfvars.json" ]; then
+    CONTEXT_ARGS+=(-var-file="$ADP_GITLAB_AUTOMATION_DIR/$CONTEXT_MODULE.tfvars.json")
+  fi
+
   # Every pre-final gateway pass must keep the engine paused. In particular,
   # a newly created engine cannot run against the old database schema. Preserve
   # the desired schedule setting independently so retries don't enable a schedule
   # the operator had intentionally disabled before this upgrade.
   if [ "$CONTEXT_MODULE" = gateway ]; then
-    if [ "$MODULE_NAME" = gateway-final ] && [ -z "${ADP_WORKER_MIGRATION_EVIDENCE:-}" ]; then
+    PLAN_ARGS+=(${GATEWAY_CREW_ARGS[@]+"${GATEWAY_CREW_ARGS[@]}"})
+    case "${PRODUCT_PROFILE_MODE:-}" in
+      on) PLAN_ARGS+=(-var product_profile_enabled=true) ;;
+      off) PLAN_ARGS+=(-var product_profile_enabled=false) ;;
+    esac
+    case "${PRODUCT_ONBOARDING_MODE:-}" in
+      on) PLAN_ARGS+=(-var product_onboarding_enabled=true) ;;
+      off) PLAN_ARGS+=(-var product_onboarding_enabled=false) ;;
+    esac
+    if [ "$MODULE_NAME" = gateway-final ] && [ -z "${ADP_WORKER_MIGRATION_EVIDENCE:-}${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
       PLAN_ARGS+=(-var orchestration_tick_upgrade_hold=false)
     else
       PLAN_ARGS+=(-var orchestration_tick_upgrade_hold=true)

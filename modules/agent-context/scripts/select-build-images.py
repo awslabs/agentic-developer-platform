@@ -28,8 +28,10 @@ def select_images(paths):
             images.add(parts[3])
         if name.startswith("modules/agent-context/images/shared/"):
             images.update({"ingestion", "codegraph-context"})
-        if name.startswith(("modules/agent-context/alembic/", "modules/agent-context/pipeline/")):
+        if name.startswith("modules/agent-context/pipeline/"):
             images.add("ingestion")
+        if name.startswith("modules/agent-context/alembic/"):
+            images.update({"context-mcp", "ingestion"})
         if name.startswith(("modules/agent-context/door/", "libs/python/adp-common/")):
             images.add("context-mcp")
         if name.startswith("modules/agent-context/personal_context/"):

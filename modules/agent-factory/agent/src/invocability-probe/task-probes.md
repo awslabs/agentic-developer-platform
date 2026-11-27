@@ -48,6 +48,41 @@ probe enablement, account/spend approval and rollout gates remain unchanged.
 
 ## Claude request-shape manifest (`request-shape-manifest.json`)
 
+### Qualify one Claude model while keeping the scheduler suspended
+
+After the gateway and probe image carry the same SDK manifest, an operator can
+run one explicitly selected Claude SDK qualification:
+
+```bash
+AWS_PROFILE=your-adp-profile ENVIRONMENT=dev \
+  CLAUDE_PROBE_MODEL=global.anthropic.claude-sonnet-5 \
+  platform/scripts/run-probe-cycle.sh
+```
+
+Use the target account's existing kubeconfig and reviewed gateway probe settings.
+The gateway's `model_probe_model_allowlist` must include this exact canonical ID,
+with capacity remaining in the shared daily slot/spend envelope. For a single
+attempt, an approved configuration can use one slot, a `"0.30"` USD cycle limit
+and a `"0.30"` USD attempt limit. These values are operator choices, not settings
+the command writes. Earlier probes consume the same day's allowance; retries
+must not reset the cycle, raise its limits implicitly or reuse uncertain starts.
+
+The helper copies the CronJob's image, dedicated service account, network labels
+and security settings into one non-retrying Job. It arms only that Job and never
+changes the suspended scheduler. The gateway selects its own platform destination
+and reserves spend before credentials are issued. Its server-owned dedicated
+destination also supports this explicit Claude contract, without registering a
+second destination or changing an existing tenant connection.
+
+The worker uses the existing Claude SDK request, denies tools, admits at most one
+provider request and verifies the selected model and current request-shape digest.
+Success requires the gateway to confirm completion with recorded evidence and a
+real provider request ID. A bare Bedrock smoke call is not SDK evidence. Read
+`/me/persona-models/catalog?persona_key=aidlc&require_evidence=true` afterwards;
+model selection and Product automation enrollment remain separate operations.
+
+The command does not change persona defaults, runtime postures or Project budgets.
+
 The Claude SDK probe (`runner.ts`) only forwards a Bedrock request whose
 normalized body digest equals the gateway's expected digest for the model. Both
 sides read the same checked-in manifest: this directory's copy and

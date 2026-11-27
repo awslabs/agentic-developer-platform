@@ -1,0 +1,440 @@
+{
+  "schema_version": 1,
+  "purpose": "Seven exact, source-bound Semgrep occurrence reviews; no accepted vulnerability or blanket suppression",
+  "reviewed_source_revision": "a1ff960157acd8053b035c397e9637e56e1787cb",
+  "scanned_source_revision": "cb12fbc0bc5a145e9b1bc9c3dacf4816627efb92",
+  "scan_run": 45779517248,
+  "scan_attempt": 1,
+  "scan_artifact_sha256": "038663d044dcea768e23887ada749602c0d8e982d2053c3654a67b3e72813f1f",
+  "scan_manifest_sha256": "c0189cee3a7afafbe05ff7a42a0bf2e3fcd0dcfaae4ee685213afc2f01eb491e",
+  "input_artifacts": {
+    "gate.json_sha256": "60fb683a35973138cb95a4d7863cfe3250e336b75b9e13d97192af45ae308122",
+    "semgrep-0.sarif_sha256": "280ee3f6a9a6e6a545c50673dc9e9282fda1a4cc97d2d0de11d6800fcff17e54"
+  },
+  "existing_baseline_entries_retained": 200,
+  "baseline_before_sha256": "b3c20512390f575ab34782468c46b14ee1fdcea663eab4c2cf9469ca0c2a98b1",
+  "scope": {
+    "exact_occurrences": 7,
+    "unique_finding_files": 6,
+    "dependency_bound_sources": 29,
+    "baseline_rows_after": 207
+  },
+  "method": "Static source, caller, dependency and trust-boundary review with independent confirmation; exact scanned/candidate byte comparison; retained offline guard evidence; immutable prior-report reevaluation and per-dependency invalidation checks. No fresh scan or live operation is represented by this document.",
+  "source_byte_comparisons": {
+    "scanned_and_reviewed_source_bytes_identical": true,
+    "checked_sources": 29
+  },
+  "scanner_provenance": {
+    "tool_name": "Semgrep OSS",
+    "version": "1.80.0",
+    "registry_config_url": "https://semgrep.dev/c/r/all",
+    "registry_file_sha256": null,
+    "registry_hash_limit": "The canonical artifact retained SARIF and gate output, not the downloaded registry YAML. Its exact revision/digest is unproven; explanatory local fixtures do not establish the scanned rule revision.",
+    "observed_sarif_driver_metadata_sha256": "27613b4b83197f6b65261032cec39a4a00804f75fbcc04b26f96bbe828081154",
+    "unchanged_source_config_sha256": {
+      ".github/workflows/_regression-security.yml": "a7af56f74f5d36d8c18a124f1eee298486ec7befd282ca9c346b8cbf48ff36a7",
+      ".github/workflows/security-scan.yml": "c4040806b9e77b197b6dfd08d0c8bde4eaf4ee004596fa8f021e4de122249c25",
+      ".github/scripts/regression_security.py": "c08d45acccefd63e6aa173524308c2607df1527e2ab93ffe8ddd83c9bcb5df13",
+      ".github/scripts/diff_security_findings.py": "c1e8f2ad9ec9f4744b1b691dda61157b1341d1abd79b2d8b481aaabc416b4a3d",
+      ".github/security/semgrep.yml": "d4840c4fe6360663c8cabbca4cbf6063bc4cc77404be90931c7b5f15d5b1a3ac",
+      ".semgrepignore": "80b1071b976bf6851b8c2d25c97867b4efd335b4a49e3522501523ed8198131e"
+    },
+    "scanner_rules_version_ignore_scope_threshold_and_gate_unchanged": true,
+    "original_result_and_rule_metadata_preserved_for_added_occurrences": true
+  },
+  "original_report_counts": {
+    "raw_result_rows": 21823,
+    "accepted_suppression_rows": 70,
+    "active_result_rows": 21753,
+    "active_unique_fingerprints": 18880,
+    "duplicate_or_location_delta": 2873,
+    "new": 18752,
+    "stable": 128,
+    "resolved": 0,
+    "new_severities": {
+      "unrated": 18429,
+      "high": 7,
+      "medium": 305,
+      "low": 11
+    }
+  },
+  "immutable_report_reevaluation": {
+    "fresh_scan": false,
+    "raw_result_rows": 21823,
+    "accepted_suppression_rows": 70,
+    "active_result_rows": 21753,
+    "active_unique_fingerprints": 18880,
+    "duplicate_or_location_delta": 2873,
+    "new": 18745,
+    "stable": 135,
+    "resolved": 0,
+    "new_severities": {
+      "critical": 0,
+      "high": 0,
+      "medium": 305,
+      "low": 11,
+      "unrated": 18429
+    },
+    "eligible_baseline_identities_before": 128,
+    "eligible_baseline_identities_after": 135,
+    "historical_invalidated_reviews_still_invalid": 25
+  },
+  "review_and_guard_evidence": {
+    "approval_sha256": "44fc702d0b37be26913d79b1f4dc1d511aeeedcb1cccab2c1274f838ef449b42",
+    "review_proposal_sha256": {
+      "root_review": "8bd4fca69c37e3bd019202dbbafa096526dc9c7345541dc8d6a64602b0c1fa75",
+      "js_review": "0f8074a152f92296371b164711c547402c8b72a29237921d90cf74ca2582e77d",
+      "host_review": "17997adff0bf5bfa6a607a21e046549cd2adb7ce7c619642f7479e1a88278269"
+    },
+    "independent_confirmation": "All three sink conclusions confirmed; Git configuration and trusted local checkout qualifications retained. No independent test execution claimed.",
+    "offline_migration_and_checkpoint_tests": {
+      "status": "passed",
+      "receipt_sha256": "91bfeda77baba28e9089e1587e4b6ddaa881163b66f164157084c5c594a3c1da"
+    },
+    "actual_git_literal_root_probe": {
+      "status": "passed",
+      "receipt_sha256": "f8fb415225f3d3e916909af92032b2d30bd85aaf379aea8fd73696bab264bd9d",
+      "result": "Shell metacharacters remained directory text, no sentinel was created, and a tracked change altered the fingerprint."
+    },
+    "real_ami_source_guards": {
+      "status": "four_private_real_guard_probes_passed",
+      "handoff_sha256": "eac4a11919acd4e774b969df06a5d99c51dafaf907df61e7eb5c5b5f68ca56fb",
+      "test_source_sha256": "a5ecb49f02432c904cd69650bd18b3cabeba371c4b40dbdf6a04a78e5c495d4b",
+      "check_receipt_sha256": [
+        "2447a48061d4f02ed9dfc9f116754d3ece89fc8cf357135c1af5e6c9ba6aa484",
+        "cfba71dda5f46accc74e43a72612707fed9c2c8598f1af67bfddfe16b6cc6968",
+        "d9ec4cf593108c87bec8d6ffb85f6208ecf366ba242805841cd41f14aaff1828",
+        "4742fc45cf2e016d772a84ff83f85cdb207ef3e8d52eb663250e463d2b9800da"
+      ],
+      "result": "Actual host hash guard refused an altered checker before compile/exec; actual Git byte verification refused changed checker, host and controller bytes.",
+      "limitation": "Offline fixtures establish these refusal boundaries, not live AMI qualification; hashes prove consistency with the reviewed controller, not independent source authenticity."
+    }
+  },
+  "canonical_invalidation": {
+    "path": ".github/scripts/diff_security_findings.py",
+    "function": "reviewed_sarif_baseline",
+    "policy": "Review applies only to the exact rule/path/start-line occurrence while every bound source SHA256 matches. Missing or changed sources invalidate the occurrence review.",
+    "individual_source_mutations_tested": 29,
+    "all_affected_occurrences_refused": true,
+    "all_unaffected_new_reviews_retained": true,
+    "restored_controls_passed": true,
+    "historical_rows_and_invalidations_preserved": true
+  },
+  "limits": [
+    "The seven exact sinks have no identified injection vulnerability under the stated trust boundaries. This is not repository-wide certification or vulnerability remediation.",
+    "Scanner newness is relative to the effective baseline; it does not establish which release introduced a finding.",
+    "All historical rows, severities, other findings, scanner rules/version/scope/ignores and the native high/critical gate are retained.",
+    "The immutable-report replay is not a fresh source scan. Fresh final-source CI remains required.",
+    "Public evidence records summaries and content digests only; private operational records remain outside the repository."
+  ],
+  "reviewed_findings": [
+    {
+      "fingerprint": "tmp.gitlab.nodejs_scan.javascript-eval-rule-eval_nodejs:modules/agent-factory/agent/src/invocability-probe/runner.ts:232",
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-eval-rule-eval_nodejs",
+      "path": "modules/agent-factory/agent/src/invocability-probe/runner.ts",
+      "line": 232,
+      "justification": "The reported range covers assignment of a JSON claim and a timer whose first argument is the fixed closure () => controller.abort(). The only claim value reaching setTimeout is a validated positive integer multiplied by 1000 as its numeric delay. No request/model text is interpreted as JavaScript, and no eval, new Function or string timer callback is used at this occurrence.",
+      "sources": {
+        "modules/agent-factory/agent/src/invocability-probe/gateway-client.ts": "1acd985a5d64e8468b2aa73bb08554c1e6d1063d44b95ced91728532875db8ab",
+        "modules/agent-factory/agent/src/invocability-probe/index.ts": "a5d83099ecc8140cc851e3e1ba6dac7118a6446ca842e9ab11ea64383d9a799b",
+        "modules/agent-factory/agent/src/invocability-probe/request-shape.ts": "8f8a7f3e8dcb8001de859322fc40e5eb161fa784ff603441facf43574ab957b0",
+        "modules/agent-factory/agent/src/invocability-probe/runner.ts": "1e4b6d1ffb3fbfb36c8fe858e083473a5002dbb069c569032a84bea22c3a4d32"
+      },
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "native_severity": "high",
+      "severity_source": "native",
+      "end_line": 245,
+      "input_and_trust_reasoning": [
+        "runOneProbe is an internal/CLI probe operation. Its first parameter is an injected ProbeGateway and second is an optional model selector, not Express request/response objects. The default client reads the operator-configured Gateway endpoint.",
+        "The CLI requires ADP_PERSONA_MODEL_PROBE_ENABLED=true and rejects incompatible selector combinations. An explicit model must exist in the checked-in request-shape manifest; a different claimed model is refused before start.",
+        "The Gateway client requires HTTPS without userinfo/query/fragment, posts static probe API paths with SigV4 and redirect:error, and parses the result as JSON. No returned code is evaluated.",
+        "assertClaim requires matching compatibility class, SDK revision and request-shape digest, positive finite budget, positive integer timeout and an unexpired lease before starting. The callback closes over a locally constructed AbortController. The data controls duration only.",
+        "The paid-attempt start happens before harness work; cleanup clears the timer and aborts. The adjacent SDK probe uses a fixed prompt, disables project settings, sets one turn and denies tool use through PreToolUse and canUseTool. These contextual controls do not alter the decisive fact that the timer callback is literal."
+      ],
+      "line_references": [
+        {
+          "end_line": 171,
+          "path": "modules/agent-factory/agent/src/invocability-probe/runner.ts",
+          "reason": "Claim validation, including integer/positive timeout.",
+          "start_line": 151
+        },
+        {
+          "end_line": 245,
+          "path": "modules/agent-factory/agent/src/invocability-probe/runner.ts",
+          "reason": "Claim is data; fixed callback is argument one and numeric delay is argument two.",
+          "start_line": 230
+        },
+        {
+          "end_line": 293,
+          "path": "modules/agent-factory/agent/src/invocability-probe/runner.ts",
+          "reason": "Timer cleared and controller aborted during cleanup.",
+          "start_line": 288
+        },
+        {
+          "end_line": 120,
+          "path": "modules/agent-factory/agent/src/invocability-probe/gateway-client.ts",
+          "reason": "Configured validated HTTPS origin, signed static API request, redirect refusal and JSON response.",
+          "start_line": 76
+        },
+        {
+          "end_line": 30,
+          "path": "modules/agent-factory/agent/src/invocability-probe/index.ts",
+          "reason": "Local enablement and internal CLI selection.",
+          "start_line": 6
+        },
+        {
+          "end_line": 59,
+          "path": "modules/agent-factory/agent/src/invocability-probe/request-shape.ts",
+          "reason": "Fixed probe input, project settings off, tool denial, one-turn budget/control options.",
+          "start_line": 5
+        }
+      ],
+      "rule_mechanism_evidence": {
+        "explanatory_fixture": "scripts/security/fixtures/issue-6999-rules.yaml",
+        "fixture_sha256": "03e664b6bcf65fd1154e2f8183a807e0bd44b9c94a862af2b78ce03b9e4e3d07",
+        "explanation": "The retained fixture treats any two-parameter function as request/response shaped and allows data in any setTimeout argument to match an eval rule. This is consistent with the observed range and added second parameter.",
+        "exact_scanned_rule_revision_proven": false,
+        "limitation": "The artifact contains no registry r_id/rv_id/version_id and no downloaded YAML. Fixture revision is explanatory only, not asserted to be the scanned rule."
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf:modules/agent-factory/codex-reviewer/src/gitlab.ts:20",
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+      "path": "modules/agent-factory/codex-reviewer/src/gitlab.ts",
+      "line": 20,
+      "justification": "The fetch destination is the current protected GitLab session origin plus an immutable project ID and an allowlisted project-relative operation. Caller strings and MR/issue text cannot replace the origin. HTTPS validation rejects URL userinfo/query/fragment, the project identity is a positive safe integer, and fetch refuses redirects while using only that project credential. The prior same-sink review is invalidated solely because its checkout dependency changed for AI-DLC branch handling; fresh inspection finds the origin/session/credential guards unchanged.",
+      "sources": {
+        "modules/agent-factory/agent-worker-image/entrypoint.py": "3b78a0dcbbb04ca572fc2e19301c24ebbf99bb684631710b32713c223d433ca9",
+        "modules/agent-factory/agent-worker-image/lib/gitlab_checkout.py": "431a984df3d96d9dfd09dc376520d1226dcd5797eeceaa61793a51c8744a811b",
+        "modules/agent-factory/agent-worker-image/lib/status_gateway_client.py": "bee797ddc7cdb1ee8a1389bad9a096c578696f76d81a57c57aa87685d549388e",
+        "modules/agent-factory/codex-reviewer/src/gitlab-cli.ts": "ab26c73c39766d97ee67b969df00c022a4bb21af29ecf9b39849a6da53a7b75c",
+        "modules/agent-factory/codex-reviewer/src/gitlab.ts": "03296721a0d015afeb858ee3dc22e398af00d962be10bfccffc4d1454fc54f27",
+        "modules/gateway/src/agentauth/gitlab_execution.py": "1a1c675df9e5e8ff37d93504f2a32f6a8ed2e7c6f121cd5fb3f9d0ff4751c3ba",
+        "modules/gateway/src/agentauth/root_bindings.py": "50f7d2e954c8c9f909d3fea7aab114f02549db26f3155b7cef471c4e47ddad3e",
+        "modules/gateway/src/agentauth/run_services.py": "b825012a3b65dd300c0e5ada1a2e2f91712b258aa6fcf3cc8079497b0fe4da90"
+      },
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "native_severity": "high",
+      "severity_source": "native",
+      "end_line": 20,
+      "input_and_trust_reasoning": [
+        "gitlabProject obtains origin and project ID from ADP_GITLAB_INSTANCE/ADP_GITLAB_PROJECT_ID, validates them, and gitlabApi prefixes every operation with /api/v4/projects/<ID>. No host or token argument exists in gitlabApi or the CLI.",
+        "Allowed operation prefixes are issues, merge_requests, repository/branches and pipelines. Literal traversal is rejected. Branch filter values are URI encoded. Content supplied in MR descriptions, issue text, titles or request bodies is request data and does not construct the origin.",
+        "The worker requires a protected supported-persona dispatch and bootstraps run identity. It sends an empty-body own-run /gitlab/session request, verifies the returned Product/Project/persona/repository/issue against the protected envelope, writes a private project token file and overwrites ADP_GITLAB_* values from the session.",
+        "The own-run client validates the configured HTTPS control endpoint, sends run credential plus projected workload identity under SigV4, disables environment proxies and redirects, bounds the response and parses JSON.",
+        "The Gateway authenticates the live run, reads protected execution state and validates it against current root/managed binding, tenant/repo scope, current persona, Product membership and relationship revision. Registered bindings come from deployment configuration/registry, not MR text or caller URL parameters.",
+        "The Gateway secret must match the exact instance/project and Developer access level, must be unexpired and must identify the expected non-admin project bot. Live project ID/path/default-branch checks precede issuing the session.",
+        "The authenticated API fetch uses redirect:error and a 30-second abort timeout. The authorized self-hosted GitLab origin may legitimately be private; this review does not invent an unrelated public-host allowlist or extend trust to caller-selected origins."
+      ],
+      "line_references": [
+        {
+          "end_line": 24,
+          "path": "modules/agent-factory/codex-reviewer/src/gitlab.ts",
+          "reason": "Origin/project validation, allowlisted relative API paths, project token and redirect refusal.",
+          "start_line": 4
+        },
+        {
+          "end_line": 65,
+          "path": "modules/agent-factory/codex-reviewer/src/gitlab.ts",
+          "reason": "Bound parent/key and encoded source-branch query; titles/descriptions remain body data.",
+          "start_line": 37
+        },
+        {
+          "end_line": 27,
+          "path": "modules/agent-factory/codex-reviewer/src/gitlab-cli.ts",
+          "reason": "CLI exposes resource operations with no arbitrary host/token argument.",
+          "start_line": 1
+        },
+        {
+          "end_line": 49,
+          "path": "modules/agent-factory/agent-worker-image/lib/gitlab_checkout.py",
+          "reason": "Session/envelope comparison, protected environment overwrite and scoped credential helper.",
+          "start_line": 22
+        },
+        {
+          "end_line": 1188,
+          "path": "modules/agent-factory/agent-worker-image/entrypoint.py",
+          "reason": "Protected dispatch, run identity and own-run session retrieval.",
+          "start_line": 1154
+        },
+        {
+          "end_line": 121,
+          "path": "modules/agent-factory/agent-worker-image/lib/status_gateway_client.py",
+          "reason": "Configured HTTPS control endpoint validation.",
+          "start_line": 102
+        },
+        {
+          "end_line": 207,
+          "path": "modules/agent-factory/agent-worker-image/lib/status_gateway_client.py",
+          "reason": "Run/workload/SigV4 proof, no proxy/redirect and bounded JSON response.",
+          "start_line": 159
+        },
+        {
+          "end_line": 196,
+          "path": "modules/gateway/src/agentauth/run_services.py",
+          "reason": "Live authority revalidation and own-run scoped session issuance.",
+          "start_line": 144
+        },
+        {
+          "end_line": 220,
+          "path": "modules/gateway/src/agentauth/gitlab_execution.py",
+          "reason": "Protected execution/current binding and tenant/Product/relationship authorization.",
+          "start_line": 145
+        },
+        {
+          "end_line": 269,
+          "path": "modules/gateway/src/agentauth/gitlab_execution.py",
+          "reason": "Exact secret and live bot/project identity checks.",
+          "start_line": 225
+        },
+        {
+          "end_line": 86,
+          "path": "modules/gateway/src/agentauth/root_bindings.py",
+          "reason": "Deployment-owned registration source and managed registry.",
+          "start_line": 49
+        }
+      ],
+      "prior_review": {
+        "document": "docs/security/reviews/2026-11-14-semgrep-source-review.json",
+        "document_sha256": "c3ef9d8a3a8fc26216a45cd398f583c8af1d673680a9662b5b52f31f183ed478",
+        "historical_review_retained_and_ineligible": true,
+        "all_prior_dependencies_retained": true,
+        "invalidated_dependencies": {
+          "modules/agent-factory/agent-worker-image/lib/gitlab_checkout.py": {
+            "change_summary": "Adds the AI-DLC deterministic branch name and reuse of its existing origin branch; HTTPS/session/envelope/credential/environment checks are byte-unchanged.",
+            "current_sha256": "431a984df3d96d9dfd09dc376520d1226dcd5797eeceaa61793a51c8744a811b",
+            "diff_sha256": "22c170ad5a014f4716d6dbae18494c6bf73b1a405c30d090e1a11887831ba5b6",
+            "prior_sha256": "3c4226b590b39e7582b030ec558033a4ec43783c622ee887152e624c9c84079e",
+            "security_boundary_changed": false
+          }
+        }
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/205_gitlab_credential_preparation.py:25",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/205_gitlab_credential_preparation.py",
+      "line": 25,
+      "justification": "The downgrade query interpolates only the module constant TABLE, assigned product_gitlab_automation. No request, credential, environment or stored database value becomes SQL syntax. The query checks for existing preparation intent and refuses destructive downgrade before any column/constraint removal. This is a fixed migration statement, not an input-selected identifier or value.",
+      "sources": {
+        "modules/gateway/alembic/versions/205_gitlab_credential_preparation.py": "448143e8ec5f8cc1860ce1beb3903f3d7e50a57f7ac4aba5314e87604d10a845"
+      },
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "native_severity": "high",
+      "severity_source": "native",
+      "end_line": 25,
+      "limits": [
+        "Covers this fixed SQL construction only; not a general SQL or migration certification."
+      ],
+      "prior_review": "New migration occurrence; no prior baseline row."
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B606:modules/gateway/cli/adp-native-credential-host.py:486",
+      "rule_id": "tmp.gitlab.bandit.B606",
+      "path": "modules/gateway/cli/adp-native-credential-host.py",
+      "line": 486,
+      "justification": "The human native credential host intentionally re-execs its own installed interpreter under the current user private native-host runtime. The explicit executable path, isolated Python mode (-I) and resolved host script precede all forwarded CLI arguments; caller arguments cannot replace the executable/script or become interpreter flags. The current adp_common change does not change runtime selection or private-directory validation. This is an intended same-user program restart, not evaluation of request data or a shell command.",
+      "sources": {
+        "modules/gateway/cli/adp-native-credential-host.py": "ed7084e06e503772da76a90e0d8008cf4b2ef4fcdea6cf4f527f21021e1e01d4",
+        "modules/gateway/cli/adp-native-credentials.py": "9826ecaa48b1ff53f2b22aee9e95ec24f95e400e0dee1aef6105370171abdb40",
+        "modules/gateway/cli/adp_common.py": "a13bd1ab10ab54457240975f8cb5ea2a0bce6678c20474a42863f3721950178f",
+        "modules/gateway/cli/adp_deployments.py": "998022397fbd05cee2b2d05b1630050d7529700a51654076fb2c10435ee8b491"
+      },
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "native_severity": "high",
+      "severity_source": "native",
+      "end_line": 486,
+      "limits": [
+        "The executing local user and installed ADP CLI/runtime are the trusted boundary; this review does not claim resistance to that same user rewriting their own installation.",
+        "No runtime refactor is recommended solely to hide this intended restart from a generic subprocess rule."
+      ],
+      "input_trace": [
+        "main parses local CLI arguments, calls handoff.native_only then ensure_runtime before creating the NativeTransport or coordinator.",
+        "ensure_runtime permits Linux x86_64 and returns when cryptography 50.0.0 is already installed; otherwise client.runtime_dir() selects native-host/runtime beneath the selected local deployment state.",
+        "runtime_dir checks native-host is a real private directory owned by the current UID. adp_common.state_dir resolves the selected local deployment once, with the sibling deployment resolver.",
+        "The fallback target is exactly runtime/bin/python, and argv begins with that same executable, -I, and the resolved host script path. sys.argv[1:] is appended only after the fixed script; it cannot become Python interpreter options or select a different program."
+      ],
+      "actual_sink": "os.execv, not execvpe; executable is an explicit private-runtime path and shell/PATH dispatch is not used.",
+      "prior_review": "Two previous occurrence reviews became ineligible solely because their adp_common.py whole-file hashes are stale. The host entrypoint and adp-native-credentials.py retain their exact previously reviewed bytes. adp_common changes add selected-login URL handling, error messaging and session saving; state_dir/private_directory/deployment/_resolve_deployment/load_provider have identical AST to prior reviewed revision b2da492. adp_deployments.py is byte-identical to that revision."
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B102:modules/source-control/gitlab/runners/image/check-job-host.py:113",
+      "rule_id": "tmp.gitlab.bandit.B102",
+      "path": "modules/source-control/gitlab/runners/image/check-job-host.py",
+      "line": 113,
+      "justification": "The disposable AMI qualification host executes the controller-embedded, checked-in image-checker source as the intended local test program. Canonical prepare/execute bind that source to the reviewed Git revision, private plan checksum, exact generated user data and source hashes; the host verifies the checker SHA256 before loading it. No repository job content or external request is used as Python source. The source is deliberately executed only during the credential-free, admission-closed image qualification boot, and no live-runner qualification is claimed.",
+      "sources": {
+        "modules/source-control/gitlab/runners/scripts/check_job_ami.py": "a9c959540d00ad680fb9263da4e5f240a6c9ea09e07d37e6c5fb49bc951ffd47",
+        "modules/source-control/gitlab/runners/image/check-job-host.py": "a85b0816b268b92b820b200644529c687f5e8697bfa6d06b97690fb6f6545f1e",
+        "modules/source-control/gitlab/runners/scripts/check_job_images.py": "feee86de7215821ae1d506223b1e705746f33549946c196f758e93e0813dc1f7",
+        "modules/source-control/gitlab/runners/templates/job-user-data.sh.tftpl": "200e16b3fd77efb1bca2aa322cce6080c796c40f6dce4d5b005f2e06251d7de5",
+        "modules/source-control/gitlab/runners/bootstrap/verify_images.py": "fa5f3a103491657c87369339df4bbeb9a7a3108477424061fe433d220912a9d2",
+        "modules/source-control/gitlab/runners/image/buildkit.py": "68223a3860978ff0bba65168a629187071d8c6351f9e8a64414d1f007f8fd25a",
+        "modules/source-control/gitlab/runners/scripts/build_job_ami.py": "e58efba22b211fc1fc4a2bab3651cd48a34a504d03a4ee82831eb24542611285",
+        "modules/source-control/gitlab/runners/image/prepare-job-host.sh": "8d96df6e7d1e9bf04dc18d4d9db375fa3a799e46650b8b3d9590248762fb8154",
+        "modules/source-control/gitlab/runners/image/scrub-builder.sh": "ccf129810f5773793d7eb7f37df8dc344330e50099125af195b063abc2d88876",
+        "modules/source-control/gitlab/runners/image/adp-image-builder-cleanup.service": "0c85acec9f5caf9f3b30c3721b748127a60c70c51343f98389e20a76fda8d8fb",
+        "modules/source-control/gitlab/runners/image/job-host.pkr.hcl": "43c4df4418b55d721ea751f5427f0fd5406e7fe15201adfe3296bb3b4a2aaca8"
+      },
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "native_severity": "high",
+      "severity_source": "native",
+      "end_line": 113,
+      "limits": [
+        "This is not a sandbox for untrusted checker code. The reviewed controller/plan and source checkout are the trusted boundary.",
+        "The host SHA256 check establishes consistency with that controller binding; the hash alone is not claimed as source authenticity.",
+        "No change from exec to another loading API is recommended solely to silence the rule."
+      ],
+      "input_trace": [
+        "The only repository caller is check_job_ami.py:user_data, which reads check-job-host.py and scripts/check_job_images.py from the controller source checkout and serializes those bytes into the EC2 boot payload. No GitLab repository/job text, request body, remote response or environment variable supplies checker_source.",
+        "source_binding records SHA256 of check_job_images.py alongside source revision, exact image digests, AMI/account and distinct operation binding.",
+        "prepare verifies checkout HEAD equals the configured source and ADP_SOURCE_SHA, then compares all execution source files with git show at that revision before retaining a private checksum-bound plan.",
+        "execute reloads the exact private plan SHA256, recomputes source binding, full launch UserData bytes and all source hashes, verifies source checkout again and reruns exact account/original-backend/network/AMI preflight before launch.",
+        "The EC2 request contains no IAM profile, SSH key or public IP. The host first requires UID0 and pristine credentials/admission/SSM/identity evidence, then checks SHA256(checker_source) equals the bound image_checker_sha256 before compile/exec.",
+        "The checker exports a fixed check(job, helper) entrypoint and uses validated image references, local Docker inspect/run with network=none, dropped capabilities and no-new-privileges. It does not pull source or parse GitLab job text."
+      ],
+      "actual_sink": "exec(compile(checker_source, ...), checker.__dict__) intentionally loads the exact embedded reviewed image checker.",
+      "prior_review": "No prior occurrence review exists for this newly added host checker. This is not caused by any of the seven prepared correction commits; the host/controller/checker bytes are identical between cb12 and current a1ff."
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B603:platform/scripts/deploy-checkpoints.py:18",
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": "platform/scripts/deploy-checkpoints.py",
+      "line": 18,
+      "justification": "This local administrative CLI invokes fixed git -C <operator checkout> diff HEAD -- with fixed exclusion pathspecs as an argv list and no shell. The root occupies one separate -C value; shell characters do not become command syntax. Relative to the prior reviewed revision, the only changes add the GitLab phase and configuration fingerprints, leaving the subprocess AST unchanged. The canonical caller selects its own deployment checkout.",
+      "sources": {
+        "platform/scripts/deploy-checkpoints.py": "f2edab7d8b64d41bc86e2a06b925358e3eee27c84b3e82717bad890d5cbdea1c"
+      },
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "native_severity": "high",
+      "severity_source": "native",
+      "end_line": 20,
+      "limits": [
+        "Assumes trusted operator PATH, environment, Git installation/configuration and deployment checkout.",
+        "Git can execute configured external diff/textconv helpers; this is not a claim of universal read-only behavior or safety for hostile repositories.",
+        "Fixed pathspecs contain Git exclusion magic; they are not --literal-pathspecs."
+      ],
+      "prior_review": "The previous exact-file hash was invalidated by GitLab phase/configuration additions; this renews only this occurrence."
+    },
+    {
+      "fingerprint": "tmp.gitlab.python_exec_rule-subprocess-call-array:platform/scripts/deploy-checkpoints.py:18",
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": "platform/scripts/deploy-checkpoints.py",
+      "line": 18,
+      "justification": "This local administrative CLI invokes fixed git -C <operator checkout> diff HEAD -- with fixed exclusion pathspecs as an argv list and no shell. The root occupies one separate -C value; shell characters do not become command syntax. Relative to the prior reviewed revision, the only changes add the GitLab phase and configuration fingerprints, leaving the subprocess AST unchanged. The canonical caller selects its own deployment checkout.",
+      "sources": {
+        "platform/scripts/deploy-checkpoints.py": "f2edab7d8b64d41bc86e2a06b925358e3eee27c84b3e82717bad890d5cbdea1c"
+      },
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "native_severity": "high",
+      "severity_source": "native",
+      "end_line": 20,
+      "limits": [
+        "Assumes trusted operator PATH, environment, Git installation/configuration and deployment checkout.",
+        "Git can execute configured external diff/textconv helpers; this is not a claim of universal read-only behavior or safety for hostile repositories.",
+        "Fixed pathspecs contain Git exclusion magic; they are not --literal-pathspecs."
+      ],
+      "prior_review": "The previous exact-file hash was invalidated by GitLab phase/configuration additions; this renews only this occurrence."
+    }
+  ]
+}

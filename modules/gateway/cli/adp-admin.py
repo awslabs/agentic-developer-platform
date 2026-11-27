@@ -72,14 +72,20 @@ def parser():
     return root
 
 
-def login(args, client):
+def login(args, client, *, administrator=True):
+    command = "admin login" if administrator else "login"
     credentials = {}
     if args.credentials_file:
         credentials = common.read_private_json(args.credentials_file)
     elif args.credentials_stdin:
-        credentials = json.loads(sys.stdin.read(32768))
+        raw = sys.stdin.read(32769)
+        if len(raw) > 32768:
+            raise common.CliError("Login input is too large.", "usage_error", 1)
+        credentials = json.loads(raw)
     elif not sys.stdin.isatty():
         raise common.CliError("Use --credentials-file or --credentials-stdin for non-interactive login.", "authentication_required", 2)
+    if not isinstance(credentials, dict):
+        raise common.CliError("Login input must be a JSON object.", "usage_error", 1)
 
     def value(key, prompt, secret=True):
         if key in credentials:
@@ -100,13 +106,19 @@ def login(args, client):
     result = client.request("POST", "/auth/cli/password", {"username": username, "password": value("password", "Password: ")}, authenticated=False)
     for _ in range(5):
         if "access_token" in result:
-            verified = client.request("GET", "/auth/cli/admin-session", token=result["access_token"])
-            common.save_session(result)
-            return common.envelope("verified", "admin login", verified, "Run adp admin setup.")
+            verified = client.request("GET", "/auth/cli/admin-session" if administrator else "/auth/me", token=result["access_token"])
+            if administrator:
+                common.save_session(result)
+            else:
+                if not isinstance(verified.get("user_id"), str) or not verified["user_id"] or type(verified.get("is_admin")) is not bool:
+                    raise common.CliError("Could not verify the signed-in identity.", "invalid_response", 5)
+                verified = {key: verified[key] for key in ("user_id", "org_id", "is_admin")}
+                common.save_session(result, gateway=client.base)
+            return common.envelope("verified", command, verified, "Run adp admin setup." if administrator else "Run adp status.")
         challenge = result.get("challenge")
         if challenge not in {"NEW_PASSWORD_REQUIRED", "SMS_MFA", "SOFTWARE_TOKEN_MFA"}:
             return common.envelope(
-                "pending", "admin login", next_action="Complete account verification or MFA enrollment in the browser, then rerun adp admin login."
+                "pending", command, next_action="Complete account verification or MFA enrollment in the browser, then sign in again."
             )
         if challenge == "NEW_PASSWORD_REQUIRED":
             responses = {"NEW_PASSWORD": value("new_password", "New password: ")}
@@ -116,7 +128,7 @@ def login(args, client):
             key = "SMS_MFA_CODE" if challenge == "SMS_MFA" else "SOFTWARE_TOKEN_MFA_CODE"
             responses = {key: value(key.lower(), "MFA code: ")}
         result = client.request("POST", "/auth/cli/challenge", {"continuation": result["continuation"], "responses": responses}, authenticated=False)
-    raise common.CliError("Too many authentication challenges. Restart adp admin login.")
+    raise common.CliError("Too many authentication challenges. Restart sign-in.")
 
 
 def setup(args, client):

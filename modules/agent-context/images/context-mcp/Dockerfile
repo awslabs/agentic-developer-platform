@@ -23,6 +23,7 @@ RUN pip install --no-cache-dir --no-deps /opt/adp-common
 # Copy application code (staged into build dir by bs-agent-context-image.yml pre_build)
 COPY door/ ./door/
 COPY personal_context/ ./personal_context/
+COPY alembic/ ./alembic/
 COPY smoke.py ./
 
 # Non-root user for security

@@ -9,14 +9,29 @@ on:
       - '.github/workflows/agent-context-declaration-recovery.yml'
       - '.github/workflows/agent-context-dns-repair.yml'
       - '.github/workflows/agent-context-images-build.yml'
+      - '.github/workflows/agent-context-verb-ops.yml'
+      - '.github/workflows/agent-context-verify-dispatch.yml'
       - 'modules/agent-context/deployment-policy.json'
       - 'modules/agent-context/deploy.sh'
       - 'modules/agent-context/manifests/**'
       - 'modules/agent-context/scripts/**'
+      - '.github/scripts/verify_scoped_plan.py'
+      - 'platform/scripts/upgrade-state.py'
+      - 'platform/scripts/upgrade-network.py'
+      - 'platform/scripts/capacity_subnets.py'
+      - 'platform/infra/modules/eks/outputs.tf'
+      - 'platform/infra/release-configuration.tf'
+      - 'config/release-defaults/preserved-inputs.json'
       - 'modules/agent-context/images/ingestion/**'
       - 'modules/agent-context/images/context-mcp/**'
       - 'modules/gateway/security/stdlib/**'
       - 'modules/agent-context/door/**'
+      - 'modules/agent-context/alembic/**'
+      - 'modules/agent-context/worker-door/**'
+      - 'modules/agent-context/terraform/**'
+      - 'codebuild/bs-agent-context-image.yml'
+      - 'modules/source-control/gitlab/scripts/deploy-gitlab.py'
+      - 'modules/gateway/tests/migrations/conftest_postgres.py'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
@@ -40,14 +55,29 @@ on:
       - '.github/workflows/agent-context-declaration-recovery.yml'
       - '.github/workflows/agent-context-dns-repair.yml'
       - '.github/workflows/agent-context-images-build.yml'
+      - '.github/workflows/agent-context-verb-ops.yml'
+      - '.github/workflows/agent-context-verify-dispatch.yml'
       - 'modules/agent-context/deployment-policy.json'
       - 'modules/agent-context/deploy.sh'
       - 'modules/agent-context/manifests/**'
       - 'modules/agent-context/scripts/**'
+      - '.github/scripts/verify_scoped_plan.py'
+      - 'platform/scripts/upgrade-state.py'
+      - 'platform/scripts/upgrade-network.py'
+      - 'platform/scripts/capacity_subnets.py'
+      - 'platform/infra/modules/eks/outputs.tf'
+      - 'platform/infra/release-configuration.tf'
+      - 'config/release-defaults/preserved-inputs.json'
       - 'modules/agent-context/images/ingestion/**'
       - 'modules/agent-context/images/context-mcp/**'
       - 'modules/gateway/security/stdlib/**'
       - 'modules/agent-context/door/**'
+      - 'modules/agent-context/alembic/**'
+      - 'modules/agent-context/worker-door/**'
+      - 'modules/agent-context/terraform/**'
+      - 'codebuild/bs-agent-context-image.yml'
+      - 'modules/source-control/gitlab/scripts/deploy-gitlab.py'
+      - 'modules/gateway/tests/migrations/conftest_postgres.py'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
@@ -69,6 +99,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  worker-door:
+    name: Worker Door installer and PostgreSQL bootstrap
+    runs-on: arc-runner-org
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.14.6'
+          terraform_wrapper: false
+      - name: Install isolated installer test dependencies
+        run: pip install pytest boto3 cryptography psycopg2-binary 'sqlalchemy[asyncio]>=2.0,<3.0' alembic asyncpg pyyaml 'pgserver==0.1.4'
+      - name: Verify actual plans, ownership and first-install database migrations
+        # Mandatory local PostgreSQL16 binary; no Docker daemon, cloud identity
+        # or test skip. The fixture documents its one pgcrypto DDL shim, so this
+        # CI check does not claim to verify extension installation on RDS.
+        run: python -m pytest modules/agent-context/worker-door/tests -q
+
   door-image:
     name: Door production dependencies
     runs-on: arc-runner-org

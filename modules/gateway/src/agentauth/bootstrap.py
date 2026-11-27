@@ -255,6 +255,9 @@ class BootstrapStore:
             existing = self._read(f"INVOCATION#{invocation_id}", "DISPATCH")
             if existing != lookup:
                 raise BootstrapRefusedError("dispatch conflict or unavailable") from None
+            execution = self._read(f"TENANT#{tenant_id}", f"EXEC#{invocation_id}") or {}
+            if execution.get("status", {}).get("S") not in {"pending", "active"} or "abort_command_id" in execution:
+                raise BootstrapRefusedError("dispatch cancelled or already terminal") from None
             # A committed retry must still have live authority before publishing.
             self.live_grant(invocation_id=invocation_id, tenant_id=tenant_id, attempt=1, now=now)
 

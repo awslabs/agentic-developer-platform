@@ -160,6 +160,49 @@ def assert_gateway_reviewed_source(workflow, job, authority_index):
             assert step["name"] == "Summary"
 
 
+def assert_gitlab_selected_environment(workflow, job, authority_index):
+    """Dynamic GitLab environments require the maintained read-only preflight."""
+    assert job["environment"] == "${{ needs.target.outputs.environment }}"
+    assert job["needs"] == "target"
+    target = workflow["jobs"]["target"]
+    assert "environment" not in target and "continue-on-error" not in target
+    assert target["if"] == job["if"]
+    assert target["permissions"] == {"contents": "read", "actions": "read"}
+    assert target["outputs"] == {
+        name: "${{ steps.target.outputs." + name + " }}"
+        for name in ("environment", "deployment_scope", "role_arn", "region", "upper_scope_rc_present")
+    }
+    inputs = workflow.get("on", workflow.get(True))["workflow_dispatch"]["inputs"]
+    assert {key: inputs["deployment_scope"][key] for key in ("required", "default", "type", "options")} == {
+        "required": False, "default": "legacy", "type": "choice", "options": ["legacy", "account"],
+    }
+    assert len(target["steps"]) == 2
+    checkout, preflight = target["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"ref": "${{ github.workflow_sha }}", "persist-credentials": False}
+    assert "if" not in checkout and "continue-on-error" not in checkout
+    assert preflight["id"] == "target"
+    assert "if" not in preflight and "continue-on-error" not in preflight
+    assert preflight["run"] == "python3 -I .github/scripts/gitlab-reviewed-source.py --target-preflight"
+    for key, value in {
+        "GH_TOKEN": "${{ github.token }}", "WORKFLOW_REVISION": "${{ github.workflow_sha }}",
+        "REQUESTED_ACCOUNT": "${{ inputs.account_id }}", "REQUESTED_REGION": "${{ inputs.region }}",
+        "REQUESTED_ENVIRONMENT": "${{ inputs.environment || 'dev' }}",
+        "DEPLOYMENT_SCOPE": "${{ inputs.deployment_scope || 'legacy' }}",
+        "UPPER_SCOPE_APPROVED_RC_JSON": "${{ vars.GITLAB_APPROVED_RC_JSON }}",
+    }.items():
+        assert preflight["env"][key] == value
+    if "customer_account_id" in inputs:
+        assert preflight["env"]["REQUESTED_CUSTOMER_ACCOUNT"] == "${{ inputs.customer_account_id }}"
+    for key, output in {
+        "DEPLOYMENT_SCOPE": "deployment_scope", "SELECTED_GITHUB_ENVIRONMENT": "environment",
+        "SELECTED_ROLE_ARN": "role_arn", "SELECTED_REGION": "region",
+        "UPPER_SCOPE_RC_PRESENT": "upper_scope_rc_present",
+    }.items():
+        assert job["env"][key] == "${{ needs.target.outputs." + output + " }}"
+    assert job["steps"][authority_index]["with"]["role_arn"] == "${{ needs.target.outputs.role_arn }}"
+
+
 # Workflows using a dedicated (non-deployment/build) trusted action are tested
 # individually below rather than in this parametrized loop.
 DEDICATED_ACTION_WORKFLOWS = {"webhook-code-deploy.yml"}
@@ -208,7 +251,7 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 expected = "adp-gateway-deploy-" if job_name in {"activate-gateway-engines", "verify-ingestion-gateway"} else "adp-context-deploy-"
                 assert job["environment"].startswith(expected), name
             elif kind == "deployment" and name in {"gitlab-infra-apply.yml", "gitlab-runners-apply.yml", "gitlab-runners-qualify.yml"}:
-                assert job["environment"].startswith("adp-gitlab-deploy-"), name
+                assert_gitlab_selected_environment(workflow, job, matching[0])
             elif kind == "deployment" and name == "gitlab-flow-configuration.yml":
                 assert job["environment"].startswith("adp-gitlab-flow-deploy-"), name
             elif kind == "deployment" and name == "insights-deploy.yml":
@@ -247,10 +290,15 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert checkout[0]["with"] == {
                     "ref": "${{ inputs.adp_source_revision }}", "fetch-depth": 0, "persist-credentials": False,
                 }
-                guard = next(s for s in before_auth if s.get("name") == "Verify source belongs to reviewed main history")
+                guard = next(s for s in before_auth if s.get("id") == "source")
                 assert guard["env"]["ACCEPTED_REVISION"] == "${{ inputs.adp_source_revision }}"
                 assert 'test "$(git rev-parse HEAD)" = "$ACCEPTED_REVISION"' in guard["run"]
-                assert 'git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main' in guard["run"]
+                assert 'git merge-base --is-ancestor "$WORKFLOW_REVISION" refs/remotes/origin/main' in guard["run"]
+                assert guard["env"]["GITLAB_APPROVED_RC_JSON"] == "${{ vars.GITLAB_APPROVED_RC_JSON }}"
+                assert guard["env"]["REVIEWED_WORKFLOW"] == "gitlab-infra-apply.yml"
+                assert 'git show "${WORKFLOW_REVISION}:.github/scripts/gitlab-reviewed-source.py" > "$source_guard"' in guard["run"]
+                assert 'python3 -I "$source_guard"' in guard["run"]
+                assert "if" not in guard and "continue-on-error" not in guard
                 assert 'test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"' in guard["run"]
                 assert 'test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"' in guard["run"]
             elif name == "insights-deploy.yml":

@@ -1,0 +1,29 @@
+#!/bin/bash
+# Runs as EC2 user data before Packer's first Session Manager connection.
+set -euo pipefail
+umask 077
+[[ $EUID == 0 ]]
+systemctl stop amazon-ssm-agent.service
+python3 - <<'ADP_SSM_BOOTSTRAP'
+import json
+from pathlib import Path
+import re
+import subprocess
+
+# SSM Agent >= 3.3.40.0 prefers SSMMessages; no EC2Messages endpoint is needed.
+version = subprocess.run(["amazon-ssm-agent", "-version"], capture_output=True, text=True, check=True).stdout
+match = re.search(r"\b(\d+\.\d+\.\d+\.\d+)\b", version)
+assert match and tuple(map(int, match[1].split("."))) >= (3, 3, 40, 0), "SSM agent is too old for this private transport"
+directory = Path("/etc/amazon/ssm")
+config = json.loads((directory / "amazon-ssm-agent.json.template").read_text())
+# The AWS SDK accepts a URL; the MGS websocket client expects a hostname.
+config.setdefault("Ssm", {})["Endpoint"] = "https://${ssm_endpoint}"
+config.setdefault("Mgs", {}).update(Endpoint="${ssmmessages_endpoint}", Region="${region}")
+config.setdefault("Agent", {})["Region"] = "${region}"
+path = directory / "amazon-ssm-agent.json"
+temporary = directory / "amazon-ssm-agent.json.adp-tmp"
+temporary.write_text(json.dumps(config) + "\n")
+temporary.chmod(0o600)
+temporary.replace(path)
+ADP_SSM_BOOTSTRAP
+systemctl start amazon-ssm-agent.service

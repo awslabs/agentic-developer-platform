@@ -13,7 +13,7 @@ from src.shared.identity import oauth_setup_worker as worker
 from src.shared.identity.oauth_setup import OAuthAppSetup
 from src.shared.identity.oauth_setup_store import enqueue_setup
 from src.shared.models.oauth_setup import OAuthRecoveryJob, OAuthSetupState
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 
 NOW = datetime(2026, 10, 22, tzinfo=UTC)
 
@@ -38,9 +38,8 @@ class ProviderTransport:
 
 
 @pytest.mark.asyncio
-async def test_packaged_worker_survives_lost_reply_and_failed_persistence(pg_url, monkeypatch):
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_packaged_worker_survives_lost_reply_and_failed_persistence(pg_head_url, monkeypatch):
+    engine = create_async_engine(to_async_url(pg_head_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     transport = ProviderTransport()
     plan = {"resource": "synthetic-v2-resource"}
@@ -97,9 +96,8 @@ async def test_packaged_worker_survives_lost_reply_and_failed_persistence(pg_url
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("expired_before_effect", [True, False])
-async def test_expired_setup_lease_cannot_start_effect_or_publish(pg_url, monkeypatch, expired_before_effect):
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_expired_setup_lease_cannot_start_effect_or_publish(pg_head_url, monkeypatch, expired_before_effect):
+    engine = create_async_engine(to_async_url(pg_head_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     plan = {"resource": "synthetic-v2-resource"}
     digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
@@ -139,9 +137,8 @@ async def test_expired_setup_lease_cannot_start_effect_or_publish(pg_url, monkey
 
 
 @pytest.mark.asyncio
-async def test_real_setup_checks_lease_again_after_workload_creation(pg_url):
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_real_setup_checks_lease_again_after_workload_creation(pg_head_url):
+    engine = create_async_engine(to_async_url(pg_head_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     current = [NOW]
     issuer = "https://auth.atlassian.com/example-issuer"

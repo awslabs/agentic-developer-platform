@@ -275,6 +275,7 @@ class TestRegisterAppManualService:
                 "workflows": "write",
                 "metadata": "read",
                 "members": "read",
+                "emails": "read",
             },
             "events": [
                 "issues",
@@ -375,6 +376,7 @@ class TestRegisterAppManualService:
                 "workflows": "write",
                 "metadata": "read",
                 "members": "read",
+                "emails": "read",
             },
             "events": [
                 "issues",
@@ -462,6 +464,7 @@ class TestRegisterAppManualService:
                 "workflows": "write",
                 "metadata": "read",
                 "members": "read",
+                "emails": "read",
             },
             "events": [
                 "issues",
@@ -545,6 +548,7 @@ class TestRegisterAppManualService:
                 "workflows": "write",
                 "metadata": "read",
                 "members": "read",
+                "emails": "read",
             },
             "events": [
                 "issues",
@@ -619,6 +623,7 @@ class TestRegisterAppManualService:
             "permissions": {
                 "metadata": "read",
                 "members": "read",
+                "emails": "read",
                 # Missing contents, issues, pull_requests, checks
             },
             "events": [
@@ -703,6 +708,7 @@ class TestRegisterAppManualService:
                 "workflows": "write",
                 "metadata": "read",
                 "members": "read",
+                "emails": "read",
             },
             "events": [
                 "issues",
@@ -782,6 +788,7 @@ class TestRegisterAppManualService:
                 "workflows": "write",
                 "metadata": "read",
                 "members": "read",
+                "emails": "read",
             },
             "events": [
                 "issues",
@@ -866,6 +873,7 @@ class TestRegisterAppManualService:
                 "workflows": "write",
                 "metadata": "read",
                 "members": "read",
+                "emails": "read",
             },
             "events": [
                 "issues",
@@ -932,6 +940,7 @@ class TestRegisterAppManualService:
                 "workflows": "write",
                 "metadata": "read",
                 "members": "read",
+                "emails": "read",
             },
             "events": [
                 "issues",
@@ -1000,6 +1009,7 @@ class TestRegisterAppManualService:
                 "workflows": "write",
                 "metadata": "read",
                 "members": "read",
+                "emails": "read",
             },
             "events": [
                 "issues",

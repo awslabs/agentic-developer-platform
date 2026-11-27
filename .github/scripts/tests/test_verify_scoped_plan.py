@@ -642,12 +642,13 @@ def test_scoped_plan_exit_status_is_fail_closed(tmp_path, code, accepted):
     assert '-out=tfplan' in args
 
 
-def test_rollback_plan_has_fixed_false_override(tmp_path):
+@pytest.mark.parametrize('scope,enabled', [(SCOPE, 'true'), (ROLLBACK, 'false')])
+def test_controller_plan_has_fixed_override(tmp_path, scope, enabled):
     path = fake_cli(tmp_path, 'terraform', 'printf "%s\\n" "$@" > "$GITHUB_OUTPUT.args"\nexit 2')
-    result = execute_step(tmp_path, 'Terraform Plan (scoped)', PATH=path, APPLY_SCOPE=ROLLBACK)
+    result = execute_step(tmp_path, 'Terraform Plan (scoped)', PATH=path, APPLY_SCOPE=scope)
     assert result.returncode == 0
     args = (tmp_path / 'output.args').read_text().splitlines()
-    assert args.index('-var=enable_network_policy_controller=false') > args.index('-var-file=../../environments/dev/platform.tfvars')
+    assert args.index('-var=enable_network_policy_controller=' + enabled) > args.index('-var-file=../../environments/dev/platform.tfvars')
     assert '-target=' + ADDRESS in args
 
 

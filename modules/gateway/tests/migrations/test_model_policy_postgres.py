@@ -61,7 +61,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from src.agentauth.grants import AuthorityReference, DelegatedGrant
 from src.agentauth.model_policy import ModelPolicyError, build_root_snapshot
 from src.orchestration.work_claims import ClaimBinding, ClaimOwner, OwnerKind, claim_work
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 
 TENANT = "tenant-pg-a"
 NOW = datetime(2026, 9, 19, 12, 0, 0, tzinfo=UTC)
@@ -141,17 +141,16 @@ def _grant() -> DelegatedGrant:
 
 
 @pytest.fixture
-def schema(pg_url):
+def schema(pg_head_url):
     """A fully migrated database with a seeded user, at Alembic head."""
-    upgrade(pg_url, "head")
-    connection = psycopg2.connect(pg_url)
+    connection = psycopg2.connect(pg_head_url)
     connection.autocommit = True
     try:
         with connection.cursor() as cursor:
             cursor.execute(SEED_USER.replace(":tenant", "%s"), (TENANT,))
     finally:
         connection.close()
-    return pg_url
+    return pg_head_url
 
 
 def _break_preference_read(pg_url: str) -> None:

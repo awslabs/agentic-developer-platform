@@ -57,4 +57,3 @@ Report successful requests per second separately from attempts; report token
 throughput only when actual token counts are available. Bound probes by the
 approved workload budget and cleanup cutoff. Distinguish transport bottlenecks
 from model performance; no additional benchmark service is required.
-

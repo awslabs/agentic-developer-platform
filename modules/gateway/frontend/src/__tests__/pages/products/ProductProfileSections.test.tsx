@@ -1,14 +1,15 @@
 import { listProductAws } from '@/services/productAws';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ProductProfileSections from '@/pages/products/ProductProfileSections';
+import { apiClient } from '@/services/api';
 import { getInsightsPolicy, getSharedProductProfile, putInsightsPolicy, updateSharedProductProfile, type InsightsPolicy, type SharedProductProfile } from '@/services/products';
 
 vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), getSharedProductProfile: vi.fn(), updateSharedProductProfile: vi.fn(), getInsightsPolicy: vi.fn(), putInsightsPolicy: vi.fn() }));
 vi.mock('@/pages/products/ProductSources', () => ({ default: ({ projectId, intent, onSaved }: { projectId: string; intent?: string; onSaved: () => void }) => <><p>Connections for {projectId}{intent && ` (${intent})`}</p>{intent === 'github' && <button onClick={onSaved}>Finish repository addition</button>}</> }));
-vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
+vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 const fixture: SharedProductProfile = {
   product_id: 'product', revision: 7, base_project_id: 'base', can_edit: true, not_applicable: [], knowledge_count: 2,
   resources: [
@@ -29,11 +30,43 @@ beforeEach(() => {
   vi.resetAllMocks(); vi.mocked(listProductAws).mockResolvedValue([]);
   vi.mocked(getSharedProductProfile).mockResolvedValue(structuredClone(fixture));
   vi.mocked(updateSharedProductProfile).mockResolvedValue({ revision: 8 } as never);
+  vi.mocked(apiClient.get).mockResolvedValue({ status: 'disabled' });
   vi.mocked(getInsightsPolicy).mockResolvedValue(structuredClone(insights));
   vi.mocked(putInsightsPolicy).mockResolvedValue({ ...insights, enabled: true, revision: 1 });
 });
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('Shared Product Profile', () => {
+  it('opens GitLab directly from repositories for a read-only viewer without expanding advanced settings', async () => {
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ ...fixture, can_edit: false });
+    vi.mocked(apiClient.get).mockResolvedValue({ status: 'ready', can_create: false, message: 'Ready' });
+    vi.mocked(apiClient.post).mockResolvedValue({ redirect_url: 'https://gitlab.example.test/users/auth/jwt/callback?jwt=fixture' });
+    const assign = vi.fn();
+    vi.stubGlobal('location', { assign });
+    mount();
+    await screen.findByText('4 of 5 sections complete');
+    const repositories = within(screen.getByRole('region', { name: 'Code repositories' }));
+    const open = repositories.getByRole('button', { name: 'Open GitLab' });
+    await waitFor(() => expect(open).toBeEnabled());
+    expect(open).toBeVisible();
+    expect(repositories.getByRole('button', { name: 'Add repository' })).toBeDisabled();
+    expect(screen.getByText('Other tools and advanced settings').closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByRole('button', { name: 'Manage connections' })).toHaveAttribute('aria-expanded', 'false');
+    expect(apiClient.get).toHaveBeenCalledWith('/v1/products/product/gitlab');
+    expect(apiClient.post).not.toHaveBeenCalled();
+    await userEvent.click(open);
+    await waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('https://gitlab.example.test/users/auth/jwt/callback?jwt=fixture'));
+    expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/v1/products/product/gitlab/launch');
+  });
+
+  it('omits the repositories GitLab action when the optional module is disabled', async () => {
+    mount();
+    await screen.findByText('4 of 5 sections complete');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Open GitLab' })).not.toBeInTheDocument());
+    expect(apiClient.get).toHaveBeenCalledWith('/v1/products/product/gitlab');
+    expect(apiClient.post).not.toHaveBeenCalled();
+  });
+
   it('uses product scope, retains completion with degraded health, and opens shared Knowledge and Base connections', async () => {
     mount();
     expect(await screen.findByText('4 of 5 sections complete')).toBeVisible();
