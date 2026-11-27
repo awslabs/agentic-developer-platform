@@ -837,3 +837,28 @@ def test_reviewed_images_and_expected_alb_are_forwarded(harness, tmp_path):
     assert f'--edge-alb-arn {alb}' in line
     assert f'--gateway-image {gateway}' in line
     assert f'--worker-image {worker}' in line
+
+
+@pytest.mark.parametrize("deadline, expected", [(None, "1800"), ("900", "900")])
+def test_worker_deadline_is_forwarded_to_validation_and_creation(harness, deadline, expected):
+    args = ["--apply", "--no-paid"]
+    if deadline is not None:
+        args += ["--worker-deadline-seconds", deadline]
+    _, calls = harness(*args, expect=1)
+    fixture_calls = [line for line in calls.splitlines()
+                     if line.startswith("10-create-fixture.sh")]
+    assert len(fixture_calls) == 2
+    assert "--check-only" in fixture_calls[0]
+    assert "--check-only" not in fixture_calls[1]
+    assert all(f"--worker-deadline-seconds {expected}" in line for line in fixture_calls)
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "1.5", "abc", "0900", "+900", "900 ",
+                                 "9223372036854775808", "9" * 20])
+def test_invalid_worker_deadline_refuses_before_orchestration(tmp_path, bad):
+    proc = _argv_refusal(tmp_path, "--worker-deadline-seconds", bad,
+                         "--evidence-dir", str(tmp_path / "ev"))
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "--worker-deadline-seconds must be a positive decimal integer" in proc.stderr
+    _no_cloud_call(tmp_path)
+    assert not (tmp_path / "ev").exists()

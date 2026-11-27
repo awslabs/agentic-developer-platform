@@ -18,6 +18,7 @@ import sys
 import time
 from urllib.parse import quote
 
+from deployment_scope import FIELDS as DEPLOYMENT_FIELDS, validate as validate_deployment_scope
 from registration_workflow import canonical, digest, download, identity, registrar_module, restore_plan_lock, write_private
 from runner_delivery import LIVE_CHECKS, verify
 from manager_identity import verify_current_manager
@@ -39,11 +40,12 @@ def validate(config, env):
             "admin_secret_arn", "admin_user_id", "ca_secret_arn", "ca_version", "ca_sha256", "instance_url",
             "runner_url", "developer_user_id", "cluster", "vpc_id", "asg_arn", "asg_name", "launch_template_id",
             "ami_id", "smoke"}
-    require(isinstance(config, dict) and set(config) == keys and config["schema_version"] == 1, "runner_config_invalid")
+    require(isinstance(config, dict) and set(config) - DEPLOYMENT_FIELDS == keys and config["schema_version"] == 1, "runner_config_invalid")
     for k, e in (("account_id", "ACCOUNT_ID"), ("region", "AWS_REGION"), ("environment", "ENVIRONMENT"),
                  ("source_revision", "ADP_SOURCE_REVISION"), ("correlation", "ADP_CORRELATION"), ("registrar_role_arn", "ADP_DEPLOY_ROLE_ARN")):
         require(config[k] == env[e], "runner_config_binding_mismatch")
     account, region, environment = config["account_id"], config["region"], config["environment"]
+    validate_deployment_scope(config, env, account, environment, region, config["registrar_role_arn"])
     require(re.fullmatch(r"[0-9]{12}", account) and environment == "dev"
             and re.fullmatch(r"[0-9a-f]{40}", config["source_revision"])
             and config["registrar_role_arn"].startswith(f"arn:aws:iam::{account}:role/"), "runner_target_invalid")
@@ -519,12 +521,12 @@ async def activate(config, directory, session, plan):
         observations.update(observe_infrastructure(config, session, lock))
         observations["eks-manager-ready"] = {"group_id": p["group_id"], "ready_replicas": 1, "live_managers": 1}
         try:
-            await registrar.enable_project_ci(admin, p["tenant_id"], p["group_id"], p["product_id"], p["product_group_id"], p["project_id"], config["developer_user_id"])
+            ci = await registrar.enable_project_ci(admin, p["tenant_id"], p["group_id"], p["product_id"], p["product_group_id"], p["project_id"], config["developer_user_id"])
         except registrar.RegistrationError as error:
             # Registrar errors contain safe codes, never provider payloads.
             raise ValueError(str(error)) from None
         observations["project-ci-enabled"] = {"project_id": p["project_id"], "enabled": True, "shared_runners": False,
-            "developer_user_id": config["developer_user_id"], "developer_access": 30}
+            "developer_user_id": ci["developer"]["id"], "developer_access": ci["developer"]["access_level"]}
         assigned = await admin.pages(f"projects/{p['project_id']}/runners")
         require(any(x.get("id") == runner_id and x.get("runner_type") == "group_type" for x in assigned), "runner_project_assignment_missing")
         observations["adp-project-runner-assignment"] = {"project_id": p["project_id"], "group_id": p["group_id"], "assigned": True}

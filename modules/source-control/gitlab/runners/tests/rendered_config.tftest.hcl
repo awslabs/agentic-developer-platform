@@ -1,3 +1,10 @@
+override_data {
+  target = data.terraform_remote_state.qualification_owner[0]
+  values = { outputs = { group_tenant_bindings = {
+    "40" = { tenant_id = "retained-product", path = "tenant-product" },
+    "41" = { tenant_id = "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/a", path = "tenant-parent" }
+  } } }
+}
 mock_provider "aws" {
   mock_data "aws_ami" { defaults = { root_device_name = "/dev/xvda", block_device_mappings = [{ device_name = "/dev/xvda", ebs = { volume_size = "40" } }] } }
   mock_data "aws_subnet" { defaults = { vpc_id = "vpc-0123456789abcdef0", map_public_ip_on_launch = false } }
@@ -76,6 +83,8 @@ override_data {
   values = { value = "arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/test/gitlab/ca-chain-Ab12Cd" }
 }
 variables {
+  qualification_parent = { group_id = "41", tenant_id = "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/a" }
+
   environment      = "test"
   aws_region       = "us-east-1"
   host_ami_id      = "ami-0123456789abcdef0"
@@ -85,7 +94,7 @@ variables {
     "43" = { gitlab_eni_id = "eni-00000000000000042" }
   }
   gitlab_private_zone = "example.test"
-  platform_state      = { bucket = "example-state", key = "test/platform/terraform.tfstate", region = "us-east-1" }
+  platform_state      = { bucket = "adp-terraform-state-123456789012", key = "test/platform/terraform.tfstate", region = "us-east-1" }
   groups = {
     "43" = {
       tenant_id        = "tenant-second"

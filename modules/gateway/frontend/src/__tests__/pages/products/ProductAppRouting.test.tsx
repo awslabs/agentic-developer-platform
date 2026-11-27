@@ -8,7 +8,7 @@ import App from '@/App';
 import { HttpResponse, http } from 'msw';
 import { server } from '@/mocks/server';
 import { fetchFeatures } from '@/services/features';
-import { createProduct, getProduct, listProducts, listProductScopes, type ProductProfile } from '@/services/products';
+import { createProduct, getProduct, listProducts, listProductScopes, getOnboarding, startOnboarding, listSourceBindings, type ProductProfile } from '@/services/products';
 import * as l5 from '@/services/l5Services';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({
@@ -31,6 +31,7 @@ vi.mock('@/services/features', async (importOriginal) => ({
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
   createProduct: vi.fn(), getProduct: vi.fn(), listProducts: vi.fn(), listProductScopes: vi.fn(),
+  getOnboarding: vi.fn(), startOnboarding: vi.fn(), listSourceBindings: vi.fn(),
 }));
 vi.mock('@/services/l5Services', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/l5Services')>(),
@@ -89,6 +90,29 @@ describe('production Product routes', () => {
     for (const read of [l5.getSecurityConfiguration, l5.getDevOpsConfiguration, l5.getFinOpsConfiguration, l5.getTransformConfiguration, l5.getWellArchitectedConfiguration]) {
       vi.mocked(read).mockRejectedValue({ status: 404 });
     }
+  });
+
+  it('lets an ordinary Product member discover guided onboarding and resume the same session', async () => {
+    vi.mocked(fetchFeatures).mockResolvedValue({ product_profile: true, product_onboarding: true } as Awaited<ReturnType<typeof fetchFeatures>>);
+    vi.mocked(getProduct).mockResolvedValue(profile);
+    vi.mocked(listProducts).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
+    const session = { id: 'saved-guided-session', product_id: profile.product_id, project_id: profile.project_id,
+      revision: 1, state: 'open', steps: { information: { status: 'complete' }, basic: { status: 'not_started' },
+        advanced: { status: 'not_started' }, financials: { status: 'not_started' } },
+      progress: { completed: 2, applicable: 2, percentage: 100, maturity: 'saved' } };
+    vi.mocked(startOnboarding).mockResolvedValue(session);
+    vi.mocked(getOnboarding).mockResolvedValue(session);
+    await renderApp('/products/product-1/projects/project-1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Start or resume guided onboarding' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Start or resume onboarding' }));
+    expect(await screen.findByLabelText('Ask for guidance')).toBeVisible();
+    expect(startOnboarding).toHaveBeenCalledWith('product-1', 'project-1', 1, expect.any(String), 'guided');
+    expect(await screen.findByText(/Session saved-guided-session · Revision 1/)).toBeVisible();
+    await act(async () => { go('/products'); });
+    await act(async () => { go('/products/product-1/projects/project-1#product-onboarding'); });
+    expect(await screen.findByText(/Session saved-guided-session · Revision 1/)).toBeVisible();
+    expect(startOnboarding).toHaveBeenCalledTimes(1);
   });
 
   it('opens Architecture through the production route and preserves it across project scopes', async () => {

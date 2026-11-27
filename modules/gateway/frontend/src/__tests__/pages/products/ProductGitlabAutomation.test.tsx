@@ -1,15 +1,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '@/services/api';
+import { getModelCatalogue, getPreferences } from '@/services/personaModelsSelf';
 import ProductGitlabAutomation from '@/pages/products/ProductGitlabAutomation';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), put: vi.fn() } }));
+vi.mock('@/services/personaModelsSelf', () => ({ getModelCatalogue: vi.fn(), getPreferences: vi.fn() }));
 vi.mock('@/services/auth', () => ({ getAccessToken: vi.fn() }));
 
 const config = {
   available: true, enabled: true, revision: 0, status: 'preparing',
   personas: ['agent-codex-developer', 'agent-codex-reviewer'], repositories: [],
 };
+beforeEach(() => vi.mocked(getPreferences).mockResolvedValue({ principal_kind: 'human', principal_id: 'current-user', entries: [] }));
 afterEach(() => vi.clearAllMocks());
 
 describe('Product GitLab automation', () => {
@@ -85,4 +88,25 @@ describe('Product GitLab automation', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Preparing repositories');
     expect(screen.queryByRole('button', { name: 'Resume GitLab agents' })).not.toBeInTheDocument();
   });
+});
+
+
+it('separates connected repositories from missing personal model setup', async () => {
+  vi.mocked(apiClient.get).mockResolvedValue({ ...config, status: 'ready', repositories: [{ project_id: 3, repository: 'product/api' }] });
+  render(<ProductGitlabAutomation productId="product-a" />);
+  expect(await screen.findByRole('status')).toHaveTextContent('GitLab repositories ready');
+  await waitFor(() => expect(screen.getByLabelText('Your GitLab agent models')).toHaveTextContent('Choose a model'));
+  expect(screen.getByRole('link', { name: 'Open Agent Models' })).toHaveAttribute('href', '/settings/agent-models');
+  expect(getModelCatalogue).not.toHaveBeenCalled();
+});
+
+it('uses destination evidence rather than basic model selectability', async () => {
+  vi.mocked(apiClient.get).mockResolvedValue({ ...config, personas: ['agent-codex-developer'] });
+  vi.mocked(getPreferences).mockResolvedValue({ entries: [{ persona_key: 'agent-codex-developer', effective_model_id: 'model',
+    effective_is_candidate: false, harness_contract_revision: '0.155.1' }] } as Awaited<ReturnType<typeof getPreferences>>);
+  vi.mocked(getModelCatalogue).mockResolvedValue({ models: [{ canonical_model_id: 'model', selectable: true, invocable: null,
+    evidence: null, harness_contract_revision: '0.155.1' }] } as Awaited<ReturnType<typeof getModelCatalogue>>);
+  render(<ProductGitlabAutomation productId="product-a" />);
+  await waitFor(() => expect(screen.getByLabelText('Your GitLab agent models')).toHaveTextContent('need an availability check'));
+  expect(getModelCatalogue).toHaveBeenCalledWith('agent-codex-developer', expect.any(AbortSignal), true);
 });

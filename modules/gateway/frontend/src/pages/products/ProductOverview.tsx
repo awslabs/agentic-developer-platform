@@ -65,6 +65,7 @@ export default function ProductOverview() {
   const [editingDetails, setEditingDetails] = useState(false);
   const [financialsVisited, setFinancialsVisited] = useState(false);
   const [financialsOpen, setFinancialsOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   // Keep saved URLs working while giving the profile one canonical home.
   useEffect(() => {
     if (!productId || !projectId) return;
@@ -89,6 +90,7 @@ export default function ProductOverview() {
     if (tab === 'budget' && location.hash === '#financial-planning') {
       setFinancialsOpen(true); setFinancialsVisited(true);
     }
+    if (tab === 'profile' && location.hash === '#product-onboarding') setOnboardingOpen(true);
   }, [tab, location.hash]);
   const [people, setPeople] = useState<People | null>(null);
   const [candidates, setCandidates] = useState<GovernedProject[]>([]);
@@ -438,7 +440,7 @@ export default function ProductOverview() {
           if (event.currentTarget.open) setFinancialsVisited(true);
         }}><summary>Financial planning</summary>
           <p className="product-muted mt-3">Plan product costs and target dates. This plan is separate from the project's AI usage limit above.</p>
-          {financialsVisited && productId && projectId && user?.id && user?.orgId && <ProductOnboarding key={key} productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId} onSaved={refresh} />}
+          {tab === 'budget' && financialsVisited && productId && projectId && user?.id && user?.orgId && <ProductOnboarding key={key} productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId} onSaved={refresh} />}
         </details>
       </div>
       {tab === 'build' && productId && projectId && <ProductBuild key={key} productId={productId} projectId={projectId} />}
@@ -451,6 +453,14 @@ export default function ProductOverview() {
         <CompactServiceJourney capability={new URLSearchParams(location.search).get('capability')} onNavigate={hash => navigate({ pathname: location.pathname, search: location.search, hash })}><ProductServices key={`${server.tenant_id}:${productId}:${projectId}:${activeService}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} activeService={activeService} compact /></CompactServiceJourney>
       </section>}
       <div hidden={tab !== 'profile'} className="product-profile-cards space-y-5">
+        {!onboardingOpen && <section className="blueprint-card product-card" aria-label="Guided Product onboarding">
+          <h2>Product onboarding</h2><p>Get help with next steps and resume your saved progress. Repositories and financial plans can wait.</p>
+          <Button variant="secondary" onClick={() => { setOnboardingOpen(true); navigate({ hash: '#product-onboarding' }); }}>Start or resume guided onboarding</Button>
+        </section>}
+        {tab === 'profile' && onboardingOpen && productId && projectId && user?.id && user?.orgId && <ProductOnboarding key={key}
+          productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId}
+          variant="guided" onSaved={refresh} onEditInformation={() => { setEditingDetails(true); navigate({ hash: '#product-details' }); }}
+          onOpenFinancials={() => navigate(workspacePath(productId, projectId, 'budget') + '#financial-planning')} />}
         {productId && projectId && <ProductProfileSections key={productId} productId={productId} projectId={projectId} revision={server.revision} projects={scopeNames} productProfile={server} isOwner={isOwner} onSaved={refresh}>
         <section id="product-details" className="blueprint-card product-card space-y-5" aria-label="Product details and team">
           <div className="product-section-heading"><h2>Product details &amp; team</h2>

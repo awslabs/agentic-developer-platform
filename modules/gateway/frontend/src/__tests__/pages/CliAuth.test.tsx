@@ -81,13 +81,15 @@ describe('CliAuth', () => {
     expect(await screen.findByText(/may have expired/i)).toBeInTheDocument();
   });
 
-  it('tells password-account users to use the terminal login instead', async () => {
+  it('gives ordinary password sign-in guidance even when the server sends an old helper command', async () => {
     vi.mocked(apiClient.post).mockRejectedValue({
       detail: { error: 'password_login_required', message: 'Use bg-cognito-auth.sh login instead.' },
     });
     renderAt('/cli-auth?code=ABCD-2345');
     await userEvent.click(screen.getByRole('button', { name: /approve/i }));
-    expect(await screen.findByText(/login instead/i)).toBeInTheDocument();
+    expect(await screen.findByText(/adp login --method password/i)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('adp admin login');
+    expect(document.body.textContent).not.toContain('bg-cognito-auth.sh login');
   });
 
   it('handles a missing code without offering buttons', () => {

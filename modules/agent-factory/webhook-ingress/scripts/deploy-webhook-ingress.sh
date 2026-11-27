@@ -159,6 +159,10 @@ if [ "$DRY_RUN" = false ] && [ "$SKIP_TF" = false ]; then
   VERIFIED_AGENT_IMAGE=$(python3 "$REPO_ROOT/platform/scripts/resolve-ecr-image.py" \
     "${ADP_RELEASE_AGENT_RUNTIME_IMAGE:-${REGISTRY}/adp-agent-runtime:${IMAGE_TAG}}")
   export TF_VAR_agent_image="$VERIFIED_AGENT_IMAGE"
+  if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+    python3 "$REPO_ROOT/platform/scripts/worker_installation.py" pin-image \
+      --directory "$ADP_WORKER_INSTALLATION_DIR" --worker-image "$VERIFIED_AGENT_IMAGE"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -171,13 +175,17 @@ elif [ "$SKIP_LAMBDA" = true ]; then
   warn "Skipping Lambda packaging (--skip-lambda)."
 elif [ "$DRY_RUN" = true ]; then
   echo "  [dry-run] bash scripts/package-lambdas.sh"
-  echo "  [dry-run] aws s3 cp dist/github.zip s3://${STATE_BUCKET}/lambda-artifacts/webhook-ingress/github.zip"
+  for channel in github gitlab; do
+    echo "  [dry-run] aws s3 cp dist/${channel}.zip s3://${STATE_BUCKET}/lambda-artifacts/webhook-ingress/${channel}.zip"
+  done
 else
   ( cd "$MODULE_ROOT" && bash scripts/package-lambdas.sh >/dev/null )
-  [ -f "${MODULE_ROOT}/dist/github.zip" ] || fail "package-lambdas.sh did not produce dist/github.zip"
-  aws s3 cp "${MODULE_ROOT}/dist/github.zip" \
-    "s3://${STATE_BUCKET}/lambda-artifacts/webhook-ingress/github.zip" --region "$AWS_REGION" >/dev/null
-  ok "Uploaded webhook Lambda zip to s3://${STATE_BUCKET}/lambda-artifacts/webhook-ingress/github.zip"
+  for channel in github gitlab; do
+    [ -f "${MODULE_ROOT}/dist/${channel}.zip" ] || fail "package-lambdas.sh did not produce dist/${channel}.zip"
+    aws s3 cp "${MODULE_ROOT}/dist/${channel}.zip" \
+      "s3://${STATE_BUCKET}/lambda-artifacts/webhook-ingress/${channel}.zip" --region "$AWS_REGION" >/dev/null
+    ok "Uploaded ${channel} webhook Lambda package"
+  done
 fi
 
 # ---------------------------------------------------------------------------
@@ -199,13 +207,10 @@ fi
 TF_WEBHOOK="${SCRIPT_DIR}/terraform-webhook.sh"
 export ADP_ENV="$ENVIRONMENT" AWS_REGION STATE_BUCKET
 
-# Check if gitlab.zip exists in S3; if not, override gitlab_webhook_enabled to
-# false so terraform doesn't fail on the missing artifact (Issue #3488).
-GITLAB_OVERRIDE=""
-if [ "$UPDATE_MODE" = false ] && ! aws s3api head-object --bucket "$STATE_BUCKET" --key "lambda-artifacts/webhook-ingress/gitlab.zip" --region "$AWS_REGION" &>/dev/null; then
-  warn "gitlab.zip not found in S3 — overriding gitlab_webhook_enabled=false"
-  GITLAB_OVERRIDE='-var=gitlab_webhook_enabled=false'
-fi
+# GitLab ingress defaults off and follows the selected Terraform configuration.
+# Both source packages are built above; published releases use immutable keys.
+# Never silently disable a selected integration because a legacy mutable key is
+# missing. --skip-lambda must still supply the selected artifact before planning.
 
 # Check if the gateway internal-api-key secret exists; if not, override
 # enable_adversarial_e2e to false so terraform doesn't fail on the missing
@@ -303,12 +308,27 @@ import_bootstrap_log_group() {
   ok "Imported aws_cloudwatch_log_group.agent_bootstrap"
 }
 
+# The setup UI can create the current App containers after an old installation's
+# containers have disappeared. Reconcile only their original state addresses,
+# preserving current credentials, before any plan could propose replacements.
+reconcile_github_app_secrets() {
+  local evidence_root="${UPGRADE_RUN_DIR:-${ADP_WORKER_INSTALLATION_DIR:-}}"
+  if [ -z "$evidence_root" ]; then
+    evidence_root=$(mktemp -d "${TMPDIR:-/tmp}/adp-app-ownership.XXXXXX")
+  fi
+  local args=(--account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT"
+              --directory "$evidence_root/github-app-secrets")
+  local value
+  for value in "$@"; do args+=("--import-arg=$value"); done
+  python3 "$REPO_ROOT/platform/scripts/reconcile-github-app-secrets.py" "${args[@]}"
+}
+
 if [ "$SKIP_TF" = true ]; then
   warn "Skipping terraform apply (--skip-terraform)."
 elif [ "$DRY_RUN" = true ]; then
   echo "  [dry-run] Terraform backend: ${STATE_BUCKET}/${ENVIRONMENT}/modules/webhook-ingress/terraform.tfstate"
   echo "  [dry-run] conditional import of aws_cloudwatch_log_group.agent_bootstrap ($BOOTSTRAP_LOG_GROUP)"
-  echo "  [dry-run] terraform apply -var=environment=$ENVIRONMENT -var=gateway_api_url=$GATEWAY_API_URL${GITLAB_OVERRIDE:+ $GITLAB_OVERRIDE}"
+  echo "  [dry-run] terraform apply -var=environment=$ENVIRONMENT -var=gateway_api_url=$GATEWAY_API_URL"
 else
   (
     cd "${MODULE_ROOT}/infra"
@@ -323,7 +343,6 @@ else
     fi
     import_bootstrap_log_group
     adopt_door_identity_rbac
-    [ -z "$GITLAB_OVERRIDE" ] || TF_ARGS+=("$GITLAB_OVERRIDE")
     [ -z "$ADVERSARIAL_OVERRIDE" ] || TF_ARGS+=("$ADVERSARIAL_OVERRIDE")
     if [ "$UPDATE_MODE" = false ]; then
       [ -z "$INTERNAL_API_KEY_OVERRIDE" ] || TF_ARGS+=("$INTERNAL_API_KEY_OVERRIDE")
@@ -347,8 +366,31 @@ with open(sys.argv[1], "w") as output:
 PY
       OVERLAY_ARGS+=("-var-file=$WIRING_DEFAULTS")
       [ -z "$WEBHOOK_UPDATE_VAR_FILE" ] || OVERLAY_ARGS+=("-var-file=$WEBHOOK_UPDATE_VAR_FILE")
+      # Exactly the saved-plan helper's precedence: defaults, operator overlays,
+      # retained live inputs, internal worker preparation, explicit selections.
+      APP_IMPORT_ARGS=(-var-file=terraform.tfvars "${OVERLAY_ARGS[@]}" -var-file="$UPGRADE_RUN_DIR/webhook-ingress.tfvars.json")
+      if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ] && [ -f "$ADP_WORKER_INSTALLATION_DIR/worker-installation-webhook-ingress.tfvars.json" ]; then
+        APP_IMPORT_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-webhook-ingress.tfvars.json")
+      fi
+      if [ -n "${ADP_GITLAB_AUTOMATION_DIR:-}" ]; then
+        APP_IMPORT_ARGS+=(-var-file="$ADP_GITLAB_AUTOMATION_DIR/webhook-ingress.tfvars.json")
+      fi
+      reconcile_github_app_secrets "${APP_IMPORT_ARGS[@]}" "${TF_ARGS[@]}"
       terraform_update_apply webhook-ingress terraform.tfvars ${OVERLAY_ARGS[@]+"${OVERLAY_ARGS[@]}"} "${TF_ARGS[@]}"
     else
+      if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+        TF_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-webhook-ingress.tfvars.json")
+      fi
+      if [ -n "${ADP_GITLAB_AUTOMATION_DIR:-}" ]; then
+        TF_ARGS+=(-var-file="$ADP_GITLAB_AUTOMATION_DIR/webhook-ingress.tfvars.json")
+      fi
+      APP_IMPORT_ARGS=(-var-file=terraform.tfvars)
+      for suffix in tfvars tfvars.json; do
+        candidate="$REPO_ROOT/environments/$ENVIRONMENT/modules/webhook-ingress.$suffix"
+        [ ! -f "$candidate" ] || APP_IMPORT_ARGS+=("-var-file=$candidate")
+      done
+      APP_IMPORT_ARGS+=(-var="environment=$ENVIRONMENT" -var="aws_region=$AWS_REGION")
+      reconcile_github_app_secrets "${APP_IMPORT_ARGS[@]}" "${TF_ARGS[@]}"
       bash "$TF_WEBHOOK" apply "${TF_ARGS[@]}" -input=false -auto-approve
     fi
   )

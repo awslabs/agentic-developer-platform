@@ -487,8 +487,8 @@ async def approve_cli_login(
             status_code=403,
             detail={
                 "error": "password_login_required",
-                "message": "Web CLI login is available for GitHub sign-ins. Your account has a "
-                "Cognito password — use `bg-cognito-auth.sh login` instead.",
+                "message": "Browser CLI approval requires a supported provider sign-in. "
+                "For an email and password account, run adp login --method password in your terminal.",
             },
         )
 

@@ -77,6 +77,15 @@ Fresh installs use an [operator-selected administrator](bootstrap-administrator.
 and a Cognito temporary-password invitation. Portable releases do not create
 shared test accounts. Updates preserve existing administrator configuration.
 
+A successful full installation leaves the hosted agent workers ready to start
+jobs. Worker preparation, runtime checks and startup are automatic parts of the
+installer; there is no separate worker activation procedure. The installer also
+initializes missing Developer and Reviewer model defaults while preserving
+existing administrator and personal selections. Connect the GitHub App and
+repository after deployment as described below. If worker startup cannot
+complete, the installation fails with a resumable checkpoint instead of reporting
+success. `--skip-agents` explicitly selects a partial deployment.
+
 Release upgrades also retain the target's chat and assistant UI enablement and
 model-root bindings. For older releases that omitted these inputs from their
 saved configuration, the upgrader recovers the target's Terraform-managed
@@ -158,20 +167,160 @@ written to the deployment journal; the run refuses before any build without it.
 
 The EC2 developer desktop is not part of the core platform. `--dev-box on` (or
 `ADP_DEV_BOX=on`; passed through by `deploy.sh`) runs its stage after the agent
-factory; `--dev-box-only` adds it to an existing environment on its own. Both call
-`modules/user-services/dev-box/scripts/deploy-dev-box.sh`, which needs
-`environments/<env>/modules/dev-box.tfvars` and `dev-box-platform.tfvars` (dev ships
-them with `stage_enabled = true`, so dev runs the stage by default; `--dev-box off`
-skips it). Without the module nothing changes. See the "Dev Box" sections of
-[deployment-reference.md](deployment-reference.md).
+factory; `--dev-box-only` adds it to an existing environment, including the
+gateway and frontend rollout when its dashboard is selected. Both call
+`modules/user-services/dev-box/scripts/deploy-dev-box.sh`. For a customer release
+on an existing compatible gateway,
+pass `--dev-box-config FILE` with the target's network, owner organization,
+approved model and capacity/cost limits. Published releases discard bundled
+development Dev Box inputs; the module is off unless selected. The installer
+renders the two module `.tfvars`, builds and pins a Crew AMI when missing, and
+continues through the foundation, controller and policy setup in the same run.
+See [first-time Dev Box setup](dev-box-setup.md) for the configuration and owner
+enrollment/query checks. Source checkouts still honor their own `stage_enabled`.
 
 ```bash
-./deploy.sh --aws-profile customer --env dev --region us-east-1 --update --dev-box-only
+./deploy.sh --aws-profile customer --env dev --region us-east-1 --update \
+  --release <exact-release> --dev-box-only --dev-box-config /private/dev-box.json
 
 # Upgrade a published release while leaving Dev Box uninstalled and chat retired:
 ./deploy.sh --aws-profile customer --env dev --region us-east-1 --update \
   --release v1.2.0 --dev-box off --chat retire
 ```
+
+### Product profiles (optional)
+
+Select Product profile creation in the same install or upgrade invocation:
+
+```bash
+./deploy.sh --aws-profile customer --release v1.2.0 --product-profile on
+```
+
+Fresh installs default to off unless GitLab is selected, which requires Product
+profiles and selects them automatically. Omitted upgrades retain the account's selection;
+`--product-profile off` explicitly disables it. Terraform owns the selection in
+`/adp/<env>/gateway/product-profile-enabled` and adopts an existing parameter.
+Malformed values or unreadable settings stop the installer before applying.
+
+The installer keeps the new backend's Product admissions closed until the
+`product-profile` checkpoint verifies the selected source/image, database schema,
+and served frontend and CLI artifacts. Enabled profiles require the frontend
+stage. Product onboarding and chat retain their separate selections. Hosted
+workers start automatically when agents are included in the installation.
+
+If this checkpoint fails, retain the release checkout and its private
+`.adp-deploy-checkpoints/` receipts. Diagnose the mismatch, then use the same
+checkout, target and original options with `platform/scripts/deploy-all.sh --resume`.
+If frontend publication must be repeated, use `--from frontend` instead. A
+timed-out activation patch requires readback before retrying; the checkpoint can
+verify an already enabled matching Deployment without patching again.
+
+### Guided Product onboarding (optional)
+
+Select guided setup in the same installation or full upgrade:
+
+```bash
+./deploy.sh --aws-profile customer --update --release v1.2.0 --product-onboarding on
+```
+
+This also selects Product profiles. An explicit `--product-profile off` conflicts
+with onboarding enabled. Fresh installations default onboarding to off; updates
+preserve the installed selection. Use `--product-onboarding off` to close new
+onboarding admissions while retaining saved sessions and history. Terraform owns
+`/adp/<env>/gateway/product-onboarding-enabled` and adopts an existing parameter.
+
+The Product checkpoint verifies both selections, the migrated database, and the
+matching frontend and CLI before opening admissions. Basic guided forms require
+an authenticated Product member; optional model guidance and connected-source
+actions retain their own access requirements. Selecting onboarding does not
+activate agent workers or GitLab CI runners.
+
+### GitLab (optional)
+
+GitLab is off for fresh installations unless selected. Selecting it includes
+the GitLab host, backups, ADP sign-in, Product membership reconciliation, the
+dashboard's `/gitlab/` route and CLI OAuth configuration in the same run.
+When hosted agents are selected in a full installation or update, the same
+command also prepares native GitLab ingress and automatic Product repository
+setup, verifies protected workers, and activates the existing reconciler.
+Existing Product pauses, selected personas and credential-only preparation
+remain intact. Installation does not trigger an agent or accept a delivery flow.
+
+In addition to the common deployment tools above, the operator's selected
+`python3` needs `boto3` and `cryptography`. Prepare a virtual environment once,
+then keep it active while running the deployment:
+
+```bash
+python3 -m venv "$HOME/.venvs/adp-deploy"
+source "$HOME/.venvs/adp-deploy/bin/activate"
+python3 -m pip install boto3 cryptography
+```
+
+The installer installs the GitLab host's `python3-boto3` dependency automatically.
+
+```bash
+# Include GitLab with a new platform installation:
+./deploy.sh --aws-profile customer --release v1.2.0 --gitlab on
+
+# Add GitLab and its hosted-agent integration to an existing platform:
+./deploy.sh --aws-profile customer --update --release v1.2.0 --gitlab on
+
+# Maintain GitLab hosting without reconfiguring or verifying hosted agents:
+./deploy.sh --aws-profile customer --update --release v1.2.0 --gitlab-only
+
+# Prepare private module plans for review without provisioning:
+./deploy.sh --aws-profile customer --update --release v1.2.0 \
+  --gitlab-only --gitlab-plan-only
+```
+
+Use a release containing the GitLab installer. `--gitlab-only` requires an
+existing compatible gateway and its original platform/gateway Terraform state.
+It retains the target's gateway configuration and verifies existing integrations
+after setup. It does not build or redeploy the core platform.
+Use `--update --gitlab on` without `--gitlab-only` for the full upgrade and to
+complete missing worker or Product automation prerequisites. A successful
+`--gitlab-only` result establishes hosting readiness, not agent execution.
+In full updates, omitting `--gitlab` retains the installed selection; `--gitlab off` skips this
+module's stage and preserves its existing service and data. Uninstallation is a
+separate, explicitly reviewed operation.
+
+The installer discovers the account's VPC, EKS, Cognito and dashboard bindings;
+it does not reuse another account's checked-in GitLab settings. Optional
+`--gitlab-config /private/gitlab.json` supplies reviewed sizing, private DNS,
+certificate and backup choices. Invalid configuration and missing local
+dependencies fail before provisioning. Scoped IAM prerequisites must be
+available to the deployment identity; the installer never expands its own
+access. The plan-only path records the exact GitLab infrastructure plan and IAM
+prerequisites. Routing and runtime steps remain deferred: the normal deployment
+plans routing with concrete load-balancer/origin identifiers and verifies the
+running service. An infrastructure preview alone does not establish deployment
+readiness.
+
+The command configures the host, signing keys and reconciler credential, waits
+for service readiness, applies the Product reconciler, and verifies routing and
+runtime activation before reporting success. Retain its printed private plan
+and receipt directory. Failed or interrupted runs must be diagnosed and then
+rerun through the same entrypoint; existing repositories and credentials are
+preserved, and a fresh saved plan is checked before any apply. Full-install
+recovery also has a `gitlab` checkpoint after frontend/Product activation.
+
+GitLab hosting does not select CI runners. A full installation with agents
+selected automatically enrolls current and future repositories below each
+active Product's GitLab home. Initialize a repository's default branch and use
+an authorized agent mention in a real issue to start work; normal membership,
+model and budget checks still apply. No manual configuration-fragment merge or
+webhook-token setup is needed for native Product repositories. Existing legacy
+webhooks are retained; native setup does not create an unused shared secret.
+GitLab Product homes depend on Product profiles: a fresh
+`--gitlab on` installation automatically selects Product profiles when their
+mode is omitted, and rejects an explicit `--product-profile off`. Guided Product
+Onboarding remains independent. Existing installations retain their Product
+selection; if profiles are disabled, use a full
+`--update --gitlab on --product-profile on` to enable both in the same run.
+`--gitlab-only` requires compatible, enabled Product profiles and never changes
+core Product admissions itself.
+See [GitLab Product homes](../../modules/source-control/gitlab/docs/product-homes.md)
+for the authentication and membership contract.
 
 ## 3. Sign in and connect GitHub
 
@@ -189,7 +338,8 @@ repository access through `gh` is separate from this runtime App connection.
 Check the deployment's exit status and receipt. Verify the dashboard loads and
 its `/api/health` response contains `{"status":"healthy"}`; an HTTP 200 alone
 can be the frontend fallback page. Full deployment also requires ready factory
-workers. Use the [phase reference](deployment-reference.md) and
+and hosted coding workers, with new-job startup enabled. The installer checks
+this before reporting success. Use the [phase reference](deployment-reference.md) and
 [resource manifest](deployment-manifest.md) for detailed checks.
 
 A real GitHub issue-to-agent round trip is a separate smoke test after App setup;

@@ -114,6 +114,20 @@ class TestAbortedIsTerminal:
         assert item.completed_at == stopped_at
         assert item.liveness == "exited"
 
+    @pytest.mark.parametrize("status", sorted(OBSERVED_TERMINAL_STATUSES))
+    @pytest.mark.parametrize("last_transition", [None, "2026-09-15T11:00:00Z"])
+    def test_explicit_completion_precedes_missing_or_earlier_transition(self, status, last_transition):
+        stopped_at = ago(minutes=5)
+        item = ActivityService._map_item({**row(status=status, status_updated_at=last_transition), "completed_at": stopped_at})
+        assert item.completed_at == stopped_at
+        assert item.status_updated_at == last_transition
+
+    @pytest.mark.parametrize("status", ["queued", "in_progress", "cancelled", "unknown"])
+    def test_timestamp_alone_does_not_make_a_nonterminal_run_complete(self, status):
+        item = ActivityService._map_item({**row(status=status, status_updated_at=ago(minutes=2)), "completed_at": ago(minutes=5)})
+        assert item.completed_at is None
+        assert item.liveness != "exited"
+
     def test_completed_at_absent_when_row_never_recorded_one(self):
         """No `status_updated_at` yields null rather than a fabricated timestamp.
 

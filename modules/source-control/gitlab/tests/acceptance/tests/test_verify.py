@@ -3,6 +3,7 @@ import errno
 import hashlib
 import importlib.util
 import json
+import io
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -15,6 +16,45 @@ spec = importlib.util.spec_from_file_location("runner_acceptance_verify", ROOT /
 verifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verifier)
 NOW = datetime(2026, 1, 1, 1, tzinfo=timezone.utc)
+
+
+def test_live_fixture_parent_uses_original_state_and_current_service_owned_groups():
+    parent_tenant = 'gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/a'
+    fixtures = {'account_id': '123456789012', 'run_id': '00000000-0000-4000-8000-000000000002',
+                'qualification_parent': {'group_id': 7, 'tenant_id': parent_tenant},
+                'retained_group_ids': [6, 7], 'group_a': 8, 'group_b': 9}
+    bindings = {'6': {'tenant_id': 'retained-product'}, '7': {'tenant_id': parent_tenant}}
+    api = {'user': {'id': 1, 'is_admin': True}}
+    parent_path = 'tenant-' + hashlib.sha256(parent_tenant.encode()).hexdigest()[:24]
+    for group_id, tenant, parent_id in [(7, parent_tenant, None),
+            (8, f"gitlab-runner-qualification/{fixtures['run_id']}/a", 7),
+            (9, f"gitlab-runner-qualification/{fixtures['run_id']}/b", 7)]:
+        key = hashlib.sha256(tenant.encode()).hexdigest()[:24]
+        api[f'groups/{group_id}'] = {'id': group_id, 'path': 'tenant-' + key,
+            'full_path': (parent_path + '/' if parent_id else '') + 'tenant-' + key,
+            'parent_id': parent_id, 'description': 'ADP tenant ' + key, 'visibility': 'private', 'shared_with_groups': []}
+        for suffix in ('members', 'members/all'):
+            api[f'groups/{group_id}/{suffix}'] = [{'id': 1, 'access_level': 50}]
+    s3 = Mock()
+    s3.get_object.side_effect = lambda **kwargs: {'Body': io.BytesIO(json.dumps(
+        {'outputs': {'group_tenant_bindings': {'value': bindings}}}).encode())}
+    session = SimpleNamespace(client=lambda name: s3 if name == 's3' else None)
+    verifier.live_parent_scope(fixtures, session, api.__getitem__)
+    assert s3.get_object.call_args.kwargs == {'Bucket': 'adp-terraform-state-123456789012',
+        'Key': 'dev/modules/gitlab-runners/terraform.tfstate', 'ExpectedBucketOwner': '123456789012'}
+    for mutation, reason in [('retained-child', 'live_fixture_original_owner_wrong'),
+                             ('wrong-parent-tenant', 'live_fixture_original_owner_wrong'),
+                             ('extra-member', 'live_fixture_group_members_wrong'),
+                             ('wrong-parent', 'live_fixture_group_owner_wrong')]:
+        saved_bindings, saved_api = copy.deepcopy(bindings), copy.deepcopy(api)
+        if mutation == 'retained-child': bindings['8'] = {'tenant_id': 'retained-other'}
+        elif mutation == 'wrong-parent-tenant': bindings['7']['tenant_id'] = 'other'
+        elif mutation == 'extra-member': api['groups/8/members/all'].append({'id': 2, 'access_level': 30})
+        else: api['groups/8']['parent_id'] = 6
+        with pytest.raises(verifier.IncompleteEvidence, match=reason):
+            verifier.live_parent_scope(fixtures, session, api.__getitem__)
+        bindings.clear(); bindings.update(saved_bindings)
+        api.clear(); api.update(saved_api)
 
 
 def record_hashes(records):
@@ -30,6 +70,8 @@ def sample():
     scope = {
         "schema_version": 1, "run_owned": True, "run_id": "12345678-1234-4234-8234-123456789012",
         "source_revision": "a" * 40, "account_id": "123456789012",
+        "qualification_parent": {"group_id": 91, "tenant_id": "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/a"},
+        "retained_group_ids": [90, 91],
         "group_a": 10, "group_b": 20, "project_a": 101, "project_b": 202, "runner_a": 42,
         "project_namespace_a": 11, "project_namespace_b": 21,
         "vpc_id": "vpc-a", "private_subnet_ids": ["subnet-a"], "job_security_group_ids": ["sg-a"],
@@ -127,7 +169,7 @@ def sample():
                                     "output_sha256": "3" * 64}
                                    for stage, seconds in (("absent", 100), ("present", 200), ("after_teardown", 1500))],
         "fixture_teardown": {"run_id": scope["run_id"], "account_id": scope["account_id"],
-                             "source_revision": scope["source_revision"], "owner_parent_group_id": 106,
+                             "source_revision": scope["source_revision"], "owner_parent_group_id": 91,
                              "backend_key": f'dev/qualification/{scope["run_id"]}/terraform.tfstate',
                              "backend_sha256": "4" * 64, "runner_backend_sha256": "5" * 64,
                              "owned_resource_ids_before": ["synthetic-owned-listener"],

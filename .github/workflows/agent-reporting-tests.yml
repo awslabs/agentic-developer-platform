@@ -129,6 +129,7 @@ jobs:
           modules/agent-factory/agent-worker-image/tests/test_entrypoint.py
           modules/agent-factory/agent-worker-image/tests/test_retryable_exit_no_ack.py
           modules/agent-factory/agent-worker-image/tests/test_codex_failure.py
+          modules/agent-factory/agent-worker-image/tests/test_gitlab_failure_report.py
           modules/agent-factory/agent-worker-image/tests/test_budget_stop_status.py
       # PMM-07: drives a signed webhook delivery through the real github handler,
       # intent parser, resolvers and envelope builder into the real worker

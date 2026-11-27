@@ -11,13 +11,14 @@
 # =============================================================================
 
 locals {
-  images = {
+  image_definitions = {
     "ingestion"         = { build_dir = "modules/agent-context/images/ingestion" }
     "codegraph-context" = { build_dir = "modules/agent-context/images/codegraph-context" }
     "litellm-proxy"     = { build_dir = "modules/agent-context/images/litellm-proxy" }
     "deepwiki"          = { build_dir = "modules/agent-context/images/deepwiki" }
     "context-mcp"       = { build_dir = "modules/agent-context/images/context-mcp" }
   }
+  images = { for name, settings in local.image_definitions : name => settings if contains(var.image_names, name) }
 }
 
 # -----------------------------------------------------------------------------
@@ -28,6 +29,7 @@ resource "aws_ecr_repository" "agent_context_images" {
   for_each             = local.images
   name                 = "${var.name_prefix}-${each.key}"
   image_tag_mutability = "IMMUTABLE"
+  force_delete         = false
 
   image_scanning_configuration {
     scan_on_push = true
@@ -111,16 +113,19 @@ resource "aws_codebuild_project" "agent_context_images" {
 
     environment_variable {
       name  = "BUILD_DIR"
+      type  = "PLAINTEXT"
       value = each.value.build_dir
     }
 
     environment_variable {
       name  = "ECR_REPO"
+      type  = "PLAINTEXT"
       value = aws_ecr_repository.agent_context_images[each.key].repository_url
     }
 
     environment_variable {
       name  = "AWS_REGION"
+      type  = "PLAINTEXT"
       value = var.aws_region
     }
   }
@@ -129,6 +134,7 @@ resource "aws_codebuild_project" "agent_context_images" {
 
   logs_config {
     cloudwatch_logs {
+      status      = "ENABLED"
       group_name  = "/aws/codebuild/${var.name_prefix}-${each.key}-build"
       stream_name = ""
     }

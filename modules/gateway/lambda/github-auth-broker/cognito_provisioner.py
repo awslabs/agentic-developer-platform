@@ -124,9 +124,9 @@ def _ensure_user_exists(
         {"Name": "name", "Value": name},
     ]
     # Only set email + email_verified together. Cognito rejects email_verified=true
-    # without an email. GitHub users who keep their email private AND whose
-    # OAuth App lacks user:email scope land here with email="" — we skip both
-    # attributes and let the user fill them in later via the admin UI.
+    # without an email. If the GitHub App lacks Email addresses: read, or the
+    # user has no verified address, skip these attributes. Correct the App
+    # permission/verification and sign in again to populate the profile.
     if email:
         user_attributes.append({"Name": "email", "Value": email})
         user_attributes.append({"Name": "email_verified", "Value": "true"})

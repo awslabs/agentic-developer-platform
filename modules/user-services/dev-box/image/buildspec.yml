@@ -78,6 +78,13 @@ phases:
         set -euo pipefail
         source /tmp/build.env
         cd "$CODEBUILD_SRC_DIR/modules/user-services/dev-box/image"
+        export PKR_VAR_environment="$ENVIRONMENT"
+        # Never accept an ownership tag from the operator's environment. IAM
+        # checks this STS value against the current authenticated role session.
+        PKR_VAR_build_caller=$(aws sts get-caller-identity --query UserId --output text)
+        export PKR_VAR_build_caller
+        PKR_VAR_source_root_device_name=$(aws ec2 describe-images --region "$REGION" --image-ids "$SOURCE_AMI" --query 'Images[0].RootDeviceName' --output text)
+        export PKR_VAR_source_root_device_name
         packer build -color=false \
           -var "source_ami=$SOURCE_AMI" -var "source_revision=$ADP_SOURCE_SHA" -var "image_revision=$IMAGE_REVISION" \
           -var "region=$REGION" -var "subnet_id=$SUBNET_ID" -var "build_instance_profile=$BUILD_INSTANCE_PROFILE" \
@@ -87,6 +94,7 @@ phases:
         SELECTED_AMI="$BASE_AMI"; SELECTED_REVISION="$IMAGE_REVISION"; SELECTED_PROFILE=""
         if [ -n "$PROFILE_REVISION" ]; then
           CREW_REVISION="${IMAGE_REVISION}-crew-${PROFILE_REVISION}"
+          PKR_VAR_source_root_device_name=$(aws ec2 describe-images --region "$REGION" --image-ids "$BASE_AMI" --query 'Images[0].RootDeviceName' --output text)
           packer build -color=false \
             -var "source_ami=$BASE_AMI" -var "source_revision=$ADP_SOURCE_SHA" -var "image_revision=$CREW_REVISION" \
             -var "profile_revision=$PROFILE_REVISION" -var "crew_bundle_s3_uri=$CREW_BUNDLE_S3_URI" -var "crew_bundle_sha256=$BUNDLE_SHA" \

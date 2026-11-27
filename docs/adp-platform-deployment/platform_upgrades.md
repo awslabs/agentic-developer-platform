@@ -334,28 +334,26 @@ an error; only a positively identified missing function, absent from gateway
 state, is eligible for installation. A live engine outside Terraform state needs
 review and import, not replacement.
 
-Worker identity is preserved during an ordinary software upgrade. A serving
-legacy deployment can update using its existing identity after the script matches
-the observed Terraform role, service account and rollout, then verifies live
-Kubernetes admission and gateway mode. Unknown state, a changed identity or an
-existing permissions boundary cannot be treated as legacy compatibility. Fresh
-installs do not receive this exception. Gateway-only upgrades also check installed
-webhook state because authentication changes affect its workers.
+Full updates with agents selected automatically prepare the protected workers,
+drain existing jobs, update their runtimes and verify live readiness before
+starting new jobs. Default model initialization preserves existing administrator
+and user choices. There is no separate worker activation command or
+customer-authored qualification file. See the
+[internal startup stages](../security/terraform-worker-rollout.md#internal-startup-stages).
 
-The [staged worker migration](../security/terraform-worker-rollout.md#stages)
-remains separate: reconcile queued work, drain running legacy jobs, qualify the
-protected runtimes, isolate the source role and retire its administrator grants.
-Readiness settings are assertions backed by private evidence. A software upgrade
-that retains legacy mode does not perform or certify this security migration;
-release acceptance records the installed identity mode explicitly.
+An unfinished initial setup is eligible for automatic completion, including
+canonical configuration left by an earlier failed release. A deliberate
+maintenance pause on previously ready workers is preserved and reported as
+maintenance. Partial updates retain the installed worker identity; unknown
+state and unrelated identity changes stop the run for diagnosis. Gateway-only
+updates also check installed webhook state because authentication changes affect
+its workers.
 
-An already paused deployment can receive a direct maintenance update during the
-staged migration. A release requires enabled admission in its retained or
-explicitly migrated mode; final acceptance rejects KEDA pause annotations or a reported paused
-condition even when worker images and Ready conditions look correct. Resume
-rechecks current state rather than trusting the original upgrade snapshot.
-The saved-plan gate also rejects an implicit admission pause or protected-identity
-downgrade, including with `--confirm-destructive`.
+Release acceptance requires enabled worker admission. It rejects KEDA pause
+annotations or a reported paused condition even when images and Ready conditions
+look correct. Resume rechecks current state instead of trusting an earlier
+snapshot. The saved-plan gate continues to reject an unplanned pause or a
+protected-to-legacy downgrade, including with `--confirm-destructive`.
 
 The reviewed shared-caller-identity migration retires only the obsolete SSM
 `/adp/<environment>/gateway/internal-api-key` mirror. The plan gate checks its

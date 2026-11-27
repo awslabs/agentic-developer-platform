@@ -16,8 +16,15 @@ from typing import Literal
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.admin.bedrock_routing import revisions as routing_revisions
 from src.admin.persona_models.catalogue import PLATFORM_MODEL_CATALOGUE
 from src.admin.persona_models.native_probe_contract import NATIVE_PROBE_PERSONAS, NATIVE_PROBE_REVISION, native_request_shape
+from src.admin.persona_models.probe_destination import (
+    bootstrap_probe_credentials,
+    is_claude_probe_slot,
+    is_dedicated_probe_destination,
+    is_pending_probe_destination,
+)
 from src.admin.persona_models.request_shape_manifest import expected_request_shape, request_shape_manifest
 from src.proxy.bedrock_routing import BedrockTarget
 from src.proxy.bedrock_signing import DestinationCredentials, bedrock_destination_signer
@@ -194,15 +201,27 @@ async def claim_probe(
     trigger: Trigger = "scheduled",
     task_persona: str | None = None,
     native_persona: str | None = None,
+    native_model: str | None = None,
+    claude_model: str | None = None,
     task_input_transport: str | None = None,
 ) -> ClaimResult:
     """Atomically reserve a Gateway-selected destination/model and worst-case spend."""
+    if claude_model is not None and (
+        native_persona is not None
+        or native_model is not None
+        or task_persona is not None
+        or task_input_transport is not None
+        or expected_request_shape(claude_model) is None
+    ):
+        raise ProbeConflictError("unknown_claude_model", "Choose one registered Claude SDK model without another probe profile")
     if task_persona is not None and task_persona not in TASK_PERSONAS:
         raise ProbeConflictError("unknown_task_persona", "Unknown Task probe profile")
     if task_persona is not None and TASK_PERSONAS[task_persona].compatibility_class not in {"anthropic_messages", "codex-sdk"}:
         raise ProbeConflictError("unsupported_task_probe_transport", "Task probe worker does not support this transport")
     if native_persona is not None and (native_persona not in NATIVE_PROBE_PERSONAS or task_persona is not None):
         raise ProbeConflictError("unknown_native_persona", "Choose one registered native probe profile")
+    if native_model is not None and (native_persona is None or native_request_shape(native_persona, native_model) is None):
+        raise ProbeConflictError("unknown_native_model", "Choose one registered model for the native persona")
     if task_input_transport is not None and (
         task_input_transport != "chunked-v1" or task_persona is None or TASK_PERSONAS[task_persona].compatibility_class != "codex-sdk"
     ):
@@ -258,8 +277,6 @@ async def claim_probe(
         await db.scalars(
             select(BedrockDestinationRegistry)
             .where(
-                BedrockDestinationRegistry.routing_capable.is_(True),
-                BedrockDestinationRegistry.verified_at.is_not(None),
                 # Customer probing needs its own consent contract. This rollout
                 # may qualify only the operator's configured platform account.
                 BedrockDestinationRegistry.account_id == settings.platform_bedrock_account_id,
@@ -273,7 +290,21 @@ async def claim_probe(
 
     candidate: tuple[BedrockDestinationRegistry, object] | None = None
     for destination in destinations:
+        dedicated = is_dedicated_probe_destination(destination)
+        explicit_profile = native_persona is not None or claude_model is not None
+        if dedicated and not explicit_profile:
+            continue
+        if not destination.is_usable_for_routing and not (explicit_profile and is_pending_probe_destination(destination)):
+            continue
+        if not destination.is_usable_for_routing and destination.region not in {"us-east-1", "us-east-2", "us-west-2"}:
+            continue
         for model in _probe_profiles(task_persona, native_persona, task_input_transport):
+            if claude_model is not None and model.canonical_model_id != claude_model:
+                continue
+            if native_model is not None and model.canonical_model_id != native_model:
+                continue
+            if dedicated and claude_model is None and not model.canonical_model_id.startswith("openai.gpt-6-"):
+                continue
             if settings.model_probe_model_allowlist and model.canonical_model_id not in settings.model_probe_model_allowlist:
                 continue
             expected_digest = model.digest
@@ -386,7 +417,31 @@ async def start_probe(
         raise ProbeConflictError(reason, "Probe admission is currently unavailable")
     if settings.model_probe_model_allowlist and slot.canonical_model_id not in settings.model_probe_model_allowlist:
         raise ProbeConflictError("probe_model_not_permitted", "Probe model is outside the configured qualification scope")
-    destination = await db.get(BedrockDestinationRegistry, slot.destination_id)
+    await routing_revisions.serialize_writes(db)
+    destination = await db.scalar(
+        select(BedrockDestinationRegistry)
+        .where(
+            BedrockDestinationRegistry.id == slot.destination_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    dedicated_native = (
+        destination is not None
+        and is_dedicated_probe_destination(destination)
+        and slot.region in {"us-east-1", "us-east-2", "us-west-2"}
+        and slot.compatibility_class == "codex-sdk"
+        and slot.harness_contract_revision == NATIVE_PROBE_REVISION
+        and slot.canonical_model_id.startswith("openai.gpt-6-")
+        and any(native_request_shape(persona, slot.canonical_model_id) == slot.expected_request_shape_sha256 for persona in NATIVE_PROBE_PERSONAS)
+    )
+    dedicated_claude = (
+        destination is not None
+        and is_dedicated_probe_destination(destination)
+        and slot.region in {"us-east-1", "us-east-2", "us-west-2"}
+        and is_claude_probe_slot(slot)
+    )
+    dedicated_profile = dedicated_native or dedicated_claude
     if (
         destination is None
         or slot.account_id != settings.platform_bedrock_account_id
@@ -395,8 +450,8 @@ async def start_probe(
         or not destination.is_platform_registered
         or destination.owner_org_id is not None
         or destination.credential_id is not None
-        or not destination.routing_capable
-        or destination.verified_at is None
+        or (is_dedicated_probe_destination(destination) and not dedicated_profile)
+        or (not destination.is_usable_for_routing and not (dedicated_profile and is_pending_probe_destination(destination)))
     ):
         raise ProbeConflictError("probe_destination_not_permitted", "Probe destination is not an admitted platform destination")
     if not re.fullmatch(r"[a-z0-9-]+", slot.region):
@@ -425,6 +480,9 @@ async def start_probe(
     # can leave the Gateway, a crash must be treated as potentially paid.
     await db.commit()
 
+    if dedicated_profile:
+        credentials = await bootstrap_probe_credentials(destination, slot)
+        return StartedProbe(slot=slot, credentials=credentials)
     credentials = await bedrock_destination_signer.get_credentials(
         db,
         BedrockTarget(
@@ -519,6 +577,32 @@ async def complete_probe(
         request_shape_sha256,
     )
     evidence = await db.get(ModelInvocabilityEvidence, key)
+    if outcome == "proven":
+        await routing_revisions.serialize_writes(db)
+        destination = await db.scalar(
+            select(BedrockDestinationRegistry)
+            .where(
+                BedrockDestinationRegistry.id == slot.destination_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            destination is None
+            or destination.account_id != slot.account_id
+            or destination.region != slot.region
+            or slot.account_id != get_settings().platform_bedrock_account_id
+            or not destination.is_platform_registered
+            or destination.owner_org_id is not None
+            or destination.credential_id is not None
+            or slot.paid_attempt_started_at is None
+            or _utc(destination.updated_at) > _utc(slot.paid_attempt_started_at)
+        ):
+            raise ProbeConflictError("probe_destination_changed", "Destination changed during qualification; paid spend remains reserved")
+        if is_pending_probe_destination(destination):
+            destination.routing_capable = True
+            destination.verified_at = now
+            destination.updated_at = now
     expires_at = now + timedelta(hours=get_settings().model_probe_evidence_ttl_hours)
     if evidence is None:
         evidence = ModelInvocabilityEvidence(

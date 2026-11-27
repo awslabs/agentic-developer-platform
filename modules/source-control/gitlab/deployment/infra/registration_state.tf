@@ -1,7 +1,17 @@
 variable "registration_state_access" {
-  description = "Permit only the original GitLab state, platform state read and existing DynamoDB lock/checksum rows."
+  description = "Permit only the original GitLab state, platform state read and the selected original backend's lock."
   type        = bool
   default     = false
+}
+
+variable "registration_state_locking_mode" {
+  description = "Preserve the original GitLab backend: dynamodb uses its existing lock/checksum rows; s3 uses only its .tflock object."
+  type        = string
+  default     = "dynamodb"
+  validation {
+    condition     = contains(["dynamodb", "s3"], var.registration_state_locking_mode)
+    error_message = "Select dynamodb or s3 to match the reviewed original GitLab backend; registration must never disable or migrate its lock."
+  }
 }
 
 locals {
@@ -17,7 +27,7 @@ resource "aws_iam_role_policy" "registration_state" {
   role  = aws_iam_role.deployment.name
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid      = "DiscoverOriginalBackend", Effect = "Allow", Action = "s3:ListBucket"
         Resource = local.registration_state_bucket_arn
@@ -36,22 +46,29 @@ resource "aws_iam_role_policy" "registration_state" {
         Sid      = "WriteOnlyGitlabState", Effect = "Allow", Action = "s3:PutObject"
         Resource = "${local.registration_state_bucket_arn}/${local.registration_state_key}"
       },
-      {
-        Sid      = "DescribeExistingLockTable", Effect = "Allow", Action = "dynamodb:DescribeTable"
-        Resource = local.registration_lock_table_arn
-      },
-      {
-        Sid      = "UseOnlyGitlabLockAndChecksum", Effect = "Allow"
-        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
-        Resource = local.registration_lock_table_arn
-        Condition = {
-          "ForAllValues:StringEquals" = {
-            "dynamodb:LeadingKeys" = [local.registration_lock_id, "${local.registration_lock_id}-md5"]
+      ], [for statement in [
+        {
+          Sid      = "UseOnlyGitlabLockfile", Effect = "Allow"
+          Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+          Resource = "${local.registration_state_bucket_arn}/${local.registration_state_key}.tflock"
+        },
+        ] : statement if var.registration_state_locking_mode == "s3"], [for statement in [
+        {
+          Sid      = "DescribeExistingLockTable", Effect = "Allow", Action = "dynamodb:DescribeTable"
+          Resource = local.registration_lock_table_arn
+        },
+        {
+          Sid      = "UseOnlyGitlabLockAndChecksum", Effect = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = local.registration_lock_table_arn
+          Condition = {
+            "ForAllValues:StringEquals" = {
+              "dynamodb:LeadingKeys" = [local.registration_lock_id, "${local.registration_lock_id}-md5"]
+            }
+            Null = { "dynamodb:LeadingKeys" = "false" }
           }
-          Null = { "dynamodb:LeadingKeys" = "false" }
-        }
-      },
-    ]
+        },
+    ] : statement if var.registration_state_locking_mode == "dynamodb"])
   })
 }
 

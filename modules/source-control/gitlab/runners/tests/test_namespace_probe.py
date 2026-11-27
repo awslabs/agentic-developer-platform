@@ -105,12 +105,12 @@ def test_probe_workflow_is_manual_protected_and_has_no_runtime_apply():
     document = yaml.load((repo / ".github/workflows/gitlab-runners-namespace-check.yml").read_text(), Loader=yaml.BaseLoader)
     assert set(document["on"]) == {"workflow_dispatch"}
     job = document["jobs"]["verify"]
-    assert job["if"] == "github.ref == 'refs/heads/main'" and job["environment"] == "adp-gitlab-deploy-dev"
+    assert job["if"] == "github.ref == 'refs/heads/main'" and job["environment"] == "${{ needs.target.outputs.environment }}" and job["needs"] == "target"
     steps = job["steps"]
     auth = next(i for i, row in enumerate(steps) if row.get("uses") == "./.github/actions/trusted-deployment")
     assert "namespace_probe.py validate" in steps[auth - 1]["run"]
     assert "namespace_probe.py verify" in steps[auth + 1]["run"]
-    assert steps[auth]["with"]["role_arn"] == "${{ vars.ADP_DEPLOY_ROLE_ARN }}"
+    assert steps[auth]["with"]["role_arn"] == "${{ needs.target.outputs.role_arn }}"
     assert steps[auth]["with"]["duration_seconds"] == "900"
     assert 'test "$DISPATCH_REVISION" = "$SOURCE_REVISION"' in steps[0]["run"]
     assert all("terraform" not in s.get("run", "") and "apply" not in s.get("run", "") for s in steps)

@@ -56,6 +56,34 @@ class ReleaseContracts(unittest.TestCase):
     def test_complete_release_verifies(self):
         self.assertEqual(common.load(self.directory), self.manifest)
 
+    def test_prepared_frontend_retains_deployed_bytes_for_activation_and_resume(self):
+        with zipfile.ZipFile(self.directory / 'frontend.zip', 'w') as archive:
+            archive.writestr('index.html', '<script src="/runtime-config.js"></script>')
+            archive.writestr('assets/application.js', 'selected release')
+        root = self.directory / 'checkout'
+        dist = root / 'modules/gateway/frontend/dist'
+        dist.mkdir(parents=True)
+        (dist / 'obsolete.js').write_text('previous build')
+        published = {}
+        def aws(*parts):
+            if parts[:2] == ('ssm', 'get-parameter'):
+                return {'Parameter': {'Value': 'selected-' + parts[-1].rsplit('/', 1)[-1]}}
+            if parts[:2] == ('cloudfront', 'create-invalidation'):
+                return {'Invalidation': {'Id': 'selected'}}
+            self.assertEqual(parts[:2], ('cloudfront', 'wait'))
+        def run(argv):
+            if argv[:3] == ['aws', 's3', 'sync']:
+                for file in Path(argv[3]).rglob('*'):
+                    if file.is_file():
+                        published[str(file.relative_to(argv[3]))] = file.read_bytes()
+        with patch.object(artifacts, 'verify_prepared'), patch.object(artifacts, 'ROOT', root), \
+             patch.object(artifacts, 'aws', side_effect=aws), patch.object(artifacts, 'run', side_effect=run):
+            artifacts.frontend(self.directory)
+        retained = {str(file.relative_to(dist)): file.read_bytes() for file in dist.rglob('*') if file.is_file()}
+        self.assertEqual(retained, published)
+        self.assertIn('runtime-config.js', retained)
+        self.assertNotIn('obsolete.js', retained)
+
     def test_tampered_and_missing_artifact_refused(self):
         path = self.directory / 'frontend.zip'
         path.write_bytes(b'tampered')

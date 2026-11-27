@@ -50,7 +50,7 @@ python3 /tmp/adp-buildkit-install.py install --archives /tmp/adp-buildkit-archiv
 rm -rf -- /tmp/adp-buildkit-archives
 rm -f /tmp/adp-buildkit-install.py
 python3 - <<'PY'
-import json, subprocess
+import hashlib, json, subprocess
 from pathlib import Path
 def output(*args):
     return subprocess.check_output(args, text=True).strip()
@@ -60,7 +60,14 @@ record = {'docker_engine_version': output('docker', 'version', '--format', '{{.S
           'nft_package': output('rpm', '-q', 'nftables'),
           'image_check_after_docker_restart': True,
           'buildkit_installed_verified': True,
-          'post_snapshot_boot_verified': False}
+          'post_snapshot_boot_verified': False,
+          # Only fingerprints leave the builder. Fresh-boot checks distinguish
+          # regenerated identities from retained builder state without copying keys.
+          'builder_identity': {
+              'machine_id_sha256': hashlib.sha256(Path('/etc/machine-id').read_bytes()).hexdigest(),
+              'ssh_host_public_key_sha256': sorted(hashlib.sha256(p.read_bytes()).hexdigest()
+                  for p in Path('/etc/ssh').glob('ssh_host_*_key.pub'))}}
+assert record['builder_identity']['ssh_host_public_key_sha256']
 path = Path('/tmp/adp-job-host-runtime.json')
 path.write_text(json.dumps(record, indent=2) + '\n')
 path.chmod(0o644)

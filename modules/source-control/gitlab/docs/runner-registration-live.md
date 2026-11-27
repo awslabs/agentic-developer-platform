@@ -57,6 +57,16 @@ successful deletion. Record every attempt and timeout privately.
 
 ## Export and verify the CA
 
+For the maintained operator path, follow
+[managed SSM CA export](runner-ca-managed-session.md). Its single execution
+command owns the forward, strict HTTPS verification, idempotent CA write and
+exact session cleanup. It works through the original GitLab host even when the
+operator's private DNS resolves to a different VPC. Keep the original hostname
+and approved root; do not change global DNS to reach the selected ALB.
+
+The direct exporter below remains available to operators whose approved
+network already reaches the correct private endpoint.
+
 After matching the registrar/exporter identities to the approved roles, run the
 exporter with the selected exporter connection; values below refer to **private
 operator inputs**, not example targets. The root fingerprint must be approved
@@ -139,6 +149,16 @@ adp-cred assume --service aws --label "$REGISTRAR_LABEL" --exec \
 
 Expect a *paused* replacement and an `AWSPENDING` version while the old token
 remains `AWSCURRENT`; an unfinished record means no other operation may begin.
+The manager integration dispatches the maintained `main` workflow at the accepted
+definition revision. That revision may differ from the selected application
+source. Before accepting success it reads the workflow's signed deployment
+context from the private evidence store and checks the exact source, account,
+region, correlation, runner operation, group and saved-plan hash. Resuming the
+operation preserves the original definition and contract bindings; the manager
+readback requires the same authenticated context version. The registrar therefore
+needs read access to the exact workflow-context evidence scope in addition to
+the existing manager observation permissions.
+
 The manager integration drains the old runner with a deadline, switches only
 once the new version is promoted and its ID read back, then unpauses the new
 runner and removes the old registration. Repeat the private verified-token

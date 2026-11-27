@@ -44,6 +44,7 @@ INSTALLED_FILES = [
     "adp_common.py",
     "adp_native_test.py",
     "adp-admin.py",
+    "adp-login.py",
     "adp-bedrock.py",
     "adp-aws.py",
     "adp-github.py",

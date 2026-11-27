@@ -52,7 +52,10 @@ _LIVENESS_DESCRIPTION = (
 class InvocationItem(BaseModel):
     """A single agent invocation record."""
 
-    viewer_is_run_owner: bool = False
+    viewer_is_run_owner: bool = Field(
+        default=False,
+        description="Whether this row's recorded root human matches the authenticated viewer; read access alone does not imply run ownership.",
+    )
     invocation_id: str
     source_type: Literal["activity", "task"] = "activity"
     task_id: str | None = None

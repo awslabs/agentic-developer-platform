@@ -10,7 +10,7 @@ interface Home {
   can_create?: boolean;
 }
 
-export default function ProductGitlabHome({ productId, onBrowse, onCreate, disabled = false }: { productId: string; onBrowse?: () => void; onCreate?: () => void; disabled?: boolean }) {
+export default function ProductGitlabHome({ productId, onBrowse, onCreate, disabled = false, compact = false }: { productId: string; onBrowse?: () => void; onCreate?: () => void; disabled?: boolean; compact?: boolean }) {
   const [home, setHome] = useState<Home | null>(null);
   const [error, setError] = useState('');
   const [opening, setOpening] = useState(false);
@@ -65,13 +65,19 @@ export default function ProductGitlabHome({ productId, onBrowse, onCreate, disab
   </section>;
 
   if (home?.status === 'disabled') return null;
+  const launch = <Button variant={compact ? 'secondary' : undefined} disabled={opening || home?.status !== 'ready'} onClick={() => void open()}>
+    {opening ? 'Opening GitLab…' : compact ? 'Open GitLab' : 'Open GitLab home'}
+  </Button>;
+  if (compact) return <div className="space-y-2">
+    {launch}
+    {home?.status !== 'ready' && <p role="status" className="product-muted">{home?.message ?? 'Checking your Product’s GitLab home…'}</p>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
   return <section className="blueprint-card product-card space-y-3" aria-label="Product GitLab home">
     <h2>GitLab home</h2>
     <ProductGitlabAutomation key={productId} productId={productId} />
     <p className="product-muted">{home?.message ?? 'Checking your Product’s GitLab home…'}</p>
     {error && <p role="alert">{error}</p>}
-    <Button disabled={opening || home?.status !== 'ready'} onClick={() => void open()}>
-      {opening ? 'Opening GitLab…' : 'Open GitLab home'}
-    </Button>
+    {launch}
   </section>;
 }

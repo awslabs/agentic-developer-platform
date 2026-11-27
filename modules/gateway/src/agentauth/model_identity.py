@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -20,6 +21,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStateError
 from src.agentauth.grants import (
     AUTHORITY_GATE_DECISION,
+    AUTHORITY_GITHUB_EVENT,
     AUTHORITY_PAID_DOMAIN_OPERATION,
     AUTHORITY_REPLAN_REQUEST,
     AUTHORITY_SERVICE_POLICY,
@@ -29,6 +31,7 @@ from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.workload import WORKLOAD_HEADER, WorkloadRefusedError
 from src.orchestration.provider_quotes import QuoteRefusedError, quote_request, revalidate_quote
+from src.products.work_scope import ProjectScopeError
 from src.shared.enforced_paths import ENFORCED_PATHS
 from src.shared.logging import get_logger
 
@@ -449,6 +452,16 @@ class AgentModelIdentityMiddleware:
                 # a non-`gate_decision` run's cost invisible to flow-level accounting.
                 flow_id=grant.flow_id if grant.authority.kind in {AUTHORITY_GATE_DECISION, AUTHORITY_REPLAN_REQUEST} else None,
             )
+            if grant.authority.kind == AUTHORITY_GITHUB_EVENT:
+                from src.products.github_run_scope import resolve_github_run_project
+
+                execution = await run_in_threadpool(runtime.store._read, f"TENANT#{caller.tenant_id}", f"EXEC#{caller.invocation_id}")
+                async with get_session_factory()() as session:
+                    project = await resolve_github_run_project(session, binding=context._protected_run_binding, execution=execution)
+                    # Persist before budget admission or provider forwarding so
+                    # retries, settled usage and Project Activity share one owner.
+                    await session.commit()
+                    context._project_attribution = project
             # Issue #5426: attach only the protected PMM-06 snapshot projection.
             # This is report-only evidence and therefore degrades to None; it can
             # neither deny the provider call nor be supplied by the worker.
@@ -494,10 +507,20 @@ class AgentModelIdentityMiddleware:
             logger.info("Model policy refused", extra={"principal": caller.invocation_id, "flow_id": grant.flow_id, "reason": reason.value})
             await JSONResponse({"error": error, "reason": reason.value, "scope": "flow"}, status_code=status)(scope, receive, send)
             return
-        except (BootstrapRefusedError, ExecutionStateError, CredentialError, WorkloadRefusedError, WorkClaimError, UnresolvableUserEntityError):
+        except ProjectScopeError as exc:
+            await JSONResponse({"error": "project_scope_refused", "message": str(exc)}, status_code=403)(scope, receive, send)
+            return
+        except (
+            BootstrapRefusedError,
+            ExecutionStateError,
+            CredentialError,
+            WorkloadRefusedError,
+            WorkClaimError,
+            UnresolvableUserEntityError,
+        ):
             await JSONResponse({"error": "worker_identity_refused"}, status_code=403)(scope, receive, send)
             return
-        except (AuthorityStoreError, BotoCoreError, ClientError, HTTPException):
+        except (AuthorityStoreError, BotoCoreError, ClientError, HTTPException, SQLAlchemyError):
             await JSONResponse({"error": "worker_identity_unavailable"}, status_code=503)(scope, receive, send)
             return
         await self.app(scope, receive, send)

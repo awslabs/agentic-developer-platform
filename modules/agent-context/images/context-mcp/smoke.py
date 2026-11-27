@@ -1,7 +1,17 @@
-"""Check packaged application imports and grammars without entering its lifespan."""
+"""Check packaged imports, grammars and async SQL support without network access."""
 
+import asyncio
 import sys
 from pathlib import Path
+
+
+async def check_async_database():
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    # Imports alone miss SQLAlchemy's optional greenlet dependency. Disposing an
+    # unused asyncpg engine exercises that bridge without opening a connection.
+    engine = create_async_engine("postgresql+asyncpg://")
+    await engine.dispose()
 
 
 def main():
@@ -16,6 +26,7 @@ def main():
         ("smoke.tsx", b"const ready = <div />;"),
     ):
         assert _tree(path, source) is not None, path
+    asyncio.run(check_async_database())
 
 
 if __name__ == "__main__":

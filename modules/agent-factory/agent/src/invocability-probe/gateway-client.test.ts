@@ -54,4 +54,13 @@ describe('SigV4 probe Gateway client', () => {
     expect((fetchMock.mock.calls[1][1] as RequestInit).body)
       .toContain('"lease_token":"lease-token-which-is-at-least-32-chars"');
   });
+
+  it('sends only the explicit Claude selector with no caller-selected authority', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('{"claimed":false,"reason":"no_candidates"}', { status: 200 }));
+    const client = new SigV4ProbeGateway('https://gateway.example');
+    await client.claim('scheduled', undefined, undefined, undefined, undefined, 'global.anthropic.claude-sonnet-5');
+    expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).toEqual({
+      trigger: 'scheduled', claude_model: 'global.anthropic.claude-sonnet-5',
+    });
+  });
 });

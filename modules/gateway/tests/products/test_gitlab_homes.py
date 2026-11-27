@@ -1,6 +1,7 @@
 """Product visibility and real reconciliation against an in-memory GitLab API."""
 
 import json
+from unittest.mock import MagicMock
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
@@ -136,6 +137,153 @@ async def home_setup(test_client, db_session, source_member, monkeypatch):
     fixture = GitlabFixture()
     async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
         yield product, fixture, admin
+
+
+def cognito_profile(subject="home-test-subject", *, email="verified@example.test", verified="true", enabled=True):
+    return {
+        "Username": "github_12345",
+        "Enabled": enabled,
+        "Attributes": [
+            {"Name": "sub", "Value": subject},
+            {"Name": "email", "Value": email},
+            {"Name": "email_verified", "Value": verified},
+        ],
+    }
+
+
+@pytest.mark.parametrize("initial_email", ["", "octocat@github.onboard"])
+async def test_verified_login_email_repairs_existing_member_and_native_setup(
+    home_setup,
+    db_session,
+    source_member,
+    monkeypatch,
+    initial_email,
+):
+    from src.gitlab.homes import managed_login
+
+    product, fixture, admin = home_setup
+    user = await db_session.get(User, source_member.user_id)
+    user.email = initial_email
+    await db_session.commit()
+    cognito = MagicMock()
+    cognito.get_user_by_sub.return_value = cognito_profile()
+    monkeypatch.setattr("src.gitlab.homes.CognitoService", lambda: cognito)
+
+    home = await reconcile_product(db_session, admin, product, URL)
+    await db_session.commit()
+    await db_session.refresh(user)
+    identity = await managed_login(db_session, source_member, URL)
+
+    assert user.email == identity["email"] == "verified@example.test"
+    assert identity["id"] == source_member.user_id
+    assert identity["subject"] == "home-test-subject"
+    assert home.members == {source_member.user_id: 10}
+    assert fixture.users[10]["email"] == "verified@example.test"
+    assert fixture.acl[home.group_id] == {1: 50, 10: 40}
+    cognito.get_user_by_sub.assert_called_once_with("home-test-subject")
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        None,
+        cognito_profile(subject="another-login-subject"),
+        cognito_profile(verified="false"),
+        cognito_profile(verified=""),
+        cognito_profile(email=""),
+        cognito_profile(email="octocat@github.onboard"),
+        cognito_profile(enabled=False),
+        cognito_profile(enabled=None),
+    ],
+)
+async def test_missing_email_never_grants_from_unverified_or_other_cognito_identity(
+    home_setup,
+    db_session,
+    source_member,
+    monkeypatch,
+    profile,
+):
+    product, fixture, admin = home_setup
+    user = await db_session.get(User, source_member.user_id)
+    user.email = ""
+    await db_session.commit()
+    cognito = MagicMock()
+    cognito.get_user_by_sub.return_value = profile
+    monkeypatch.setattr("src.gitlab.homes.CognitoService", lambda: cognito)
+
+    home = await reconcile_product(db_session, admin, product, URL)
+    await db_session.commit()
+    await db_session.refresh(user)
+
+    assert user.email == ""
+    assert home.members == {}
+    assert fixture.users == {}
+    assert fixture.acl[home.group_id] == {1: 50}
+
+
+async def test_cognito_failure_retries_without_creating_or_adopting_a_gitlab_user(home_setup, db_session, source_member, monkeypatch):
+    from src.gitlab.homes import login_identity
+
+    product, fixture, admin = home_setup
+    user = await db_session.get(User, source_member.user_id)
+    user.email = ""
+    await db_session.commit()
+    cognito = MagicMock()
+    cognito.get_user_by_sub.side_effect = [RuntimeError("unavailable"), cognito_profile()]
+    monkeypatch.setattr("src.gitlab.homes.CognitoService", lambda: cognito)
+    assert await login_identity(db_session, user) is None
+    assert user.email == "" and fixture.users == {}
+    home = await reconcile_product(db_session, admin, product, URL)
+    await db_session.commit()
+    assert home.members == {source_member.user_id: 10}
+    assert user.email == "verified@example.test"
+
+
+@pytest.mark.parametrize("change", [{"is_shadow": True}, {"user_kind": "service"}, {"cognito_sub": None}])
+async def test_email_hydration_never_links_unproven_or_nonhuman_users(home_setup, db_session, source_member, monkeypatch, change):
+    from src.gitlab.homes import login_identity
+
+    user = await db_session.get(User, source_member.user_id)
+    user.email = ""
+    for name, value in change.items():
+        setattr(user, name, value)
+    await db_session.commit()
+    monkeypatch.setattr("src.gitlab.homes.CognitoService", lambda: pytest.fail("No verified human login to hydrate"))
+    assert await login_identity(db_session, user) is None
+
+
+async def test_existing_member_email_is_not_replaced_by_profile_hydration(home_setup, db_session, source_member, monkeypatch):
+    from src.gitlab.homes import login_identity
+
+    user = await db_session.get(User, source_member.user_id)
+    monkeypatch.setattr("src.gitlab.homes.CognitoService", lambda: pytest.fail("Existing email does not need hydration"))
+    identity = await login_identity(db_session, user)
+    assert identity["email"] == "member@example.test"
+
+
+async def test_missing_email_response_is_actionable_only_for_the_current_member(home_setup, db_session, source_member, monkeypatch):
+    from fastapi import HTTPException
+
+    from src.gitlab.homes import managed_login
+
+    user = await db_session.get(User, source_member.user_id)
+    user.email = ""
+    await db_session.commit()
+    cognito = MagicMock()
+    cognito.get_user_by_sub.return_value = None
+    monkeypatch.setattr("src.gitlab.homes.CognitoService", lambda: cognito)
+    with pytest.raises(HTTPException) as denied:
+        await managed_login(db_session, source_member, URL)
+    assert denied.value.status_code == 403
+    assert denied.value.detail["code"] == "gitlab_email_required"
+    assert "Email addresses: Read-only" in denied.value.detail["message"]
+    assert "Sign in to ADP again" in denied.value.detail["message"]
+
+    cognito.get_user_by_sub.reset_mock()
+    with pytest.raises(HTTPException) as foreign:
+        await managed_login(db_session, source_member.model_copy(update={"org_id": "another-workspace"}), URL)
+    assert foreign.value.detail == {"code": "gitlab_membership_required"}
+    cognito.get_user_by_sub.assert_not_called()
 
 
 async def test_retry_preserves_group_identity_and_launch_is_product_bound(home_setup, test_client, db_session, source_member, monkeypatch):

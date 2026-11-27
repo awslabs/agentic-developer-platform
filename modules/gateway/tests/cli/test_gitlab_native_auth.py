@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import Mock
+from urllib.error import HTTPError
 
 import pytest
 
@@ -25,6 +26,30 @@ ENTRY = {
     "user_id": 5,
     "client_id": "client",
 }
+
+
+def test_setup_email_failure_explains_provider_permission_and_sign_in(monkeypatch):
+    api = object.__new__(auth.common.Api)
+    api.binding = None
+    api.base = ENTRY["gateway"]
+    api.opener = Mock()
+    api.opener.open.side_effect = HTTPError(
+        api.base,
+        403,
+        "Forbidden",
+        {},
+        io.BytesIO(json.dumps({"detail": {"code": "gitlab_email_required", "message": "not echoed: secret-sentinel"}}).encode()),
+    )
+    monkeypatch.setattr(auth.common, "access_token", lambda: "fixture-token")
+    with pytest.raises(auth.common.CliError) as denied:
+        api.request("POST", "/auth/gitlab-cli")
+    assert denied.value.code == "gitlab_email_required"
+    assert denied.value.exit_code == 2
+    assert "Email addresses: Read-only" in str(denied.value)
+    assert "adp login" in str(denied.value) and "adp gitlab setup" in str(denied.value)
+    assert "authorized ADP administrator" not in str(denied.value)
+    assert "secret-sentinel" not in str(denied.value)
+    assert api.opener.open.call_count == 1
 
 
 @pytest.fixture

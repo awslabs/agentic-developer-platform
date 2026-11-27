@@ -5,11 +5,32 @@ environment uses the same resources; account, region, cluster, queue, table and
 API identifiers come from its provider/configuration. Runtime compatibility and
 live acceptance in #5195 remain release requirements.
 
-Preparation defaults on. **Preparation does not activate restricted worker
-launches.** It creates the bounded role, service account, registry entry, signing
-material, TokenReview/RBAC, gateway dispatch/task-source IAM and webhook admission
-IAM while preserving legacy authentication and launch selection. This replaces
-the dev-specific preparation overrides in #5176.
+Preparation creates the bounded role, service account, registry entry, signing
+material, TokenReview/RBAC and gateway/webhook permissions. It is an internal
+step of a normal full installation, not the completed installation state.
+
+## Normal installation
+
+The canonical installer automatically prepares the protected runtime while new
+Jobs are paused, checks the installed identities, image digests, gateway and
+producer configuration, signing keys, queue and Kubernetes wiring, then enables
+worker startup. It verifies the resulting state before reporting success.
+Customers do not write a qualification file or run a separate activation command.
+
+An incomplete worker stage fails the installation and retains its checkpoint for
+diagnosis and resume. A deliberate operator maintenance pause and an explicit
+gateway-only scope are preserved and reported as such. Neither is silently
+presented as a newly completed full installation with runnable agents.
+
+GitHub App registration and repository connection still follow infrastructure
+deployment. They do not initialize the worker runtime. After those connections
+and the normal Product/user configuration are complete, a repository event can
+start an agent without another infrastructure activation step.
+
+Basic hosted GitHub execution does not enable optional customer-account role
+chaining. Long-duration token-renewal and full credential/control regression
+remain maintainer acceptance tests for those capabilities. They are not manual
+prerequisites for every customer's first worker startup.
 
 ## Ownership and deployment
 
@@ -106,10 +127,12 @@ this environment's run-log bucket. `agent_door_service_url` selects a gateway-on
 Door origin; its default is the existing in-cluster service. The Door key reuses
 the gateway's existing `bedrockgateway-secrets/internal-api-key` reference.
 
-Activation reads **AWSCURRENT of the existing webhook marker secret** and projects
-it to `agent-run-services/marker-signing-key` in the gateway namespace. It never
-generates a replacement key. Empty, short and public placeholder values refuse
-the plan; preparation neither reads nor projects that key. The value is sensitive
+Activation reads **AWSCURRENT of the webhook marker secret** and projects
+it to `agent-run-services/marker-signing-key` in the gateway namespace. The normal
+installer initializes the first key only after proving that the Terraform-owned
+container has no credential history. It preserves an existing key and never
+rotates one as a recovery shortcut. Empty, short and public placeholder values
+refuse activation. The value is sensitive
 Terraform state, so the protected backend remains part of the trusted platform.
 Marker version changes trigger gateway rollout. The rollout helper verifies all
 four gateway signing/service secret references and the names of their existing,
@@ -118,25 +141,27 @@ Secret response as nonempty key names only; no secret values reach the shell or
 logs. Preparation does not check or require these keys. Worker pods receive none
 of these shared signing/service keys.
 
-The gateway, worker and Door source from #5513 must be deployed and verified
-before asserting runtime readiness. A source merge or mocked-provider plan does
-not satisfy these canaries or release the existing hold. The rollout still needs
-the full IAM/Kubernetes inventory, including other clusters and legacy mappings.
+The gateway and worker source must be deployed and verified before asserting
+runtime readiness. A source merge or mocked-provider plan does not satisfy live
+checks. Optional Door and customer-account capabilities require their own
+runtime acceptance, including the all-cluster IAM/Kubernetes inventory when
+customer-source access is selected.
 
-## Stages
+## Internal startup stages
 
-An ordinary `deploy.sh --update` preserves a serving deployment's installed
-worker identity. It does not require or assert completion of the protected-worker
-cutover. For a legacy deployment, the script must match the current Terraform
-rollout, role and service account, then confirm live KEDA admission, service
-account and gateway mode before applying. It supplies a transient
-`agent_legacy_upgrade_role_arn` input bound to that existing role. The saved-plan
-gate refuses a fresh identity, a removed permissions boundary, an admission
-change or a protected-to-legacy downgrade. Fresh installs do not receive this
-compatibility input and keep their paused preparation defaults. Release evidence
-records the retained worker identity mode; a software release in legacy mode is
-not protected-worker security acceptance. The explicit migration below retains
-all qualification requirements.
+Normal full installs and updates use the automatic coordinator. It distinguishes
+an unfinished initial setup from a deliberate pause on previously ready workers,
+drains existing work, configures the protected runtime and verifies live
+readiness before admitting new jobs. A failed startup can be resumed from its
+checkpoint; a fixed release can also finish canonical configuration left
+incomplete by the earlier release. Existing ready workers paused for maintenance
+remain paused.
+
+Partial maintenance retains the installed identity and does not complete a
+worker migration. It must match the current Terraform role, service account and
+rollout, then verify live Kubernetes admission and gateway mode. The saved-plan
+gate continues to reject unrelated identity changes and protected-to-legacy
+downgrades.
 
 Use reviewed environment configuration and Terraform plans. Follow the
 [canonical deployment guide](../adp-platform-deployment/deploy-with-agent.md)
@@ -147,10 +172,10 @@ for target confirmation and verification. No direct IAM attachment, SSM flag or
 | --- | --- | --- |
 | Prepare | `agent_authority_prepared=true`, `agent_authority_enabled=false` | Retain the protected infrastructure and existing launch selection/grants. |
 | Quiesce | `agent_worker_admission_paused=true` | Stop new KEDA Jobs and preserve running Jobs. Reconcile legacy queued work and finish active work before changing authentication. |
-| Configure | `agent_authority_enabled=true`, `agent_authority_runtime_ready=true`, `agent_authority_legacy_workers_drained=true`; keep admissions paused | Configure protected workers, gateway and producer. `agent_image` must pin a real digest in `agent_authority_worker_image_digests`. |
-| Isolate source | Apply platform retirement after drain; verify all platform Kubernetes grants are removed | Preserve the customer-trusted role ARN without platform Kubernetes access. |
-| Retire administrator authority | `agent_task_source_isolation_confirmed=true`, `agent_legacy_worker_admin_retired=true` | Detach managed policies including out-of-band AdministratorAccess; install customer-STS-only inline permissions/boundary and enable gateway source trust. |
-| Admit | Complete compatible gateway/tick/worker/provider acceptance, then `agent_worker_admission_paused=false` | New Jobs use the restricted service account. Release refuses missing source isolation or legacy IAM retirement. |
+| Configure | `agent_authority_enabled=true`, `agent_authority_runtime_ready=false`, `agent_authority_legacy_workers_drained=true`; keep admissions paused | Configure protected workers, gateway and producer before checking readiness. `agent_image` must pin a real digest in `agent_authority_worker_image_digests`. |
+| Retire legacy access | Apply platform retirement after drain and the webhook-owned restricted policy/boundary; verify cluster access | Preserve the legacy role ARN while removing its old platform authority. |
+| Optional customer-source access | After separate source-isolation checks, `agent_task_source_isolation_confirmed=true` | Enable gateway trust for customer-account role sessions only when that capability is configured. Basic hosted agents leave it disabled. |
+| Admit | Verify installed runtime, identity, signing material, immutable images, queue and gateway/tick agreement; then `agent_authority_runtime_ready=true`, `agent_worker_admission_paused=false` | New Jobs use the restricted service account. Verify KEDA readiness before declaring completion. |
 
 The matching gateway setting is `orchestration_agent_authority_enabled=true` in
 its environment Terraform configuration. Separate
@@ -182,25 +207,27 @@ only customer-account STS assumption, tags/source identity and caller identity;
 platform-account chaining and other AWS actions are denied. Customer ExternalIds
 remain caller-controlled. Gateway session policies still select accepted targets.
 
-Readiness, drain and isolation settings are **release assertions**, not automated
-proof. They must not bypass missing marker/Door mediation, supervisor isolation,
-compatible images, queue reconciliation or live credential/logging canaries.
+Terraform readiness, drain and isolation settings alone are not proof. Normal
+installation computes basic worker readiness from live checks; the deeper
+maintainer certification below covers optional customer-source capabilities.
+Neither path may bypass required identity, signing, image or queue checks.
 Terraform rejects incomplete configuration; IAM cannot make unsupported runtime
 features work. Keep preparation enabled through rollback, pause admissions, and
 reconcile in-flight work without restoring administrator access or downgrading
 protected identities to shared-secret authentication.
 
-The #5197 webhook deployment hold remains pending #5195 release evidence. This
-change does not apply infrastructure, remove the hold or certify a live migration.
-Other infrastructure workflows have separate deployment triggers; review them
-before merging a rollout change.
+Infrastructure workflows have separate deployment triggers and release controls.
+Review them before publishing a rollout change. Offline tests do not certify a
+live deployment.
 
 ## Verification
 
-### Scripted migration of an existing deployment
+### Advanced maintainer certification and migration
 
-After the live qualification above has been completed and reviewed, the public
-upgrade entrypoint can coordinate the cutover:
+This explicit path is retained for deep security qualification and optional
+customer-source migration. It is not required for a normal installation or full
+update. After the corresponding live qualification has been reviewed, the public
+upgrade entrypoint can coordinate that cutover:
 
 ```bash
 ./deploy.sh --aws-profile customer --update --release <qualified-release> \
@@ -263,6 +290,34 @@ the same target and `--migrate-workers` evidence. The script rechecks live state
 on resume. Retain this directory; do not start a fresh run to lose the original
 operator pause state. Admission and security inputs are retained in Terraform's
 release configuration for subsequent source and published-release upgrades.
+
+### Legacy qualification-file support for prepared installations
+
+Normal installations and recovery use automatic worker startup described above.
+The explicit maintainer migration command also retains compatibility with a
+reviewed qualification file for an older prepared installation. That advanced
+path accepts an `initial_admission` object after the same deep qualification:
+
+| Field | Required value |
+| --- | --- |
+| `mode` | `admit-prepared-workers` |
+| `state_lineage` | Exact original webhook Terraform state lineage |
+| `state_serial` | Integer serial of that same original state snapshot |
+| `scaledjob_uid` | Observed UID of `adp-agents/agent-scaledjob` |
+
+This records reviewed admission intent; it supplies no qualification results.
+The same `--update --migrate-workers` command verifies the original state and
+live paused worker before beginning. Its rollout must be prepared, inactive and
+paused, using the original legacy service account and role. The canonical
+cutover still requires all compatibility, image, credential-renewal, drain,
+source-isolation and runtime checks before removing this one initial pause.
+No readiness or deployment permission follows from merely adding the object.
+
+An ordinary operator pause remains closed when this object is absent. The
+helper rejects an already protected or unpaused original snapshot, a replaced
+ScaledJob, or additional pause controls. Initial admission intent cannot be
+added or changed while resuming an existing migration; retain its reviewed
+record and original state snapshot through the full run.
 
 Native Terraform tests cover preparation, region/environment scoping, incomplete
 activation, mutable-image refusal, protected identity selection and legacy IAM

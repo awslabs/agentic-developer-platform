@@ -136,6 +136,70 @@ def admin_client(app, mock_service, mock_access, mock_db, admin_user):
 class TestGetMyInvocations:
     """/me/agent-invocations endpoint tests."""
 
+    @pytest.mark.parametrize("surface", ["runs", "chains", "detail", "tasks"])
+    @pytest.mark.parametrize("owner", ["canonical", "token", "other", "missing"])
+    def test_viewer_ownership_uses_authenticated_identity(self, client, mock_service, regular_user, monkeypatch, surface, owner):
+        """Readable Activity is not necessarily rooted by its current viewer."""
+        from src.activity import routes as activity_routes
+        from src.activity import task_readthrough
+
+        root_human_id = {
+            "canonical": CANONICAL_USER_ID,
+            "token": regular_user.user_id,
+            "other": "another-human",
+            "missing": None,
+        }[owner]
+        item = InvocationItem(
+            invocation_id="native-run",
+            invoked_at="2026-06-14T10:00:00Z",
+            channel="gitlab",
+            status="queued",
+            root_human_id=root_human_id,
+        )
+        page = InvocationListResponse(items=[item], count=1, last_key="next-page")
+        monkeypatch.setattr(activity_routes, "get_cost_by_run_ids", AsyncMock(return_value={}))
+        monkeypatch.setattr(activity_routes, "enrich_budget_usage", AsyncMock(side_effect=lambda db, row, **kwargs: row))
+        mock_service.query_by_user.return_value = page
+        mock_service.query_chains_by_user.return_value = ChainListResponse(
+            chains=[ChainSummary(chain_id="native-run", root=item, descendant_count=0)],
+            count=1,
+            last_key="next-page",
+        )
+        mock_service.get_invocation.return_value = item
+        task_list = AsyncMock(return_value=page)
+        monkeypatch.setattr(task_readthrough, "list_owned", task_list)
+
+        path = {
+            "runs": "/me/agent-invocations",
+            "chains": "/me/agent-invocations?view=chains",
+            "detail": "/me/agent-invocations/native-run",
+            "tasks": "/me/agent-invocations/tasks",
+        }[surface]
+        separator = "&" if "?" in path else "?"
+        response = client.get(path + separator + "user_id=another-human&tenant_id=another-tenant")
+        assert response.status_code == 200
+        body = response.json()
+        if surface == "chains":
+            row = body["chains"][0]["root"]
+        elif surface == "detail":
+            row = body
+        else:
+            row = body["items"][0]
+        assert row["viewer_is_run_owner"] is (owner in {"canonical", "token"})
+        assert row["root_human_id"] == root_human_id
+        if surface != "detail":
+            assert body["count"] == 1 and body["last_key"] == "next-page"
+
+        query = {
+            "runs": mock_service.query_by_user,
+            "chains": mock_service.query_chains_by_user,
+            "detail": mock_service.get_invocation,
+            "tasks": task_list,
+        }[surface]
+        kwargs = query.call_args.kwargs
+        assert kwargs["canonical_user_id" if surface == "tasks" else "user_id"] == CANONICAL_USER_ID
+        assert kwargs["tenant_id"] == regular_user.org_id
+
     def test_tool_receipt_fields_survive_the_owned_activity_route(self, client, mock_service, monkeypatch):
         from src.activity import routes as activity_routes
 

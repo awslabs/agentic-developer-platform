@@ -38,6 +38,8 @@ jobs:
       contents: read
   agent-control-ci:
     uses: ./.github/workflows/agent-control-ci.yml
+    with:
+      source_sha: ${{ github.sha }}
     permissions:
       contents: read
   agent-reporting-tests:

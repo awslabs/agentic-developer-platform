@@ -110,6 +110,12 @@ variable "route53_zone_name" {
   description = "Route53 private hosted zone name (e.g., dev.adp.internal)"
 }
 
+variable "create_private_zone" {
+  type        = bool
+  default     = false
+  description = "Create the GitLab private zone in this module when no zone exists in the target VPC. Existing installations keep their original zone owner."
+}
+
 variable "certificate_arn" {
   type        = string
   description = "ACM certificate ARN for HTTPS on the ALB (must cover gitlab_domain)"
@@ -216,7 +222,7 @@ variable "runner_ca_exporter_role_name" {
   description = "Existing isolated CA export role."
   default     = ""
   validation {
-    condition     = var.runner_ca_exporter_role_name == "" || can(regex("^[A-Za-z0-9_+=,.@-]+$", var.runner_ca_exporter_role_name))
+    condition     = var.runner_ca_exporter_role_name == "" || can(regex("^[A-Za-z0-9_+=,.@-]{1,64}$", var.runner_ca_exporter_role_name))
     error_message = "Use an exact IAM role name."
   }
 }

@@ -39,7 +39,7 @@ retained = load_script("product-context-retained")
     (["modules/agent-context/door/understanding/reader.py"], ["context-mcp"]),
     (["modules/agent-context/door/server.py", "modules/agent-context/pipeline/scan.py"],
      ["context-mcp", "ingestion"]),
-    (["modules/agent-context/alembic/versions/020_fixture.py"], ["ingestion"]),
+    (["modules/agent-context/alembic/versions/020_fixture.py"], ["context-mcp", "ingestion"]),
     (["docs/unrelated.md"], []),
 ])
 def test_batch_hold_and_later_builds(paths, images, tmp_path, monkeypatch):

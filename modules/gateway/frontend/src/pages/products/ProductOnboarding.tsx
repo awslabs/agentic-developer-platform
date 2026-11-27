@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useFeaturesQuery } from '@/hooks/useFeatures';
 import { confirmFinancialDate, getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, listSourceBindings, productReceipt, retryOnboardingDiscovery, unlinkOnboardingSource, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type FinancialAllocation, type InitiativeRecord, type ProductContribution, type RecordReference, type OnboardingGuidance, type OnboardingSession, type ProductProfile, type SourceBinding } from '@/services/products';
 
-type Props = { productId: string; projectId: string; revision: number; userId: string; orgId: string; onSaved?: () => void };
+type Props = { productId: string; projectId: string; revision: number; userId: string; orgId: string; onSaved?: () => void;
+  variant?: 'financials' | 'guided'; onEditInformation?: () => void; onOpenFinancials?: () => void };
 
 const blankAllocation = () => ({ name: '', amount: '', currency: 'USD', category: 'ai' as FinancialAllocation['category'], period_start: '', period_end: '' });
 
@@ -11,14 +12,17 @@ const referenceValue = (reference: RecordReference) => JSON.stringify({
   record_type: reference.record_type, record_id: reference.record_id, record_revision: reference.record_revision,
 });
 
-export default function ProductOnboarding({ productId, projectId, revision, userId, orgId, onSaved }: Props) {
+export default function ProductOnboarding({ productId, projectId, revision, userId, orgId, onSaved,
+  variant = 'financials', onEditInformation, onOpenFinancials }: Props) {
   const storageKey = `product-onboarding:${orgId}:${userId}:${productId}:${projectId}`;
   const receiptKey = `${storageKey}:receipt`;
+  const startModeKey = `${receiptKey}:mode`;
   const discoveryReceiptKey = `${storageKey}:discovery-receipt`;
   const unlinkReceiptKey = `${storageKey}:unlink-receipt`;
   const scopeRef = useRef(storageKey);
   scopeRef.current = storageKey;
   const { data: features, isError: featuresError } = useFeaturesQuery();
+  const onboardingEnabled = !featuresError && features?.product_profile === true && features?.product_onboarding === true;
   const connectorsEnabled = !featuresError && features?.devlake_connectors === true;
   const [loadedKey, setLoadedKey] = useState('');
   const [session, setSession] = useState<OnboardingSession | null>(null);
@@ -76,7 +80,19 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   }, [storageKey, productId, projectId]);
 
   useEffect(() => {
-    if (!session || loadedKey !== storageKey) return;
+    if (!session || loadedKey !== storageKey || session.revision >= revision) return;
+    let active = true;
+    void getOnboarding(productId, projectId, session.id).then(saved => {
+      if (active) {
+        setSession(current => current && current.revision > saved.revision ? current : saved);
+        setGuidanceProposals(saved.proposals ?? []);
+      }
+    }).catch(() => { if (active) setError('Could not refresh onboarding after the Product changed. Retry the saved session.'); });
+    return () => { active = false; };
+  }, [revision, session?.id, session?.revision, loadedKey, storageKey, productId, projectId]);
+
+  useEffect(() => {
+    if (variant !== 'financials' || !session || loadedKey !== storageKey) return;
     let active = true;
     void Promise.all([getProduct(productId, projectId), listProductChanges(productId, projectId)]).then(([current, changes]) => {
       if (!active) return;
@@ -91,10 +107,10 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       else setAllocation(blankAllocation());
     }).catch(() => { if (active) setError('Could not read Financials. Retry after checking your connection.'); });
     return () => { active = false; };
-  }, [session?.id, loadedKey, storageKey, productId, projectId]);
+  }, [session?.id, loadedKey, storageKey, productId, projectId, variant]);
 
   useEffect(() => {
-    if (!session || loadedKey !== storageKey || !profile) return;
+    if (variant !== 'financials' || !session || loadedKey !== storageKey || !profile) return;
     let active = true;
     setCatalogCoverage('loading');
     async function loadCatalog() {
@@ -127,10 +143,11 @@ export default function ProductOnboarding({ productId, projectId, revision, user
         : status === 400 || status === 409 || status === 412 ? 'conflict' : 'unavailable');
     });
     return () => { active = false; };
-  }, [session, profile, loadedKey, storageKey, projectId, productId, catalogRefresh]);
+  }, [session, profile, loadedKey, storageKey, projectId, productId, catalogRefresh, variant]);
 
   async function saveFinancials(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!onboardingEnabled) return;
     if (!session || !profile || !targetRevision || loading || (initiative && !initiativeOptions.some((option) => option.value === initiative))) return;
     setLoading(true);
     setError('');
@@ -172,6 +189,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   }
 
   async function chooseApplicability(action: 'later' | 'not_applicable') {
+    if (!onboardingEnabled) return;
     if (!session || loading || (action === 'not_applicable' && !applicabilityReason.trim())) return;
     setLoading(true);
     setError('');
@@ -193,6 +211,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
 
   async function askGuidance(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!onboardingEnabled) return;
     if (!session || loading || !guidanceInput.trim()) return;
     setLoading(true);
     setError('');
@@ -213,6 +232,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   }
 
   async function importDocuments() {
+    if (!onboardingEnabled) return;
     if (!session || loading) return;
     setLoading(true); setError('');
     const request = documentRequest.current ?? { receipt: productReceipt(), revision: session.revision };
@@ -236,17 +256,25 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   }
 
   async function resume() {
+    if (!onboardingEnabled) return;
     if (loading) return;
     setLoading(true);
     setError('');
     const receipt = sessionStorage.getItem(receiptKey) ?? productReceipt();
+    // An uncertain first request keeps its mode if the member changes views.
+    const retainedMode = sessionStorage.getItem(startModeKey);
+    const mode = retainedMode === 'guided' || retainedMode === 'direct' ? retainedMode : variant === 'guided' ? 'guided' : 'direct';
     sessionStorage.setItem(receiptKey, receipt);
+    sessionStorage.setItem(startModeKey, mode);
     try {
-      const started = await startOnboarding(productId, projectId, revision, receipt);
+      const started = mode === 'guided'
+        ? await startOnboarding(productId, projectId, revision, receipt, 'guided')
+        : await startOnboarding(productId, projectId, revision, receipt);
       const saved = await getOnboarding(productId, projectId, started.id);
       if (scopeRef.current !== storageKey) return;
       sessionStorage.setItem(storageKey, saved.id);
       sessionStorage.removeItem(receiptKey);
+      sessionStorage.removeItem(startModeKey);
       setSession(saved);
       void listSourceBindings(productId, projectId).then((sources) => {
         if (scopeRef.current === storageKey) setBindings(sources.items);
@@ -262,6 +290,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   }
 
   async function retryDiscovery(operationId: string) {
+    if (!onboardingEnabled) return;
     if (!session || loading) return;
     const currentScope = storageKey;
     setLoading(true);
@@ -289,6 +318,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   }
 
   async function unlinkSource(bindingId: string) {
+    if (!onboardingEnabled) return;
     if (!session || loading) return;
     const currentScope = storageKey;
     setLoading(true);
@@ -328,6 +358,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   }
 
   async function acceptSuggestedDate(proposalId: string) {
+    if (!onboardingEnabled) return;
     if (!session || loading) return;
     setLoading(true);
     setError('');
@@ -365,11 +396,18 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     : [];
   const maturity = saved && ({ saved: 'Saved', getting_started: 'Getting Started', advanced: 'Advanced', pro: 'Pro' }[saved.progress.maturity] ?? saved.progress.maturity);
   return <section aria-label="Product onboarding" className="blueprint-card product-card product-financials">
-    <h2 className="text-xl font-semibold">Financials</h2><p>Plan costs and a target date when you are ready. You can come back to this later.</p>
+    <h2 className="text-xl font-semibold">{variant === 'guided' ? 'Product onboarding' : 'Financials'}</h2>
+    <p>{variant === 'guided' ? 'Build your Product profile at your own pace. Save information, ask for next steps and return to the same session later.' : 'Plan costs and a target date when you are ready. You can come back to this later.'}</p>
+    {!onboardingEnabled && <p role="status">Guided onboarding is unavailable. Saved session details remain available.</p>}
+    <fieldset disabled={!onboardingEnabled}>
     <button type="button" className={saved ? "product-secondary" : "product-primary"} disabled={loading} onClick={() => void resume()}>
       {loading ? 'Checking saved session…' : 'Start or resume onboarding'}
     </button>
     {error && <p role="alert">{error}</p>}
+    {variant === 'guided' && <nav aria-label="Onboarding sections" className="product-financial-actions">
+      {onEditInformation && <button type="button" onClick={onEditInformation}>Edit Product information</button>}
+      {onOpenFinancials && <button type="button" onClick={onOpenFinancials}>Plan financials when ready</button>}
+    </nav>}
     {saved && <section aria-label="Tool discovery">
       <h3>Connected tools</h3>
       {saved.discoveries?.map((item) => <div key={item.id}>
@@ -382,7 +420,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
         <p key={item.id}>Binding {item.id} · {item.status} <button type="button" disabled={loading}
           onClick={() => void unlinkSource(item.id)}>Unlink binding {item.id}</button></p>)}
     </section>}
-    {saved && <div className="product-financial-import">
+    {variant === 'financials' && saved && <div className="product-financial-import">
       <button type="button" disabled={loading} onClick={() => void importDocuments()}>Suggest values from connected documents</button>
       <p className="product-muted">Review suggestions before using them. Your saved values stay unchanged until you accept a field.</p>
       {guidanceMessage && <p aria-live="polite" className="whitespace-pre-line">{guidanceMessage}</p>}
@@ -403,7 +441,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
         </li>)}</ul>
       </div>}
     </div>}
-    {saved && profile && targetRevision && <form onSubmit={(event) => void saveFinancials(event)} aria-label="Financials" className="product-financial-form">
+    {variant === 'financials' && saved && profile && targetRevision && <form onSubmit={(event) => void saveFinancials(event)} aria-label="Financials" className="product-financial-form">
       <h3>Financials · proposed plan</h3>
       <div className="product-financial-fields">
       <label className="product-field-wide">Name <input required value={allocation.name} onChange={(event) => setAllocation({ ...allocation, name: event.target.value })} /></label>
@@ -433,22 +471,24 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       {profile.configuration?.financials?.release_target_date && <p>Release target: {profile.configuration.financials.release_target_date}</p>}
       {profile.configuration?.financials?.allocations?.map((entry) => <p key={entry.id}>{entry.name}: {entry.amount.amount} {entry.amount.currency} · {entry.period_start}–{entry.period_end} · {entry.category} · {entry.approval_status}</p>)}
     </form>}
-    {saved && <div className="product-financial-applicability">
+    {variant === 'financials' && saved && <div className="product-financial-applicability">
       <h3>Not ready to plan costs?</h3>
       <p className="product-muted">Save this for later, or add a reason if financials do not apply.</p>
       <label>Applicability reason <input value={applicabilityReason} onChange={(event) => setApplicabilityReason(event.target.value)} /></label>
       <div className="product-financial-actions"><button type="button" disabled={loading} onClick={() => void chooseApplicability('later')}>Financials Later</button>
       <button type="button" disabled={loading || !applicabilityReason.trim()} onClick={() => void chooseApplicability('not_applicable')}>Financials Not Applicable</button></div>
     </div>}
-    {saved && <details className="product-financial-guidance"><summary>Optional guidance</summary>
+    {saved && <details className="product-financial-guidance" open={variant === 'guided' || undefined}><summary>{variant === 'guided' ? 'Next steps' : 'Optional guidance'}</summary>
       <form onSubmit={(event) => void askGuidance(event)}>
         <label>Ask for guidance <input value={guidanceInput} maxLength={2000} onChange={(event) => setGuidanceInput(event.target.value)} /></label>
         <label className="product-checkbox-label"><input type="checkbox" checked={meteredGuidance} onChange={(event) => setMeteredGuidance(event.target.checked)} /> Use metered model assistance (may incur a charge)</label>
         <button type="submit" disabled={loading || !guidanceInput.trim()}>Suggest next steps</button>
       </form>
+      {variant === 'guided' && guidanceMessage && <p aria-live="polite" className="whitespace-pre-line">{guidanceMessage}</p>}
     </details>}
+    </fieldset>
     {saved && <div role="status" className="product-financial-session">
-      <details><summary>Saved session details</summary>
+      <details open={variant === 'guided' || undefined}><summary>Saved session details</summary>
         <p>Session {saved.id} · Revision {saved.revision} · {saved.state}</p>
         <p>{saved.progress.completed}/{saved.progress.applicable} checks · {saved.progress.percentage}% · {maturity}</p>
         <ul>{(['information', 'basic', 'advanced', 'financials'] as const).map((name) =>

@@ -1245,13 +1245,15 @@ def test_partial_product_scope_config_rejected_before_gitlab_call(tmp_path, caps
     admin.request.assert_not_awaited()
 
 
-def ci_admin(*, builds="disabled", project_changes=None, developer_access=30, readback=True):
+def ci_admin(*, builds="disabled", project_changes=None, developer_access=30, user_changes=None, readback=True):
     parent, subgroup, project = product_scope_rows()
     project.update({"builds_access_level": builds, "shared_runners_enabled": False, "group_runners_enabled": True})
     project.update(project_changes or {})
     admin = AsyncMock()
     admin.owner_id = 7
     members = [{"id": 7, "access_level": 50}, {"id": 8, "access_level": developer_access}]
+    user = {"id": 8, "state": "active", "is_admin": False, "bot": False,
+            "username": "retained-oidc-username", **(user_changes or {})}
 
     async def request(method, path, **kwargs):
         if (method, path) == ("GET", "groups/42"):
@@ -1260,6 +1262,10 @@ def ci_admin(*, builds="disabled", project_changes=None, developer_access=30, re
             return subgroup
         if (method, path) == ("GET", "projects/5"):
             return project
+        if (method, path) == ("GET", "users/8"):
+            return user
+        if method == "GET" and path.startswith("users/"):
+            return None
         if (method, path) == ("PUT", "projects/5"):
             assert kwargs["json"] == {"builds_access_level": "enabled", "group_runners_enabled": True, "shared_runners_enabled": False}
             if readback:
@@ -1277,15 +1283,19 @@ def ci_admin(*, builds="disabled", project_changes=None, developer_access=30, re
 
 @pytest.mark.parametrize("already_enabled", [False, True])
 @pytest.mark.parametrize("shared_runners", [False, True])
-def test_operator_enables_project_ci_without_changing_developer_or_runner_access(already_enabled, shared_runners):
-    admin = ci_admin(builds="enabled" if already_enabled else "disabled", project_changes={"shared_runners_enabled": shared_runners})
+@pytest.mark.parametrize("developer_access", [30, 40])
+def test_operator_enables_project_ci_without_changing_developer_or_runner_access(already_enabled, shared_runners, developer_access):
+    admin = ci_admin(builds="enabled" if already_enabled else "disabled", developer_access=developer_access,
+                     project_changes={"shared_runners_enabled": shared_runners})
     result = asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
-    assert result["builds_access_level"] == "enabled"
-    assert result["shared_runners_enabled"] is False
+    assert result["project"]["builds_access_level"] == "enabled"
+    assert result["project"]["shared_runners_enabled"] is False
+    assert result["developer"] == {"id": 8, "access_level": developer_access}
     writes = [call for call in admin.request.call_args_list if call.args[0] == "PUT"]
     assert len(writes) == (0 if already_enabled and not shared_runners else 1)
     assert all(call.args[1] == "projects/5" for call in writes)
     assert admin.pages.call_args_list[-1].args == ("projects/5/members/all",)
+    assert len([call for call in admin.request.call_args_list if call.args == ("GET", "users/8")]) == 2
 
 
 @pytest.mark.parametrize("project_changes,developer_id,developer_access", [
@@ -1294,15 +1304,120 @@ def test_operator_enables_project_ci_without_changing_developer_or_runner_access
     ({"shared_runners_enabled": 1}, 8, 30),
     ({"group_runners_enabled": 0}, 8, 30),
     ({"builds_access_level": "private"}, 8, 30),
-    ({}, 8, 40),
+    ({}, 8, 50),
     ({}, 7, 30),
     ({}, 999, 30),
+    ({}, True, 30),
+    ({}, 8.0, 30),
+    ({}, "8", 30),
 ])
 def test_operator_refuses_wrong_project_or_developer_before_ci_mutation(project_changes, developer_id, developer_access):
     admin = ci_admin(project_changes=project_changes, developer_access=developer_access)
     with pytest.raises(register_runner.RegistrationError):
         asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, developer_id))
     assert all(call.args[0] == "GET" for call in admin.request.call_args_list)
+
+
+@pytest.mark.parametrize("access", [0, 20, 50, 60, None, True, False, 30.0, 40.0, "30", "40"])
+def test_ci_rejects_non_ci_owner_and_loosely_typed_roles_before_mutation(access):
+    admin = ci_admin(developer_access=access)
+    with pytest.raises(register_runner.RegistrationError, match="developer_access_not_verified"):
+        asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
+    assert all(call.args[0] == "GET" for call in admin.request.call_args_list)
+
+
+@pytest.mark.parametrize("members", [None, {}, [None], [], [{"id": 8.0, "access_level": 40}],
+    [{"id": 8, "access_level": 40}, {"id": 8, "access_level": 40}],
+    [{"id": 8, "access_level": 30}, {"id": 8, "access_level": 40}]])
+@pytest.mark.parametrize("readback", [False, True])
+def test_ci_rejects_missing_malformed_or_duplicate_selected_membership(members, readback):
+    admin = ci_admin(developer_access=40)
+    pages = admin.pages.side_effect
+    reads = 0
+
+    def changed(path):
+        nonlocal reads
+        if path == "projects/5/members/all":
+            reads += 1
+            if not readback or reads == 2:
+                return members
+        return pages(path)
+
+    admin.pages.side_effect = changed
+    with pytest.raises(register_runner.RegistrationError, match="developer_access_not_verified"):
+        asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
+    assert len([call for call in admin.request.call_args_list if call.args[0] != "GET"]) == int(readback)
+
+
+@pytest.mark.parametrize("user_changes", [
+    {"id": 9}, {"id": 8.0}, {"state": "blocked"}, {"state": None},
+    {"is_admin": True}, {"is_admin": None}, {"is_admin": 0},
+    {"bot": True}, {"bot": None}, {"bot": 0}, {"bot": "false"},
+])
+@pytest.mark.parametrize("readback", [False, True])
+def test_ci_requires_selected_active_nonadmin_nonbot_before_and_after(user_changes, readback):
+    admin = ci_admin(user_changes={} if readback else user_changes)
+    request = admin.request.side_effect
+    reads = 0
+
+    async def changed(method, path, **kwargs):
+        nonlocal reads
+        result = await request(method, path, **kwargs)
+        if path == "users/8":
+            reads += 1
+            if readback and reads == 2:
+                return {**result, **user_changes}
+        return result
+
+    admin.request.side_effect = changed
+    with pytest.raises(register_runner.RegistrationError, match="developer_identity_not_verified"):
+        asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
+    assert len([call for call in admin.request.call_args_list if call.args[0] != "GET"]) == int(readback)
+
+
+@pytest.mark.parametrize("members_after", [
+    [{"id": 7, "access_level": 50}, {"id": 8, "access_level": 30}],
+    [{"id": 7, "access_level": 40}, {"id": 8, "access_level": 40}],
+    [{"id": 7, "access_level": 50}, {"id": 8, "access_level": 40}, {"id": 9, "access_level": 20}],
+    [{"id": 8, "access_level": 40}],
+])
+def test_ci_refuses_any_membership_change_including_another_allowed_role(members_after):
+    admin = ci_admin(developer_access=40)
+    pages = admin.pages.side_effect
+    reads = 0
+
+    def changed(path):
+        nonlocal reads
+        if path == "projects/5/members/all":
+            reads += 1
+            if reads == 2:
+                return members_after
+        return pages(path)
+
+    admin.pages.side_effect = changed
+    with pytest.raises(register_runner.RegistrationError, match="project_ci_enablement_not_verified"):
+        asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
+    assert [call.args for call in admin.request.call_args_list if call.args[0] != "GET"] == [("PUT", "projects/5")]
+
+
+@pytest.mark.parametrize("project_changes", [{"namespace": {"id": 99, "kind": "group"}}, {"visibility": "public"}])
+def test_ci_rechecks_product_ownership_after_enablement(project_changes):
+    admin = ci_admin(developer_access=40)
+    request = admin.request.side_effect
+    reads = 0
+
+    async def changed(method, path, **kwargs):
+        nonlocal reads
+        result = await request(method, path, **kwargs)
+        if (method, path) == ("GET", "projects/5"):
+            reads += 1
+            if reads == 2:
+                return {**result, **project_changes}
+        return result
+
+    admin.request.side_effect = changed
+    with pytest.raises(register_runner.RegistrationError, match="project_scope_not_verified"):
+        asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
 
 
 @pytest.mark.parametrize("changes", [{}, {"shared_runners_enabled": True, "builds_access_level": "enabled"}])
@@ -1332,5 +1447,5 @@ def test_operator_cli_enables_ci_using_owned_product_binding(tmp_path, capsys):
 def test_operator_enables_only_verified_project_group_runners():
     admin = ci_admin(project_changes={"group_runners_enabled": False})
     project = asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
-    assert project["group_runners_enabled"] is True
+    assert project["project"]["group_runners_enabled"] is True
     assert [call.args[:2] for call in admin.request.call_args_list if call.args[0] == "PUT"] == [("PUT", "projects/5")]

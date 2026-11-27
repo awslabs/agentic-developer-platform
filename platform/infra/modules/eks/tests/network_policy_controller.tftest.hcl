@@ -58,6 +58,11 @@ run "disabled_by_default_creates_nothing" {
   command = plan
 
   assert {
+    condition     = output.network_policy_controller_enabled == false
+    error_message = "Retained controller selection must reflect the absent owned ConfigMap."
+  }
+
+  assert {
     condition     = var.enable_network_policy_controller == false
     error_message = "enable_network_policy_controller must default to false. Enabling enforcement activates every NetworkPolicy already in the cluster at once; a pod selected by a deny with no matching allow silently loses traffic, so this cannot be an opt-out."
   }
@@ -73,6 +78,11 @@ run "enabled_declares_the_documented_key" {
 
   variables {
     enable_network_policy_controller = true
+  }
+
+  assert {
+    condition     = output.network_policy_controller_enabled == true
+    error_message = "The retained setting must depend on the owned ConfigMap, so scoped applies persist it."
   }
 
   assert {

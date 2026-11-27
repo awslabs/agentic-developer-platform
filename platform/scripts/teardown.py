@@ -96,8 +96,8 @@ def instances(state):
             yield address, resource['type'], item['attributes']
 
 
-def protected(state, retain_vpc=False):
-    """Keep credential containers, versions and decryptability in Terraform state."""
+def protected(state, retain_vpc=False, *, backend_bucket=None):
+    """Keep credentials, decryptability and the exact backend policy in state."""
     rows = list(instances(state))
     keep = set()
     keys = set()
@@ -106,6 +106,10 @@ def protected(state, retain_vpc=False):
         if kind == 'aws_ecr_registry_scanning_configuration':
             keep.add(addr)
         if retain_vpc and kind in ('aws_vpc', 'aws_default_security_group'):
+            keep.add(addr)
+        # The backend survives module teardown; its policy must survive at its
+        # original state address too. Other bucket policies remain deletable.
+        if backend_bucket and kind == 'aws_s3_bucket_policy' and attrs.get('bucket') == backend_bucket:
             keep.add(addr)
         if kind == 'aws_secretsmanager_secret':
             name = attrs.get('name', '')
@@ -208,7 +212,7 @@ class Run:
         self.sequence = time.time_ns()
 
     def active(self, state):
-        return {a for a, _, _ in instances(state)} - protected(state, self.retain_vpc)
+        return {a for a, _, _ in instances(state)} - protected(state, self.retain_vpc, backend_bucket=self.bucket)
 
     def state_backend(self, phase):
         if phase == 'tools':
@@ -568,7 +572,7 @@ class Run:
 
     def plan(self, phase, label, targets=None):
         state = json.loads(self.tf(phase, 'state', 'pull'))
-        keep = protected(state, self.retain_vpc)
+        keep = protected(state, self.retain_vpc, backend_bucket=self.bucket)
         selected = [a for a, _, _ in instances(state) if a not in keep] if targets is None else targets
         if not selected:
             return None, []
@@ -667,7 +671,7 @@ class Run:
             raise TeardownError('Secret identity differs from deletion receipt: ' + address)
         fixture = {'resources': [{'mode': 'managed', 'type': 'aws_secretsmanager_secret',
                    'name': 'candidate', 'instances': [{'attributes': {'name': secret['Name']}}]}]}
-        if protected(fixture):
+        if protected(fixture, backend_bucket=self.bucket):
             raise TeardownError('Refusing to purge retained credential: ' + address)
         aws('secretsmanager', 'delete-secret', '--secret-id', arn, '--force-delete-without-recovery',
             absent=('ResourceNotFoundException',))
@@ -1052,7 +1056,7 @@ class Run:
         self.apply(phase, plan)
         after = json.loads(self.tf(phase, 'state', 'pull'))
         write_json(self.directory / f'{phase}-{self.sequence}-after.tfstate', after)
-        remaining = {a for a, _, _ in instances(after)} - protected(after, self.retain_vpc)
+        remaining = self.active(after)
         if remaining:
             raise TeardownError(f'{phase}: unexpected resources remain: ' + ', '.join(sorted(remaining)))
         self.runtime_logs(phase, delete=True)

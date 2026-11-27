@@ -62,6 +62,52 @@ def test_owner_and_tenant_must_both_match(stores):
     assert activity.get_invocation("delegated", user_id="human", tenant_id="one") is not None
 
 
+def test_viewer_ownership_annotations_preserve_actual_read_boundaries(stores, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.activity import routes
+
+    activity, _ = stores
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    for event_id, root_human_id in (("participant", "other"), ("unattributed", None)):
+        row = {
+            "event_id": event_id,
+            "arrived_at": today + "T10:00:00Z",
+            "tenant_id": "one",
+            "user_id": "human",
+            "channel": "gitlab",
+            "status": "queued",
+        }
+        if root_human_id is not None:
+            row["root_human_id"] = root_human_id
+        activity._table.put_item(Item=row)
+
+    monkeypatch.delenv("ADP_TASK_API_READ_ENABLED", raising=False)
+    monkeypatch.setattr(routes, "resolve_canonical_user_id", AsyncMock(return_value="human"))
+    monkeypatch.setattr(routes, "get_cost_by_run_ids", AsyncMock(return_value={}))
+    monkeypatch.setattr(routes, "enrich_budget_usage", AsyncMock(side_effect=lambda db, item, **kwargs: item))
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.get_current_user] = lambda: SimpleNamespace(user_id="opaque-sub", org_id="one")
+    app.dependency_overrides[routes.get_db] = lambda: None
+    app.dependency_overrides[routes.get_activity_service] = lambda: activity
+    expected = {"own": True, "delegated": True, "participant": False, "unattributed": False}
+    with TestClient(app) as client:
+        response = client.get("/me/agent-invocations?page_size=100&user_id=other&tenant_id=two")
+        assert response.status_code == 200
+        assert {item["invocation_id"]: item["viewer_is_run_owner"] for item in response.json()["items"]} == expected
+        for invocation_id, is_owner in expected.items():
+            detail = client.get(f"/me/agent-invocations/{invocation_id}")
+            assert detail.status_code == 200
+            assert detail.json()["viewer_is_run_owner"] is is_owner
+        for invocation_id in ("foreign", "other-owner", "sparse-legacy"):
+            assert client.get(f"/me/agent-invocations/{invocation_id}?tenant_id=two").status_code == 404
+
+
 @pytest.mark.parametrize("source", ["direct", "descendant"])
 @pytest.mark.parametrize(
     ("start", "end", "expected_ids"),

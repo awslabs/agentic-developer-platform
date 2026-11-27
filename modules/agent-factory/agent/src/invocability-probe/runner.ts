@@ -37,6 +37,12 @@ export interface ProbeRunResult {
   slotId?: string;
   outcome?: ProbeCompletion['outcome'];
   reason?: string;
+  model_id?: string;
+  status?: 'completed';
+  evidence_recorded?: boolean;
+  request_shape_sha256?: string;
+  provider_request_id?: string | null;
+  reserved_budget_usd?: string;
 }
 
 export interface ProbeCycleResult {
@@ -221,9 +227,15 @@ function boundedErrorCode(error: unknown): string {
   return name.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 128) || 'probe_error';
 }
 
-export async function runOneProbe(gateway: ProbeGateway = new SigV4ProbeGateway()): Promise<ProbeRunResult> {
-  const claim = await gateway.claim('scheduled');
+export async function runOneProbe(gateway: ProbeGateway = new SigV4ProbeGateway(), expectedModel?: string): Promise<ProbeRunResult> {
+  if (expectedModel !== undefined) expectedRequestShape(expectedModel);
+  const claim = expectedModel === undefined
+    ? await gateway.claim('scheduled')
+    : await gateway.claim('scheduled', undefined, undefined, undefined, undefined, expectedModel);
   if (!claim.claimed) return { claimed: false, reason: claim.reason };
+  if (expectedModel !== undefined && claim.model_id !== expectedModel) {
+    throw new Error('Claude claim is outside the requested one-model scope');
+  }
   const budget = assertClaim(claim);
 
   // start() is the durable paid-attempt boundary. Credentials do not exist in
@@ -286,8 +298,17 @@ export async function runOneProbe(gateway: ProbeGateway = new SigV4ProbeGateway(
     printCanonicalProbeBody(`invocability-probe:body:${claim.model_id}`, capturedBody);
   }
 
-  await gateway.complete(claim.slot_id, claim.lease_token, completion);
-  return { claimed: true, slotId: claim.slot_id, outcome: completion.outcome };
+  const saved = await gateway.complete(claim.slot_id, claim.lease_token, completion);
+  if (saved.slot_id !== claim.slot_id || saved.status !== 'completed' || typeof saved.evidence_recorded !== 'boolean'
+      || (completion.outcome === 'proven' && !saved.evidence_recorded)) {
+    throw new Error('Claude completion was not confirmed');
+  }
+  return {
+    claimed: true, slotId: claim.slot_id, outcome: completion.outcome,
+    model_id: claim.model_id, status: saved.status, evidence_recorded: saved.evidence_recorded,
+    request_shape_sha256: completion.request_shape_sha256, provider_request_id: completion.provider_request_id,
+    reserved_budget_usd: claim.max_budget_usd,
+  };
 }
 
 /** Drain one Gateway-admitted cycle serially; never runs provider calls in parallel. */

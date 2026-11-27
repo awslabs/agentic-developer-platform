@@ -5,7 +5,7 @@ import { startControlRuntime } from './control-runtime-factory';
 import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main } from './gitlab-aidlc-entry';
+import { main, stageSchema } from './gitlab-aidlc-entry';
 
 let directory: string;
 let original: NodeJS.ProcessEnv;
@@ -19,7 +19,8 @@ beforeEach(() => {
 afterEach(() => { process.env = original; rmSync(directory, { recursive: true, force: true }); jest.clearAllMocks(); });
 
 it('uses the selected Claude model and saves structured output without publication tools', async () => {
-  const output = { report: 'Plan', questions: [], stories: [] };
+  const output = { report: 'Plan', questions: [], stories: [],
+    execution_bounds: { max_spend_usd: '25', expires_at: '2026-11-28T00:00:00Z' } };
   (query as jest.Mock).mockImplementation(async function* () {
     yield { type: 'result', subtype: 'success', structured_output: output };
     throw new Error('Must stop at the terminal result');
@@ -31,7 +32,17 @@ it('uses the selected Claude model and saves structured output without publicati
   expect(options.allowedTools).toEqual([]);
   expect(options.settingSources).toEqual([]);
   expect(options.outputFormat.type).toBe('json_schema');
+  expect(options.outputFormat.schema.required).toContain('execution_bounds');
   expect(JSON.parse(readFileSync(process.env.ADP_AIDLC_STAGE_OUTPUT!, 'utf8'))).toEqual(output);
+});
+
+it.each([
+  ['0.25', true], ['25.50', true], ['25', true],
+  ['25x50', false], ['25\\50', false], ['NaN', false], ['-1', false],
+])('the emitted spend schema validates %s as %s', (amount, expected) => {
+  const bounds = stageSchema.properties.execution_bounds.anyOf[0];
+  const pattern = bounds.properties!.max_spend_usd.pattern;
+  expect(new RegExp(pattern).test(amount as string)).toBe(expected);
 });
 
 it.each(['error_max_turns', 'error_during_execution'])('does not save a successful artifact for %s', async subtype => {

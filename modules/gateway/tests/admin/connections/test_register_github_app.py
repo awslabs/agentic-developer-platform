@@ -763,6 +763,33 @@ class TestRegisterAppCallbackService:
 class TestManifestStructure:
     """Tests for the manifest builder."""
 
+    def test_cli_registration_and_validation_request_manifest_permissions(self):
+        """The independent shell installer must request the same App grants."""
+        import re
+        import subprocess
+        from pathlib import Path
+        from urllib.parse import parse_qs, urlsplit
+
+        from src.admin.connections.service import _build_app_manifest
+
+        script = (Path(__file__).parents[4] / "agent-factory/webhook-ingress/scripts/register-github-app.sh").read_text()
+        block = script.split("# Build the manifest URL", 1)[1].split('echo "  Opening browser', 1)[0]
+        block = block.partition("\n")[2]
+        # Execute only the URL builder: no browser, GitHub or AWS operations.
+        result = subprocess.run(
+            ["bash", "-c", block + "\nexport URL\npython3 -c 'import os; print(os.environ[\"URL\"])'"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        permissions = _build_app_manifest(webhook_url="https://example.test/hook", callback_url="https://example.test/callback")[
+            "default_permissions"
+        ]
+        query = parse_qs(urlsplit(result.stdout.strip()).query)
+        declared = dict(entry.split("=") for entry in re.search(r'local EXPECTED_PERMISSIONS="([^"]+)"', script)[1].split())
+        assert declared == permissions
+        assert {name: query.get(name) for name in permissions} == {name: [level] for name, level in permissions.items()}
+
     def test_manifest_has_required_fields(self):
         """Manifest contains all required GitHub App manifest fields."""
         from src.admin.connections.service import _build_app_manifest
@@ -797,6 +824,7 @@ class TestManifestStructure:
         assert perms["actions"] == "write"
         assert perms["workflows"] == "write"
         assert perms["metadata"] == "read"
+        assert perms["emails"] == "read"
 
     def test_manifest_events(self):
         """Manifest subscribes to the expected webhook events."""

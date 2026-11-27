@@ -15,7 +15,7 @@ from src.admin.installations.resolver import InstallationOwnershipError, assert_
 from src.auth.dependencies import get_current_user
 from src.auth.vault_service import _visible_credential_filter
 from src.product_onboarding.callback_auth import PRODUCER
-from src.product_onboarding.routes import fingerprint, headers, preconditions, scoped_session
+from src.product_onboarding.routes import fingerprint, headers, preconditions, require_onboarding_admission, scoped_session
 from src.products.models import ProductOperation
 from src.products.routes import require_profile_admission
 from src.shared.database import get_db
@@ -238,7 +238,7 @@ async def get_repository_options(
     "/onboarding-sessions/{session_id}/repository-plans",
     status_code=201,
     operation_id="previewRepository",
-    dependencies=[Depends(require_profile_admission)],
+    dependencies=[Depends(require_onboarding_admission)],
 )
 async def preview_repository(
     product_id: str,
@@ -353,7 +353,7 @@ def handoff_view(operation: ProductOperation, revision: int) -> dict:
     "/onboarding-sessions/{session_id}/handoffs",
     status_code=202,
     operation_id="startHandoff",
-    dependencies=[Depends(require_profile_admission)],
+    dependencies=[Depends(require_onboarding_admission)],
 )
 async def start_handoff(
     product_id: str,

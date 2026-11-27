@@ -32,6 +32,16 @@ variable "repository" {
   }
 }
 
+variable "deployment_scope" {
+  description = "Legacy preserves the existing environment trust. Select account for a separate environment bound to this exact AWS account."
+  type        = string
+  default     = "legacy"
+  validation {
+    condition     = contains(["legacy", "account"], var.deployment_scope)
+    error_message = "Select legacy or account; arbitrary GitHub environment names are not allowed."
+  }
+}
+
 variable "ca_exporter_role_name" {
   description = "Existing separate module CA exporter; empty keeps setup identity-only."
   type        = string
@@ -57,7 +67,7 @@ data "aws_iam_role" "ca_exporter" {
 }
 
 locals {
-  protected_environment = "adp-gitlab-deploy-${var.environment}"
+  protected_environment = "adp-gitlab-deploy-${var.environment}${var.deployment_scope == "account" ? "-${var.account_id}" : ""}"
 }
 
 # Identity only: creating this role grants no AWS service permissions. The

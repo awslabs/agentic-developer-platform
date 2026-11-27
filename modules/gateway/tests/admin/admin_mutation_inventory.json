@@ -553,6 +553,13 @@
     "classification": "existing-writer"
   },
   {
+    "method": "PUT",
+    "path": "/admin/persona-models/probe-destination/{environment}",
+    "module": "src.admin.persona_models.probe_destination_routes",
+    "endpoint": "prepare_probe_destination",
+    "classification": "existing-writer"
+  },
+  {
     "method": "POST",
     "path": "/admin/policies/preview",
     "module": "src.admin.routes",

@@ -335,6 +335,7 @@ jobs:
           case "$APPLY_SCOPE" in
             network-policy-controller)
               TARGET='module.eks.kubernetes_config_map.amazon_vpc_cni[0]'
+              SCOPE_ARGS=(-var=enable_network_policy_controller=true)
               ;;
             network-policy-controller-rollback)
               TARGET='module.eks.kubernetes_config_map.amazon_vpc_cni[0]'

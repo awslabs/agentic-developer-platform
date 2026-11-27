@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKeyConstraint, Index, String
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, ForeignKeyConstraint, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.shared.models.base import Base, utcnow
@@ -33,11 +33,20 @@ class ProductGitlabAutomation(Base):
     """Product intent and safe progress only; provider credentials never enter SQL."""
 
     __tablename__ = "product_gitlab_automation"
-    __table_args__ = (ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),)
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),
+        CheckConstraint(
+            "credential_preparation_project_id IS NULL OR (credential_preparation_project_id > 0 AND NOT enabled)",
+            name="ck_gitlab_credential_preparation_inert",
+        ),
+    )
 
     tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     product_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Native repository ID, not an authority or an active enrollment. The home
+    # worker may prepare its own Developer bot without creating a webhook.
+    credential_preparation_project_id: Mapped[int | None] = mapped_column(BigInteger)
     default_project_id: Mapped[str] = mapped_column(String(255), nullable=False)
     personas: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)

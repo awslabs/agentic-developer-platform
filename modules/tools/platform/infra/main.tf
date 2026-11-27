@@ -269,13 +269,13 @@ resource "aws_bedrockagentcore_gateway" "tools" {
 }
 
 locals {
-  # Callers admitted to InvokeGateway: the façade (tool execution) and the
-  # engine's verification roles (tools/list only — the interceptor refuses any
-  # call that lacks a façade assertion, so these roles can discover, not invoke).
-  # The operator connection role for this environment is always admitted so an
-  # operations deployment can be runtime-verified without a per-environment tfvar.
+  # IAM admission for the façade and verification roles. An unasserted request,
+  # including tools/list, is rejected by the interceptor; verification roles
+  # can test that rejection. Actual discovery uses the signed façade path.
+  # Preserve the operator connection role by default. A customer installer may
+  # instead bind its verified direct operator; assertions remain mandatory.
   gateway_verifier_role_arns = distinct(concat(
-    ["arn:aws:iam::${var.aws_account_id}:role/ADP-Agent-${var.environment}-platform"],
+    [var.gateway_primary_verifier_role_arn != "" ? var.gateway_primary_verifier_role_arn : "arn:aws:iam::${var.aws_account_id}:role/ADP-Agent-${var.environment}-platform"],
     var.gateway_verifier_role_arns,
   ))
   gateway_invokers = concat([var.tools_facade_role_arn], local.gateway_verifier_role_arns)

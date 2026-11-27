@@ -3464,7 +3464,11 @@
       "mutates": true,
       "operation": "auth.session.read",
       "flags": [
+        "--credentials-file",
+        "--credentials-stdin",
         "--gateway-url",
+        "--json",
+        "--method",
         "--no-browser"
       ],
       "arguments": [],
@@ -3475,7 +3479,8 @@
           "POST"
         ],
         "paths": [
-          "/auth/cli/**"
+          "/auth/cli/**",
+          "/auth/me"
         ],
         "schema": "authenticated gateway contract"
       },
@@ -3485,6 +3490,7 @@
       },
       "tests": [
         "tests/cli/test_one_login.py",
+        "tests/cli/test_password_login.py",
         "tests/cli/test_command_manifest.py"
       ],
       "required_capabilities": [

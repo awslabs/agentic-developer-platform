@@ -137,6 +137,7 @@ class TestCliScriptDownload:
             # and paths only — no secret to expose on an unauthenticated route.
             "adp_deployments.py",
             "adp-admin.py",
+            "adp-login.py",
             "adp-bedrock.py",
             "adp-aws.py",
             # Issue #5184: added in the same PR that ships the helper, so the

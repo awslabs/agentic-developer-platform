@@ -31,10 +31,18 @@ export default function ConnectSsh({ box }: { box: DevBox }) {
     {!running && <p role="note" className="mt-2 text-sm text-amber-700 dark:text-amber-300">
       The box must be running before a connection can be established.
     </p>}
+    <p className="mt-2 text-sm">
+      Before your first Claude Code or Codex query over SSH, choose <strong>Open my Dev Box</strong> above
+      and wait for Crew to be ready. This enrolls your host automatically. Browser access works without installing local CLI tools.
+    </p>
     <h3 className="mt-3 font-medium text-gray-900 dark:text-gray-100">On your laptop, once</h3>
     <ul className="list-disc pl-5 text-sm">
+      <li><a href="/setup" className="underline">Install the ADP CLI from this gateway</a> and open a new terminal so
+        the <code>adp</code> command is available.</li>
       <li>Install OpenSSH (with <code>ssh-keygen</code>), AWS CLI v2 and the Session Manager plugin. They only carry the temporary grant
-        the CLI receives from ADP: do not run <code>aws configure</code> or supply personal AWS keys.</li>
+        the CLI receives from ADP: do not run <code>aws configure</code> or supply personal AWS keys. Installation guides:{' '}
+        <a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html" className="underline">AWS CLI v2</a>{' '}and{' '}
+        <a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html" className="underline">Session Manager plugin</a>.</li>
       <li>Sign in to the ADP CLI (<code>adp login</code>, then <code>adp status</code>), then run:</li>
     </ul>
     <pre className="mt-1 overflow-x-auto rounded bg-gray-100 p-3 text-sm dark:bg-gray-900"><code data-testid="ssh-setup">{setup}</code></pre>

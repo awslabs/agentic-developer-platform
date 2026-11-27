@@ -1,8 +1,8 @@
 # =============================================================================
-# GitLab CE Infrastructure — Backup Cron
+# GitLab CE Infrastructure — Backup Maintenance Window
 # =============================================================================
-# Installs the backup script on the instance and configures a cron job
-# to run daily at 02:00 UTC via SSM Association.
+# Invokes the host backup script on the configured SSM maintenance-window
+# schedule (daily at 02:00 UTC by default). This is the sole backup scheduler.
 # =============================================================================
 
 # -----------------------------------------------------------------------------

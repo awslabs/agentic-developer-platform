@@ -104,7 +104,10 @@ resource "aws_iam_role_policy" "instance_portal_sso" {
       "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/adp/${var.environment}/gitlab/jwt-public-key",
       "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/adp/${var.environment}/gitlab/url"
     ] },
-    { Effect = "Allow", Action = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"], Resource = aws_secretsmanager_secret.reconciler_admin.arn }
+    { Effect = "Allow", Action = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"], Resource = [
+      aws_secretsmanager_secret.reconciler_admin.arn,
+      aws_secretsmanager_secret.gitlab_root_password.arn
+    ] }
   ] })
 }
 
@@ -128,11 +131,18 @@ resource "aws_iam_role" "home_reconciler" {
 
 resource "aws_iam_role_policy" "home_reconciler" {
   count = local.reconciler_enabled ? 1 : 0
+  name  = "${local.name_prefix}-home-reconciler"
   role  = aws_iam_role.home_reconciler[0].id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = aws_secretsmanager_secret.reconciler_admin.arn },
-    { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/adp/${var.environment}/gitlab/url" },
-    { Effect = "Allow", Action = ["rds-db:connect"], Resource = var.reconciler_database_resource_arn }
+    { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = [
+      "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/adp/${var.environment}/gitlab/url",
+      "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/adp/${var.environment}/gateway/model-root-bindings"
+    ] },
+    { Effect = "Allow", Action = ["rds-db:connect"], Resource = var.reconciler_database_resource_arn },
+    # First-time GitHub logins hydrate a missing email from the same verified
+    # Cognito subject through CognitoService.get_user_by_sub (ListUsers only).
+    { Effect = "Allow", Action = ["cognito-idp:ListUsers"], Resource = "arn:aws:cognito-idp:${var.aws_region}:${data.aws_caller_identity.current.account_id}:userpool/${var.cognito_user_pool_id}" }
   ] })
 }
 

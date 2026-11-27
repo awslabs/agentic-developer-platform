@@ -470,6 +470,7 @@ echo "    - actions: write     (inspect, dispatch and rerun CI workflows)"
 echo "    - workflows: write   (publish workflow file changes)"
 echo "    - metadata: read     (list repos the app is installed on)"
 echo "    - members: read      (verify active organization administrator control)"
+echo "    - emails: read       (verified sign-in email, including private addresses)"
 echo ""
 echo "  Subscribed events:"
 echo "    issues, issue_comment, pull_request, pull_request_review,"
@@ -501,6 +502,7 @@ URL="${URL}&actions=write"
 URL="${URL}&workflows=write"
 URL="${URL}&metadata=read"
 URL="${URL}&members=read"
+URL="${URL}&emails=read"
 URL="${URL}&events[]=issues"
 URL="${URL}&events[]=issue_comment"
 URL="${URL}&events[]=pull_request"
@@ -686,7 +688,7 @@ _validate_app_config() {
 
   # Expected permissions — mirrored from _build_app_manifest() in service.py
   # Format: "permission_name=minimum_level" (bash 3.2 compatible; no associative arrays)
-  local EXPECTED_PERMISSIONS="contents=write issues=write pull_requests=write checks=write actions=write workflows=write metadata=read members=read"
+  local EXPECTED_PERMISSIONS="contents=write issues=write pull_requests=write checks=write actions=write workflows=write metadata=read members=read emails=read"
 
   # Expected events — mirrored from _build_app_manifest() in service.py
   local EXPECTED_EVENTS="issues issue_comment pull_request pull_request_review pull_request_review_comment label"
