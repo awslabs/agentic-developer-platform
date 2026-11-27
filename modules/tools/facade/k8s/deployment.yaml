@@ -3,6 +3,15 @@ kind: Deployment
 metadata:
   name: tools-facade
   namespace: adp-gateway
+  annotations:
+    cloudwatch.aws.amazon.com/auto-annotate-java: "false"
+    cloudwatch.aws.amazon.com/auto-annotate-python: "false"
+    cloudwatch.aws.amazon.com/auto-annotate-dotnet: "false"
+    cloudwatch.aws.amazon.com/auto-annotate-nodejs: "false"
+    instrumentation.opentelemetry.io/inject-java: "false"
+    instrumentation.opentelemetry.io/inject-python: "false"
+    instrumentation.opentelemetry.io/inject-dotnet: "false"
+    instrumentation.opentelemetry.io/inject-nodejs: "false"
 spec:
   replicas: 2
   selector:
@@ -12,6 +21,17 @@ spec:
     metadata:
       labels:
         app: tools-facade
+      # Injected language init containers violate restricted PodSecurity.
+      # Keep the workload's declared runtime; pod logs and metrics still work.
+      annotations:
+        cloudwatch.aws.amazon.com/auto-annotate-java: "false"
+        cloudwatch.aws.amazon.com/auto-annotate-python: "false"
+        cloudwatch.aws.amazon.com/auto-annotate-dotnet: "false"
+        cloudwatch.aws.amazon.com/auto-annotate-nodejs: "false"
+        instrumentation.opentelemetry.io/inject-java: "false"
+        instrumentation.opentelemetry.io/inject-python: "false"
+        instrumentation.opentelemetry.io/inject-dotnet: "false"
+        instrumentation.opentelemetry.io/inject-nodejs: "false"
     spec:
       serviceAccountName: tools-facade
       securityContext:
