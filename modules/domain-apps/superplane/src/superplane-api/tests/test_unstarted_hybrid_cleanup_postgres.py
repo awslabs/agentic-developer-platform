@@ -1,6 +1,7 @@
 """Original no-effect cleanup preserves intent history without provider writes."""
 
 # ruff: noqa: F811
+import asyncio
 import json
 from unittest.mock import AsyncMock
 
@@ -232,4 +233,70 @@ async def test_resolved_effects_still_require_fresh_finalizer_absence(nebius_run
                 c.operation_id,
             )
             is None
+        )
+
+
+async def test_response_timeout_keeps_finalizer_and_atomic_settlement_joined(
+    nebius_run, monkeypatch
+):
+    from fastapi import HTTPException
+    from app.routers import proxy
+
+    c = nebius_run
+    c.launch_status = "FAILED"
+    c.empty_launch = True
+    await c.invoke("launch")
+    await c.invoke("down")
+    before = len(c.provider_calls)
+    timeout = asyncio.timeout
+    response_timeouts = []
+
+    def controlled_timeout(delay):
+        timer = timeout(None if delay == 25 else delay)
+        if delay == 25:
+            response_timeouts.append(timer)
+        return timer
+
+    original_finalizer = neo.NebiusFinalizer.__call__
+
+    async def delayed_finalizer(self, *args, **kwargs):
+        # Expire the real HTTP timeout only after the finite completion begins.
+        response_timeouts[-1].reschedule(asyncio.get_running_loop().time() + 0.01)
+        await asyncio.sleep(0.05)
+        return await original_finalizer(self, *args, **kwargs)
+
+    monkeypatch.setattr(proxy.asyncio, "timeout", controlled_timeout)
+    monkeypatch.setattr(neo.NebiusFinalizer, "__call__", delayed_finalizer)
+    with pytest.raises(HTTPException) as failure:
+        await c.invoke()
+    assert failure.value.status_code == 503
+    assert not any(
+        path in {"/launch", "/down", "/internal/nebius/hybrid-action"}
+        for path in c.provider_calls[before:]
+    )
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT state FROM harness_operations WHERE operation_id=$1",
+                c.operation_id,
+            )
+            == "failed"
+        )
+        assert await connection.fetchval(
+            "SELECT closed_at IS NOT NULL FROM harness_operation_leases WHERE operation_id=$1",
+            c.operation_id,
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM operation_settlement_receipts WHERE operation_id=$1",
+                c.operation_id,
+            )
+            == 1
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_provider_call_intent WHERE operation_id=$1",
+                c.operation_id,
+            )
+            == 2
         )
