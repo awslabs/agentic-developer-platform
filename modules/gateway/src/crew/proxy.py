@@ -249,11 +249,7 @@ class CrewEnsureRequest(BaseModel):
 def crew_dashboard_enabled() -> None:
     # Settings -> Dev Box uses Crew independently of the retired chat surface.
     # Owner membership, target policy and lease checks still guard every route.
-    if not (
-        _is_enabled_strict("FEATURE_CREW_DASHBOARD")
-        and _is_enabled_strict("CREW_PROXY_ENABLED")
-        and os.environ.get("CREW_DASHBOARD_ORIGIN")
-    ):
+    if not (_is_enabled_strict("FEATURE_CREW_DASHBOARD") and _is_enabled_strict("CREW_PROXY_ENABLED") and os.environ.get("CREW_DASHBOARD_ORIGIN")):
         raise HTTPException(404, detail={"error": "not_found"})
 
 
