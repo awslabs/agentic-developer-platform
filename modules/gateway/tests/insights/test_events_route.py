@@ -84,6 +84,52 @@ async def test_rejects_foreign_product_and_repository(setup):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("denied", [False, True])
+async def test_dataset_refresh_forwards_current_human_authority_and_keeps_denial(setup, monkeypatch, denied):
+    calls = []
+
+    async def respond(outgoing):
+        calls.append(outgoing)
+        assert outgoing.method == "POST"
+        assert str(outgoing.url) == "http://insights-worker.adp-insights.svc.cluster.local:8080/internal/v2/datasets/refresh"
+        assert outgoing.headers["Authorization"] == "Bearer owner"
+        assert json.loads(outgoing.content) == {"tenant_id": "tenant", "product_id": "product", "project_id": "project"}
+        return httpx.Response(403 if denied else 200, json={"schema_version": "dataset-pointer/2.0", "dataset_version": "a" * 64, "generation": 4})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(events.httpx, "AsyncClient", lambda **kwargs: client)
+    incoming = request()
+    incoming.scope["method"] = "POST"
+    incoming.scope["query_string"] = b"product_id=product"
+    if denied:
+        with pytest.raises(HTTPException) as error:
+            await events.refresh_dataset("project", incoming, setup.db, setup.actor)
+        assert error.value.status_code == 403
+    else:
+        result = await events.refresh_dataset("project", incoming, setup.db, setup.actor)
+        assert json.loads(result.body)["generation"] == 4
+        assert result.headers["Cache-Control"] == "no-store"
+    setup.scope.assert_awaited_once_with(setup.db, setup.actor, "product", "project")
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_dataset_refresh_denies_unscoped_or_service_callers_without_worker_request(setup, monkeypatch):
+    worker = AsyncMock()
+    monkeypatch.setattr(events.httpx, "AsyncClient", worker)
+    setup.scope.side_effect = HTTPException(404)
+    incoming = request()
+    incoming.scope["query_string"] = b"product_id=other-product"
+    with pytest.raises(HTTPException):
+        await events.refresh_dataset("project", incoming, setup.db, setup.actor)
+    setup.actor.account_type = "service"
+    with pytest.raises(HTTPException) as error:
+        await events.refresh_dataset("project", incoming, setup.db, setup.actor)
+    assert error.value.status_code == 403
+    worker.assert_not_called()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("revoke", [False, True])
 async def test_forwards_to_private_reader_and_rechecks_before_response(setup, monkeypatch, revoke):
     class Client:

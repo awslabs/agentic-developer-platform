@@ -1,7 +1,8 @@
-"""Read received Product events without granting or starting source collection."""
+"""Read received Product events and refresh history under current source access."""
 
 import json
 import os
+import re
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -19,6 +20,54 @@ from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(tags=["insights"])
+
+
+@router.post("/engineering-insights/v2/projects/{project_id}/datasets/refresh", operation_id="refreshProductInsightsDataset")
+async def refresh_dataset(project_id: str, request: Request, db: AsyncSession = Depends(get_db), actor: TokenContext = Depends(get_current_user)):
+    """Refresh admitted history using the caller's current source authority."""
+    if os.environ.get("INSIGHTS_STORY_TRACE_ENABLED") != "true":
+        raise HTTPException(503, detail="feature_disabled")
+    if actor.account_type != "human":
+        raise HTTPException(403, detail="access_denied")
+    params = request.query_params
+    if set(params) != {"product_id"} or len(params.getlist("product_id")) != 1 or not params["product_id"]:
+        raise HTTPException(422, detail="invalid_query")
+    product_id = params["product_id"]
+    await scoped_product(db, actor, product_id, project_id)
+    origin = urlsplit(os.environ.get("INSIGHTS_STORY_TRACE_READ_URL", ""))
+    if origin.scheme != "http" or origin.hostname != "insights-worker.adp-insights.svc.cluster.local" or origin.username or origin.password:
+        raise HTTPException(503, detail="feature_disabled")
+    try:
+        async with httpx.AsyncClient(timeout=40, follow_redirects=False) as client:
+            answer = await client.post(
+                f"{origin.scheme}://{origin.netloc}/internal/v2/datasets/refresh",
+                json={"tenant_id": actor.org_id, "product_id": product_id, "project_id": project_id},
+                headers={"Authorization": request.headers.get("Authorization", "")},
+            )
+        if answer.status_code != 200:
+            raise HTTPException(answer.status_code if answer.status_code in (401, 403, 409, 422, 429) else 503, detail="refresh_unavailable")
+        if len(answer.content) > 8192:
+            raise HTTPException(503, detail="invalid_response")
+        result = answer.json()
+        if result == {"state": "empty"}:
+            payload = {"state": "empty", "dataset_version": None, "generation": None}
+        elif (
+            result.get("schema_version") == "dataset-pointer/2.0"
+            and isinstance(result.get("dataset_version"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", result["dataset_version"])
+            and type(result.get("generation")) is int
+            and result["generation"] > 0
+        ):
+            payload = {"state": "current", "dataset_version": result["dataset_version"], "generation": result["generation"]}
+        else:
+            raise HTTPException(503, detail="invalid_response")
+        return Response(
+            json.dumps({"product_id": product_id, "project_id": project_id, **payload}),
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        raise HTTPException(503, detail="refresh_unavailable") from None
 
 
 async def event_access(db, actor, product_id, project_id, rows):
