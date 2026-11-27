@@ -39,3 +39,52 @@ def test_github_attempt_and_job_keep_distinct_native_byte_revisions():
         pipeline_identities(
             {"provider": "github", "source_selections": [source]}, "workflow_run", {"payload": base64.b64encode(payload).decode()}, 1, None
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kind,label,native_kind,identifier",
+    [
+        ("cicd_pipelines", "GithubRun", "workflow_run", "91:2"),
+        ("cicd_tasks", "GithubJob", "workflow_job", "91:2:73"),
+    ],
+)
+async def test_github_projection_requires_exact_native_policy(monkeypatch, kind, label, native_kind, identifier):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.internal.connector_pipeline_policy import register_pipeline_projection
+    from src.products.connector_policy import descriptor_digest
+
+    source = dict(
+        tenant_id="tenant",
+        project_id="project",
+        source_connection_id="installation",
+        record_type="repository",
+        record_id="42",
+        record_revision="source-revision",
+    )
+    current = dict(provider="github", source_selections=[source], tenant_id="tenant", project_id="project", cell_id="cell")
+    root = {**source, "record_type": kind, "record_id": f"github:{label}:installation:42:{identifier}", "record_revision": "native-hash"}
+    native = {**root, "record_type": native_kind, "record_id": identifier}
+    dependency = SimpleNamespace(state="active", depends_on=[source])
+    lookup = AsyncMock(return_value={descriptor_digest(native): dependency})
+    monkeypatch.setattr("src.internal.connector_context_routes._latest_dependencies", lookup)
+    db = MagicMock()
+    db.flush = AsyncMock()
+    result = await register_pipeline_projection(db, current, root, {})
+    assert result[descriptor_digest(root)].depends_on == [native]
+    assert lookup.call_args.args[-1] == [native]
+    for identifier_change in ("other-installation:42:", "installation:43:"):
+        lookup.reset_mock()
+        foreign = {**root, "record_id": f"github:{label}:{identifier_change}{identifier}"}
+        assert await register_pipeline_projection(db, current, foreign, {}) == {}
+        lookup.assert_not_called()
+    lookup.return_value = {}
+    assert await register_pipeline_projection(db, current, root, {}) == {}
+    lookup.return_value = {descriptor_digest(native): dependency}
+    dependency.state = "revoked"
+    assert await register_pipeline_projection(db, current, root, {}) == {}
+    dependency.state = "active"
+    dependency.depends_on = [{**source, "record_revision": "other-revision"}]
+    assert await register_pipeline_projection(db, current, root, {}) == {}

@@ -95,13 +95,23 @@ async def register_pipeline_projection(db, current, root, latest):
     """A DevLake projection inherits its verified provider record's policy."""
     from src.internal.connector_context_routes import _latest_dependencies
 
-    if descriptor_digest(root) in latest or current["provider"] != "gitlab" or root.get("record_type") != "cicd_pipelines":
-        return latest
-    match = re.fullmatch(r"gitlab:GitlabPipeline:[1-9][0-9]*:([1-9][0-9]*)", root.get("record_id", ""))
-    if not match:
+    if descriptor_digest(root) in latest:
         return latest
     source = current["source_selections"][0]
-    native = {**root, "record_type": "pipeline", "record_id": match[1]}
+    if current["provider"] == "gitlab" and root.get("record_type") == "cicd_pipelines":
+        match = re.fullmatch(r"gitlab:GitlabPipeline:[1-9][0-9]*:([1-9][0-9]*)", root.get("record_id", ""))
+        native_kind = "pipeline"
+    elif current["provider"] == "github" and root.get("record_type") in ("cicd_pipelines", "cicd_tasks"):
+        task = root["record_type"] == "cicd_tasks"
+        prefix = "github:GithubJob:" if task else "github:GithubRun:"
+        prefix += source["source_connection_id"] + ":" + source["record_id"] + ":"
+        match = re.fullmatch(re.escape(prefix) + r"([1-9][0-9]*:[1-9][0-9]*" + (r":[1-9][0-9]*" if task else "") + ")", root.get("record_id", ""))
+        native_kind = "workflow_job" if task else "workflow_run"
+    else:
+        return latest
+    if not match:
+        return latest
+    native = {**root, "record_type": native_kind, "record_id": match[1]}
     dependencies = await _latest_dependencies(db, current["tenant_id"], current["project_id"], current["cell_id"], [native])
     parent = dependencies.get(descriptor_digest(native))
     if parent is None or parent.state != "active" or source not in parent.depends_on:
