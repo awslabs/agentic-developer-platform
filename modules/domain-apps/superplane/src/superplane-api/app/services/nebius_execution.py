@@ -1162,20 +1162,30 @@ async def execute(context, action, *, provider_type=None):
                         )
                     )
                 ):
-                    await fail_interrupted_listings(finalizer, context)
-                    assessment = await finalizer(context.operation.grant, {})
-                    if assessment is not None and assessment.may_mark_released:
-                        from app.services.direct_settlement import settle
 
-                        await settle(
-                            context,
-                            state=OperationState.FAILED
-                            if failed_cleaned
-                            else OperationState.SUCCEEDED,
-                            detail="Failed hybrid execution; original owned allocation observed absent"
-                            if failed_cleaned
-                            else "Compute allocation and hybrid dependencies observed absent",
-                        )
+                    async def finish_cleanup():
+                        await fail_interrupted_listings(finalizer, context)
+                        assessment = await finalizer(context.operation.grant, {})
+                        if assessment is not None and assessment.may_mark_released:
+                            from app.services.direct_settlement import settle
+
+                            await settle(
+                                context,
+                                state=OperationState.FAILED
+                                if failed_cleaned
+                                else OperationState.SUCCEEDED,
+                                detail="Failed hybrid execution; original owned allocation observed absent"
+                                if failed_cleaned
+                                else "Compute allocation and hybrid dependencies observed absent",
+                            )
+
+                    await complete_submission(
+                        finish_cleanup,
+                        deadline=min(
+                            context.operation.grant.lease.expires_at,
+                            plan.operation_deadline(context.operation),
+                        ),
+                    )
                 node_observations = {}
                 if context.target.get("membership_credential") is not None:
                     from app.services.management_nodes import (
