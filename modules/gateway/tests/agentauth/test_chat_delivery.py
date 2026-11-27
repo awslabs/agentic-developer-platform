@@ -562,6 +562,21 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
     monkeypatch.setattr(chat_product_release, "bound_product", AsyncMock(return_value="product-a"))
     monkeypatch.setattr(chat_product_release, "stored_product_actor", AsyncMock(return_value=SimpleNamespace(org_id="tenant")))
     monkeypatch.setattr(product_explain, "verify_answer_current", verify)
+    # This scenario changes Product source visibility while model authority stays
+    # fixed. Keep the real provider loop, but avoid hundreds of repeated emulator
+    # reads for that fixed authority. Route entry, provider boundaries and delivery
+    # still use the real checks; per-delta and silent-provider revocation have
+    # separate tests in test_chat_model_execution.py.
+    provider_authorize = AsyncMock(return_value=None)
+    invoke_provider = model.service._invoke
+
+    async def invoke_with_fixed_authority(*, authorize, **kwargs):
+        await authorize()
+        result = await invoke_provider(authorize=provider_authorize, **kwargs)
+        await authorize()
+        return result
+
+    monkeypatch.setattr(model.service, "_invoke", invoke_with_fixed_authority)
     model.provider.side_effect = provider
     body = {
         "run_id": "run-user",
@@ -612,6 +627,8 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
         assert len(deltas) == (len(answer_text) + 1023) // 1024
         assert all(len(delta) <= 1024 for delta in deltas)
         assert [event["stream_sequence"] for event in events] == list(range(len(events)))
+    assert provider_authorize.await_count >= 200
+    model.provider.assert_awaited_once()
     assert checked == [True]
 
 
