@@ -46,7 +46,12 @@ func TestConcurrentPollersDoNotShareActiveClaim(test *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/internal/v1/collection-jobs/pickup":
-			if pickups.Add(1) == 2 {
+			pickup := pickups.Add(1)
+			if pickup > 2 {
+				_, _ = response.Write([]byte(`{"job":null}`))
+				return
+			}
+			if pickup == 2 {
 				close(ready)
 			}
 			select {
@@ -66,6 +71,11 @@ func TestConcurrentPollersDoNotShareActiveClaim(test *testing.T) {
 			}
 			mutex.Lock()
 			defer mutex.Unlock()
+			defer func() {
+				if admitted+rejected == 2 {
+					cancel()
+				}
+			}()
 			if activeKey == "" {
 				activeKey = body.ClaimKey
 			}
@@ -94,8 +104,8 @@ func TestConcurrentPollersDoNotShareActiveClaim(test *testing.T) {
 		}()
 	}
 	for range 2 {
-		if err := <-finished; err == nil {
-			test.Fatal("poller unexpectedly completed without a valid claim")
+		if err := <-finished; err != nil {
+			test.Fatalf("poller did not wait through a rejected claim until cancellation: %v", err)
 		}
 	}
 	mutex.Lock()
@@ -201,5 +211,36 @@ func TestDisabledPickupWaitsWithoutProviderReads(test *testing.T) {
 	defer cancel()
 	if err := Poll(ctx, config, gateway, open, time.Millisecond); err != nil || requests < 2 {
 		test.Fatalf("remote disable did not wait for re-enable: %v, %d requests", err, requests)
+	}
+}
+
+func TestPollContinuesAfterRejectedJob(test *testing.T) {
+	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	ctx, cancel := context.WithTimeout(test.Context(), time.Second)
+	defer cancel()
+	pickups := 0
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/internal/v1/collection-jobs/pickup" {
+			pickups++
+			if pickups == 1 {
+				_, _ = response.Write([]byte(`{"job":{"job_id":"expired","tenant_id":"tenant"}}`))
+			} else {
+				_, _ = response.Write([]byte(`{"job":null}`))
+				cancel()
+			}
+		} else {
+			response.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	gateway := &Gateway{URL: server.URL, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil }}
+	config := Config{CellID: "cell", Cells: []Cell{{ID: "cell"}}}
+	open := func(celldb.Config) (*sql.DB, error) {
+		test.Fatal("rejected job opened a database")
+		return nil, ErrWork
+	}
+	if err := Poll(ctx, config, gateway, open, time.Millisecond); err != nil || pickups != 2 {
+		test.Fatalf("one rejected job stopped ongoing pickup: %v, pickups=%d", err, pickups)
 	}
 }

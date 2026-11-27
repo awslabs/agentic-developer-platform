@@ -31,6 +31,24 @@ def measurement(value, unit, sample_size, reasons=()):
             "status": "available" if value is not None else "unavailable", "reasons": sorted(set(reasons))}
 
 
+def deployment_facts(record):
+    """Compare deployment evidence independently of repeated import bookkeeping."""
+    if record.get("record_type") != "deployment_attempt":
+        return record
+    facts = dict(record)
+    # Some legacy admissions use ingestion time as their generic event timestamp.
+    # The metric uses observed_at; retain any independently supplied event time.
+    if facts.get("event_time") == facts.get("ingested_at"):
+        facts.pop("event_time", None)
+    facts.pop("ingested_at", None)
+    if isinstance(facts.get("source_document"), dict):
+        document = dict(facts["source_document"])
+        for field in ("produced_at", "policy_revision"):
+            document.pop(field, None)
+        facts["source_document"] = document
+    return facts
+
+
 def report(records, *, selected, start, end, environment, as_of):
     start_at, end_at, observed_at = map(instant, (start, end, as_of))
     if not timedelta(0) < end_at - start_at <= timedelta(days=30) or end_at > observed_at:
@@ -47,8 +65,10 @@ def report(records, *, selected, start, end, environment, as_of):
     unique = {}
     for row in rows:
         key = reference(row)
-        if key in unique and unique[key] != row:
-            raise ValueError("conflicting immutable evidence")
+        if key in unique:
+            if deployment_facts(unique[key]) != deployment_facts(row):
+                raise ValueError("conflicting immutable evidence")
+            continue
         unique[key] = row
     rows = list(unique.values())
     coverage = [row for row in rows if row.get("record_type") == "delivery_coverage"

@@ -38,6 +38,20 @@ def measure(rows):
 
 
 class DoraTest(unittest.TestCase):
+    def test_reimport_metadata_does_not_duplicate_or_contradict_deployment(self):
+        rows = fixture()
+        first = rows[1]
+        first.update(ingested_at="2026-11-02T01:00:00Z", event_time="2026-11-02T01:00:00Z",
+                     source_document={"produced_at": "2026-11-02T01:00:00Z", "policy_revision": "import-a"})
+        replay = copy.deepcopy(first)
+        replay.update(ingested_at="2026-11-02T02:00:00Z", event_time="2026-11-02T02:00:00Z")
+        replay["source_document"].update(produced_at="2026-11-02T02:00:00Z", policy_revision="import-b")
+        self.assertEqual(measure(rows + [replay]), measure(rows))
+        for changes in ({"outcome": "failed"}, {"receipt_sha256": "c" * 64},
+                        {"observed_at": "2026-11-03T00:00:00Z"}, {"event_time": "2026-11-02T03:00:00Z"}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "conflicting immutable evidence"):
+                measure(rows + [replay | changes])
+
     def test_numeric_measures_use_unique_deployments_commits_and_incidents(self):
         rows = fixture()
         answer = measure(rows + copy.deepcopy(rows))
