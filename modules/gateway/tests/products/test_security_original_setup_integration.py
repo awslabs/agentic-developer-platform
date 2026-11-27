@@ -447,6 +447,7 @@ async def test_real_owner_consent_and_provider_admission(original_setup, externa
 # Real selector/CLI processes have a 180-second deadline; independent readback
 # has a separate 60-second deadline, in addition to authenticated fixture setup.
 @pytest.mark.timeout(300)
+@pytest.mark.parametrize("readback_after_expiry", [False, True], ids=["current", "expired"])
 async def test_original_selector_readback_and_partial_receipts(
     original_setup,
     external_security_providers,
@@ -454,6 +455,7 @@ async def test_original_selector_readback_and_partial_receipts(
     store,  # noqa: F811
     tmp_path,
     monkeypatch,
+    readback_after_expiry,
 ):
     from l5_services.models.configuration import ConfigurationReceipt
     from l5_services.models.run import Run
@@ -520,6 +522,7 @@ async def test_original_selector_readback_and_partial_receipts(
         return await original_save(self, *args, **kwargs)
 
     monkeypatch.setattr(GatewayConfigurationBackend, "save", delayed_save)
+    actor_task = readback_task = None
     try:
         async with loopback_gateway(c.app, tmp_path, release.claims, c.key) as (base, certificate, oidc_url):
             job, claims = release.job, release.claims
@@ -625,6 +628,7 @@ async def test_original_selector_readback_and_partial_receipts(
 
             processed = set()
             completed_captures = []
+            renewed_requests = []
 
             async def capture_worker():
                 while True:
@@ -672,6 +676,12 @@ async def test_original_selector_readback_and_partial_receipts(
                             headers=case.headers,
                         )
                         assert consent.status_code == 200, consent.text
+                        if request.document.get("export_only"):
+                            # Renewal authorizes a fresh export of the original
+                            # observation; it must never repeat its effects.
+                            renewed_requests.append(request)
+                            processed.add(request.id)
+                            continue
                         prepared = await c.client.post(path + "/prepare", json={}, headers=case.headers)
                         assert prepared.status_code == 200, prepared.text
                         phase = request.document["selection"]["phase"]
@@ -724,12 +734,11 @@ async def test_original_selector_readback_and_partial_receipts(
                     await capture_task
                 assert await selector_task == 0
             finally:
-                actor_task.cancel()
                 capture_task.cancel()
                 for process in children:
                     if process.poll() is None:
                         process.terminate()
-                await asyncio.gather(actor_task, capture_task, return_exceptions=True)
+                await asyncio.gather(capture_task, return_exceptions=True)
                 await asyncio.gather(selector_task, return_exceptions=True)
             assert len(saves) == 2 and len(processed) == 6
             assert len(external_security_providers.captured) == 2
@@ -751,6 +760,25 @@ async def test_original_selector_readback_and_partial_receipts(
                 )
             # Run the independent original reader in another browser-poisoned
             # process. It must obtain fresh protected exports without effects.
+            if readback_after_expiry:
+                from src.orchestration import security_evidence_release
+                from src.products import security_evidence_effect, security_evidence_local, security_evidence_store
+
+                async with c.factory() as db:
+                    requests = list(await db.scalars(select(SecurityEvidenceEvent).where(SecurityEvidenceEvent.kind == "request")))
+                displayed = [row for row in requests if row.document["selection"]["phase"] == "display"]
+                assert len(displayed) == 2
+                after_expiry = max(datetime.fromisoformat(row.document["expires_at"]) for row in displayed) + timedelta(seconds=1)
+
+                class Later(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return after_expiry if tz else after_expiry.replace(tzinfo=None)
+
+                # Exercise real expiry and protected renewal without wall-clock
+                # sleeps, changed deadlines or altered historical receipts.
+                for module in (security_evidence_release, security_evidence_effect, security_evidence_local, security_evidence_store):
+                    monkeypatch.setattr(module, "datetime", Later)
             scripts = Path(__file__).resolve().parents[3] / "L5-services/scripts"
             reader = tmp_path / "independent_reader.py"
             reader.write_text("""import importlib.util, json, os, sys
@@ -771,14 +799,23 @@ output.chmod(0o600)
             credentials_path = tmp_path / "independent_credentials.json"
             private_json(credentials_path, credentials)
             readback_path = tmp_path / "setup_readback.json"
-            result = await asyncio.to_thread(
-                child,
-                [sys.executable, str(reader), str(scripts / "qualify-security-readbacks.py"), str(credentials_path), str(readback_path)],
-                env={**os.environ, "PRIVATE_FIXTURE": str(fixture_path)},
-                capture_output=True,
-                timeout=60,
-                check=False,
+            readback_task = asyncio.create_task(
+                asyncio.to_thread(
+                    child,
+                    [sys.executable, str(reader), str(scripts / "qualify-security-readbacks.py"), str(credentials_path), str(readback_path)],
+                    env={**os.environ, "PRIVATE_FIXTURE": str(fixture_path)},
+                    capture_output=True,
+                    timeout=60,
+                    check=False,
+                )
             )
+            # The independent reader can require fresh owner consent after an
+            # invitation expires. Keep the real offline actor available and
+            # surface its failures while the unchanged reader deadline runs.
+            done, _ = await asyncio.wait((actor_task, readback_task), return_when=asyncio.FIRST_COMPLETED)
+            if actor_task in done:
+                await actor_task
+            result = await readback_task
             assert result.returncode == 0, result.stderr.decode()
             readbacks = json.loads(readback_path.read_text())
             assert len(readbacks) == 2
@@ -789,6 +826,20 @@ output.chmod(0o600)
                     await db.scalar(select(func.count()).select_from(SecurityEvidenceEvent).where(SecurityEvidenceEvent.kind == "export"))
                     > exports_before
                 )
+                if readback_after_expiry:
+                    assert len(renewed_requests) == 2
+                    assert {row.document["origin_request_id"] for row in renewed_requests} == {row.request_id for row in displayed}
+                    assert (
+                        await db.scalar(
+                            select(func.count())
+                            .select_from(SecurityEvidenceEvent)
+                            .where(
+                                SecurityEvidenceEvent.request_id.in_([row.request_id for row in renewed_requests]),
+                                SecurityEvidenceEvent.kind.in_(["prepared", "observed", "effect_before", "effect_committed", "effect_after"]),
+                            )
+                        )
+                        == 0
+                    )
             assert len(saves) == 2 and len(external_security_providers.captured) == 2
             assert len(external_security_providers.sent) == 2, external_security_providers.sent_work
 
@@ -845,4 +896,10 @@ output.chmod(0o600)
             assert not (tmp_path / "l5-security-qualification/qualification.json").exists()
             assert not (tmp_path / "delivery-evidence/delivery-evidence.json").exists()
     finally:
+        if actor_task is not None:
+            actor_task.cancel()
+        for process in children:
+            if process.poll() is None:
+                process.terminate()
+        await asyncio.gather(*(task for task in (actor_task, readback_task) if task is not None), return_exceptions=True)
         await release.close()
