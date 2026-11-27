@@ -81,7 +81,10 @@ async def request(context, method, path, *, body=None, content_type=None):
         installed,
     )
 
-    await context.verify(require_active=method != "GET")
+    # The execution was admitted before this adapter is reached. Recheck full
+    # current authority once, after SDK setup and immediately before the wire
+    # call below; repeating it before setup and after every reply adds no new
+    # effect boundary. Subsequent mutations and native settlement verify again.
     target = context.target
     require(eligible(target))
     config, entry = configuration(None)
@@ -216,12 +219,12 @@ async def request(context, method, path, *, body=None, content_type=None):
 
     try:
         response = await asyncio.to_thread(execute)
+        verify_setup()
     finally:
         # to_thread keeps running after coroutine cancellation. Its next setup
         # or pre-wire check must refuse before this request's clients are closed.
         stopped.set()
     require(len(response.content) <= 4 * 2**20)
-    await context.verify()
     return response
 
 
