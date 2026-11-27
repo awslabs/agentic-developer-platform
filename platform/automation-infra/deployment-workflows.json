@@ -2,6 +2,7 @@
   "_deploy-eks.yml",
   "agent-context-deploy.yml",
   "agent-context-declaration-recovery.yml",
+  "agent-context-dns-repair.yml",
   "agent-context-infra-apply.yml",
   "agent-context-infra-destroy.yml",
   "agent-context-infra-plan.yml",

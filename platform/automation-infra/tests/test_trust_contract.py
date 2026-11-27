@@ -201,6 +201,9 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 expected = "adp-context-deploy-" if job_name == "reserve" else "adp-gateway-deploy-"
                 assert job["environment"].startswith(expected), name
                 assert "github.run_attempt == 1" in job["if"]
+            elif kind == "deployment" and name == "agent-context-dns-repair.yml":
+                assert job["environment"] == "adp-context-deploy-dev", name
+                assert "github.run_attempt == 1" in job["if"]
             elif kind == "deployment" and name == "agent-context-deploy.yml":
                 expected = "adp-gateway-deploy-" if job_name in {"activate-gateway-engines", "verify-ingestion-gateway"} else "adp-context-deploy-"
                 assert job["environment"].startswith(expected), name

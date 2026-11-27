@@ -4,6 +4,7 @@
     "_deploy-eks.yml",
     "agent-context-deploy.yml",
     "agent-context-declaration-recovery.yml",
+    "agent-context-dns-repair.yml",
     "agent-gateway-deploy.yml",
     "arc-runner-image-deploy.yml",
     "chat-agent-deploy.yml",
