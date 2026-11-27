@@ -711,7 +711,7 @@ async def collection_native_connection(db: AsyncSession, grant: CredentialServic
     operation = await db.get(ProductOperation, (grant.tenant_id, grant.operation_id), populate_existing=True) if grant.operation_id else None
     if (
         operation is None
-        or operation.operation != "collectConnectorSource"
+        or operation.operation not in ("collectConnectorSource", "exportConnectorSource")
         or operation.product_id != grant.product_id
         or operation.project_id != grant.project_id
         or operation.actor_id != grant.created_by
@@ -721,8 +721,54 @@ async def collection_native_connection(db: AsyncSession, grant: CredentialServic
         or operation.request.get("delegation_id") != grant.id
         or operation.request.get("source_ref") != allowed_source_ref(grant, binding)
         or operation.request.get("consumer") != grant.service_id
-        or operation.request.get("managed_home_revision") != (binding.observed or {}).get("managed_home_revision")
     ):
+        return None
+    collected = operation
+    if operation.operation == "exportConnectorSource":
+        # Export inherits the sealed collection's home, including continuations
+        # persisted before this handoff supported managed GitLab sources.
+        job_id = operation.request.get("job_id")
+        job = await db.get(ProductOperation, (grant.tenant_id, job_id), populate_existing=True) if job_id else None
+        if (
+            job is None
+            or job.operation != "collectConnectorSources"
+            or job.state != "succeeded"
+            or job.product_id != operation.product_id
+            or job.project_id != operation.project_id
+            or job.actor_id != operation.actor_id
+            or not isinstance(job.request, dict)
+            or operation.id not in job.request.get("export_children", [])
+            or operation.request.get("collection_grant_id") not in job.request.get("grant_ids", [])
+        ):
+            return None
+        matches = []
+        for child_id in job.request.get("children", []):
+            child = await db.get(ProductOperation, (grant.tenant_id, child_id), populate_existing=True)
+            if (
+                child is not None
+                and isinstance(child.request, dict)
+                and child.request.get("grant_id") == operation.request.get("collection_grant_id")
+            ):
+                matches.append(child)
+        if len(matches) != 1:
+            return None
+        collected = matches[0]
+        if (
+            collected.operation != "collectConnectorSource"
+            or collected.state != "succeeded"
+            or collected.receipt != job.receipt
+            or collected.product_id != operation.product_id
+            or collected.project_id != operation.project_id
+            or collected.actor_id != operation.actor_id
+            or collected.binding_id != binding.id
+            or collected.binding_generation != binding.generation
+            or collected.request.get("job_id") != job.id
+            or collected.request.get("consumer") != grant.service_id
+            or collected.request.get("source_ref") != operation.request.get("source_ref")
+        ):
+            return None
+    home_revision = collected.request.get("managed_home_revision")
+    if not home_revision or home_revision != (binding.observed or {}).get("managed_home_revision"):
         return None
     member = await product_member(db, user_id=grant.created_by, org_id=grant.tenant_id)
     if member is None:
