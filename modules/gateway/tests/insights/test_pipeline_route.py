@@ -18,8 +18,8 @@ from src.products.models import (
     ConnectorCollectionGrant,
     ConnectorEvidenceDependency,
     ConnectorPolicyRealm,
-    ProductOperation,
     ProductInsightsPolicy,
+    ProductOperation,
     ProductSourceBinding,
     Project,
 )
