@@ -169,7 +169,10 @@ if [ "$MODE" = codebuild ]; then
   PROJECT=$(aws ssm get-parameter --region "$AWS_REGION" --name "${SSM_PREFIX}/image-builder-project" --query Parameter.Value --output text 2>/dev/null || true)
   [ -n "$PROJECT" ] && [ "$PROJECT" != "None" ] && [ "$PROJECT" != " " ] \
     || usage_error "no image builder project in ${SSM_PREFIX}/image-builder-project; apply modules/user-services/dev-box/infra/platform first"
-  OVERRIDES=("name=BUNDLE_REVISION,value=${REVISION},type=PLAINTEXT" "name=SOURCE_DATE_EPOCH,value=${SOURCE_DATE_EPOCH},type=PLAINTEXT")
+  GUEST_SOURCE_SHA256=$(python3 "$SCRIPT_DIR/image_source.py" fingerprint --root "$REPO_ROOT" --source "$SOURCE_REVISION") \
+    || fail "cannot fingerprint the committed guest build inputs"
+  OVERRIDES=("name=BUNDLE_REVISION,value=${REVISION},type=PLAINTEXT" "name=SOURCE_DATE_EPOCH,value=${SOURCE_DATE_EPOCH},type=PLAINTEXT"
+    "name=ADP_DEV_BOX_GUEST_SOURCE_SHA256,value=${GUEST_SOURCE_SHA256},type=PLAINTEXT")
   # The project is sized for Packer (BUILD_GENERAL1_SMALL, 3 GB); two npm ci runs
   # plus pip need more headroom, so this build alone asks for MEDIUM (7 GB).
   COMPUTE_TYPE="${ADP_CREW_BUNDLE_COMPUTE_TYPE:-BUILD_GENERAL1_MEDIUM}"
@@ -180,7 +183,7 @@ if [ "$MODE" = codebuild ]; then
     exit 0
   fi
   CODEBUILD_BUILDSPEC_OVERRIDE="modules/user-services/dev-box/image/bundle-buildspec.yml" CODEBUILD_COMPUTE_TYPE_OVERRIDE="$COMPUTE_TYPE" \
-    STATE_BUCKET="$STATE_BUCKET" AWS_REGION="$AWS_REGION" SOURCE_SHA="$SOURCE_REVISION" \
+    ADP_RELEASE_BUILD=true STATE_BUCKET="$STATE_BUCKET" AWS_REGION="$AWS_REGION" SOURCE_SHA="$SOURCE_REVISION" \
     bash "$REPO_ROOT/platform/scripts/codebuild-run.sh" "$PROJECT" "${OVERRIDES[@]}" || exit 1
   PUBLISHED_REVISION=$(aws ssm get-parameter --region "$AWS_REGION" --name "${SSM_PREFIX}/crew-bundle-revision" --query Parameter.Value --output text 2>/dev/null || true)
   [ "$PUBLISHED_REVISION" = "$REVISION" ] || fail "the build finished but ${SSM_PREFIX}/crew-bundle-revision holds '${PUBLISHED_REVISION}', not ${REVISION}"

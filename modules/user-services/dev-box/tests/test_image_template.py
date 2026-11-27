@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from image_source_fixtures import SOURCE, source_tree
+
 IMAGE_DIR = Path(__file__).resolve().parents[1] / "image"
 SPEC = importlib.util.spec_from_file_location(
     "dev_box_image_template", IMAGE_DIR / "render_template.py"
@@ -351,8 +353,7 @@ def test_buildspec_binds_both_builds_to_sts_and_stops_on_root_lookup_failure(tmp
 
     import yaml
 
-    image = tmp_path / "modules/user-services/dev-box/image"
-    image.mkdir(parents=True)
+    source_tree(tmp_path)
     tools = tmp_path / "bin"
     tools.mkdir()
     (tools / "aws").write_text(textwrap.dedent('''\
@@ -394,6 +395,7 @@ def test_buildspec_binds_both_builds_to_sts_and_stops_on_root_lookup_failure(tmp
         "CODEBUILD_SRC_DIR": str(tmp_path),
         "ENVIRONMENT": "example",
         "ADP_SOURCE_SHA": "a" * 40,
+        "ADP_DEV_BOX_GUEST_SOURCE_SHA256": SOURCE.directory_fingerprint(tmp_path),
         "REGION": "us-east-1",
         "SUBNET_ID": "subnet-11111111111111111",
         "BUILD_INSTANCE_PROFILE": "example-build",

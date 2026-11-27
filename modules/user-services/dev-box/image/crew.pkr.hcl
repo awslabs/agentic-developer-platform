@@ -39,6 +39,14 @@ variable "profile_revision" {
   }
 }
 
+variable "guest_source_sha256" {
+  type = string
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.guest_source_sha256))
+    error_message = "Supply the verified complete guest source fingerprint."
+  }
+}
+
 variable "crew_bundle_s3_uri" {
   description = "The approved bundle under the state bucket's digest prefix. The build instance fetches it itself (S3 gateway endpoint, instance profile) instead of Packer streaming ~1 GB through the Session Manager tunnel into tmpfs."
   type        = string
@@ -135,6 +143,7 @@ source "amazon-ebs" "crew" {
     "adp:source-revision"  = var.source_revision
     "adp:image-revision"   = var.image_revision
     "adp:profile-revision" = var.profile_revision
+    "adp:guest-source-sha256" = var.guest_source_sha256
   })
 }
 

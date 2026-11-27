@@ -11,8 +11,8 @@
 #
 #   [1/7] platform prerequisites  terraform infra/platform (workspace KMS key, SSM
 #                                 interface endpoints + group, AMI CodeBuild project)
-#   [2/7] image                   reuse /adp/<env>/dev-box/image-id or build it
-#                                 (scripts/release-crew-image.sh --pin) when absent or --build-image
+#   [2/7] image                   reuse a verified AMI with matching guest inputs;
+#                                 rebuild changed/missing inputs through release-crew-image.sh --pin
 #         crew bootstrap (#8055)  --crew-bootstrap image (default: the Crew profile is baked
 #                                 into the AMI) or user-data (base AMI; the guest installs the
 #                                 pinned bundle at first boot from s3://<state-bucket>/dev-box/
@@ -256,27 +256,19 @@ IMAGE_REVISION=$(ssm_or_empty "$SSM_PREFIX/image-revision")
 IMAGE_SOURCE_REVISION=$(ssm_or_empty "$SSM_PREFIX/image-source-revision")
 PROFILE_REVISION=$(ssm_or_empty "$SSM_PREFIX/profile-revision")
 if [ "$CREW_BOOTSTRAP" = image ]; then
-  BASE_ONLY_IMAGE=false
-  if [ "$SKIP_IMAGE" = false ] && [ "$BUILD_IMAGE" = false ] && [ -n "$IMAGE_ID" ] && [ -n "$PROFILE_REVISION" ] \
-    && [[ "$IMAGE_REVISION" == base-* && "$IMAGE_REVISION" != *-crew-* ]]; then
-    # An older base-image build could leave a stale profile parameter when its
-    # DeleteParameter failed. Repair only a verified canonical base AMI; other
-    # inconsistent pins still fail the Crew release readback below.
-    BASE_TAGS=$(aws ec2 describe-images --region "$AWS_REGION" --image-ids "$IMAGE_ID" --query 'Images[0].Tags' --output json) \
-      || inputs_missing "cannot verify the base AMI before rebuilding Crew"
-    python3 - "$BASE_TAGS" "$IMAGE_REVISION" "$IMAGE_SOURCE_REVISION" <<'PYBASE' \
-      || inputs_missing "base-image tags disagree with the published pins; review the image before rebuilding Crew"
-import json, re, sys
-tags = {tag['Key']: tag['Value'] for tag in (json.loads(sys.argv[1]) or [])}
-expected = {'adp:component': 'dev-box', 'adp:image-revision': sys.argv[2], 'adp:source-revision': sys.argv[3]}
-sys.exit(0 if re.fullmatch('[0-9a-f]{40}', sys.argv[3]) and not tags.get('adp:profile-revision')
-         and all(tags.get(key) == value for key, value in expected.items()) else 1)
-PYBASE
-    BASE_ONLY_IMAGE=true
+  IMAGE_SOURCE_ACTION=build
+  if [ "$SKIP_IMAGE" = false ] && [ -n "$IMAGE_ID" ]; then
+    # The same normal/full-update stage delivers guest fixes. An unrelated
+    # gateway commit can reuse the AMI; a bad ownership/pin read never can.
+    IMAGE_SOURCE_ACTION=$(python3 "$SCRIPT_DIR/image_source.py" decision --root "$REPO_ROOT" --source "$SOURCE_SHA" \
+      --account "$ACCOUNT_ID" --environment "$ENVIRONMENT" --region "$AWS_REGION" \
+      --image-id "$IMAGE_ID" --image-revision "$IMAGE_REVISION" --image-source "$IMAGE_SOURCE_REVISION" --profile "$PROFILE_REVISION") \
+      || inputs_missing "published AMI ownership or source check failed; foundation was not applied"
+    [[ "$IMAGE_SOURCE_ACTION" = build || "$IMAGE_SOURCE_ACTION" = reuse ]] || fail "invalid image source decision"
   fi
   CREW_RELEASE_ARGS=(--env "$ENVIRONMENT" --region "$AWS_REGION" --account-id "$ACCOUNT_ID"
     --crew-model-id "$CREW_MODEL_ID" --tfvars "$FOUNDATION_TFVARS")
-  if [ "$SKIP_IMAGE" = false ] && { [ "$BUILD_IMAGE" = true ] || [ -z "$IMAGE_ID" ] || [ -z "$PROFILE_REVISION" ] || [ "$BASE_ONLY_IMAGE" = true ]; }; then
+  if [ "$SKIP_IMAGE" = false ] && { [ "$BUILD_IMAGE" = true ] || [ "$IMAGE_SOURCE_ACTION" = build ]; }; then
     echo "Building and pinning the Crew bundle and AMI through the canonical release pipeline"
     CREW_RELEASE_ARGS+=(--pin)
   else

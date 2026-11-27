@@ -24,6 +24,13 @@ variable "source_revision" {
 }
 
 variable "image_revision" { type = string }
+variable "guest_source_sha256" {
+  type = string
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.guest_source_sha256))
+    error_message = "Supply the verified complete guest source fingerprint."
+  }
+}
 variable "region" { type = string }
 variable "subnet_id" { type = string }
 variable "build_instance_profile" { type = string }
@@ -102,6 +109,7 @@ source "amazon-ebs" "dev_box" {
     "adp:component"       = "dev-box"
     "adp:source-revision" = var.source_revision
     "adp:image-revision"  = var.image_revision
+    "adp:guest-source-sha256" = var.guest_source_sha256
   })
 }
 

@@ -64,7 +64,7 @@ phases:
           aws s3 cp --region "$REGION" "$CREW_BUNDLE_S3_URI" /tmp/crew-inputs/crew.tar.gz
           aws s3 cp --region "$REGION" "$CREW_MANIFEST_S3_URI" /tmp/crew-inputs/profile.json
           BUNDLE_SHA=$(sha256sum /tmp/crew-inputs/crew.tar.gz | cut -d' ' -f1)
-          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m.get("revision")==sys.argv[2], "profile manifest revision differs from PROFILE_REVISION"; assert m.get("bundle_sha256")==sys.argv[3], "bundle_sha256 does not match the downloaded bundle"' /tmp/crew-inputs/profile.json "$PROFILE_REVISION" "$BUNDLE_SHA"
+          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m.get("revision")==sys.argv[2], "profile manifest revision differs from PROFILE_REVISION"; assert m.get("bundle_sha256")==sys.argv[3], "bundle_sha256 does not match the downloaded bundle"; assert m.get("source_revision")==sys.argv[4], "bundle and image source revisions differ"' /tmp/crew-inputs/profile.json "$PROFILE_REVISION" "$BUNDLE_SHA" "$ADP_SOURCE_SHA"
           [ "$CREW_BUNDLE_S3_URI" = "s3://adp-terraform-state-${ACCOUNT_ID}/dev-box/image-inputs/${BUNDLE_SHA}/crew.tar.gz" ] \
             || { echo "CREW_BUNDLE_S3_URI is not the digest-addressed input the build instance may read" >&2; exit 2; }
           echo "crew bundle: $CREW_BUNDLE_S3_URI ($(( $(stat -c %s /tmp/crew-inputs/crew.tar.gz) / 1048576 )) MiB, sha256 $BUNDLE_SHA); the build instance fetches it from S3"
@@ -77,6 +77,12 @@ phases:
       - |
         set -euo pipefail
         source /tmp/build.env
+        # Require the complete bundle + image dependency closure even if a
+        # caller supplied a slim source archive. Never hash only present files.
+        PKR_VAR_guest_source_sha256=$(python3 "$CODEBUILD_SRC_DIR/modules/user-services/dev-box/scripts/image_source.py" fingerprint --root "$CODEBUILD_SRC_DIR")
+        [[ "$PKR_VAR_guest_source_sha256" == "${ADP_DEV_BOX_GUEST_SOURCE_SHA256:?committed guest fingerprint required}" ]] \
+          || { echo "Image source differs from the committed guest inputs" >&2; exit 2; }
+        export PKR_VAR_guest_source_sha256
         cd "$CODEBUILD_SRC_DIR/modules/user-services/dev-box/image"
         export PKR_VAR_environment="$ENVIRONMENT"
         # Never accept an ownership tag from the operator's environment. IAM
