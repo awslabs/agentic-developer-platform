@@ -24,6 +24,7 @@ import { workerAwsCredentialProvider, workerIdentityHeaders, readIdentityToken, 
 import { handleKnowledgeBridge } from './lib/knowledgeBridge';
 import { proxyPort } from './lib/proxyPort';
 import { responsesOutputDefault, withResponsesOutputBound } from './lib/responsesOutputBound';
+import { ModelPolicyRefused, nativeCodexModelPolicyApplies, prepareNativeCodexRequest } from './model-policy-runtime';
 import { modelAdmissionProgress, AdmissionStatus } from './lib/modelAdmissionProgress';
 
 const args = process.argv.slice(2);
@@ -277,7 +278,18 @@ const server = http.createServer(async (req, res) => {
     if (res.destroyed) return;
     if ((attempt || rateLimitAttempts) && Date.now() >= deadline) { exhausted(); return; }
     let signed: { headers: Record<string, string> };
+    let requestBody = body;
     try {
+      if (!toolsRoute && nativeCodexModelPolicyApplies(method, req.url || '/')) {
+        // Never reuse the prior decision/body after an admission wait. A live
+        // rollback must see the original SDK model, not our last substitution.
+        if (req.headers['content-encoding']) throw new ModelPolicyRefused();
+        const decision = await prepareNativeCodexRequest(body);
+        requestBody = decision.body;
+        headers['x-adp-model-evidence'] = decision.evidenceId;
+        delete headers['transfer-encoding'];
+        headers['content-length'] = String(requestBody.length);
+      }
       if (process.env.ADP_AGENT_AUTHORITY_ENABLED === 'true') {
         for (const [name, value] of Object.entries(workerIdentityHeaders())) {
           headers[name.toLowerCase()] = value;
@@ -287,16 +299,20 @@ const server = http.createServer(async (req, res) => {
       }
       signed = await (toolsRoute ? toolsSigner! : signer).sign({
         method, hostname: upstream.hostname, path: parsed.pathname, query,
-        protocol: upstream.protocol, headers, body: body.length ? body : undefined,
+        protocol: upstream.protocol, headers, body: requestBody.length ? requestBody : undefined,
       });
     } catch (err) {
       if (res.destroyed) return;
+      if (err instanceof ModelPolicyRefused) {
+        res.writeHead(503, { 'content-type': 'application/json', 'x-should-retry': 'false' });
+        res.end(JSON.stringify({ error: 'model_policy_unavailable' })); return;
+      }
       console.error('[proxy] signing error:', err);
       res.writeHead(502); res.end('Proxy signing error'); return;
     }
     if (res.destroyed) return;
     if ((attempt || rateLimitAttempts) && Date.now() >= deadline) { exhausted(); return; }
-    console.log(`[proxy] → ${method} ${upstreamUrl} (${body.length}b)`);
+    console.log(`[proxy] → ${method} ${upstreamUrl} (${requestBody.length}b)`);
 
     const upstreamRequest = https.request({
       hostname: parsed.hostname,
@@ -469,7 +485,7 @@ const server = http.createServer(async (req, res) => {
 
     proxyReq = upstreamRequest;
     if (res.destroyed) { upstreamRequest.destroy(); return; }
-    if (body.length) upstreamRequest.write(body);
+    if (requestBody.length) upstreamRequest.write(requestBody);
     upstreamRequest.end();
   };
   await dispatch();

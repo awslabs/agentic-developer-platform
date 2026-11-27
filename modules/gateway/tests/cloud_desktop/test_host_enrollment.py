@@ -45,7 +45,8 @@ from image.write_enrollment import generate_key  # noqa: E402
 
 
 @pytest.fixture
-async def pending_host(approved, run_store):
+async def pending_host(approved, run_store, monkeypatch):
+    monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", "true")
     factory, approval, _ = approved
     async with factory.kw["bind"].begin() as connection:
         await connection.run_sync(CrewCheckpoint.__table__.create, checkfirst=True)
@@ -1649,6 +1650,7 @@ async def test_offboarding_scrubs_only_the_revoked_host_ingress(active_host, rev
 
     def execute_guest(authority_run, generation):
         guest_authority.write_text(json.dumps({"run_id": authority_run, "lease_generation": generation}))
+        guest_authority.chmod(0o600)
         receipt.write_text("ready")
         stop_log.unlink(missing_ok=True)
         return subprocess.run(["bash", "-c", guest_command], env=environment, capture_output=True).returncode
@@ -3709,6 +3711,120 @@ async def test_first_host_context_is_fresh_and_cannot_take_a_restore_grant(pendi
         assert stale.status_code == 409
         empty = await client.post("/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": None})
         assert empty.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("checkpoints_enabled", [None, "false", "true"])
+@pytest.mark.parametrize("checkpoint_kind", [None, "user-state", "owner-shell-only"])
+async def test_mounted_first_host_without_checkpoint_storage(pending_host, monkeypatch, checkpoints_enabled, checkpoint_kind):
+    """Optional persistence must not block first-use trust, or discard a retained checkpoint."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from starlette.responses import JSONResponse
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_store import CrewCheckpointStore
+
+    factory, run_store, run_id = pending_host
+    if checkpoints_enabled is None:
+        monkeypatch.delenv("ADP_CREW_CHECKPOINTS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", checkpoints_enabled)
+    monkeypatch.delenv("ADP_CREW_CHECKPOINT_BUCKET", raising=False)
+    async with factory.begin() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        if checkpoint_kind is None:
+            executor.latest_verified_checkpoint_id = None
+        elif checkpoint_kind == "owner-shell-only":
+            checkpoint = await db.get(CrewCheckpoint, "verified-one")
+            checkpoint.file_count = 1
+            checkpoint.user_state_files = 0
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    monkeypatch.setattr(routes, "gateway_client_identity", lambda: SimpleNamespace(certificate="public-cert", fingerprint="f" * 64))
+
+    async def public_keys():
+        return JSONResponse({"keys": {"test": "public-key"}})
+
+    monkeypatch.setattr(routes, "model_policy_keys", public_keys)
+    caller = {"arn": "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"}
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: caller["arn"])
+    identity = worker_context()
+    identity.requires_host_identity = True
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.get_store] = lambda: CrewCheckpointStore(factory)
+    app.dependency_overrides[routes.get_token_context] = lambda: identity
+    # Exercise the real feature switch; never override enabled() as the earlier fresh-host test did.
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/crew/host-restore/context")
+        if checkpoint_kind is not None and checkpoints_enabled != "true":
+            assert response.status_code == 503
+            assert response.json()["detail"]["error"] == "crew_checkpoints_disabled"
+        else:
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["run_id"] == run_id
+            assert body["instance_ref"] == "i-0123456789abcdef0"
+            assert body["lease_generation"] == 1
+            assert body["checkpoint_id"] == ("verified-one" if checkpoint_kind == "user-state" else None)
+            if checkpoint_kind is None:
+                assert body["manifest_sha256"] is None and body["restore_manifest_version"] == 0
+            assert "restore_token" not in body and "private_key" not in body
+            caller["arn"] = None
+            denied = await client.post("/crew/host-restore/context")
+            assert denied.status_code == 403
+
+        if checkpoints_enabled != "true":
+            for action in ("grant", "release"):
+                denied = await client.post("/crew/host-restore/" + action, json={"checkpoint_id": "verified-one"})
+                assert denied.status_code == 503
+                assert denied.json()["detail"]["error"] == "crew_checkpoints_disabled"
+    async with factory() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        assert executor.latest_verified_checkpoint_id == (None if checkpoint_kind is None else "verified-one")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refusal", ["caller", "role", "instance", "generation", "access", "executor"])
+async def test_fresh_host_without_checkpoints_keeps_identity_fences(pending_host, monkeypatch, refusal):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_store import CrewCheckpointStore
+
+    factory, run_store, _run_id = pending_host
+    monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", "false")
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    caller = "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"
+    if refusal == "caller":
+        caller = None
+    elif refusal == "role":
+        caller = "arn:aws:sts::000000000000:assumed-role/other/i-0123456789abcdef0"
+    elif refusal == "instance":
+        caller = "arn:aws:sts::000000000000:assumed-role/guest/i-aaaaaaaaaaaaaaaaa"
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: caller)
+    async with factory.begin() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        executor.latest_verified_checkpoint_id = None
+        if refusal == "generation":
+            box = await db.get(DevBox, "host-box")
+            box.machine_generation = 2
+        elif refusal == "access":
+            access = await db.scalar(select(DevBoxAccessSession))
+            access.terminated_at = datetime.now(UTC)
+        elif refusal == "executor":
+            executor.generation = 2
+    identity = worker_context()
+    identity.requires_host_identity = True
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.get_store] = lambda: CrewCheckpointStore(factory)
+    app.dependency_overrides[routes.get_token_context] = lambda: identity
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        denied = await client.post("/crew/host-restore/context")
+        assert denied.status_code in (403, 409), denied.text
+        assert denied.json()["detail"]["error"] in ("host_restore_denied", "host_restore_fenced")
 
 
 @pytest.mark.asyncio

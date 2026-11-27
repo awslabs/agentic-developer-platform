@@ -73,6 +73,12 @@ case "$1 $2" in
     echo '{"SecretString":"offline-scope-test-signing-key"}' ;;
   "ssm get-parameters")
     case "$*" in
+      */tools/target-role-arn*)
+        echo '{"Parameters":[],"InvalidParameters":[
+          "/adp/dev/tools/target-role-arn",
+          "/adp/dev/tools/caller-role-arn",
+          "/adp/dev/tools/assertion-signing-key-arn"
+        ]}' ;;
       *product-profile-enabled*)
         echo '{"Parameters":[],"InvalidParameters":["/adp/dev/gateway/product-profile-enabled"]}' ;;
       *product-onboarding-enabled*)
@@ -135,6 +141,10 @@ esac
 # real rather than pretending to.
 _NOOP_STUB = "#!/usr/bin/env bash\ncat >/dev/null 2>&1 || true\nexit 0\n"
 _KUBECTL_STUB = """#!/usr/bin/env bash
+# No prepared Tools configuration exists; --ignore-not-found returns no object.
+if [ "$1 $2 $3" = "get configmap bedrockgateway-config" ]; then
+  exit 0
+fi
 if [ "$1 $2 $3" = "get scaledjob agent-gateway-worker" ]; then
   echo "111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-agent-gateway@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   exit 0
@@ -345,6 +355,7 @@ print("STUB-WORKER-INSTALLATION-" + stage)
     adapter_config_helper = Path("modules/gateway/scripts/tool-adapter-config.py")
     _write_exec(root / adapter_config_helper, (_REPO_ROOT / adapter_config_helper).read_text())
     for helper in (
+        Path("modules/gateway/scripts/tools-gateway-config.py"),
         Path("modules/gateway/scripts/platform-operator-roles.py"),
         Path("modules/gateway/src/l5_consumer_config.py"),
     ):

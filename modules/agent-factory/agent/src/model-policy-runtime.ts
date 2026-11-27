@@ -1,7 +1,8 @@
-/** Fresh gateway authority at the actual Claude SDK launch boundary. */
+/** Fresh gateway authority at the Claude SDK and native GitLab Codex boundaries. */
 import { CLAUDE_SDK_VERSION } from './harnesses/claude-control';
 import { arcIdentity } from './arc-model-identity';
 import { randomBytes } from 'node:crypto';
+import { posix } from 'node:path';
 import { SignatureV4 } from '@smithy/signature-v4';
 import { Hash } from '@smithy/hash-node';
 import { query } from '@anthropic-ai/claude-agent-sdk';
@@ -13,6 +14,7 @@ import { gatewaySigningRegion, readIdentityToken, workerAwsCredentialProvider, w
 
 type QueryParams = Parameters<typeof query>[0];
 type ObjectValue = Record<string, unknown>;
+type Harness = { compatibilityClass: 'claude-agent-sdk' | 'codex-sdk'; revision: string };
 
 export class ModelPolicyRefused extends Error {
   constructor() { super('Gateway model policy could not authorize this SDK launch'); this.name = 'ModelPolicyRefused'; }
@@ -45,11 +47,60 @@ export async function prepareModelQuery(params: QueryParams): Promise<QueryParam
   if (process.env.ADP_AGENT_AUTHORITY_ENABLED?.toLowerCase() !== 'true' &&
       process.env.ADP_CHAT_MODEL_POLICY_ENABLED?.toLowerCase() !== 'true' &&
       process.env.ADP_ARC_MODEL_POLICY_ENABLED?.toLowerCase() !== 'true') return params;
+  return prepareBoundedModel(params, { compatibilityClass: 'claude-agent-sdk', revision: CLAUDE_SDK_VERSION });
+}
+
+export function nativeCodexModelPolicyApplies(method: string, path: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.ADP_REPOSITORY_PROVIDER !== 'gitlab'
+      || !/^agent-codex-(developer|reviewer|architect)$/.test(env.AGENT_TYPE ?? '') || method !== 'POST') return false;
+  const endpoint = '/openai/v1/responses';
+  const rawPath = path.split(/[?#]/)[0];
+  if (rawPath === endpoint) return true;
+  // Recognize aliases only to refuse them, never to rewrite a request. HTTP
+  // intermediaries can decode percent escapes, merge slashes or normalize dot
+  // segments differently. A suffix also catches escape/re-entry of our gateway
+  // prefix, e.g. /../agent/openai/v1/responses. Other service paths are untouched.
+  let decoded = rawPath;
+  for (;;) {
+    const next = decoded.replace(/%([a-f0-9]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === decoded) break;
+    decoded = next;
+  }
+  const normalized = posix.normalize(decoded.split(/[?#]/)[0].replace(/\\/g, '/')).replace(/\/+$/, '');
+  if (normalized.endsWith(endpoint)) throw new ModelPolicyRefused();
+  return false;
+}
+
+/** The existing protected proxy owns this call immediately before each provider
+ * dispatch, including pre-admission budget/rate-limit retries. The body remains
+ * the SDK's request except for the currently enforced canonical model. Neither
+ * the requested model nor an incoming evidence header grants model authority.
+ */
+export async function prepareNativeCodexRequest(body: Buffer): Promise<{ body: Buffer; evidenceId: string }> {
+  // Worker authority is required even when the verified model-policy posture is
+  // disabled/report_only. Turning off worker proof is not a policy rollback.
+  if (process.env.ADP_AGENT_AUTHORITY_ENABLED?.toLowerCase() !== 'true'
+      || process.env.ADP_MODEL_POLICY_SOURCE === 'chat'
+      || process.env.ADP_ARC_MODEL_POLICY_ENABLED?.toLowerCase() === 'true') throw new ModelPolicyRefused();
+  let document: ObjectValue;
+  try { document = object(JSON.parse(body.toString('utf8'))); } catch { throw new ModelPolicyRefused(); }
+  if (typeof document.model !== 'string' || !document.model.trim()) throw new ModelPolicyRefused();
+  const prepared = await prepareBoundedModel({ prompt: '', options: { model: document.model, env: {} } },
+    { compatibilityClass: 'codex-sdk', revision: '0.155.1' });
+  const evidenceId = /^X-Adp-Model-Evidence: ([a-f0-9]{64})$/.exec(
+    prepared.options?.env?.ANTHROPIC_CUSTOM_HEADERS ?? '')?.[1];
+  if (!evidenceId || typeof prepared.options?.model !== 'string'
+      || !prepared.options.model.trim() || prepared.options.model.trim() !== prepared.options.model) throw new ModelPolicyRefused();
+  return { body: prepared.options.model === document.model ? body
+    : Buffer.from(JSON.stringify({ ...document, model: prepared.options.model })), evidenceId };
+}
+
+async function prepareBoundedModel(params: QueryParams, harness: Harness): Promise<QueryParams> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      prepareAuthorizedQuery(params, controller.signal),
+      prepareAuthorizedQuery(params, controller.signal, harness),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => { controller.abort(); reject(new ModelPolicyRefused()); }, 10000);
       }),
@@ -68,7 +119,7 @@ function withUsageEvidence(params: QueryParams, nonce: string): QueryParams {
 }
 
 /** No cached decision or startup telemetry can grant permission to start. */
-async function prepareAuthorizedQuery(params: QueryParams, signal: AbortSignal): Promise<QueryParams> {
+async function prepareAuthorizedQuery(params: QueryParams, signal: AbortSignal, harness: Harness): Promise<QueryParams> {
   try {
     const base = process.env.ADP_AGENT_CONTROL_ENDPOINT;
     const arc = process.env.ADP_ARC_MODEL_POLICY_ENABLED?.toLowerCase() === 'true';
@@ -162,8 +213,8 @@ async function prepareAuthorizedQuery(params: QueryParams, signal: AbortSignal):
     }
     const decision = object(policy.decision);
     if (policy.posture !== 'enforcing' || policy.status !== 'proposed' || decision.schema_version !== 1 ||
-        decision.runtime_posture !== 'enforcing' || decision.compatibility_class !== 'claude-agent-sdk' ||
-        decision.harness_contract_revision !== CLAUDE_SDK_VERSION || decision.invocation_id !== runId ||
+        decision.runtime_posture !== 'enforcing' || decision.compatibility_class !== harness.compatibilityClass ||
+        decision.harness_contract_revision !== harness.revision || decision.invocation_id !== runId ||
         decision.tenant_id !== tenant || typeof decision.resolved_model_id !== 'string' || !decision.resolved_model_id ||
         (process.env.AGENT_TYPE && decision.persona !== process.env.AGENT_TYPE)) throw new ModelPolicyRefused();
     const model = decision.resolved_model_id;

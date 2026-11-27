@@ -36,6 +36,10 @@ export default function ConnectSsh({ box }: { box: DevBox }) {
       and wait for Crew to be ready. This enrolls your host automatically. Browser access works without installing local CLI tools.
     </p>
     <h3 className="mt-3 font-medium text-gray-900 dark:text-gray-100">On your laptop, once</h3>
+    <p className="mt-2 text-sm">
+      For SSH-only use, install ADP and the connection tools below. Claude Code and Codex run on the box;
+      you only need local model clients and their Node.js runtime if you also run them on your laptop.
+    </p>
     <ul className="list-disc pl-5 text-sm">
       <li><a href="/setup" className="underline">Install the ADP CLI from this gateway</a> and open a new terminal so
         the <code>adp</code> command is available.</li>
@@ -49,8 +53,15 @@ export default function ConnectSsh({ box }: { box: DevBox }) {
     <CopyButton value={setup} label="Copy commands" aria-label="Copy SSH setup commands" />
     <p className="mt-2 text-sm">
       <code>ssh-config</code> writes one <code>~/.ssh/config</code> entry, alias <code data-testid="ssh-alias">{alias}</code>, whose ProxyCommand
-      fetches a fresh grant each time; nothing long-lived is stored on your laptop or on the box. Named deployments prefix the deployment
+      fetches a fresh grant each time. AWS session credentials are short-lived and kept out of SSH configuration;
+      your local SSH key, ADP login and host entry are retained. Named deployments prefix the deployment
       name (for example <code>adp-devbox-dev-{target}</code>); the CLI prints the exact alias it wrote.
+    </p>
+    <h3 className="mt-3 font-medium text-gray-900 dark:text-gray-100">In your first shell on the box</h3>
+    <p className="mt-2 text-sm">
+      Run <code>adp status --json</code> before launching a client. It should report <code>mode: host-run</code>.
+      The shell already uses your enrolled host session. Your laptop is where you sign in to ADP and set up any local clients.
+      Check <code>claude --version</code> and <code>codex --version</code>, then use the bundled <code>claude</code> or <code>codex</code> command.
     </p>
     <h3 className="mt-3 font-medium text-gray-900 dark:text-gray-100">Every time</h3>
     <ul className="list-disc pl-5 text-sm">

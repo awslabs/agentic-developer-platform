@@ -705,9 +705,12 @@ jobs:
           ADP_WORK_CLAIM_PRODUCER_ROLES=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claim-producer-roles" "")
           AGENT_AUTHORITY_TABLE=$(get_authority_ssm "/adp/${ENVIRONMENT}/webhook-ingress/agent-authority-table" "adp-${ENVIRONMENT}-agent-authority")
           WEBHOOK_EVENTS_TABLE=$(get_ssm "/adp/${ENVIRONMENT}/webhook-ingress/webhook-events-table" "adp-${ENVIRONMENT}-webhook-events")
-          ADP_TOOLS_GATEWAY_ROLE_ARN=$(get_ssm "/adp/${ENVIRONMENT}/tools/target-role-arn" "")
-          ADP_TOOLS_FACADE_ROLE_ARN=$(get_ssm "/adp/${ENVIRONMENT}/tools/caller-role-arn" "")
-          ADP_TOOLS_ASSERTION_KEY_ARN=$(get_ssm "/adp/${ENVIRONMENT}/tools/assertion-signing-key-arn" "")
+          # Preserve an installed prepared runtime without claiming a qualified release.
+          if ! TOOLS_GATEWAY_VALUES=$(python3 modules/gateway/scripts/tools-gateway-config.py "$ENVIRONMENT" "$AWS_REGION" "$ACCOUNT_ID"); then
+            echo "::error::Cannot resolve Tools runtime bindings"
+            exit 1
+          fi
+          read -r ADP_TOOLS_GATEWAY_ROLE_ARN ADP_TOOLS_FACADE_ROLE_ARN ADP_TOOLS_ASSERTION_KEY_ARN <<< "$TOOLS_GATEWAY_VALUES"
           ATLASSIAN_CONFIG_REF=$(get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-config-ref" "")
           ATLASSIAN_CONTRACT_REVISION=$(get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-contract-revision" "")
           ATLASSIAN_METADATA_SHA256=$(get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-metadata-sha256" "")

@@ -278,7 +278,7 @@ async def _host_restore_binding(
 # ``/agent/crew/model-token/refresh`` as ``/crew/model-token/refresh``. Declaring these routes
 # with the prefix made every Crew host bootstrap 404 on dev (2026-10-19, #8223); the IAM grant
 # the guest holds names the edge path (``.../POST/agent/crew/host-restore/*``) and is unchanged.
-@router.post(host_run_route("/crew/host-restore/context"), dependencies=[Depends(enabled)])
+@router.post(host_run_route("/crew/host-restore/context"))
 async def host_restore_context(
     request: Request,
     context: Annotated[TokenContext, Depends(get_token_context)],
@@ -351,6 +351,11 @@ async def host_restore_context(
         checkpoint_id,
         run_id=run_id,
     )
+    # Every first host needs this verified trust scope, even when optional checkpoint
+    # persistence is off. A retained checkpoint must still fail closed while disabled;
+    # check before an owner-shell-only checkpoint can be reduced to a fresh scope.
+    if checkpoint_id is not None:
+        enabled()
     async with store.session_factory() as db:
         checkpoint = await db.get(CrewCheckpoint, checkpoint_id) if checkpoint_id else None
         box = await db.get(DevBox, box_id)

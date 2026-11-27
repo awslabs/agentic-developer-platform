@@ -16,6 +16,8 @@ own `~/.ssh/` directory; it is never stored on the box or sent to ADP.
 - Install OpenSSH (including `ssh-keygen`), AWS CLI v2 and the Session Manager
   plugin **on your laptop**. AWS CLI is only a transport for the temporary grant
   received from ADP; do **not** run `aws configure` or supply personal AWS keys.
+  For SSH-only use, local Claude Code, Codex and Node.js are unnecessary: the
+  model clients run on the Dev Box.
 - Know your box's name or ID from the Dev Box dashboard. The examples below use
   `assistant`, the default box name; replace it with your own name or ID.
 
@@ -29,9 +31,9 @@ This writes or refreshes one `~/.ssh/config` host entry and opens an interactive
 shell as `ec2-user`. Before accepting a **new** server host key, compare the
 fingerprint with an independent value supplied by your platform operator.
 Never bypass the unknown/changed-host warning with `StrictHostKeyChecking=no`.
-If the box was replaced, obtain and verify its new fingerprint before updating
-the saved key. The `HostKeyAlias` entry keeps this check stable across new
-sessions and fails closed on an unexpected replacement.
+The same box retains its SSH host key across normal Replace operations. Verify
+an unexpected change with your platform operator before updating the saved key.
+The `HostKeyAlias` entry keeps this check stable across new sessions.
 
 To configure a host for another client without opening a shell:
 
@@ -52,6 +54,15 @@ owner grant, pushes the public key, then starts the `AWS-StartSSHSession` SSH
 tunnel. The key is not left in `authorized_keys`. The IAM grant lasts at most
 15 minutes, but a connection already established may continue after it expires;
 do not mistake credential expiry for a maximum tunnel duration.
+
+## First shell on the box
+
+Before launching a model client, run `adp status --json` and check that it reports
+`mode: host-run`. The shell already uses your enrolled host session. Sign in to
+ADP and set up any local clients on your laptop. Check `claude --version`
+and `codex --version`, then use the bundled `claude` or `codex` command.
+If the host session is unavailable, check **Settings → Dev Box** and wait for
+**Open my Dev Box** to finish enrollment before trying again.
 
 ## VS Code, Kiro IDE and Kiro Crew
 
