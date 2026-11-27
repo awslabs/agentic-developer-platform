@@ -76,9 +76,11 @@ def prepared(values, deployment, account, region, environment):
     return values
 
 
-def read_command(*args, absent=False):
+def read_command(*args, absent=False, missing_parameter=False):
     result = subprocess.run(args, capture_output=True, text=True, timeout=30)
     if result.returncode:
+        if missing_parameter and "(ParameterNotFound)" in result.stderr:
+            return None
         raise ValueError("Cannot read Tools configuration; deployment refused")
     if absent and not result.stdout.strip():
         return None
@@ -88,10 +90,25 @@ def read_command(*args, absent=False):
     return value
 
 
+def read_parameters(region, environment):
+    # The maintained deployment role grants GetParameter for these three names.
+    response = {"Parameters": [], "InvalidParameters": []}
+    for suffix in PARAMETERS.values():
+        name = f"/adp/{environment}/tools/{suffix}"
+        item = read_command("aws", "ssm", "get-parameter", "--name", name,
+                            "--region", region, "--output", "json", missing_parameter=True)
+        if item is None:
+            response["InvalidParameters"].append(name)
+        else:
+            parameter = item.get("Parameter")
+            if not isinstance(parameter, dict) or parameter.get("Name") != name:
+                raise ValueError("Unexpected Tools parameter response")
+            response["Parameters"].append(parameter)
+    return response
+
+
 def resolve(account, region, environment):
-    response = read_command("aws", "ssm", "get-parameters", "--names",
-                            *(f"/adp/{environment}/tools/{suffix}" for suffix in PARAMETERS.values()),
-                            "--region", region, "--output", "json")
+    response = read_parameters(region, environment)
     values = published(response, account, region, environment)
     if values is not None:
         return values
