@@ -42,7 +42,69 @@ export interface ActivationReceipt {
   key: string; etag: string; configuration_id: string; previous_revision: number; body: ActivationSettings;
   state: 'pending' | 'confirmed' | 'rejected';
 }
-export interface SetupJournal { consent?: ResourceConsentReceipt; check?: ResourceCheckReceipt; activation?: ActivationReceipt }
+export interface WorkloadDraft {
+  bindingId: string; workloadKind: 'lambda' | 'ecs'; resourceArn: string; telemetryArn: string; manageRole: boolean; roleArn: string;
+}
+export interface WorkloadChangeReceipt {
+  key: string; etag: string; configuration_id: string; previous_revision: number; body: DevOpsSettings; selection: WorkloadDraft;
+  state: 'pending' | 'confirmed' | 'rejected';
+}
+export interface SetupJournal { consent?: ResourceConsentReceipt; check?: ResourceCheckReceipt; activation?: ActivationReceipt; change?: WorkloadChangeReceipt }
+
+/** Saved references are displayed as choices, never inferred from a Product name. */
+export function savedWorkload(config: SetupConfiguration): WorkloadDraft | null {
+  const manual = (config.settings.devops.trigger_policies ?? []).filter((item): item is Record<string, unknown> =>
+    Boolean(item && typeof item === 'object' && 'kind' in item && item.kind === 'manual' && 'capability' in item && item.capability === 'investigation'));
+  const trigger = manual.length === 1 ? manual[0] : null;
+  if (!trigger || typeof trigger.binding_id !== 'string' || !Array.isArray(trigger.resource_refs) || trigger.resource_refs.length !== 1
+    || !Array.isArray(trigger.telemetry_refs) || trigger.telemetry_refs.length !== 1
+    || !referenceValid(trigger.resource_refs[0], config, 'resource') || !referenceValid(trigger.telemetry_refs[0], config, 'telemetry')) return null;
+  const resourceArn = trigger.resource_refs[0].record_id;
+  const workloadKind = resourceArn.includes(':lambda:') ? 'lambda' : resourceArn.includes(':ecs:') ? 'ecs' : null;
+  return workloadKind ? { bindingId: trigger.binding_id, workloadKind, resourceArn, telemetryArn: trigger.telemetry_refs[0].record_id,
+    manageRole: true, roleArn: '' } : null;
+}
+
+export function workloadChangeSettings(config: SetupConfiguration, selection: WorkloadDraft): DevOpsSettings {
+  const original = savedWorkload(config);
+  const { settings } = config;
+  const account = (settings.devops.accounts[0] as { account_id?: string } | undefined)?.account_id;
+  const region = settings.devops.region;
+  if (!settings.enabled || !original || original.bindingId !== selection.bindingId || !account || !/^\d{12}$/.test(account)
+    || settings.devops.accounts.length !== 1 || settings.source_refs.length !== 1) throw new Error('Read the saved investigation workload and its workspace before changing it.');
+  const prefix = `arn:aws:${selection.workloadKind}:${region}:${account}:${selection.workloadKind === 'ecs' ? 'service/' : 'function:'}`;
+  const tail = selection.resourceArn.slice(prefix.length);
+  const logPrefix = `arn:aws:logs:${region}:${account}:log-group:`;
+  if (!selection.resourceArn.startsWith(prefix) || !(selection.workloadKind === 'ecs' ? /^[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/ : /^[A-Za-z0-9_-]+$/).test(tail)
+    || !selection.telemetryArn.startsWith(logPrefix) || !selection.telemetryArn.endsWith(':*')
+    || !/^[.\-_/#A-Za-z0-9]+$/.test(selection.telemetryArn.slice(logPrefix.length, -2))
+    || !selection.manageRole && !new RegExp(`^arn:aws:iam::${account}:role/[A-Za-z0-9+=,.@_/-]+$`).test(selection.roleArn)) {
+    throw new Error('Choose a workload and CloudWatch log-group ARN ending in :* from the saved AWS account and region.');
+  }
+  // New ARNs remain unverified form values. Only native resource verification
+  // can issue their revisioned references. Retain workspace, sign-in, pause and
+  // limits; old alarm scope must be selected again for the replacement workload.
+  const result: DevOpsSettings = { ...settings, enabled: false, devops: { ...settings.devops, trigger_policies: [],
+    accounts: settings.devops.accounts.map(account => {
+      const saved = account as { environments: Record<string, unknown>[] };
+      return { ...saved, environments: saved.environments.map(environment => {
+        const updated = { ...environment }; delete updated.resource_refs; return updated;
+      }) };
+    }),
+    ...(settings.devops.incident_sources ? { incident_sources: [] } : {}) } };
+  delete result.devops.access_policy_ref;
+  if (!devOpsSetupDraft(result, config.scope)) throw new Error('This setup has other active capabilities. Review them before changing its investigation workload.');
+  return result;
+}
+
+export function workloadChangeMatches(result: Versioned<SetupConfiguration>, config: SetupConfiguration, receipt: WorkloadChangeReceipt) {
+  const expected = { ...receipt.body } as Record<string, unknown>;
+  const actual = { ...result.value.settings } as Record<string, unknown>;
+  delete expected.monitoring; delete actual.monitoring;
+  return consentScopeMatches(result.value.scope, config) && result.value.scope.owner_id === config.scope.owner_id
+    && result.value.configuration_id === receipt.configuration_id && result.value.revision === receipt.previous_revision + 1
+    && result.etag === `"${result.value.hash}"` && sameConsentScope(actual, expected);
+}
 
 export const prepareResourceSelection = (productId: string, projectId: string, bindingId: string, etag: string,
   body: { workload_kind: 'lambda' | 'ecs'; resource_arn: string; telemetry_arn: string; manage_role: boolean; role_arn?: string }) =>

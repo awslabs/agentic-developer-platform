@@ -220,11 +220,12 @@ describe('DevOps simple setup', () => {
     const current = configuration('project-one'); const ref = reference('project-one', 'resource');
     const saved = { ...current, value: { ...current.value, settings: { ...current.value.settings, enabled: true, region: 'us-east-1',
       overrides: [{ field: 'region', value: 'us-east-1', reason: 'Workload region' }], devops: { ...current.value.settings.devops,
-        trigger_policies: [{ kind: 'manual', enabled: true, capability: 'investigation', resource_refs: [{ ...ref, record_id: 'arn:aws:lambda:us-east-1:111122223333:function:example-worker' }],
+        trigger_policies: [{ kind: 'manual', binding_id: 'binding-one', enabled: true, capability: 'investigation', resource_refs: [{ ...ref, record_id: 'arn:aws:lambda:us-east-1:111122223333:function:example-worker' }],
           telemetry_refs: [{ ...ref, record_type: 'telemetry', record_id: 'arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/example-worker:*' }] }],
       } } } };
     vi.mocked(getDevOpsConfiguration).mockResolvedValue(saved as never); vi.mocked(saveDevOpsConfiguration).mockResolvedValue(saved as never);
-    view(); expect(await screen.findByText('example-worker')).toBeVisible(); expect(screen.getByText('/aws/lambda/example-worker')).toBeVisible();
+    view(); expect(await screen.findByLabelText('Lambda function ARN')).toHaveValue('arn:aws:lambda:us-east-1:111122223333:function:example-worker');
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toHaveValue('arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/example-worker:*');
     await edit(); expect(screen.queryByText(/Resource setup requires a saved disabled/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(saveDevOpsConfiguration).toHaveBeenCalledOnce());

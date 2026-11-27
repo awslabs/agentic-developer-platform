@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import DevOpsActivationSetup from '@/pages/products/services/DevOpsActivationSetup';
-import { getDevOpsBindingOperation, getDevOpsConfiguration } from '@/services/l5Services';
+import { getDevOpsBindingOperation, getDevOpsConfiguration, saveDevOpsConfiguration } from '@/services/l5Services';
 import { listOwnerGrants } from '@/services/l5OwnerConsent';
 import * as api from '@/services/devOpsActivation';
 import * as setupApi from '@/services/l5SetupAgent';
@@ -15,7 +15,7 @@ vi.mock('@/services/l5SetupAgent', async importOriginal => ({ ...await importOri
 }));
 
 vi.mock('@/services/l5Services', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5Services')>(),
-  getDevOpsConfiguration: vi.fn(), getDevOpsBindingOperation: vi.fn() }));
+  getDevOpsConfiguration: vi.fn(), getDevOpsBindingOperation: vi.fn(), saveDevOpsConfiguration: vi.fn() }));
 vi.mock('@/services/l5OwnerConsent', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5OwnerConsent')>(), listOwnerGrants: vi.fn() }));
 vi.mock('@/services/devOpsActivation', async importOriginal => ({ ...await importOriginal<typeof import('@/services/devOpsActivation')>(),
   listResourceBindings: vi.fn(), readResourceBinding: vi.fn(), previewResourceConsent: vi.fn(), grantResourceConsent: vi.fn(),
@@ -356,5 +356,108 @@ describe('explicit DevOps resource and activation setup', () => {
     expect(screen.queryByText(/outcome is uncertain/)).not.toBeInTheDocument();
     expect(api.grantResourceConsent).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Load workload setup' })).toBeEnabled());
+  });
+});
+
+
+describe('editing an enabled investigation workload', () => {
+  const activeConfiguration = () => ({ ...current, value: { ...configuration, settings: {
+    ...api.buildActivation(configuration, binding, resources, policy, limits, Date.parse('2030-01-01T00:01:00Z')),
+    devops: { ...api.buildActivation(configuration, binding, resources, policy, limits, Date.parse('2030-01-01T00:01:00Z')).devops,
+      paused: true, browser_launch_policy: 'scoped_session' as const,
+      incident_sources: [{ source_id: 'old-alarm' }],
+    },
+  } } });
+  const newResource = 'arn:aws:lambda:us-east-1:123456789012:function:replacement';
+  const newLogs = 'arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/replacement:*';
+  const reviewChange = async () => {
+    fireEvent.change(screen.getByLabelText('Lambda function ARN'), { target: { value: newResource } });
+    fireEvent.change(screen.getByLabelText('CloudWatch log-group ARN ending in :*'), { target: { value: newLogs } });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Pause new investigations and reset alarm selections for this workload change' }));
+  };
+  it('shows saved values as editable fields before any discovery and preserves edits during discovery', async () => {
+    const configured = activeConfiguration();
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(configured);
+    render(<DevOpsActivationSetup productId="product" projectId="project" configuration={configured} onActivated={vi.fn()} />);
+    expect(screen.getByLabelText('Lambda function ARN')).toHaveValue(selection.resource_arn);
+    expect(screen.getByLabelText('Lambda function ARN')).toBeEnabled();
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toHaveValue(selection.telemetry_arn);
+    await reviewChange(); await read(); await click('Find Product workloads');
+    expect(api.discoverWorkloads).toHaveBeenCalledWith('product', 'project', 'binding');
+    expect(screen.getByLabelText('Lambda function ARN')).toHaveValue(newResource);
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toHaveValue(newLogs);
+    expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
+    expect(api.verifyResource).not.toHaveBeenCalled();
+  });
+  it('saves a disabled draft while retaining workspace, sign-in, pause and limits, then restores the unverified choices after reload', async () => {
+    const configured = activeConfiguration();
+    const onDraftSaved = vi.fn();
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(configured);
+    vi.mocked(saveDevOpsConfiguration).mockImplementation(async (_product, _project, body) => ({ value: {
+      ...configured.value, revision: 4, hash: 'draft-hash', settings: body as typeof configured.value.settings,
+    }, etag: '"draft-hash"' }));
+    const view = render(<DevOpsActivationSetup productId="product" projectId="project" configuration={configured} onActivated={vi.fn()} onDraftSaved={onDraftSaved} />);
+    await read(); await reviewChange(); await click('Save workload changes');
+    await waitFor(() => expect(onDraftSaved).toHaveBeenCalledTimes(1));
+    const saved = onDraftSaved.mock.calls[0][0];
+    expect(saved.value.settings.enabled).toBe(false);
+    expect(saved.value.settings.devops).toMatchObject({ incident_sources: [], trigger_policies: [], paused: true,
+      browser_launch_policy: 'scoped_session', hosting_connection_ref: configured.value.settings.devops.hosting_connection_ref });
+    expect(saved.value.settings.devops.access_policy_ref).toBeUndefined();
+    expect(saved.value.settings.limits).toEqual(configured.value.settings.limits);
+    expect(saved.value.settings.devops.accounts).toEqual(configuration.settings.devops.accounts);
+    expect(JSON.stringify(saved.value.settings)).not.toContain('replacement');
+    expect(api.verifyResource).not.toHaveBeenCalled();
+    expect(api.activateInvestigation).not.toHaveBeenCalled();
+    expect(api.grantResourceConsent).not.toHaveBeenCalled();
+    view.unmount(); vi.mocked(getDevOpsConfiguration).mockResolvedValue(saved);
+    render(<DevOpsActivationSetup productId="product" projectId="project" configuration={saved} onActivated={vi.fn()} />);
+    await read();
+    expect(screen.getByLabelText('Lambda function ARN')).toHaveValue(newResource);
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toHaveValue(newLogs);
+    expect(screen.getByRole('button', { name: 'Review resource consent scope' })).toBeEnabled();
+  });
+  it('reconciles a saved change after a lost response without submitting twice', async () => {
+    const configured = activeConfiguration();
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(configured);
+    vi.mocked(saveDevOpsConfiguration).mockRejectedValue({ status: 504 });
+    const onDraftSaved = vi.fn();
+    render(<DevOpsActivationSetup productId="product" projectId="project" configuration={configured} onActivated={vi.fn()} onDraftSaved={onDraftSaved} />);
+    await read(); await reviewChange(); await click('Save workload changes');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Workload change was not confirmed');
+    const receipt = JSON.parse(sessionStorage.getItem(storageKey)!).change as api.WorkloadChangeReceipt;
+    expect(receipt.state).toBe('pending');
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue({ value: { ...configured.value, revision: 4, hash: 'draft-hash', settings: receipt.body }, etag: '"draft-hash"' });
+    await read();
+    expect(onDraftSaved).toHaveBeenCalledTimes(1);
+    expect(saveDevOpsConfiguration).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(sessionStorage.getItem(storageKey)!).change.state).toBe('confirmed');
+  });
+  it('retains the original request key and body when retrying an uncommitted change', async () => {
+    const configured = activeConfiguration();
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(configured);
+    vi.mocked(saveDevOpsConfiguration).mockRejectedValue({ status: 503 });
+    render(<DevOpsActivationSetup productId="product" projectId="project" configuration={configured} onActivated={vi.fn()} />);
+    await read(); await reviewChange(); await click('Save workload changes');
+    await screen.findByRole('alert');
+    expect(screen.getByLabelText('Lambda function ARN')).toBeDisabled();
+    await read(); await click('Retry original workload change');
+    expect(saveDevOpsConfiguration).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(saveDevOpsConfiguration).mock.calls[1]).toEqual(vi.mocked(saveDevOpsConfiguration).mock.calls[0]);
+  });
+  it.each(['stale', 'foreign'])('does not save a %s workload change', async mode => {
+    const configured = activeConfiguration();
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(configured);
+    render(<DevOpsActivationSetup productId="product" projectId="project" configuration={configured} onActivated={vi.fn()} />);
+    await read(); await reviewChange();
+    if (mode === 'stale') vi.mocked(getDevOpsConfiguration).mockResolvedValue({ value: { ...configured.value, revision: 4, hash: 'changed' }, etag: '"changed"' });
+    else {
+      fireEvent.change(screen.getByLabelText('Lambda function ARN'), { target: { value: newResource.replace('123456789012', '999999999999') } });
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Pause new investigations and reset alarm selections for this workload change' }));
+    }
+    await click('Save workload changes');
+    await screen.findByRole('alert');
+    expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
+    expect(api.verifyResource).not.toHaveBeenCalled();
   });
 });

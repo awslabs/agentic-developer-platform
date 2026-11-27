@@ -28,6 +28,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
   const [panel, setPanel] = useState<'edit' | 'access' | 'workspace' | 'technical' | null>(null);
   const [accessRefresh, setAccessRefresh] = useState(0);
   const [activationNotice, setActivationNotice] = useState('');
+  const [workloadEdits, setWorkloadEdits] = useState(false);
   const [accessNotice, setAccessNotice] = useState('');
   const closePanel = () => { setPanel(null); setAccessRefresh(value => value + 1); };
   const [options, setOptions] = useState<DevOpsOptions | null>(null);
@@ -259,17 +260,19 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       </section>
       <div className="devops-capability-cards">
         <DevOpsCapabilityCard capability="investigation" status={loading ? 'Loading setup…' : revoked ? 'Access unavailable' : stale ? 'Refresh needed' : !configuration?.value.settings.enabled ? 'Needs setup' : configuration.value.settings.devops.paused ? 'Paused' : 'Setup saved'} attention={stale || revoked}>
-          {configuration?.value.settings.enabled && <DevOpsSavedSetup configuration={configuration.value} projectId={projectId} fields="workload" />}
           {!configuration && <p>Save shared AWS setup to select a workload and its logs.</p>}
           {activationNotice && <p className="devops-next-step">{activationNotice}</p>}
           {configuration && <DevOpsActivationSetup productId={productId} projectId={projectId} configuration={configuration}
+            onDraftChange={setWorkloadEdits}
+            onDraftSaved={current => { setConfiguration(current); setActivationNotice(''); setMessage('Workload change prepared. Load workload setup to verify and activate the new selection.'); void load(true).catch(() => undefined); }}
             showAgent={!configuration.value.settings.enabled} disabled={loading || saving || stale || revoked || operations?.workspace?.busy} onAttention={setActivationNotice} onActivated={(current, confirmedRevision) => {
               setConfiguration(current); setStale(true);
               setMessage(confirmedRevision && confirmedRevision !== current.value.revision
                 ? `Activation is confirmed in revision ${confirmedRevision}. Refresh and review current revision ${current.value.revision} before running Investigation.`
                 : 'Investigation setup is saved. Refresh setup and review owner permission before starting a run.');
             }} />}
-          {configuration && <fieldset disabled={Boolean(hasEdits || stale || loading || saving || revoked)} className="devops-card-run">
+          {configuration && <fieldset disabled={Boolean(hasEdits || workloadEdits || stale || loading || saving || revoked)} className="devops-card-run">
+            {workloadEdits && <p className="product-muted">Save and verify the workload change before starting an investigation.</p>}
             {hasEdits && <p className="product-muted">Save setup changes before starting an investigation.</p>}
             {operations?.viewLive}{operations?.runs}
           </fieldset>}
