@@ -67,6 +67,13 @@ and one GPU per replica; each model must fit that GPU. The adapter uses the
 upstream bounded default of one GPU evaluation at a time per replica. HTTP
 requests may queue; client concurrency does not imply concurrent GPU forwards.
 
+The profile owner can set `plan.workload.max_concurrency` to a positive integer
+on a configurable Strands profile. The renderer carries it into the reviewed
+server argv as `--max-concurrency`; omission preserves the default. The client
+request schema stays unchanged. Other configurable runtimes reject this setting.
+Higher concurrency allows overlapping evaluations but does not add batching or
+guarantee lower latency. Measure latency and GPU memory on the selected hardware.
+
 Clients use `POST /v1/systemone` with Strands state/questions payloads, not chat
 completions. Benchmark the actual decision responses and queueing latency on
 the selected hardware. Native launch, budget, networking and teardown paths

@@ -237,8 +237,9 @@ def test_profile_recipe_cannot_replace_existing_or_retarget(
         extend(environment, recipes)
 
 
+@pytest.mark.parametrize("concurrency", [None, 8])
 def test_strands_native_preview_uses_decision_adapter_and_replica_count(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, concurrency
 ):
     from app.services.registered_dispatch import approved_preview
     from app.services.proxy import create_deployment_manifest
@@ -249,6 +250,8 @@ def test_strands_native_preview_uses_decision_adapter_and_replica_count(
     arguments["profile"]["plan"]["serving_runtime"] = "strands-decider"
     arguments["model_options"]["serving_framework"] = "strands-decider"
     arguments["model_options"]["precision"] = "bf16"
+    if concurrency is not None:
+        arguments["profile"]["plan"]["workload"]["max_concurrency"] = concurrency
     from app.services.registered_profiles import render_registered_profiles
 
     arguments["profile_path"].write_text(
@@ -266,6 +269,11 @@ def test_strands_native_preview_uses_decision_adapter_and_replica_count(
         "/opt/adp-serving/strands.py",
     ]
     assert plan.data["serving_replicas"] == 1
+    argv = plan.data["workload"]["args"]
+    if concurrency is None:
+        assert "--max-concurrency" not in argv
+    else:
+        assert argv[argv.index("--max-concurrency") + 1] == str(concurrency)
     assert (
         CreateDeploymentRequest(
             name="decision-test",

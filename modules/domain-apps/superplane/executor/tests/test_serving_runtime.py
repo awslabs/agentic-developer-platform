@@ -223,7 +223,10 @@ def strands_options():
     )
 
 
-def test_strands_runtime_resolves_model_and_sizing_without_changing_capacity():
+@pytest.mark.parametrize("concurrency", [None, 8])
+def test_strands_runtime_resolves_model_and_sizing_without_changing_capacity(
+    concurrency,
+):
     profile = {
         "plan": {
             "serving_runtime": "strands-decider",
@@ -236,6 +239,8 @@ def test_strands_runtime_resolves_model_and_sizing_without_changing_capacity():
             },
         }
     }
+    if concurrency is not None:
+        profile["plan"]["workload"]["max_concurrency"] = concurrency
     resolved = resolve_serving_profile(
         profile, {"task": {"num_nodes": 2}}, strands_options()
     )
@@ -252,10 +257,38 @@ def test_strands_runtime_resolves_model_and_sizing_without_changing_capacity():
         "bfloat16",
         "--max-length",
         "2048",
-    ]
+    ] + ([] if concurrency is None else ["--max-concurrency", str(concurrency)])
+    assert "max_concurrency" not in workload
+    assert profile["plan"]["workload"].get("max_concurrency") == concurrency
+    assert resolved["plan"]["model_options"] == strands_options()
     assert workload["image"] == profile["plan"]["workload"]["image"]
     assert profile["plan"]["node_count"] == 4
     assert resolved["plan"]["node_count"] == 2
+
+
+@pytest.mark.parametrize("value", [None, True, 0, -1, 1.5, "8"])
+def test_installed_strands_concurrency_must_be_positive_integer(value):
+    profile = {
+        "plan": {
+            "serving_runtime": "strands-decider",
+            "node_count": 1,
+            "workload": {"kind": "serving", "port": 8000, "max_concurrency": value},
+        }
+    }
+    with pytest.raises(ValueError, match="positive integer"):
+        resolve_serving_profile(profile, {"task": {"num_nodes": 1}}, strands_options())
+
+
+def test_vllm_cannot_silently_ignore_installed_concurrency():
+    profile = {
+        "plan": {
+            "serving_runtime": "vllm",
+            "node_count": 1,
+            "workload": {"kind": "serving", "port": 8000, "max_concurrency": 8},
+        }
+    }
+    with pytest.raises(ValueError, match="requires Strands Decider"):
+        resolve_serving_profile(profile, {"task": {"num_nodes": 1}}, {})
 
 
 @pytest.mark.parametrize(

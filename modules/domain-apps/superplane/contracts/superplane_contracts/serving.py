@@ -67,7 +67,7 @@ def vllm_args(options, port):
     return args
 
 
-def strands_args(options, port):
+def strands_args(options, port, *, max_concurrency=None):
     """Strands v2 uses its decision engine on one device per replica."""
     validate_options(options, "strands-decider")
     if (
@@ -88,6 +88,10 @@ def strands_args(options, port):
     ]
     if options["max_model_len"] is not None:
         args += ["--max-length", str(options["max_model_len"])]
+    if max_concurrency is not None:
+        if type(max_concurrency) is not int or max_concurrency < 1:
+            raise ValueError("Strands max_concurrency must be a positive integer")
+        args += ["--max-concurrency", str(max_concurrency)]
     return args
 
 
@@ -117,7 +121,15 @@ def resolve_serving_profile(profile, handoff, options):
         raise ValueError("requested nodes exceed installed network capacity")
     runtime = installed["serving_runtime"]
     renderer = vllm_args if runtime == "vllm" else strands_args
-    args = renderer(options, plan["workload"]["port"])
+    runtime_options = {}
+    if "max_concurrency" in plan["workload"]:
+        concurrency = plan["workload"].pop("max_concurrency")
+        if runtime != "strands-decider":
+            raise ValueError("installed max_concurrency requires Strands Decider")
+        if type(concurrency) is not int or concurrency < 1:
+            raise ValueError("Strands max_concurrency must be a positive integer")
+        runtime_options["max_concurrency"] = concurrency
+    args = renderer(options, plan["workload"]["port"], **runtime_options)
     # An installed catalogue is the permitted envelope. Size against the choices
     # this request actually offers SkyPilot, retaining every selected fallback.
     # A one-GPU catalogue entry must not prohibit selecting a four-GPU instance.
