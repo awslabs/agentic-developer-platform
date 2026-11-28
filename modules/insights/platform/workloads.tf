@@ -18,8 +18,9 @@ resource "kubernetes_resource_quota_v1" "insights" {
       pods              = "4"
       "requests.cpu"    = "2"
       "requests.memory" = "4Gi"
-      "limits.cpu"      = "4"
-      "limits.memory"   = "8Gi"
+      # Two reader pods during rollout plus the existing 500m services/jobs.
+      "limits.cpu"    = "5"
+      "limits.memory" = "8Gi"
     }
   }
 }
