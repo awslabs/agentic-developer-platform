@@ -123,6 +123,13 @@ func checkExportEnvelope(observation Observation, envelope ExportPolicyEnvelope)
 
 func ExportAuthorizedPage(ctx context.Context, reader *sql.DB, cellID, batchID string, sources []Source,
 	after string, maxItems, maxBytes int, authority ExportAuthority) (AuthorizedExportPage, error) {
+	return exportAuthorizedPage(ctx, cellID, sources, maxBytes, authority, func() (ExportPage, error) {
+		return loadSealedPage(ctx, reader, cellID, batchID, sources, after, maxItems, maxBytes)
+	})
+}
+
+func exportAuthorizedPage(ctx context.Context, cellID string, sources []Source, maxBytes int,
+	authority ExportAuthority, load func() (ExportPage, error)) (AuthorizedExportPage, error) {
 	if authority == nil || !validEvidenceSources(sources) {
 		return AuthorizedExportPage{}, ErrUnauthorized
 	}
@@ -142,7 +149,7 @@ func ExportAuthorizedPage(ctx context.Context, reader *sql.DB, cellID, batchID s
 	if len(bySource) != len(sources) {
 		return AuthorizedExportPage{}, ErrUnauthorized
 	}
-	page, err := loadSealedPage(ctx, reader, cellID, batchID, sources, after, maxItems, maxBytes)
+	page, err := load()
 	if err != nil {
 		return AuthorizedExportPage{}, err
 	}

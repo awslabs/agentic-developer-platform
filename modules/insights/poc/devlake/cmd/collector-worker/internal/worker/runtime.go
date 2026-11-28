@@ -477,12 +477,15 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 		}
 	}
 	stage = "publication_pages"
+	export, err := collection.PrepareAuthorizedExport(batch, sources)
+	if err != nil {
+		return err
+	}
 	var pages []collection.AuthorizedExportPage
 	var cursor string
 	items, totalBytes := 0, 0
 	for {
-		page, err := collection.ExportAuthorizedPage(ctx, reader, continuation.CellID, receipt.BatchID,
-			sources, cursor, collection.MaxExportPageItems, collection.MaxExportPageBytes, gateway)
+		page, err := export.Page(ctx, cursor, collection.MaxExportPageItems, collection.MaxExportPageBytes, gateway)
 		if err != nil {
 			return err
 		}
