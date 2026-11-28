@@ -936,78 +936,114 @@ async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_cli
     item, setup = resource_setup, resource_setup.setup
     old_grant, _ = await begin_verification(test_client, db_session, item)
     assert await setup.worker.execute(setup.messages.pop())
-    response = await test_client.delete(setup.path + '/delegations/' + old_grant['delegation_id'], headers={'If-Match': '"1"'})
+    response = await test_client.delete(setup.path + "/delegations/" + old_grant["delegation_id"], headers={"If-Match": '"1"'})
     assert response.status_code == 200, response.text
-    binding = await db_session.get(Binding, (setup.tenant, item.operation['binding_id']), populate_existing=True)
+    binding = await db_session.get(Binding, (setup.tenant, item.operation["binding_id"]), populate_existing=True)
     owner_backend = GatewayConfigurationBackend(db_session, l5_owner)
     p, j = setup.fixture.product_id, setup.fixture.project_id
-    values = {k: item.selection[k] for k in ('workload_kind', 'resource_arn', 'telemetry_arn')}
-    values.update(binding_id=binding.binding_id, reader_mode='managed', access_profile='diagnostics')
-    evidence = [{'id': 'selected', 'kind': 'investigation_target', 'value': values},
-                {'id': 'deployment', 'kind': 'deployment', 'value': {'resource_arn': values['resource_arn'], 'exists': True}}]
-    selected = await prepare_execution(owner_backend, p, j, 'investigation', SetupExecutionInput(
-        mode='configure_access', expires_at=datetime.now(UTC) + timedelta(hours=1),
-        resource_access={**{k: values[k] for k in ('workload_kind', 'resource_arn', 'telemetry_arn')},
-                         'manage_role': True, 'diagnostic_access': True}), evidence)
-    assert selected['resource_selection']['replace_association'] == {'association_id': 'association-one', 'role_arn': item.selection['role_arn']}
-    resource = ResourceSelection(**selected['resource_selection'])
-    spec = managed_role_spec(resource, 'arn:aws:aidevops:us-east-1:123456789012:agentspace/new-space')
-    item.iam.get_role.return_value = {'Role': {'Arn': spec['role_arn'], 'AssumeRolePolicyDocument': spec['trust'], 'Tags': spec['tags']}}
-    item.iam.list_role_policies.return_value = {'PolicyNames': [spec['policy_name']]}
-    item.iam.get_role_policy.return_value = {'PolicyDocument': spec['policy']}
-    item.function.get_function_event_invoke_config.return_value = {'FunctionArn': resource.resource_arn}
+    values = {k: item.selection[k] for k in ("workload_kind", "resource_arn", "telemetry_arn")}
+    values.update(binding_id=binding.binding_id, reader_mode="managed", access_profile="diagnostics")
+    evidence = [
+        {"id": "selected", "kind": "investigation_target", "value": values},
+        {"id": "deployment", "kind": "deployment", "value": {"resource_arn": values["resource_arn"], "exists": True}},
+    ]
+    selected = await prepare_execution(
+        owner_backend,
+        p,
+        j,
+        "investigation",
+        SetupExecutionInput(
+            mode="configure_access",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            resource_access={
+                **{k: values[k] for k in ("workload_kind", "resource_arn", "telemetry_arn")},
+                "manage_role": True,
+                "diagnostic_access": True,
+            },
+        ),
+        evidence,
+    )
+    assert selected["resource_selection"]["replace_association"] == {"association_id": "association-one", "role_arn": item.selection["role_arn"]}
+    resource = ResourceSelection(**selected["resource_selection"])
+    spec = managed_role_spec(resource, "arn:aws:aidevops:us-east-1:123456789012:agentspace/new-space")
+    item.iam.get_role.return_value = {"Role": {"Arn": spec["role_arn"], "AssumeRolePolicyDocument": spec["trust"], "Tags": spec["tags"]}}
+    item.iam.list_role_policies.return_value = {"PolicyNames": [spec["policy_name"]]}
+    item.iam.get_role_policy.return_value = {"PolicyDocument": spec["policy"]}
+    item.function.get_function_event_invoke_config.return_value = {"FunctionArn": resource.resource_arn}
     trail = Mock()
-    trail.lookup_events.return_value = {'Events': []}
-    clients = {'devops-agent': setup.native, 'iam': item.iam, 'lambda': item.function, 'logs': item.logs, 'cloudtrail': trail}
-    monkeypatch.setattr(runtime_support, 'provider_session', lambda credentials, region: SimpleNamespace(client=lambda name, **kwargs: clients[name]))
+    trail.lookup_events.return_value = {"Events": []}
+    clients = {"devops-agent": setup.native, "iam": item.iam, "lambda": item.function, "logs": item.logs, "cloudtrail": trail}
+    monkeypatch.setattr(runtime_support, "provider_session", lambda credentials, region: SimpleNamespace(client=lambda name, **kwargs: clients[name]))
 
     def update_association(**kwargs):
-        assert kwargs['associationId'] == 'association-one'
-        item.association['configuration'] = kwargs['configuration']
-        setup.native.list_associations.side_effect = lambda **kwargs: {'associations': [deepcopy(item.association)]}
-        return {'association': item.association}
+        assert kwargs["associationId"] == "association-one"
+        item.association["configuration"] = kwargs["configuration"]
+        setup.native.list_associations.side_effect = lambda **kwargs: {"associations": [deepcopy(item.association)]}
+        return {"association": item.association}
 
     setup.native.update_association.side_effect = update_association
     secrets = Mock()
-    secrets.current_version_id.return_value = setup.fixture.reference['record_revision']
-    monkeypatch.setattr(l5_devops_access_policy, 'SecretsManagerHelper', lambda **_: secrets)
-    context = dict(schema_version='l5.setup-autofill.v1', context_id=str(uuid4()), capability='investigation',
-                   product_id=p, project_id=j, selection={}, current_values=values, evidence=evidence, execution=selected)
-    draft = SetupDraft(tenant_id=setup.tenant, draft_id=str(uuid4()), product_id=p, project_id=j, owner_id=l5_owner.user_id,
-                       service_id='devops', capability='investigation', revision=1, values=values, selection={},
-                       task={'request': {'persona': 'agent-task-gpt-l5-service-setup', 'inputs': {'l5_setup': context}},
-                             'execution': {'phase': 'discovering', 'effects': {}, 'configuration_hash': selected['configuration_hash']}})
+    secrets.current_version_id.return_value = setup.fixture.reference["record_revision"]
+    monkeypatch.setattr(l5_devops_access_policy, "SecretsManagerHelper", lambda **_: secrets)
+    context = dict(
+        schema_version="l5.setup-autofill.v1",
+        context_id=str(uuid4()),
+        capability="investigation",
+        product_id=p,
+        project_id=j,
+        selection={},
+        current_values=values,
+        evidence=evidence,
+        execution=selected,
+    )
+    draft = SetupDraft(
+        tenant_id=setup.tenant,
+        draft_id=str(uuid4()),
+        product_id=p,
+        project_id=j,
+        owner_id=l5_owner.user_id,
+        service_id="devops",
+        capability="investigation",
+        revision=1,
+        values=values,
+        selection={},
+        task={
+            "request": {"persona": "agent-task-gpt-l5-service-setup", "inputs": {"l5_setup": context}},
+            "execution": {"phase": "discovering", "effects": {}, "configuration_hash": selected["configuration_hash"]},
+        },
+    )
     db_session.add(draft)
     await db_session.commit()
-    scope = SimpleNamespace(db=db_session, draft=draft, context=context,
-                            backend=SimpleNamespace(actor=SetupReadOwner(setup.tenant, l5_owner.user_id, l5_owner.team_id)))
+    scope = SimpleNamespace(
+        db=db_session, draft=draft, context=context, backend=SimpleNamespace(actor=SetupReadOwner(setup.tenant, l5_owner.user_id, l5_owner.team_id))
+    )
     backend = SetupExecutionBackend(scope, AsyncMock(return_value=scope), SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())))
-    document = {k: context[k] for k in ('schema_version', 'context_id', 'capability')}
-    document.update(values=values, sources={k: 'selected' for k in values}, notes=[])
+    document = {k: context[k] for k in ("schema_version", "context_id", "capability")}
+    document.update(values=values, sources={k: "selected" for k in values}, notes=[])
     journal = await plan(scope, document)
     journal = await advance(scope, backend, journal)
-    assert journal['phase'] == 'configuring'
+    assert journal["phase"] == "configuring"
     journal = await advance(scope, backend, journal)
-    assert journal['phase'] == 'verifying'
-    assert (await advance(scope, backend, journal))['phase'] == 'verifying'
+    assert journal["phase"] == "verifying"
+    assert (await advance(scope, backend, journal))["phase"] == "verifying"
     assert len(setup.messages) == 1
     assert await setup.worker.execute(setup.messages.pop())
     journal = await advance(scope, backend, journal)
-    assert journal['phase'] == 'ready', journal
-    assert journal['effects']['consent_closed']
-    grant = await db_session.get(CredentialServiceDelegation, journal['effects']['delegation']['delegation_id'], populate_existing=True)
+    assert journal["phase"] == "ready", journal
+    assert journal["effects"]["consent_closed"]
+    grant = await db_session.get(CredentialServiceDelegation, journal["effects"]["delegation"]["delegation_id"], populate_existing=True)
     assert grant.revoked_at is not None
-    assert journal['effects']['access_policy']['observations']['cloudtrail_events_sampled'] == 0
+    assert journal["effects"]["access_policy"]["observations"]["cloudtrail_events_sampled"] == 0
     trail.lookup_events.assert_called_once()
     setup.native.update_association.assert_called_once()
     setup.native.associate_service.assert_called_once()  # Original association only.
     setup.native.create_backlog_task.assert_not_called()
-    current = await test_client.get(setup.path + '/configuration')
-    assert current.json()['hash'] == selected['configuration_hash'] and current.json()['settings']['enabled'] is False
-    policies = [json.loads(call.kwargs['session_policy']) for call in setup.assumed.call_args_list]
-    assert all(len(json.dumps(policy, separators=(',', ':'))) <= 2048 for policy in policies)
+    current = await test_client.get(setup.path + "/configuration")
+    assert current.json()["hash"] == selected["configuration_hash"] and current.json()["settings"]["enabled"] is False
+    policies = [json.loads(call.kwargs["session_policy"]) for call in setup.assumed.call_args_list]
+    assert all(len(json.dumps(policy, separators=(",", ":"))) <= 2048 for policy in policies)
     for policy in policies:
-        for statement in policy['Statement']:
-            if statement['Effect'] == 'Allow' and statement['Resource'] == '*':
-                    actions = statement['Action'] if isinstance(statement['Action'], list) else [statement['Action']]
-                    assert set(actions) <= {'aidevops:ListAgentSpaces', 'cloudtrail:LookupEvents'}
+        for statement in policy["Statement"]:
+            if statement["Effect"] == "Allow" and statement["Resource"] == "*":
+                actions = statement["Action"] if isinstance(statement["Action"], list) else [statement["Action"]]
+                assert set(actions) <= {"aidevops:ListAgentSpaces", "cloudtrail:LookupEvents"}

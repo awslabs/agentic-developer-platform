@@ -24,7 +24,8 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
   }
   const skill = readFileSync(new URL('./skills/l5-setup/SKILL.md', import.meta.url), 'utf8');
   const devopsSkill = readFileSync(new URL('./skills/l5-service-devops-agent/SKILL.md', import.meta.url), 'utf8');
-  const procedure = readFileSync(new URL(`./skills/l5-service-devops-agent/references/${capabilityGuides[context.capability]}`, import.meta.url), 'utf8');
+  const guide = context.execution?.mode === 'configure_access' ? 'diagnostic-access.md' : capabilityGuides[context.capability];
+  const procedure = readFileSync(new URL(`./skills/l5-service-devops-agent/references/${guide}`, import.meta.url), 'utf8');
   const research = [1, 2].includes(context.discovery?.version ?? 0);
   const maxReads = context.discovery?.version === 2 ? context.discovery.max_reads ?? 32 : 8;
   if (!Number.isInteger(maxReads) || maxReads < 8 || maxReads > 64) throw new InvalidAgentOutputError('Invalid setup inspection limit');
@@ -41,7 +42,7 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
     inspection: research ? { tool: 'l5_setup.inspect', invocation: 'inspect_response' } : null,
     execution: context.execution ? { tool: 'l5_setup.execute', mode: context.execution.mode, invocation: 'host_after_validated_setup' } : null,
   };
-  const executionProcedure = context.execution
+  const executionProcedure = context.execution?.mode === 'configure_and_test'
     ? readFileSync(new URL('./skills/l5-service-devops-agent/references/task-setup.md', import.meta.url), 'utf8') : '';
   const system = `${skill}\n${devopsSkill}\n${procedure}\n${executionProcedure}\n`
     + `Verified host capabilities for this Task: ${JSON.stringify(hostCapabilities)}\n`

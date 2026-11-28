@@ -238,8 +238,14 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
     )
     if selection.diagnostic_access:
         # Never put Resource:* beside the function/log actions above.
-        policy["Statement"].append({"Effect": "Allow", "Action": "cloudtrail:LookupEvents", "Resource": "*",
-                                    "Condition": {**condition, **selection.conditions()["cloudtrail:LookupEvents"]}})
+        policy["Statement"].append(
+            {
+                "Effect": "Allow",
+                "Action": "cloudtrail:LookupEvents",
+                "Resource": "*",
+                "Condition": {**condition, **selection.conditions()["cloudtrail:LookupEvents"]},
+            }
+        )
         # One common expiry deny is equivalent to repeating the same strict
         # expiry on every allow and keeps the inline STS policy below 2,048
         # characters. No allow's action/resource/other conditions are widened.
@@ -247,6 +253,7 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
             statement["Condition"].pop("DateLessThan")
             if not statement["Condition"]:
                 statement.pop("Condition")
-        policy["Statement"].append({"Effect": "Deny", "Action": "*", "Resource": "*",
-                                    "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": expires_at.isoformat()}}})
+        policy["Statement"].append(
+            {"Effect": "Deny", "Action": "*", "Resource": "*", "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": expires_at.isoformat()}}}
+        )
     return json.dumps(policy, separators=(",", ":"))

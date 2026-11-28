@@ -25,21 +25,37 @@ async def prepare_access(backend, configuration, version, binding, request, evid
         reject("setup_access_requires_disabled_managed_selection")
     if version.settings["devops"].get("paused"):
         reject("investigation_paused")
-    if not any(e["kind"] == "investigation_target" and all(e["value"].get(k) == getattr(selected, k)
-               for k in ("workload_kind", "resource_arn", "telemetry_arn")) for e in evidence):
+    if not any(
+        e["kind"] == "investigation_target"
+        and all(e["value"].get(k) == getattr(selected, k) for k in ("workload_kind", "resource_arn", "telemetry_arn"))
+        for e in evidence
+    ):
         reject("setup_execution_workload_changed")
-    if await backend.db.scalar(select(Run.run_id).where(
-        Run.tenant_id == configuration.tenant_id, Run.configuration_id == configuration.configuration_id,
-        Run.binding_id == binding.binding_id, Run.state.not_in(TERMINAL)).limit(1)):
+    if await backend.db.scalar(
+        select(Run.run_id)
+        .where(
+            Run.tenant_id == configuration.tenant_id,
+            Run.configuration_id == configuration.configuration_id,
+            Run.binding_id == binding.binding_id,
+            Run.state.not_in(TERMINAL),
+        )
+        .limit(1)
+    ):
         reject("setup_wait_for_active_investigation")
-    prepared = await backend.devops_resource_selection(configuration.product_id, configuration.project_id,
-                                                       binding.binding_id, selected.model_dump(), f'"{version.hash}"')
+    prepared = await backend.devops_resource_selection(
+        configuration.product_id, configuration.project_id, binding.binding_id, selected.model_dump(), f'"{version.hash}"'
+    )
     return {
-        "mode": "configure_access", "expires_at": request.expires_at.isoformat(),
-        "configuration_id": configuration.configuration_id, "configuration_revision": version.revision,
-        "configuration_hash": version.hash, "binding_id": binding.binding_id,
-        "binding_generation": binding.generation, "binding_revision": binding.revision,
-        "resource_arn": selected.resource_arn, "resource_selection": prepared["resource_selection"],
+        "mode": "configure_access",
+        "expires_at": request.expires_at.isoformat(),
+        "configuration_id": configuration.configuration_id,
+        "configuration_revision": version.revision,
+        "configuration_hash": version.hash,
+        "binding_id": binding.binding_id,
+        "binding_generation": binding.generation,
+        "binding_revision": binding.revision,
+        "resource_arn": selected.resource_arn,
+        "resource_selection": prepared["resource_selection"],
         "installation_inputs": prepared["installation_inputs"],
     }
 
@@ -50,9 +66,12 @@ async def plan_access(scope, document):
     await no_active_runs(scope)
     selected = scope.context["execution"]["resource_selection"]
     values = document["values"]
-    if (any(values.get(k) != selected[k] for k in ("workload_kind", "resource_arn", "telemetry_arn"))
-            or values.get("reader_mode") != "managed" or "role_arn" in values
-            or (values.get("access_profile") == "diagnostics") != selected.get("diagnostic_access", False)):
+    if (
+        any(values.get(k) != selected[k] for k in ("workload_kind", "resource_arn", "telemetry_arn"))
+        or values.get("reader_mode") != "managed"
+        or "role_arn" in values
+        or (values.get("access_profile") == "diagnostics") != selected.get("diagnostic_access", False)
+    ):
         reject("setup_execution_access_changed")
     journal = deepcopy(scope.draft.task["execution"])
     if journal.get("plan"):
@@ -74,11 +93,22 @@ async def advance_access(scope, backend, journal):
     p, j = scope.context["product_id"], scope.context["project_id"]
     key = "setup-access-" + scope.context["context_id"]
     if journal["phase"] == "authorizing":
-        arguments = dict(binding_id=selected["binding_id"], for_control=True,
-                         control_action="devops_resource_verification", resource_selection=selected["resource_selection"])
+        arguments = dict(
+            binding_id=selected["binding_id"],
+            for_control=True,
+            control_action="devops_resource_verification",
+            resource_selection=selected["resource_selection"],
+        )
         preview = await delegation_scope(backend, p, j, "devops", **arguments)
-        grant = await authorize(backend, p, j, "devops", GrantRequest(**arguments, scope_digest=preview["scope_digest"],
-                                expires_at=aware(selected["expires_at"])), key + "-grant", f'"{selected["configuration_hash"]}"')
+        grant = await authorize(
+            backend,
+            p,
+            j,
+            "devops",
+            GrantRequest(**arguments, scope_digest=preview["scope_digest"], expires_at=aware(selected["expires_at"])),
+            key + "-grant",
+            f'"{selected["configuration_hash"]}"',
+        )
         journal["effects"]["delegation"] = grant
         journal.update(phase="configuring", message="Access authorized for the exact reviewed workload. Installing and verifying its reader.")
         await persist(scope, journal)
@@ -86,10 +116,19 @@ async def advance_access(scope, backend, journal):
     if journal["phase"] == "configuring":
         # Same key/body/ETag after a lost response; start_binding reconciles its
         # retained intent before checking a changed binding revision.
-        operation = await backend.start_binding(p, j, "devops", {
-            "action": "check", "configuration_revision": selected["configuration_revision"],
-            "binding_id": selected["binding_id"], "resource_selection": selected["resource_selection"],
-        }, key, f'"{selected["binding_revision"]}"')
+        operation = await backend.start_binding(
+            p,
+            j,
+            "devops",
+            {
+                "action": "check",
+                "configuration_revision": selected["configuration_revision"],
+                "binding_id": selected["binding_id"],
+                "resource_selection": selected["resource_selection"],
+            },
+            key,
+            f'"{selected["binding_revision"]}"',
+        )
         journal["effects"]["resource_verification"] = {"operation_id": operation.operation_id}
         journal.update(phase="verifying", message="AWS reader verification is running. Waiting for the original operation.")
         await persist(scope, journal)
@@ -123,7 +162,10 @@ async def advance_access(scope, backend, journal):
         if journal.get("verification_failure"):
             journal["error"] = journal["verification_failure"]
         journal["phase"] = "access_failed" if journal.get("verification_failure") else "ready"
-        journal["message"] = ("Reader verification failed; the original operation and exact gaps are retained."
-                              if journal.get("error") else "Workload reader and selected diagnostic reads verified. No investigation was started.")
+        journal["message"] = (
+            "Reader verification failed; the original operation and exact gaps are retained."
+            if journal.get("error")
+            else "Workload reader and selected diagnostic reads verified. No investigation was started."
+        )
         await persist(scope, journal)
     return journal

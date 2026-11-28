@@ -180,8 +180,9 @@ async def test_unknown_test_outcome_keeps_same_operation_key(monkeypatch):
 
     operation = AsyncMock(side_effect=HTTPException(409, detail={"code": "alarm_test_outcome_unknown"}))
     monkeypatch.setattr(alarms, "operate", operation)
-    scope = SimpleNamespace(context={"product_id": "p", "project_id": "j", "context_id": "context",
-                                     "execution": {"mode": "configure_and_test", "binding_id": "binding"}})
+    scope = SimpleNamespace(
+        context={"product_id": "p", "project_id": "j", "context_id": "context", "execution": {"mode": "configure_and_test", "binding_id": "binding"}}
+    )
     journal = {"phase": "testing", "effects": {}, "configuration_revision": 7, "alarm_arn": "arn:alarm:example"}
     for _ in range(2):
         with pytest.raises(HTTPException):

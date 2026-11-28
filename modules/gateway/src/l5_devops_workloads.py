@@ -143,9 +143,14 @@ async def prepare(backend, product_id, project_id, binding_id, body, if_match):
                 "aws_region": selection.region,
                 "connection_role_name": selection.setup_role_arn.rsplit("/", 1)[-1],
                 "reader_scope": spec["tags"][0]["Value"],
-                "workload": {"kind": selection.workload_kind, "resource_arn": selection.resource_arn,
-                             "telemetry_arn": selection.telemetry_arn, "native_space_id": binding.native_resource_ref["record_id"],
-                             "diagnostic_access": selection.diagnostic_access, "replace_association": selection.replace_association is not None},
+                "workload": {
+                    "kind": selection.workload_kind,
+                    "resource_arn": selection.resource_arn,
+                    "telemetry_arn": selection.telemetry_arn,
+                    "native_space_id": binding.native_resource_ref["record_id"],
+                    "diagnostic_access": selection.diagnostic_access,
+                    "replace_association": selection.replace_association is not None,
+                },
             }
             if spec
             else None
