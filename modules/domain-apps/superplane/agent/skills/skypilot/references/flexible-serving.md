@@ -19,7 +19,10 @@ the actual provider/region/market selected, without losing the overall goal.
    --workload-kind serving --json`. Choose installed runtime-compatible profiles
    for the requested providers and markets. Read actual provider quota evidence
    and current workspace commitments when selecting capacity; a catalog entry or
-   dry-run is not available GPU capacity. Read each selected provider's execution
+   dry-run is not available GPU capacity. For AWS, run the main skill's
+   `aws_capacity_check.py` before the parent preview: check each independent
+   child's candidate size, and combined demand for children sharing a region.
+   Read each selected provider's execution
    reference: [AWS](aws-hybrid-issue-execution.md) or [Nebius](nebius-issue-execution.md).
    Follow [registered access and node preparation](node-preparation.md) before any
    child launch; use the namespace credential for management workspaces and the

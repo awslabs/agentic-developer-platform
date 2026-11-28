@@ -687,6 +687,7 @@ def test_installed_asset_manifest_and_helper_run_from_selected_package(
         "personas/superplane-researcher.md",
         "skills/skypilot/SKILL.md",
         "skills/skypilot/scripts/capacity_task.py",
+        "skills/skypilot/scripts/aws_capacity_check.py",
         "skills/skypilot/scripts/grouped_serving.py",
         "skills/skypilot/scripts/workspace_kubeconfig.py",
         "skills/skypilot/scripts/hybrid_node.py",
@@ -755,6 +756,20 @@ def test_installed_asset_manifest_and_helper_run_from_selected_package(
         check=True,
     )
     assert "--progress-file" in helper.stdout
+    quota_helper = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(installed / "skills/skypilot/scripts/aws_capacity_check.py"),
+            "--help",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "--account-id" in quota_helper.stdout
+    assert "--instance" in quota_helper.stdout
 
 
 def test_core_only_package_has_no_superplane_assets(tmp_path: Path) -> None:

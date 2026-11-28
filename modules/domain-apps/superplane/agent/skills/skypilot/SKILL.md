@@ -109,6 +109,27 @@ YAML. Source-only work does not authorize live commands.
 
 ## Let SkyPilot select machines
 
+Before proposing AWS capacity or asking for its approval, run the read-only
+`scripts/aws_capacity_check.py` through the registered AWS connection. Supply
+candidate instance types and counts from discovery, the actual account, purchase
+market and any allowed regions. Omit regions to inspect all enabled regions.
+This applies to inference, training and batch workloads alike. For example:
+
+```sh
+adp-cred assume --service aws --label "$CONNECTION_LABEL" --exec \
+  python /app/skills/skypilot/scripts/aws_capacity_check.py \
+  --account-id "$ACCOUNT_ID" --market spot --instance p5.48xlarge:1
+```
+
+Check independent children separately; pass multiple `--instance` arguments when
+checking their combined demand in one region. The JSON reports regional vCPU
+limits, existing instances/open Spot requests, requested vCPUs and any shortfall.
+Prefer placements with observed headroom. Missing permissions or unsupported
+families are `unknown`, never zero usage or a reason to retry blindly. Report the
+specific gap without introducing a new approval step or changing quotas. A
+positive report is advisory: Spot availability, concurrent requests and unfilled
+fleet targets can still prevent a launch. SkyPilot keeps placement ownership.
+
 For a model request, record the model parameter count, weight precision, KV
 cache per 1024 context tokens per concurrent request, context length, expected
 concurrency, runtime overhead and each acceptable GPU's usable memory. The
