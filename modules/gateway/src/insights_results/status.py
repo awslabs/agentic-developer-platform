@@ -155,8 +155,7 @@ async def read_source_status(
                 raise HTTPException(503, detail={"code": "status_unavailable"}) from None
             # Native exports have no repository binding or collector job. Policy
             # enablement is known; do not invent an admission/freshness receipt.
-            rows.append(feed_status(selection, None, None, enabled=True, authorized=True,
-                                    interval_seconds=policy.interval_seconds, now=now))
+            rows.append(feed_status(selection, None, None, enabled=True, authorized=True, interval_seconds=policy.interval_seconds, now=now))
             continue
         if (
             not isinstance(selection, dict)
