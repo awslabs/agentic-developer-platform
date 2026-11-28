@@ -274,11 +274,16 @@ async def test_original_join_prepare_ready_and_delete(allocation):
         {"Key": "ActivationIds", "Values": ["original-activation"]}
     ]
     calls.clear()
+    assert not await nodes.prepare(provider, 0)  # labels are a separate poll
+    calls.clear()
     assert await nodes.prepare(provider, 0)
-    assert sum(
-        method == "GET" and path.startswith("/api/v1/nodes/")
-        for method, path, _ in calls
-    ) == 1
+    assert (
+        sum(
+            method == "GET" and path.startswith("/api/v1/nodes/")
+            for method, path, _ in calls
+        )
+        == 1
+    )
     instance = {
         "InstanceId": receipt["instance_id"],
         "SuperplaneRegion": "us-east-1",
@@ -359,12 +364,20 @@ async def test_original_finalize_observation_prepares_before_gpu_readiness(
     )
     row = {"operation_kind": "finalize-node-0", "idempotency_key": "original-finalize"}
     result = {"managed_node_id": node["metadata"]["name"]}
+
+    async def poll():
+        provider._node_preparation_attempted = False
+        provider._node_documents = {}
+        return await nebius_execution.observe(provider, row, "SUCCEEDED", result)
+
     node["status"]["allocatable"]["nvidia.com/gpu"] = "0"
-    assert await nebius_execution.observe(provider, row, "SUCCEEDED", result) is None
+    assert await poll() is None  # labels
     assert any(c[0] == "PATCH" for c in calls)
+    assert await poll() is None  # certificates checked
+    assert await poll() is None  # GPU is not ready
     provider.context.runtime.observe.assert_not_awaited()
     node["status"]["allocatable"]["nvidia.com/gpu"] = "1"
-    assert await nebius_execution.observe(provider, row, "SUCCEEDED", result) is True
+    assert await poll() is True
     provider.context.runtime.observe.assert_awaited_once()
     assert sum(c[0] == "PATCH" for c in calls) == 1
 
@@ -574,6 +587,7 @@ async def test_pending_serving_csr_is_read_individually_before_approval(
     allocation, serving_request, monkeypatch, fault
 ):
     provider, _, _ = allocation
+    assert not await nodes.prepare(provider, 0)  # apply labels first
     # Typed Kubernetes LIST items omit their own TypeMeta. Individual GETs carry it.
     listed = {
         k: deepcopy(v)
@@ -616,7 +630,7 @@ async def test_pending_serving_csr_is_read_individually_before_approval(
             await nodes.prepare(provider, 0)
         assert not any(method == "PUT" for method, _, _ in calls)
     else:
-        assert await nodes.prepare(provider, 0)
+        assert not await nodes.prepare(provider, 0)  # approval yields to next poll
         assert [(method, url) for method, url, _ in calls] == [
             ("GET", path + "?limit=129"),
             ("GET", path + "/csr-original"),
@@ -753,6 +767,93 @@ async def test_late_serving_csr_after_observed_finalize_is_approved_once(
     await invoke()
     assert len(approvals) == 1
     provider.context.runtime.observe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_finalize_drains_csr_backlog_within_each_request_budget(
+    finalized_execution, serving_request, monkeypatch
+):
+    from harness_jobs.execution import CallOutcome
+    from app.services import nebius_execution as neo
+    from app.services import direct_execution
+    from app.routers.proxy import direct_capacity_response
+
+    provider, node, calls, _, _, invoke = finalized_execution
+    # Start before labels/finalize, with the seven CSRs seen in the failed run.
+    node["metadata"]["labels"].pop("superplane.ai/capacity")
+    node["metadata"]["labels"].pop("superplane.ai/workspace")
+    provider.plan.data["max_gpus_per_node"] = 1
+    outcome = SimpleNamespace(outcome=None)
+    monkeypatch.setattr(neo, "read_call", AsyncMock(return_value=outcome))
+
+    async def completed(**kwargs):
+        outcome.outcome = kwargs["outcome"]
+
+    provider.context.runtime.observe.side_effect = completed
+    original = nodes.request
+    path = "/apis/certificates.k8s.io/v1/certificatesigningrequests"
+    pending = {}
+    for index in range(7):
+        csr = deepcopy(serving_request)
+        csr["metadata"].update(name=f"csr-{index}", uid=f"csr-uid-{index}")
+        pending[f"csr-{index}"] = csr
+    elapsed, mutations = 0, []
+
+    async def request(ctx, method, url, **kwargs):
+        nonlocal elapsed
+        # Model measured authorization/transport overhead without a slow test.
+        # The old all-at-once implementation exceeds 25 seconds on this backlog.
+        elapsed += 2
+        if elapsed >= 25:
+            raise TimeoutError("simulated request deadline")
+        if method in {"PATCH", "PUT"}:
+            mutations.append((method, url))
+        if url == path + "?limit=129":
+            return httpx.Response(200, json={"items": list(pending.values())})
+        if url.startswith(path + "/"):
+            name = url.removeprefix(path + "/").split("/")[0]
+            if method == "PUT":
+                pending[name] = deepcopy(kwargs["body"])
+            return httpx.Response(200, json=pending[name])
+        return await original(ctx, method, url, **kwargs)
+
+    monkeypatch.setattr(nodes, "request", request)
+
+    async def execution(*args):
+        return await invoke()
+
+    monkeypatch.setattr(direct_execution, "execute", execution)
+    for poll in range(10):
+        elapsed, mutations = 3, []  # allow fixed setup overhead on every request
+        result = await direct_capacity_response(None, None, None, None, None)
+        assert elapsed < 25
+        assert len(mutations) <= 1
+        assert result["requests"][0]["observed"] is (poll == 9)
+    assert outcome.outcome is CallOutcome.SUCCEEDED
+    assert all(
+        csr["status"]["conditions"][0]["type"] == "Approved" for csr in pending.values()
+    )
+    provider.context.runtime.observe.assert_awaited_once()
+    assert "_node_documents" not in provider.meta
+    # A later request must read the live Node again; request data cannot leak.
+    node["metadata"]["uid"] = "replacement"
+    with pytest.raises(OperationRefused, match="Node authority unavailable"):
+        await invoke()
+
+
+@pytest.mark.asyncio
+async def test_late_preparation_rotates_one_original_node_per_poll(
+    finalized_execution, monkeypatch
+):
+    provider, _, _, rows, _, invoke = finalized_execution
+    rows.append(
+        {**rows[0], "operation_kind": "finalize-node-1", "idempotency_key": "second"}
+    )
+    prepare = AsyncMock(return_value=True)
+    monkeypatch.setattr(nodes, "prepare", prepare)
+    for _ in range(4):
+        await invoke()
+    assert [call.args[1] for call in prepare.await_args_list] == [0, 1, 0, 1]
 
 
 @pytest.mark.asyncio

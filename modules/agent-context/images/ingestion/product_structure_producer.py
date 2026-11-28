@@ -9,6 +9,7 @@ import time
 from capability_plan import ProducerReceipt, hash_source
 from isolated_runner import IsolatedParserRunner
 from parser_manifest import ResourceLimits
+from parser_transport import MAX_OUTPUT_BYTES
 from parser_capability import Authorizer, FetchCapability, ParseCapability, PublishCapability
 from product_structure import MAX_RECORDS, source_bundles, structure_records
 from product_publication_pages import MAX_RECORDS as MAX_PAGED_RECORDS, publish
@@ -16,6 +17,7 @@ from product_parser_backend import ProductParserBackend
 from scip_structure_wire import StructuralSCIPReader
 from scip_indexer import _consolidate_languages, detect_languages
 from scope import asset_storage_prefix, parse_scope_from_env
+from source_snapshot import regular_source_snapshot
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +29,7 @@ class ProductJobAuthorizer(Authorizer):
         self.asset = job["registry_asset_id"]
         self.attempt = job["ingestion_attempt_id"]
         self.invocation = self.attempt
-        self.deadline = min(int(budget_seconds), 3600)
+        self.deadline = min(int(budget_seconds), 7200)
         self.expires = time.time() + self.deadline
 
     def _bind(self, asset_id, attempt_id):
@@ -41,11 +43,13 @@ class ProductJobAuthorizer(Authorizer):
 
     def issue_parse(self, asset_id, attempt_id, *, source_dir="", output_dir="", allowed_languages=None):
         return ParseCapability(**self._bind(asset_id, attempt_id), source_dir=source_dir,
-                               output_dir=output_dir, allowed_languages=allowed_languages or [], deadline_seconds=self.deadline)
+                               output_dir=output_dir, allowed_languages=allowed_languages or [], deadline_seconds=self.deadline,
+                               output_bytes_max=MAX_OUTPUT_BYTES)
 
     def issue_publish(self, asset_id, attempt_id, **kwargs):
         return PublishCapability(**self._bind(asset_id, attempt_id),
-                                 allowed_prefixes=[f"scip/{asset_id}/"], expires_at=self.expires)
+                                 allowed_prefixes=[f"scip/{asset_id}/"], expires_at=self.expires,
+                                 max_publish_bytes=MAX_OUTPUT_BYTES)
 
 
 def produce_structure(
@@ -70,20 +74,25 @@ def produce_structure(
         raise ValueError("Product structural source is not the admitted snapshot")
     if budget_seconds <= 0:
         raise ValueError("Product structural budget exhausted")
-    backend = ProductParserBackend(timeout=min(int(budget_seconds), 3600))
+    backend = ProductParserBackend(timeout=min(int(budget_seconds), 7200))
     runner = IsolatedParserRunner(backend=backend, authorizer=ProductJobAuthorizer(job, budget_seconds))
-    parsed = runner.run(snapshot, job["source"], allowed_languages=["python", "typescript", "javascript"],
-                        asset_id=job["registry_asset_id"], attempt_id=job["ingestion_attempt_id"],
-                        resource_limits=ResourceLimits(deadline_seconds=min(int(budget_seconds), 3600)))
+    with regular_source_snapshot(snapshot) as (parser_source, omitted_links):
+        if hash_source(parser_source) != source_hash:
+            raise ValueError("Product parser source differs from admitted regular files")
+        expected = set(_consolidate_languages([
+            language for language in detect_languages(parser_source)
+            if language in {"python", "typescript", "javascript"}
+        ]))
+        log.info("Product structure: parsing regular source files; omitted %d symlink aliases", len(omitted_links))
+        parsed = runner.run(parser_source, job["source"], allowed_languages=["python", "typescript", "javascript"],
+                            asset_id=job["registry_asset_id"], attempt_id=job["ingestion_attempt_id"],
+                            resource_limits=ResourceLimits(deadline_seconds=min(int(budget_seconds), 7200),
+                                                           output_bytes_max=MAX_OUTPUT_BYTES))
     try:
         if parsed.status != "complete" or not parsed.scip_files:
             raise ValueError("Isolated Product structural parsing unavailable: " + parsed.status)
         # Recompute expected families from the admitted source. An old parser's
         # overall status can incorrectly report complete after one indexer dies.
-        expected = set(_consolidate_languages([
-            language for language in detect_languages(snapshot)
-            if language in {"python", "typescript", "javascript"}
-        ]))
         manifest = parsed.output_manifest
         if (not expected or manifest is None or manifest.status != "complete"
                 or len(manifest.languages) != len(expected)
@@ -134,6 +143,9 @@ def produce_structure(
         )
         if not records:
             raise ValueError("No supported Product structural records")
+        if omitted_links:
+            for record in records:
+                record["coverage"].update(status="partial", omitted_source_symlinks=len(omitted_links))
         log.info("Product structure: publishing %d records", len(records))
         header = {
             "source_revision": plan["source_revision"],

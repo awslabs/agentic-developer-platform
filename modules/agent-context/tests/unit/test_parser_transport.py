@@ -133,10 +133,14 @@ def test_compressed_transfer_round_trip_preserves_bytes_and_decompressed_bounds(
     assert export(output, second, len(source)) == receipt
 
 
-def test_product_backend_transfers_compressed_source_and_result(tmp_path):
+@pytest.mark.parametrize('lost_replies', [0, 2, 3])
+def test_product_backend_transfers_compressed_source_and_result(tmp_path, monkeypatch, lost_replies):
     from types import SimpleNamespace
     from product_parser_backend import ProductParserBackend
     from parser_manifest import compute_tree_digest
+    from job_client import IngestionControlUnavailable
+
+    monkeypatch.setattr('product_parser_backend.time.sleep', lambda _: None)
 
     source, stage, inputs, parsed, result = [tmp_path / name for name in ('source', 'stage', 'inputs', 'parsed', 'result')]
     for directory in (source, stage, inputs, parsed, result):
@@ -149,16 +153,23 @@ def test_product_backend_transfers_compressed_source_and_result(tmp_path):
                                source_digest=compute_tree_digest(str(source)), allowed_languages=['python'],
                                resource_limits=SimpleNamespace(deadline_seconds=30, output_bytes_max=512 * 1024 * 1024))
     state = {}
+    stages = []
+    launches = []
 
     def call(name, arguments):
         if name == 'parser.start':
+            launches.append(name)
             state['descriptor'] = {**arguments, 'manifest': {key: getattr(manifest, key) for key in ('asset_id', 'attempt_id', 'invocation_id', 'source_digest')}}
             return {'manifest': state['descriptor']['manifest']}
         if name == 'parser.status':
             return {'status': 'complete' if (stage / 'ready').exists() else 'staging'}
         if name == 'parser.stage':
             import base64
-            return receive(stage, arguments['offset'], base64.b64decode(arguments['data']))
+            stages.append(arguments.copy())
+            result = receive(stage, arguments['offset'], base64.b64decode(arguments['data']))
+            if len(stages) <= lost_replies:
+                raise IngestionControlUnavailable('Ingestion operation refused (503)')
+            return result
         if name == 'parser.finalize':
             assert (stage / 'source.tar').read_bytes().startswith(b'\x1f\x8b')
             finalize(stage, admitted, inputs, state['descriptor'])
@@ -171,6 +182,17 @@ def test_product_backend_transfers_compressed_source_and_result(tmp_path):
             return {'offset': arguments['offset'], 'data': base64.b64encode((tmp_path / 'result.tar').read_bytes()[arguments['offset']:]).decode()}
         raise AssertionError(name)
 
-    assert ProductParserBackend(timeout=30, call=call).run(manifest, str(source), str(result)) == 0
+    backend = ProductParserBackend(timeout=30, call=call)
+    if lost_replies == 3:
+        with pytest.raises(IngestionControlUnavailable):
+            backend.run(manifest, str(source), str(result))
+        assert len(stages) == 3
+        assert not list(result.iterdir())
+        assert not (stage / 'ready').exists()
+        return
+    assert backend.run(manifest, str(source), str(result)) == 0
+    assert launches == ['parser.start']
+    assert len(stages) == lost_replies + 1
+    assert all(arguments == stages[0] for arguments in stages)
     assert (admitted / 'main.py').read_bytes() == (source / 'main.py').read_bytes()
     assert (result / 'fixture.scip').read_bytes() == (parsed / 'fixture.scip').read_bytes()

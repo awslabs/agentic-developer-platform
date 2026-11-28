@@ -37,7 +37,8 @@ def assert_reviewed_instance_source(
     if git("ls-files", "--others", "--exclude-standard", "-z", "--", INSTANCE_PATH):
         raise AssertionError("Untracked instance sources found")
 
-    # The only reviewed exception is this optional, final envFrom reference.
+    # Reviewed exceptions: optional credential preparation and native placement
+    # for the reconciler's private AWS dependencies (PR #10690).
     # Reconstruct it from the fixed RC11 bytes: no other manifest field, mode,
     # Terraform file or new source is exempted from the original boundary.
     original = git("show", f"{reconciler_baseline}:{RECONCILER_PATH}")
@@ -56,7 +57,24 @@ def assert_reviewed_instance_source(
         raise AssertionError("Reviewed RC11 reconciler envFrom anchor changed")
     if git("diff", "--summary", "--no-renames", baseline, "--", RECONCILER_PATH):
         raise AssertionError("Reviewed reconciler file type, mode or existence changed")
-    if (repo / RECONCILER_PATH).read_bytes() != original.replace(anchor, reviewed, 1):
+    placement_anchor = b"    spec:\n      serviceAccountName: gitlab-home-reconciler\n"
+    placement = (b"    spec:\n"
+                 b"      # Credential refresh needs private AWS endpoints on the native node network.\n"
+                 b"      nodeSelector:\n"
+                 b"        karpenter.sh/nodepool: general-purpose\n"
+                 b"      serviceAccountName: gitlab-home-reconciler\n")
+    if original.count(placement_anchor) != 1:
+        raise AssertionError("Reviewed reconciler placement anchor changed")
+    expected = original.replace(anchor, reviewed, 1).replace(placement_anchor, placement, 1)
+    metadata_anchor = b"  template:\n    metadata:\n      labels:\n"
+    protected_metadata = (b"  template:\n    metadata:\n"
+                          b"      annotations:\n"
+                          b'        karpenter.sh/do-not-disrupt: "true"\n'
+                          b"      labels:\n")
+    if expected.count(metadata_anchor) != 1:
+        raise AssertionError("Reviewed reconciler template metadata changed")
+    expected = expected.replace(metadata_anchor, protected_metadata, 1)
+    if (repo / RECONCILER_PATH).read_bytes() != expected:
         raise AssertionError("Reconciler differs from the exact reviewed optional credential-preparation reference")
 
 
@@ -181,6 +199,8 @@ class InstanceBoundaryRejectionTests(unittest.TestCase):
              b"name: adp-gitlab-credential-preparation\n                optional: false"),
             (b"          env:\n", b"            - secretRef:\n                name: extra\n          env:\n"),
             (b"replicas: 1", b"replicas: 2"),
+            (b"karpenter.sh/nodepool: general-purpose", b"karpenter.sh/nodepool: other"),
+            (b'karpenter.sh/do-not-disrupt: "true"', b'karpenter.sh/do-not-disrupt: "false"'),
             (b"serviceAccountName: gitlab-home-reconciler", b"serviceAccountName: another-role"),
             (b"image: REPLACE_WITH_GATEWAY_IMAGE", b"image: another-image"),
             (b"allowPrivilegeEscalation: false", b"allowPrivilegeEscalation: true"),

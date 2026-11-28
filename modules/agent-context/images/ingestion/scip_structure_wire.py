@@ -10,7 +10,7 @@ from pathlib import Path
 
 from scip_indexer import _scip_fields
 
-MAX_INPUT_BYTES = 512 * 1024 * 1024
+MAX_INPUT_BYTES = 1024 * 1024 * 1024
 
 
 def _varint(value):

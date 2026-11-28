@@ -555,6 +555,21 @@ def test_question_relevance_precedes_unrelated_guide_under_output_bound():
     assert bounds["truncated"]
 
 
+def test_guide_heading_selects_calculation_and_persistence_before_raw_excerpts():
+    base = {"source_id": "coach", "kind": "guide", "native_revision": "r", "analyzed_revision": "r", "evidence": [{"version_id": "v"}], "coverage": {}}
+    calculation = {**base, "_retrieval_title": "Mastery and Readiness Calculation",
+                   "text": "Concept mastered: correct answers on two distinct calendar days. Domain mastery is the average concept score."}
+    persistence = {**base, "_retrieval_title": "Progress Model",
+                   "text": "Progress is saved to localStorage and optionally to a connected JSON file."}
+    raw = {**base, "kind": "indexed_passage", "text": "Learner progress and readiness. app/build.py builds dist/coach.html."}
+    other = {**base, "source_id": "a-research", "text": "Twenty-five years of progress. Learner experience and instructional guidance."}
+    body = product_explain.ExplainRequest(question="How does learner progress become mastery and readiness, and where is it saved?", max_items=3)
+    chosen, _ = product_explain._bound_claims([raw, other, persistence, calculation], body, 8192)
+    assert [claim["text"] for claim in chosen] == [calculation["text"], other["text"], persistence["text"]]
+    assert all("_retrieval_title" not in claim for claim in chosen)
+    assert chosen[0]["evidence"] == calculation["evidence"]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stored_available", [True, False])
 async def test_search_guard_preserved_while_current_stored_evidence_remains_readable(monkeypatch, stored_available):
@@ -579,3 +594,25 @@ async def test_search_guard_preserved_while_current_stored_evidence_remains_read
         assert collect.await_args.kwargs == {"lock": True}
         assert access.await_count == 2
     assert search.await_count == 1
+
+
+def test_specific_repository_workflow_beats_long_generic_pipeline():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r", "evidence": [{"version_id": "v"}], "coverage": {}}
+    overview = {**base, "_retrieval_title": "Source Ingestion Pipeline",
+                "text": "A repository becomes Product knowledge. " + "The legacy pipeline uses global indexes and shared storage. " * 60}
+    product = {**base, "_retrieval_title": "Product-Scoped Registered Repo Ingestion",
+               "text": "The registered worker validates the source revision and publishes search embeddings, structure and guides."}
+    background = [{**base, "text": f"Product knowledge {index} describes platform services and deployment."} for index in range(6)]
+    body = product_explain.ExplainRequest(question="How does a connected repository become searchable Product Knowledge?", max_items=1)
+    chosen, _ = product_explain._bound_claims([overview, *background, product], body, 8192)
+    assert chosen[0]["text"] == product["text"]
+
+
+def test_action_inflections_find_access_workflow_without_rewriting_evidence():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r", "evidence": [{"version_id": "v"}], "coverage": {}}
+    overview = {**base, "text": "Clients use the platform to manage Product data and inspect current service state."}
+    access = {**base, "_retrieval_title": "ACL Enforcement and Retrieval",
+              "text": "The reader verifies caller membership before it loads the retained publication."}
+    body = product_explain.ExplainRequest(question="How do clients retrieve Product data and enforce access?", max_items=1)
+    chosen, _ = product_explain._bound_claims([overview, access], body, 8192)
+    assert chosen == [{key: value for key, value in access.items() if key != "_retrieval_title"}]

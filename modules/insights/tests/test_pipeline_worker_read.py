@@ -35,7 +35,7 @@ class AuthorityOpener:
     def __call__(self, request, timeout):
         self.calls += 1
         with open(self.log_path, "a") as log:
-            log.write(json.dumps({"call": self.calls, "pid": os.getpid(), "timeout": timeout}) + "\n")
+            log.write(json.dumps({"call": self.calls, "pid": os.getpid(), "timeout": timeout, "url": request.full_url}) + "\n")
         if self.calls >= self.delay_at:
             time.sleep(self.delay)
         if request.full_url.endswith("/auth/me"):
@@ -65,9 +65,10 @@ class WorkerReadTest(unittest.IsolatedAsyncioTestCase):
             "start": WINDOW["start"], "end": WINDOW["end"], "source": [SOURCE_KEY, test_pipeline_reader.JENKINS_KEY], "limit": 2,
         }
 
-    async def request(self, opener):
+    async def request(self, opener, **router_options):
         app = FastAPI()
-        app.include_router(pipeline_runtime.pipeline_router("https://gateway.example", self.storage, "example-bucket", opener=opener))
+        publication_gateway = router_options.pop("publication_gateway", "https://gateway.example")
+        app.include_router(pipeline_runtime.pipeline_router(publication_gateway, self.storage, "example-bucket", opener=opener, **router_options))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://worker.test") as client:
             return await client.get("/internal/v1/pipelines/read", params=self.params, headers={"Authorization": "Bearer example-token"})
 
@@ -78,6 +79,18 @@ class WorkerReadTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.02)
         with self.assertRaises(ProcessLookupError):
             os.kill(process_id, 0)
+
+    async def test_internal_publication_origin_does_not_replace_https_reader_authority(self):
+        response = await self.request(
+            AuthorityOpener(self.log_path),
+            publication_gateway="http://bedrockgateway.adp-gateway.svc.cluster.local",
+            read_gateway_url="https://gateway.example",
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item["native_id"] for item in response.json()["items"]], ["7", "8"])
+        calls = [json.loads(line) for line in Path(self.log_path).read_text().splitlines()]
+        self.assertTrue(calls)
+        self.assertTrue(all(call["url"].startswith("https://gateway.example/") for call in calls))
 
     def test_worker_rejects_invalid_named_limit_at_startup(self):
         with patch.dict(os.environ, {"INSIGHTS_PIPELINE_QUERY_TIMEOUT_SECONDS": "31"}):
@@ -95,6 +108,30 @@ class WorkerReadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(revoked.status_code, 404)
         self.assertNotIn("native_id", revoked.text)
         self.assertEqual(self.storage.writes, before)
+
+    async def test_ongoing_feed_keys_are_validated_and_read_from_published_bytes(self):
+        from insights.pipelines import publisher
+        from test_pipeline_publication import MemoryStorage, source_page
+        source = publisher._source_key({**json.loads(SOURCE_KEY), "FeedMode": "pipeline.runs.v1", "BindingGeneration": 2})
+        page = source_page()[0]
+        binding = page["page"]["items"][0]["observation"]["binding"]
+        self.assertEqual(binding["generation"], 2)
+        self.storage = MemoryStorage()
+        data, manifest = publisher.project_batch(
+            [page], tenant_id="example-tenant", project_id="example-project", cell_id="example-cell",
+            generation=2, window=WINDOW, observed_at=WINDOW["end"], source_keys=[source],
+            source_bindings={source: binding},
+        )
+        publisher.store_projected_batch(self.storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        publisher.publish_version(self.storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        self.params["source"] = [source]
+        response = await self.request(AuthorityOpener(self.log_path))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item["native_id"] for item in response.json()["items"]], ["7"])
+        for change in ({"BindingGeneration": True}, {"BindingGeneration": 0}, {"FeedMode": "repository.deployments.v1"}):
+            self.params["source"] = [publisher._source_key({**json.loads(source), **change})]
+            denied = await self.request(AuthorityOpener(self.log_path))
+            self.assertEqual(denied.status_code, 404, denied.text)
 
     async def test_deadline_includes_authentication_initial_and_release_authority(self):
         for delay_at in (1, 2, 6):

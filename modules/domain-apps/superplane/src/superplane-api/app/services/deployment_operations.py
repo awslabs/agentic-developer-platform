@@ -373,7 +373,9 @@ async def teardown_destination(
         db, org_id, workspace_id, deployment_id, workload_kind=workload_kind
     )
     original = stored_preview(intent)
-    if is_registered_aws_request(original.request.parameters):
+    from superplane_executor.registered_target import is_registered_request
+
+    if is_registered_request(original.request):
         from app.services.registered_dispatch import registered_destination
 
         destination, _ = await registered_destination(
@@ -455,7 +457,6 @@ async def delete(
 ):
     from app.operation_activation import require_admission_enabled
 
-    require_admission_enabled()
     owner = composition(request)
     if body is None or not body.approval_id or not body.plan_revision:
         raise ProvisioningRefused(
@@ -477,6 +478,9 @@ async def delete(
         deployment_id,
         body,
         workload_kind=workload_kind,
+    )
+    require_admission_enabled(
+        execution_mode=review.request.parameters.get("registered_execution_mode")
     )
     await admit_controller_deployment(
         owner,

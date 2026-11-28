@@ -161,3 +161,78 @@ def test_generation_reads_planned_runtime_and_rejects_unsupplied_citation(tmp_pa
         assert "Returns the stored result" in guide.markdown
         assert guide.omitted_files == 33
     assert len(calls) == (3 if outside_topic else 2)
+
+
+def test_discovery_includes_tests_without_admitting_dependencies_or_fixture_trees(tmp_path):
+    from guide_sources import discover
+
+    paths = ["src/runtime.py", "tests/test_runtime.py", "src/__tests__/runtime.test.ts", "tests/fixtures/generated.py", "node_modules/lib/index.js"]
+    for path in paths:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("source = 1\n")
+    inventory, total = discover(str(tmp_path))
+    assert set(inventory) == set(paths[:3])
+    assert total == 5
+
+
+def test_plan_corrects_missing_test_evidence_within_original_file_budget(tmp_path):
+    from guide_sources import plan_topics
+
+    inventory = ["src/runtime.py", "tests/test_runtime.py"]
+    calls = []
+
+    def request(prompt, content, tokens):
+        calls.append(json.loads(content))
+        paths = inventory[:1] if len(calls) == 1 else inventory
+        return json.dumps({"topics": [{"title": "Runtime and verification", "paths": paths}]})
+
+    assert plan_topics(str(tmp_path), inventory, True, request)[0]["paths"] == inventory
+    assert len(calls) == 2 and "test evidence" in calls[1]["correction_required"]
+    assert calls[1]["files"] == inventory
+
+
+def test_large_test_inventory_cannot_displace_runtime_sources(tmp_path):
+    from guide_sources import discover
+
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    for index in range(10001):
+        (tests / f"test_{index}.py").write_text("assert True\n")
+    runtime = tmp_path / "modules" / "service" / "src" / "runtime.py"
+    runtime.parent.mkdir(parents=True)
+    runtime.write_text("def retrieve(): return result\n")
+    inventory, total = discover(str(tmp_path))
+    assert total == 10002 and len(inventory) == 10000
+    assert inventory[0] == "modules/service/src/runtime.py"
+    assert any(path.startswith("tests/") for path in inventory)
+
+
+def test_long_workflow_keeps_product_paragraph_separately_cited(tmp_path):
+    from guide_adapters import build_sections
+
+    (tmp_path / "runtime.py").write_text("".join(f"step{n} = {n}\n" for n in range(20)))
+    product = "Product path: clone, embeddings, then documentation. " + " ".join(f"[source](runtime.py#L{n})" for n in range(1, 7))
+    legacy = "Legacy path: separate global storage. " + " ".join(f"[source](runtime.py#L{n})" for n in range(7, 14))
+    result = build_sections(str(tmp_path), "## Ingestion\n" + product + "\n\n" + legacy,
+                            source_id="asset", source_revision="revision", producer_version="markdown-v1", configuration_revision=1)
+    assert [s["body"] for s in result["sections"]] == [product, legacy]
+    assert [len(s["citations"]) for s in result["sections"]] == [6, 7]
+    assert result["coverage"]["omitted_uncited_sections"] == 0
+    assert result["sections"][0]["citations"][-1]["end"] <= result["sections"][1]["citations"][0]["start"]
+
+
+def test_passage_boundaries_preserve_code_fences_and_uncited_context():
+    from guide_adapters import _guide_passages
+
+    code = "```python\nfirst()\n\nsecond()\n```"
+    prose = "Context for the workflow.\n\n" + code + "\n\nObserved call [source](runtime.py#L1).\n\n" + "Trailing context."
+    assert _guide_passages(prose) == [prose]
+
+
+def test_passage_keeps_cited_introduction_with_its_following_steps():
+    from guide_adapters import _guide_passages
+
+    introduction = "Generation [source](runtime.py#L1). Steps:"
+    steps = "\n".join(f"{n}. Step [source](runtime.py#L{n + 1})." for n in range(1, 7))
+    assert _guide_passages(introduction + "\n\n" + steps) == [introduction + "\n\n" + steps]

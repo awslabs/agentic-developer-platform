@@ -335,6 +335,9 @@ func (gateway *Gateway) Export(ctx context.Context, receipt Result) (ExportConti
 
 func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey string) (collection.Job, error) {
 	gateway.Contexts = nil
+	// Poll reuses the Gateway; JSON decoding leaves omitted fields untouched.
+	// A fresh claim must not inherit another job's cursor or feed mode.
+	gateway.Claim = Claim{}
 	if tenant == "" || jobID == "" || claimKey == "" {
 		return collection.Job{}, ErrWork
 	}

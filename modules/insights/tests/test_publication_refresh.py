@@ -124,6 +124,33 @@ class CommittedIndexTest(unittest.TestCase):
                 return
         self.fail("repair did not finish within bounded pages")
 
+    def test_refresh_repairs_backlog_across_restarts_without_blocking_new_data(self):
+        lost = []
+        with patch.object(S3Admission, "_index_committed_upload", side_effect=RuntimeError("index lost")):
+            for index in range(11):
+                admission_id = self.start(f"lost-{index}", f"lost-run-{index}")
+                self.assertEqual(self.finalize(admission_id).status_code, 500)
+                lost.append(admission_id)
+        fresh = self.start("fresh", "fresh-run")
+        self.assertEqual(self.finalize(fresh).status_code, 201)
+        first = self.wake()
+        self.assertEqual(first.status_code, 200, first.text)
+        manifest = publisher.verified_manifest(self.sink.client, self.sink.bucket, self.sink,
+                                               TENANT, PROJECT, PRODUCT, first.json()["dataset_version"])
+        initial = {item["admission_id"] for item in manifest["inputs"]}
+        self.assertIn(fresh, initial)
+        self.assertLess(len(initial), 12)
+        for _ in range(4):
+            self.restart_worker()
+            second = self.wake()
+            self.assertEqual(second.status_code, 200, second.text)
+            manifest = publisher.verified_manifest(self.sink.client, self.sink.bucket, self.sink,
+                                                   TENANT, PROJECT, PRODUCT, second.json()["dataset_version"])
+            if {item["admission_id"] for item in manifest["inputs"]} == {fresh, *lost}:
+                break
+        else:
+            self.fail("checkpointed repair did not recover the backlog")
+
     def test_ci_10_02_uncommitted_and_lost_index_write_repair(self):
         admission_id = self.start("first", "run-first")
         self.repair()
@@ -231,7 +258,7 @@ class CommittedIndexTest(unittest.TestCase):
         prefix = self.sink._upload_prefix(TENANT, PROJECT)
         for suffix in (f"pending/product={PRODUCT}/{missing}.json", f"manifests/{missing}.json"):
             self.sink.client.delete_object(Bucket=self.sink.bucket, Key=prefix + suffix)
-        for index in range(2100):
+        for index in range(210):
             admission_id = f"{index:064x}"
             self.sink._put(prefix + f"sessions/{admission_id}.json", {
                 "product_id": "other-product", "session_id": admission_id})

@@ -175,7 +175,9 @@ class IssueNebiusProvider(Provider):
             "org_id": lease.org_id,
             "workspace_id": lease.workspace_id,
             "allocation_id": context.original.request.parameters["allocation_id"],
-            "operation_id": lease.operation_id,
+            "operation_id": context.original.request.parameters.get(
+                "controller_source_operation_id", lease.operation_id
+            ),
             "cluster_name": plan.cluster_name,
         }
         self.meta = {}
@@ -185,10 +187,22 @@ class IssueNebiusProvider(Provider):
         async with self.domain_pool.acquire() as connection:
             raw = await connection.fetchval(
                 "SELECT observation FROM controller_execution_accounting WHERE operation_id=$1 AND org_id::text=$2 AND workspace_id::text=$3",
-                self.scope["operation_id"],
+                self.context.record.operation_id,
                 self.scope["org_id"],
                 self.scope["workspace_id"],
             )
+            if (
+                raw is None
+                and self.scope["operation_id"] != self.context.record.operation_id
+            ):
+                # The new approved teardown owns its own journal and lease.
+                # Retain only the fenced source's original resource identities.
+                raw = await connection.fetchval(
+                    "SELECT observation FROM controller_execution_accounting WHERE operation_id=$1 AND org_id::text=$2 AND workspace_id::text=$3",
+                    self.scope["operation_id"],
+                    self.scope["org_id"],
+                    self.scope["workspace_id"],
+                )
         if isinstance(raw, str):
             raw = json.loads(raw)
         self.meta = (raw or {}).get(self.metadata_key, {})
@@ -205,7 +219,7 @@ class IssueNebiusProvider(Provider):
             async with self.domain_pool.acquire() as connection:
                 await connection.execute(
                     "INSERT INTO controller_execution_accounting(operation_id,org_id,workspace_id,observation) VALUES($1,$2::text::uuid,$3::text::uuid,$4::json) ON CONFLICT(operation_id) DO UPDATE SET observation=(controller_execution_accounting.observation::jsonb || EXCLUDED.observation::jsonb)::json",
-                    self.scope["operation_id"],
+                    self.context.record.operation_id,
                     self.scope["org_id"],
                     self.scope["workspace_id"],
                     json.dumps({self.metadata_key: self.meta}),
@@ -442,6 +456,8 @@ class IssueNebiusProvider(Provider):
         }
         self.meta["nodes"][str(index)] = result
         await self.save()
+        if hasattr(self, "_node_documents"):
+            self._node_documents[name] = node
         # Preparation can use this same fresh, validated read. Do not persist
         # the document or reuse it across execution requests.
         return (result, node) if include_document else result
@@ -502,7 +518,15 @@ class NebiusFinalizer(Finalizer):
             operation.grant.lease, operation.request.parameters["allocation_id"]
         )
         bykind = {c["operation_kind"]: c["idempotency_key"] for c in calls}
-        launch = frozenset({bykind["launch"]}) if "launch" in bykind else frozenset()
+        removal = operation.request.action == "teardown"
+        launch_key = "delete_cluster" if removal else "launch"
+        launch = (
+            frozenset({bykind[launch_key]}) if launch_key in bykind else frozenset()
+        )
+
+        def node_call(index):
+            return bykind[("cleanup-node-" if removal else "join-node-") + str(index)]
+
         for kind, provider_id, region in self.provider.retained_resources():
             ref = plan.resource_reference(kind, provider_id, region)
             resources.setdefault(
@@ -521,7 +545,7 @@ class NebiusFinalizer(Finalizer):
                         "aws",
                         ref,
                         "hybrid_activation",
-                        frozenset({bykind[f"join-node-{i}"]}),
+                        frozenset({node_call(i)}),
                     ),
                 )
         for i, node in self.provider.meta.get("nodes", {}).items():
@@ -533,7 +557,7 @@ class NebiusFinalizer(Finalizer):
                     "aws",
                     ref,
                     "kubernetes_node",
-                    frozenset({bykind[f"join-node-{i}"]}),
+                    frozenset({node_call(i)}),
                 ),
             )
         # Cleanup can learn a managed node's name after a failed join without
@@ -548,7 +572,7 @@ class NebiusFinalizer(Finalizer):
                     "aws",
                     ref,
                     "kubernetes_node",
-                    frozenset({bykind[f"join-node-{i}"]}),
+                    frozenset({node_call(i)}),
                 ),
             )
         for i, s in self.provider.meta.get("steps", {}).items():
@@ -557,7 +581,13 @@ class NebiusFinalizer(Finalizer):
                 resources.setdefault(
                     ref,
                     AllocationResource(
-                        ref, "aws", ref, "gateway_binding", frozenset({bykind[i]})
+                        ref,
+                        "aws",
+                        ref,
+                        "gateway_binding",
+                        frozenset(
+                            {node_call(i.rsplit("-", 1)[1]) if removal else bykind[i]}
+                        ),
                     ),
                 )
         return resources
@@ -1132,6 +1162,8 @@ async def execute(context, action, *, provider_type=None):
         client=httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False),
     )
     provider = (provider_type or IssueNebiusProvider)(context, sky, plan)
+    provider._node_documents = {}
+    provider._node_preparation_attempted = False
     finalizer = provider.finalizer()
     try:
         async with context.owner.operation_connect() as lock:
@@ -1249,6 +1281,7 @@ async def execute(context, action, *, provider_type=None):
                     if (
                         action is None
                         and finalized_nodes
+                        and not provider._node_preparation_attempted
                         and not context.record.is_terminal
                         and not getattr(context, "settled", False)
                         and not any(
@@ -1264,8 +1297,15 @@ async def execute(context, action, *, provider_type=None):
                         )
                     ):
                         await context.verify(require_active=True)
-                        for index in finalized_nodes:
-                            await prepare(provider, index)
+                        # Rotate the late-CSR check across original nodes. Do
+                        # not multiply preparation work by the allocation size.
+                        cursor = provider.meta.get("node_preparation_cursor", 0)
+                        index = finalized_nodes[cursor % len(finalized_nodes)]
+                        await prepare(provider, index)
+                        provider.meta["node_preparation_cursor"] = (cursor + 1) % len(
+                            finalized_nodes
+                        )
+                        await provider.save()
                     node_observations = {
                         "node_observations": await observe_nodes(provider)
                     }
@@ -1442,6 +1482,7 @@ async def submit(provider, action):
         )
     await context.verify()
     if kind == "delete_cluster":
+        rows = await context.journal(source=True)
         require(
             any(row["operation_kind"] == "launch" for row in rows),
             "Original launch has not been attempted",
@@ -2037,8 +2078,18 @@ async def observe(provider, row, status, result):
             if context.target.get("membership_credential") is not None:
                 from app.services.management_nodes import prepare
 
-                if not await prepare(provider, int(kind.rsplit("-", 1)[1])):
+                if getattr(provider, "_node_preparation_attempted", False):
                     return
+                step = provider.meta["steps"][kind]
+                if not step.get("node_prepared"):
+                    if await prepare(provider, int(kind.rsplit("-", 1)[1])):
+                        step["node_prepared"] = True
+                        await provider.save()
+                    # Routing/readiness gets its own poll, including when no
+                    # certificate needed approval. Original UID checks remain
+                    # fresh there; late CSRs are handled after finalization.
+                    return
+                provider._node_preparation_attempted = True
             if "remote_pod_cidr" in plan.hybrid:
                 require(
                     context.target.get("membership_credential") is not None,

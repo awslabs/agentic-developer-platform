@@ -122,6 +122,8 @@ def generate_snapshot_guide(*, snapshot: str, source_revision: str, source_hash:
         "Source content lines have explicit N: prefixes. Cite those original line numbers, never count the excerpts or cite unseen lines. "
         "When legacy/global and Product-scoped branches coexist, distinguish them and explain the requested Product path. "
         "Explain only the requested topic. Do not repeat repository introductions in each topic. "
+        "When tests are supplied, select at most 3 representative tests in a concise section titled for the workflow tested. "
+        "Name each test, the behavior asserted and where to change it, with citations; do not imply the selection is exhaustive. "
         "Do not append source dumps. When files or ranges are omitted, explain the relevant coverage gap without guessing."
     )
     for topic_index, topic in enumerate(topics, 1):
@@ -192,6 +194,52 @@ def _source_span(snapshot: Path, path: str, first: int, last: int):
             "excerpt": excerpt}
 
 
+def _guide_passages(prose):
+    """Keep cited paragraphs selectable without discarding an oversized section.
+
+    Code fences and tables remain intact. A single large block is retained;
+    these boundaries never truncate prose or manufacture a source citation.
+    """
+    blocks, lines, fence = [], [], None
+    for line in prose.splitlines(keepends=True):
+        delimiter = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if delimiter:
+            token = delimiter[1]
+            if fence is None:
+                fence = token
+            elif token[0] == fence[0] and len(token) >= len(fence):
+                fence = None
+        lines.append(line)
+        if not fence and not line.strip():
+            blocks.append("".join(lines).strip())
+            lines = []
+    if lines:
+        blocks.append("".join(lines).strip())
+    passages, current = [], ""
+    for block in filter(None, blocks):
+        candidate = current + "\n\n" + block if current else block
+        citations = {(c[1], c[2], c[3]) for c in citations_in(candidate)}
+        if (current and list(citations_in(current)) and not current.rstrip().rstrip("*").endswith(":")
+                and (len(candidate) > 2000 or len(citations) > 6)):
+            passages.append(current)
+            current = block
+        else:
+            current = candidate
+    if current:
+        if not list(citations_in(current)) and passages:
+            passages[-1] += "\n\n" + current
+        else:
+            passages.append(current)
+    return passages
+
+
+def _guide_section_passages(markdown):
+    for title, prose in split_guide_sections(markdown):
+        passages = _guide_passages(prose)
+        for index, passage in enumerate(passages, 1):
+            yield (f"{title} ({index})" if len(passages) > 1 else title), passage
+
+
 def build_sections(snapshot: str, markdown: str, *, source_id: str,
                    source_revision: str, producer_version: str,
                    configuration_revision: int) -> dict:
@@ -203,7 +251,7 @@ def build_sections(snapshot: str, markdown: str, *, source_id: str,
     """
     sections = []
     omitted = 0
-    for title, prose in split_guide_sections(markdown):
+    for title, prose in _guide_section_passages(markdown):
         citations = []
         excerpts = []
         for match in citations_in(prose):

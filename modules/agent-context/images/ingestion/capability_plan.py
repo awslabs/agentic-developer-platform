@@ -47,7 +47,7 @@ def run_selected(snapshot: str, plan: dict, tracker, producers: dict | None = No
     configuration = plan["configuration"]
     selected = configuration["capabilities"]
     limits = configuration["limits"]
-    deadline = time.monotonic() + min(int(limits["compute_seconds"]), 3600)
+    deadline = time.monotonic() + min(int(limits["compute_seconds"]), 7200)
     source_hash = hash_source(snapshot)
     if checkpoint_for is None:
         import job_client

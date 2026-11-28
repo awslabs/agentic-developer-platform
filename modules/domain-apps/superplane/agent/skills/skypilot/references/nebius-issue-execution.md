@@ -44,8 +44,10 @@ operation or invent another request ID. Retain the original provider request IDs
    Node UIDs for every requested node. Interleave independent children while
    preserving each node's action order. Start independent serving replicas on the
    first usable nodes; a coupled multi-node batch job waits for all its ranks.
-5. Apply the returned approved workload in the registered namespace. Record its
-   original Job/Pod UIDs and verify its placement on those exact node UIDs. Use
+5. Apply the returned approved workload in the registered namespace. Poll the
+   execution endpoint at least every five minutes during image pulls,
+   model loading and testing; these GETs keep the existing execution lease alive.
+   Record its original Job/Pod UIDs and verify placement on those exact node UIDs. Use
    actual `kubectl logs` and `kubectl exec` through a fresh namespace kubeconfig
    for management workspaces or the registered broker for dedicated clusters;
    this exercises the EKS-to-WireGuard kubelet path. CUDA success does not prove
@@ -99,3 +101,11 @@ requests to become terminal, then use the same `down` and the affected node's
 owned gateway binding. An unresolved activation creation or provider submission
 still requires examination of that original intent; never issue a duplicate or
 report successful settlement while its outcome is unknown.
+
+If the provision lease has already expired, use the existing teardown preview,
+native cleanup approval and deployment DELETE after source recovery fencing.
+Then use the same deployment execution endpoint: it selects the approved cleanup
+operation and its new lease. Submit `down`, observe provider absence, and submit
+each `cleanup-node-N` as above. This cleanup plan contains no launch or join steps
+and works with the paid worker paused. An old approval for a different preview
+must not be reused.

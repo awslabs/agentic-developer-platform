@@ -30,7 +30,8 @@ export function GuideSection({ guide, section }: { guide: ProductGuide; section:
     </div>
     <div className="mt-6 border-t pt-3 text-sm">
       <h5 className="font-semibold">Supporting source</h5>
-      <ul className="mt-2 space-y-1">{paths.map((path, index) => {
+      <ul className="mt-2 space-y-1">{[...new Set(paths)].map(path => {
+        const index = paths.indexOf(path);
         const url = sourceFileUrl(guide.source_url, path, section.source_revision, section.source_excerpts?.[index]?.first_line);
         return <li key={`${path}:${index}`}>{url
           ? <a className="break-all text-blue-600 underline dark:text-blue-400" href={url} target="_blank" rel="noopener noreferrer">{path}</a>

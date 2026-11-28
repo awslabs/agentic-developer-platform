@@ -19,7 +19,8 @@ import sys
 import tarfile
 import time
 
-MAX_BYTES = 512 * 1024 * 1024
+MAX_BYTES = 512 * 1024 * 1024  # Source admission remains unchanged.
+MAX_OUTPUT_BYTES = 1024 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
 
 
@@ -152,7 +153,7 @@ def main():
         print(Path("/export/receipt.json").read_text())
     elif command == "read":
         offset = int(sys.argv[2])
-        if offset < 0 or offset > MAX_BYTES + 1024 * 1024:
+        if offset < 0 or offset > MAX_OUTPUT_BYTES + CHUNK_BYTES:
             raise ValueError("Invalid output offset")
         with Path("/export/output.tar").open("rb") as stream:
             stream.seek(offset)

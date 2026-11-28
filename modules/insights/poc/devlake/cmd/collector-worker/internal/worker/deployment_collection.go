@@ -19,6 +19,7 @@ type deploymentCursor struct {
 	AfterID        string `json:"after_id,omitempty"`
 	StatusPage     int    `json:"status_page,omitempty"`
 	ListDigest     string `json:"list_digest,omitempty"`
+	DigestVersion  string `json:"digest_version,omitempty"`
 	FeedMode       string `json:"feed_mode"`
 	FeedGeneration int64  `json:"feed_generation"`
 }
@@ -157,6 +158,7 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 			(position.Kind == "deployment_status" && (position.ListingPage < 1 || position.ListingPage > 10000 || position.StatusPage != position.Page)) ||
 			(position.Kind == "deployment" && (position.ListingPage != 0 || position.StatusPage != 0)) ||
 			(position.StatusPage > 0 && position.AfterID == "") ||
+			(position.DigestVersion != "" && position.DigestVersion != "ordered-ids-v1") ||
 			(position.AfterID != "" && len(position.ListDigest) != 64) {
 			return result, nil, "", traceError("deployment_page_161", collection.ErrIncomplete)
 		}
@@ -166,6 +168,12 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 			position.Kind = "deployment"
 		}
 	}
+	// Old cursors pinned mutable provider JSON. Restart their scan once rather
+	// than guessing which records remain; already sealed observations survive.
+	if saved != "" && position.DigestVersion == "" {
+		position = deploymentCursor{Kind: "deployment", Page: 1, FeedMode: source.FeedMode, FeedGeneration: source.BindingGeneration}
+	}
+	position.DigestVersion = "ordered-ids-v1"
 	used, total := 0, 0
 	read := func(kind string, page int, id string) (Page, error) {
 		used++
@@ -181,15 +189,29 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 			source.Tool == "gitlab" && listed.SourceRepositoryURL != "" {
 			return result, nil, "", traceError("deployment_page_182", collection.ErrIncomplete)
 		}
-		fingerprint := sha256.Sum256(listed.Payload)
-		listDigest := hex.EncodeToString(fingerprint[:])
-		if position.ListDigest != "" && position.ListDigest != listDigest {
-			return result, nil, "", traceError("deployment_page_187", collection.ErrIncomplete)
-		}
 		var deployments []json.RawMessage
 		if json.Unmarshal(listed.Payload, &deployments) != nil || deployments == nil || len(deployments) > job.PageSize ||
 			!listed.Complete && len(deployments) != job.PageSize {
 			return result, nil, "", traceError("deployment_page_192", collection.ErrIncomplete)
+		}
+		// Pin validated identities and pagination, not mutable status/user fields.
+		ids := make([]string, len(deployments))
+		seen := make(map[string]bool, len(deployments))
+		for index, deployment := range deployments {
+			id, err := deploymentID(deployment, source, listed.SourceRepositoryURL)
+			if err != nil || seen[id] {
+				return result, nil, "", traceError("deployment_listing_identity", collection.ErrIncomplete)
+			}
+			ids[index], seen[id] = id, true
+		}
+		identity, _ := json.Marshal(struct {
+			IDs      []string `json:"ids"`
+			Complete bool     `json:"complete"`
+		}{ids, listed.Complete})
+		fingerprint := sha256.Sum256(identity)
+		listDigest := hex.EncodeToString(fingerprint[:])
+		if position.ListDigest != "" && position.ListDigest != listDigest {
+			return result, nil, "", traceError("deployment_page_187", collection.ErrIncomplete)
 		}
 		found := position.AfterID == ""
 		for _, deployment := range deployments {
@@ -246,7 +268,15 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 					statuses = []json.RawMessage{nil}
 				}
 				for _, status := range statuses {
-					record, item, err := deploymentObservation(source, deployment, status, listed.SourceRepositoryURL, observed.Commit)
+					verifiedDeployment := deployment
+					if len(observed.Deployment) != 0 {
+						verifiedDeployment = observed.Deployment
+					}
+					verifiedID, verifyErr := deploymentID(verifiedDeployment, source, listed.SourceRepositoryURL)
+					if verifyErr != nil || verifiedID != id {
+						return result, nil, "", traceError("deployment_detail_identity", collection.ErrIncomplete)
+					}
+					record, item, err := deploymentObservation(source, verifiedDeployment, status, listed.SourceRepositoryURL, observed.Commit)
 					if err != nil || items[item.Key].Revision != "" {
 						return result, nil, "", traceError("deployment_page_251", collection.ErrIncomplete)
 					}

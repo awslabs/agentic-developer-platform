@@ -455,3 +455,57 @@ def test_partial_failure_revocation_and_disable(monkeypatch, tmp_path, failure):
     assert stage_results == status_updates[-1][1]["steps"]
     assert not any("assessment" in stage for stage in stage_names.values())
     assert producer_calls == (["markdown-v1"] if failure == "checkpoint" else ["scip-v1", "markdown-v1"])
+
+
+@pytest.mark.parametrize("elapsed,documented", [(4000, True), (7201, False)])
+def test_long_compute_budget_is_shared_and_still_expires(monkeypatch, tmp_path, elapsed, documented):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    import capability_plan
+    from product_structure_producer import ProductJobAuthorizer
+
+    (tmp_path / "service.py").write_text("def service(): return 1\n")
+    clock = [0]
+    monkeypatch.setattr(capability_plan.time, "monotonic", lambda: clock[0])
+    observed, failures = [], []
+    plan = {
+        "source_revision": "a" * 40, "binding_generation": 1, "configuration_revision": 1,
+        "configuration": {
+            "capabilities": {"structure": True, "documentation": True, "impact": False},
+            "engines": {"structure": "scip-v1", "documentation": "markdown-v1"},
+            "limits": {"compute_seconds": 7200},
+        },
+    }
+
+    class Tracker:
+        @contextmanager
+        def stage(self, name):
+            yield SimpleNamespace(
+                fail=lambda reason: failures.append((name, reason)),
+                set_artifact=lambda value: None, set_metrics=lambda value: None,
+                verify=lambda check: check(),
+            )
+
+    def producer(**args):
+        observed.append((args["producer_version"], args["budget_seconds"]))
+        if args["producer_version"] == "scip-v1":
+            grant = ProductJobAuthorizer({"registry_asset_id": "asset", "ingestion_attempt_id": "attempt"}, args["budget_seconds"])
+            assert grant.issue_parse("asset", "attempt").deadline_seconds == 7200
+            assert grant.issue_parse("asset", "attempt").output_bytes_max == 1024**3
+            assert grant.issue_publish("asset", "attempt").max_publish_bytes == 1024**3
+            clock[0] += elapsed
+        return capability_plan.ProducerReceipt(
+            artifact_ref="fixture://source", publication_id=args["producer_version"],
+            analyzed_revision=plan["source_revision"], producer_version=args["producer_version"],
+            source_hash=args["source_hash"], dependencies=args["dependencies"], verify=lambda: True,
+        )
+
+    capability_plan.run_selected(str(tmp_path), plan, Tracker(),
+                                 {"structure": producer, "documentation": producer}, lambda **kwargs: None)
+    assert observed[0] == ("scip-v1", 7200)
+    if documented:
+        assert observed[1] == ("markdown-v1", 3200)
+        assert failures == []
+    else:
+        assert len(observed) == 1
+        assert failures == [("deepwiki", "Product Context compute deadline exceeded")]

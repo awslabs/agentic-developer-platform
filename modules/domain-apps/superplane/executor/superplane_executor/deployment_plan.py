@@ -529,6 +529,22 @@ def teardown_request(
         "teardown",
         provider=parameters["provider"],
     )
+    if (
+        parameters.get("registered_execution_mode") == "issue-agent"
+        and parameters.get("registered_bootstrap") == "skypilot-hybrid"
+    ):
+        from .nebius_hybrid_plan import steps
+
+        parameters["execution_steps"] = compact(
+            steps(
+                org_id,
+                workspace_id,
+                parameters["allocation_id"],
+                json.loads(parameters["controller_plan"])["node_count"],
+                provider=parameters["provider"],
+                teardown=True,
+            )
+        )
     if cleanup_graph is not None:
         from .cleanup_graph import PARAMETER, canonical, read, steps
 

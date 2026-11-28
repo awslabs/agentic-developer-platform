@@ -36,6 +36,41 @@ def product(name="product-a"):
     return IngestionScope(visibility="product", tenant_id="tenant-a", product_id=name)
 
 
+@pytest.mark.parametrize("entrypoint", ["repository", "document"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_embedding_http_honors_configured_timeout_without_retry(
+    monkeypatch, tmp_path, entrypoint, fails
+):
+    import code_embedder
+    from config import settings
+
+    monkeypatch.setattr(settings, "request_timeout", 73)
+    monkeypatch.setattr(settings, "s3_vectors_bucket", "vectors")
+    monkeypatch.setenv("INGESTION_ATTEMPT_ID", "attempt-a")
+    writer = Vectors()
+    monkeypatch.setattr(code_embedder, "S3VectorsCodeWriter", lambda *_, **__: writer)
+    response = Mock()
+    response.json.return_value = {"data": [{"embedding": [0.1] * 1024}]}
+    request = Mock(return_value=response)
+    if fails:
+        request.side_effect = code_embedder.requests.ReadTimeout("provider slow")
+    monkeypatch.setattr(code_embedder.requests, "post", request)
+    if entrypoint == "repository":
+        (tmp_path / "main.py").write_text("answer = 42\n")
+        module = load_script("ingest-repo")
+        result = module._run_embed_vectors(str(tmp_path), "acme/repo", product(), "asset-a")
+    else:
+        result = embed_registered_documents(
+            [{"source": "manual.md", "source_type": "doc", "text": "A source paragraph.", "s3_key": "manual.md"}],
+            product(), "asset-a", ingestion_attempt_id="attempt-a",
+        )
+    request.assert_called_once()
+    assert request.call_args.kwargs["timeout"] == 73
+    failure_status = "embed_failed" if entrypoint == "repository" else "failed"
+    assert result["status"] == (failure_status if fails else "complete")
+    assert bool(writer.rows) is not fails
+
+
 class Vectors:
     def __init__(self):
         self.rows = {}

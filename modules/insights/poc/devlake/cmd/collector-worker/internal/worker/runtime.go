@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math/rand"
 	"net/url"
 	"time"
@@ -67,21 +68,21 @@ func Poll(ctx context.Context, config Config, gateway *Gateway, open OpenPool, i
 				}
 				gateway.JobPath = "/internal/v1/collection-jobs/" + url.PathEscape(job.TenantID) + "/" + url.PathEscape(job.JobID)
 				gateway.Claim = Claim{TenantID: job.TenantID, JobID: job.JobID, AttemptID: job.AttemptID, Fence: job.Fence, StoryHistory: job.StoryHistory, FeedMode: job.FeedMode, FeedGeneration: job.FeedGeneration}
-				if err := publishCompleted(ctx, assigned, gateway, open, nil, job.Receipt); err != nil {
-					return err
-				}
-				continue
+				err = publishCompleted(ctx, assigned, gateway, open, nil, job.Receipt)
+			} else {
+				digest := sha256.Sum256([]byte("devlake-cell-claim\x00" + config.CellID + "\x00" + job.JobID + "\x00" + hex.EncodeToString(claimant)))
+				assigned.ClaimKey = hex.EncodeToString(digest[:])
+				jobContext, cancel := context.WithTimeout(ctx, 30*time.Minute)
+				_, err = Run(jobContext, assigned, gateway, open)
+				cancel()
 			}
-			digest := sha256.Sum256([]byte("devlake-cell-claim\x00" + config.CellID + "\x00" + job.JobID + "\x00" + hex.EncodeToString(claimant)))
-			assigned.ClaimKey = hex.EncodeToString(digest[:])
-			jobContext, cancel := context.WithTimeout(ctx, 30*time.Minute)
-			_, err = Run(jobContext, assigned, gateway, open)
-			cancel()
 			if err != nil && !errors.Is(err, collection.ErrDisabled) {
 				if ctx.Err() != nil {
 					return nil
 				}
-				return err
+				// A failed source must not restart the collector or delay other feeds
+				// behind Kubernetes crash backoff. Admission/fencing still controls retries.
+				log.Printf("collection_failed %s", FailureStage(err))
 			}
 		}
 		jitter := time.Duration(rand.Intn(int(interval / 3)))
@@ -186,8 +187,11 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		result = Result{BatchID: batchID, ContentDigest: batch.ContentSHA256, Items: len(batch.Items)}
 		if gateway.Claim.SourceRefresh {
 			cursor, readErr := collection.ReadVerifiedCheckpoint(ctx, writer, reader, job.Sources[0])
-			if readErr != nil || cursor == nil {
-				return result, collection.ErrIncomplete
+			if readErr != nil {
+				return result, readErr
+			}
+			if cursor == nil {
+				return result, traceError("checkpoint_missing", collection.ErrIncomplete)
 			}
 			var next pageContinuation
 			if json.Unmarshal([]byte(*cursor), &next) == nil && next.Kind != "" && next.Page > 0 {
@@ -233,9 +237,12 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		var err error
 		if gateway.Claim.SourceRefresh {
 			prior, readErr := collection.ReadVerifiedCheckpoint(ctx, writer, reader, source)
-			if readErr != nil || gateway.Claim.ContinuationCursor != "" &&
+			if readErr != nil {
+				return result, readErr
+			}
+			if gateway.Claim.ContinuationCursor != "" &&
 				(prior == nil || *prior != gateway.Claim.ContinuationCursor) {
-				return result, collection.ErrIncomplete
+				return result, traceError("checkpoint_cursor", collection.ErrIncomplete)
 			}
 			if source.FeedMode == "repository.deployments.v1" {
 				current, normalized, continuation, err = collectDeployments(ctx, gateway, writer,

@@ -211,7 +211,7 @@ export function ProductContextSetup({ productId, onChanged }: { productId: strin
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {([
               { group: 'refresh', name: 'interval_minutes', label: 'Refresh interval (minutes)', min: 60, max: 10080 },
-              { group: 'limits', name: 'compute_seconds', label: 'Compute limit (seconds)', min: 1, max: 3600 },
+              { group: 'limits', name: 'compute_seconds', label: 'Compute limit (seconds)', min: 1, max: 7200 },
               { group: 'limits', name: 'model_tokens', label: 'Model token limit', min: 1, max: 8192 },
               { group: 'limits', name: 'concurrency', label: 'Concurrency limit', min: 1, max: 4 },
             ] as const).map(field => <Input key={field.name} id={`context-${field.name}`} label={field.label} type="number" required min={field.min} max={field.max}

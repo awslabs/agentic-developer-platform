@@ -22,7 +22,7 @@ it('answers in the selected Product with readable, revision-pinned guide evidenc
   expect(await screen.findByRole('article', { name: 'Knowledge answer' })).toHaveTextContent('two distinct days');
   expect(screen.getByRole('link', { name: 'source' })).toHaveAttribute('href', 'https://github.com/aws-e/coach/blob/abc123/app/app.js#L148');
   expect(screen.getByText(/covers part/)).toBeVisible();
-  expect(askProductKnowledge).toHaveBeenCalledWith('coach', 'How is mastery calculated?', expect.any(AbortSignal));
+  expect(askProductKnowledge).toHaveBeenCalledWith('coach', 'How is mastery calculated?', expect.any(AbortSignal), []);
 });
 
 it('discards a late answer when the reader switches Products', async () => {
@@ -47,5 +47,20 @@ it('shows a retryable error without retaining a previous answer', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Ask', exact: true }));
   expect(await screen.findByRole('alert')).toHaveTextContent('could not answer');
   expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
+  expect(screen.queryByRole('article')).not.toBeInTheDocument();
+});
+
+it('scopes a question to the selected repository and clears the prior answer on a source change', async () => {
+  vi.mocked(askProductKnowledge).mockResolvedValue(answer);
+  vi.mocked(listProductGuides).mockResolvedValue({ guides: [{ source_id: 'binding', source_name: 'Coach', sections: [] } as unknown as ProductGuide] });
+  render(<ProductKnowledgeAnswer productId="coach" />);
+  await userEvent.click(screen.getByRole('button', { name: 'Ask Knowledge' }));
+  await screen.findByRole('option', { name: 'Coach' });
+  await userEvent.selectOptions(screen.getByLabelText('Answer using'), 'binding');
+  await userEvent.type(screen.getByLabelText('What do you want to understand?'), 'Where is progress saved?');
+  await userEvent.click(screen.getByRole('button', { name: 'Ask', exact: true }));
+  expect(await screen.findByRole('article', { name: 'Knowledge answer' })).toBeVisible();
+  expect(askProductKnowledge).toHaveBeenCalledWith('coach', 'Where is progress saved?', expect.any(AbortSignal), ['binding']);
+  await userEvent.selectOptions(screen.getByLabelText('Answer using'), '');
   expect(screen.queryByRole('article')).not.toBeInTheDocument();
 });

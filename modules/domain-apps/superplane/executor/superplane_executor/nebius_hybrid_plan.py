@@ -151,7 +151,9 @@ def validate(value, node_count, cluster_arn):
         raise OperationRefused("approved Nebius hybrid inputs are invalid") from None
 
 
-def steps(org_id, workspace_id, allocation_id, count, *, provider="nebius"):
+def steps(
+    org_id, workspace_id, allocation_id, count, *, provider="nebius", teardown=False
+):
     if provider not in {"aws", "nebius"}:
         raise OperationRefused("unsupported hybrid compute provider")
     name = (
@@ -172,6 +174,8 @@ def steps(org_id, workspace_id, allocation_id, count, *, provider="nebius"):
         )
     actions.append((provider, "delete_cluster"))
     actions.extend(("aws", f"cleanup-node-{i}") for i in range(count))
+    if teardown:
+        actions = actions[-(count + 1) :]
     return [
         {
             "step_id": str(i),

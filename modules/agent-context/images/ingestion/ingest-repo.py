@@ -1451,7 +1451,9 @@ def _run_embed_vectors(
     """
     from code_embedder import LiteLLMEmbeddingClient, embed_code_repo
 
-    embedding_client = LiteLLMEmbeddingClient(base_url=LLM_EMBED_BASE_URL, model=EMBED_MODEL)
+    embedding_client = LiteLLMEmbeddingClient(
+        base_url=LLM_EMBED_BASE_URL, model=EMBED_MODEL, timeout=REQUEST_TIMEOUT
+    )
     return embed_code_repo(
         clone_path,
         org_repo,

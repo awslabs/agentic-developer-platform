@@ -15,7 +15,7 @@ import boto3
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import String, and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -29,6 +29,7 @@ from src.products.models import (
     ConnectorPolicyRealm,
     Product,
     ProductChange,
+    ProductInsightsPolicy,
     ProductOperation,
     ProductProjectBinding,
     ProductSourceBinding,
@@ -66,6 +67,7 @@ AUTHORITY_MODELS = (
     Organization,
     Product,
     ProductChange,
+    ProductInsightsPolicy,
     ProductProjectBinding,
     ProductSourceBinding,
     Project,
@@ -321,7 +323,9 @@ async def current_policy_access(db: AsyncSession, actor: TokenContext, project_i
     return await current_dependency_access(db, actor, project_id, identities)
 
 
-async def current_dependency_access(db: AsyncSession, actor: TokenContext, project_id: str, identities: list[dict], *, include_managed=False) -> bool:
+async def current_dependency_access(
+    db: AsyncSession, actor: TokenContext, project_id: str, identities: list[dict], *, include_managed=False, selection_identities=None
+) -> bool:
     profile_identities = [identity for identity in identities if identity["source_connection_id"] == "adp.profile"]
     if profile_identities and not await current_profile_access(db, actor, project_id, profile_identities):
         return False
@@ -360,6 +364,7 @@ async def current_dependency_access(db: AsyncSession, actor: TokenContext, proje
         selections = {
             (identity["record_type"], identity["record_id"])
             for identity in identities
+            if selection_identities is None or identity in selection_identities
             if identity["source_connection_id"] == source and identity["record_type"] in get_args(KINDS)
         }
         if selections:
@@ -372,30 +377,37 @@ async def current_dependency_access(db: AsyncSession, actor: TokenContext, proje
     return True
 
 
-async def pipeline_policy_access(db: AsyncSession, actor: TokenContext, project_id: str, cell: ConnectorCell, bindings, references) -> bool:
+async def pipeline_policy_access(
+    db: AsyncSession, actor: TokenContext, project_id: str, cell: ConnectorCell, bindings, references, *, product_id: str
+) -> bool:
     realm = await db.get(ConnectorPolicyRealm, (actor.org_id, project_id, cell.realm_id, cell.realm_revision), populate_existing=True)
-    if realm is None or not isinstance(realm.descriptor, dict) or realm.descriptor.get("audience_expression") != "current:project-readers":
+    expression = {"shared": "current:project-readers", "private": f"product:{product_id}:project:{project_id}"}.get(cell.audience)
+    if expression is None or realm is None or not isinstance(realm.descriptor, dict) or realm.descriptor.get("audience_expression") != expression:
         return False
-    rows = (
-        await db.scalars(
-            select(ConnectorEvidenceDependency)
-            .where(
-                ConnectorEvidenceDependency.tenant_id == actor.org_id,
-                ConnectorEvidenceDependency.project_id == project_id,
-                ConnectorEvidenceDependency.cell_id == cell.id,
-            )
-            .order_by(ConnectorEvidenceDependency.identity_hash, ConnectorEvidenceDependency.revision.desc())
-            .limit(101)
-            .execution_options(populate_existing=True)
-        )
-    ).all()
-    if len(rows) > 100:
+    from src.internal.connector_context_routes import _latest_dependencies
+
+    try:
+        # Provider attempt metadata is display provenance; policy identities
+        # retain the complete canonical record ID and immutable revision.
+        references = [{field: reference[field] for field in results.projection.REFERENCE_FIELDS} for reference in references]
+    except (KeyError, TypeError):
         return False
-    latest = {}
-    for row in rows:
-        latest.setdefault(row.identity_hash, row)
     connections = {binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id for binding in bindings}
-    roots = [row.identity for row in latest.values() if isinstance(row.identity, dict) and row.identity.get("source_connection_id") in connections]
+    roots = [
+        {
+            "tenant_id": actor.org_id,
+            "project_id": project_id,
+            "source_connection_id": binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id,
+            "record_type": binding.kind,
+            "record_id": binding.native_id,
+            "record_revision": (binding.observed or {}).get("source_revision") or str(binding.revision),
+        }
+        for binding in bindings
+    ]
+    try:
+        latest = await _latest_dependencies(db, actor.org_id, project_id, cell.id, [*roots, *references])
+    except HTTPException:
+        return False
     identities = {}
     try:
         for binding in bindings:
@@ -407,16 +419,39 @@ async def pipeline_policy_access(db: AsyncSession, actor: TokenContext, project_
                 "record_id": binding.native_id,
                 "record_revision": str(binding.revision),
             }
-            derive_policy_envelope(realm, identity, [PolicyDependency(identity, ())], asserted_audience="shared")
-        for root in [*roots, *references]:
+            derive_policy_envelope(realm, identity, [PolicyDependency(identity, ())], asserted_audience=cell.audience)
+        # Legacy selections may have no registered binding root. Returned
+        # evidence must always have a complete, current dependency graph.
+        from src.products.connector_policy import descriptor_digest
+
+        registered_roots = [root for root in roots if descriptor_digest(root) in latest]
+        for root in [*registered_roots, *references]:
             if root["source_connection_id"] not in connections:
                 return False
-            envelope = derive_current_envelope(realm, root, latest, "shared")
+            # Enforce the dependency limit for each record's reachable graph,
+            # rather than counting unrelated records on the same result page.
+            reachable = {}
+            pending = [root]
+            while pending:
+                key = descriptor_digest(pending.pop())
+                if key in reachable or key not in latest:
+                    continue
+                row = reachable[key] = latest[key]
+                if not isinstance(row.depends_on, list):
+                    return False
+                pending.extend(row.depends_on)
+            envelope = derive_current_envelope(realm, root, reachable, cell.audience)
             for identity in envelope["dependency_identities"]:
                 identities[tuple(identity[field] for field in results.projection.REFERENCE_FIELDS)] = identity
     except (PolicyScopeError, KeyError, TypeError, ValueError):
         return False
-    return not identities or await current_dependency_access(db, actor, project_id, list(identities.values()), include_managed=True)
+    # Native GitLab pipeline records are derived evidence, although "pipeline"
+    # is also a selectable source kind. Check source bindings at graph leaves;
+    # every contributing connection still requires current access.
+    selections = [identity for identity in identities.values() if not latest[descriptor_digest(identity)].depends_on]
+    return not identities or await current_dependency_access(
+        db, actor, project_id, list(identities.values()), include_managed=True, selection_identities=selections
+    )
 
 
 class PipelineSelectionRequiredError(Exception):
@@ -441,7 +476,7 @@ async def pipeline_sources(
                 ConnectorCell.tenant_id == actor.org_id,
                 ConnectorCell.project_id == project_id,
                 ConnectorCell.state == "active",
-                ConnectorCell.audience == "shared",
+                ConnectorCell.audience.in_(("shared", "private")),
             )
             .limit(2)
             .execution_options(populate_existing=True)
@@ -465,7 +500,11 @@ async def pipeline_sources(
         return None
     if not bindings or any(binding.status == "revoked" for binding in bindings):
         return None
-    if not await pipeline_policy_access(db, actor, project_id, cells[0], bindings, references):
+    if not await pipeline_policy_access(db, actor, project_id, cells[0], bindings, references, product_id=product_id):
+        return None
+    policy = await db.get(ProductInsightsPolicy, (actor.org_id, product_id, project_id), populate_existing=True)
+    feeds = policy.feeds if policy is not None else []
+    if not isinstance(feeds, list) or any(not isinstance(feed, dict) for feed in feeds):
         return None
     sources = []
     for binding in bindings:
@@ -473,6 +512,11 @@ async def pipeline_sources(
             return None
         connection_id = binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id
         if not connection_id:
+            return None
+        enrolled = [feed for feed in feeds if feed.get("binding_id") == binding.id and feed.get("mode") == "pipeline.runs.v1"]
+        if enrolled and (
+            len(enrolled) != 1 or enrolled[0].get("feed") != binding.provider or enrolled[0].get("binding_generation") != binding.generation
+        ):
             return None
         sources.append(
             json.dumps(
@@ -483,6 +527,7 @@ async def pipeline_sources(
                     "Tool": binding.provider,
                     "ConnectionID": connection_id,
                     "Scope": binding.native_id,
+                    **({"FeedMode": "pipeline.runs.v1", "BindingGeneration": binding.generation} if enrolled else {}),
                 },
                 separators=(",", ":"),
                 ensure_ascii=False,
@@ -842,6 +887,8 @@ async def native_delivery_access(db: AsyncSession, actor: TokenContext, product_
                 CredentialServiceDelegation.tenant_id == actor.org_id,
                 CredentialServiceDelegation.product_id == product_id,
                 CredentialServiceDelegation.project_id == project_id,
+                CredentialServiceDelegation.sources.cast(String).contains(json.dumps(source)),
+                CredentialServiceDelegation.operations.cast(String).contains('"product:read"'),
                 CredentialServiceDelegation.revoked_at.is_(None),
                 CredentialServiceDelegation.expires_at > datetime.now(UTC),
             )
@@ -1152,6 +1199,13 @@ async def read_product_story_trace(
                 statement = statement.where(columns.id == project_id)
             if model is UserCredential:
                 statement = statement.where(columns.id.in_(credential_ids))
+            if model is CredentialServiceDelegation:
+                # Human story access uses only native lineage/usage read grants.
+                # Collector leases must not invalidate a reader or exhaust its bound.
+                statement = statement.where(
+                    columns.operations.cast(String).contains('"product:read"'),
+                    or_(columns.sources.cast(String).contains('"adp.delivery"'), columns.sources.cast(String).contains('"adp.usage"')),
+                )
             if model is ProductProjectBinding:
                 statement = statement.where(columns.valid_to.is_(None))
             if model is ProductSourceBinding:

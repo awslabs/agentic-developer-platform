@@ -705,7 +705,9 @@ def _index_python(clone_path: str) -> tuple[str | None, str | None]:
 
 
 PYTHON_PARTITION_FILES = 200
+PYTHON_PARTITION_MIN_FILES = 25
 PYTHON_PARTITION_OUTPUT_LIMIT = 512 * 1024 * 1024
+PYTHON_MERGED_OUTPUT_LIMIT = 1024 * 1024 * 1024
 
 
 def _index_python_partitions(clone_path, files, command, env, destination):
@@ -722,10 +724,13 @@ def _index_python_partitions(clone_path, files, command, env, destination):
     merged = Path(destination + ".partitions")
     seen, inventory = set(), set(files)
     project_root = None
+    pending = [files[offset:offset + PYTHON_PARTITION_FILES]
+               for offset in range(0, len(files), PYTHON_PARTITION_FILES)]
     try:
         with merged.open("wb") as output:
-            for offset in range(0, len(files), PYTHON_PARTITION_FILES):
-                selected = set(files[offset:offset + PYTHON_PARTITION_FILES])
+            while pending:
+                batch = pending.pop(0)
+                selected = set(batch)
                 # A nonempty explicit exclusion list prevents Pyright from adding
                 # **/.* and silently dropping admitted .github Python sources.
                 configuration.write_text(json.dumps({"include": sorted(selected),
@@ -734,7 +739,18 @@ def _index_python_partitions(clone_path, files, command, env, destination):
                 result = subprocess.run(command, capture_output=True, timeout=600, cwd=clone_path,
                                         env={**env, "NODE_OPTIONS": "--max-old-space-size=2560"})
                 if result.returncode != 0 or not Path(destination).is_file():
-                    return None, f"scip-python partition {offset // PYTHON_PARTITION_FILES} failed: exited {result.returncode}"
+                    stderr = getattr(result, "stderr", b"").decode("utf-8", errors="replace")
+                    # Imported repository dependencies can make equally sized
+                    # source batches require very different amounts of memory.
+                    # Subdivide only a proven heap exhaustion; keep successful
+                    # batches, source identity, and the same process limits.
+                    if (result.returncode != 0 and "heap out of memory" in stderr.lower()
+                            and len(batch) > PYTHON_PARTITION_MIN_FILES):
+                        middle = len(batch) // 2
+                        pending[:0] = [batch[:middle], batch[middle:]]
+                        log.warning("Splitting %s-file Python batch after heap exhaustion", len(batch))
+                        continue
+                    return None, f"scip-python partition failed: exited {result.returncode}: {stderr[-1000:]}"
                 if Path(destination).stat().st_size > PYTHON_PARTITION_OUTPUT_LIMIT:
                     return None, "Python partition output exceeds the bounded output limit"
                 data = Path(destination).read_bytes()
@@ -745,7 +761,7 @@ def _index_python_partitions(clone_path, files, command, env, destination):
                         if metadata_seen or len(roots) != 1:
                             return None, "Python partition metadata is invalid"
                         metadata_seen = True
-                        if offset == 0:
+                        if project_root is None:
                             project_root = roots[0]
                             output.write(raw)
                         elif roots[0] != project_root:
@@ -764,8 +780,12 @@ def _index_python_partitions(clone_path, files, command, env, destination):
                         if path in seen:
                             return None, "Python partition emitted a duplicate source"
                         seen.add(path)
-                        output.write(raw)
-                    if output.tell() > PYTHON_PARTITION_OUTPUT_LIMIT:
+                        # The source-only transfer already omits rendered
+                        # documentation. Project each retained document now,
+                        # before accumulating the bounded repository index.
+                        from scip_structure_wire import _document, _message
+                        output.write(_message(field, raw, _document(value)))
+                    if output.tell() > PYTHON_MERGED_OUTPUT_LIMIT:
                         return None, "Merged Python output exceeds the bounded output limit"
                 if not selected <= seen:
                     return None, "Python partition did not index every selected source"

@@ -37,7 +37,7 @@ def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener
                 try:
                     selection = json.loads(encoded)
                     if (
-                        set(selection) != {"CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope"}
+                        not isinstance(selection, dict) or not publisher._valid_source_key(encoded, selection.get("CellID"), parameters["tenant_id"], parameters["project_id"])
                         or selection["TenantID"] != parameters["tenant_id"]
                         or selection["ProjectID"] != parameters["project_id"]
                         or selection["Tool"] not in ("gitlab", "jenkins", "github")
@@ -63,7 +63,7 @@ def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener
         raise reader.ReadError(503, "reader_deadline") from None
 
 
-def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
+def pipeline_router(gateway_url, storage, bucket, opener=urlopen, *, read_gateway_url=None):
     reader.query_limits()
     origin = urlsplit(gateway_url)
     if (
@@ -112,7 +112,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
                     expires_at=expires_at,
                     cancelled=cancelled,
                     read_function=partial(
-                        _authorized_read, gateway_url=gateway_url, opener=opener,
+                        _authorized_read, gateway_url=read_gateway_url or gateway_url, opener=opener,
                         authorization=authorization, expires_at=expires_at,
                     ),
                 ),
@@ -218,7 +218,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
             pending, _ = publisher._document(
                 storage,
                 bucket,
-                f"pipelines/v1/{tenant_id}/{scope['project_id']}/pending.json",
+                publisher.publication_prefix(storage, bucket, tenant_id, scope["project_id"], scope["source_keys"]) + "pending.json",
             )
             if (
                 pending is not None
@@ -231,6 +231,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
                     tenant_id=tenant_id,
                     project_id=scope["project_id"],
                     authorize=authorized,
+                    sources=scope["source_keys"],
                 )
             prefix = f"pipelines/v1/{tenant_id}/{scope['project_id']}/datasets/{version}/manifest.json"
             manifest = json.loads(

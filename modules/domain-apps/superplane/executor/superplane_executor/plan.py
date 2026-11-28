@@ -339,8 +339,12 @@ class Plan:
             )
             hybrid = None
             if data["version"] == 5 or aws_hybrid:
-                if request.action != "provision":
-                    raise ValueError("Hybrid cleanup remains in the original execution")
+                if request.action != "provision" and not (
+                    control
+                    and request.parameters.get("registered_execution_mode")
+                    == "issue-agent"
+                ):
+                    raise ValueError("Hybrid cleanup requires approved direct teardown")
                 if any(
                     key.startswith("controller_network_")
                     or key == "controller_node_bootstrap"
@@ -423,6 +427,7 @@ class Plan:
                         allocation,
                         data["node_count"],
                         provider="aws" if aws_hybrid else "nebius",
+                        teardown=control,
                     )
                 )
             from .cleanup_graph import (

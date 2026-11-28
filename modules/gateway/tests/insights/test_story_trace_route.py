@@ -794,6 +794,28 @@ async def test_mounted_story_trace_checks_current_product_and_source(test_client
     unrelated = await test_client.get(path, params=params, headers=test_i07_api.HEADERS)
     assert unrelated.status_code == 200, unrelated.text
     assert calls[-1].url.params["authority_revision"] == revision
+    # Accumulated collector delegations do not authorize this human story read.
+    db_session.add_all(
+        CredentialServiceDelegation(
+            id=f"collector-delegation-{index}",
+            tenant_id=member.org_id,
+            credential_id=binding.credential_id,
+            service_id="collector",
+            product_id=product_id,
+            project_id=project_id,
+            created_by=member.user_id,
+            operations=["product:read"],
+            sources=[binding.credential_id],
+            capabilities=[],
+            visibility="restricted",
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
+        )
+        for index in range(105)
+    )
+    await db_session.commit()
+    unrelated = await test_client.get(path, params=params, headers=test_i07_api.HEADERS)
+    assert unrelated.status_code == 200, unrelated.text
+    assert calls[-1].url.params["authority_revision"] == revision
     for failure in ((409, "stale_cursor"), (409, "snapshot_pending"), (503, "reader_deadline")):
         worker_failure[0] = failure
         checked = await test_client.get(path, params=params, headers=test_i07_api.HEADERS)

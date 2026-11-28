@@ -112,3 +112,56 @@ func TestGatewayAdmitBoundsExpandedContextClaims(t *testing.T) {
 		})
 	}
 }
+
+// A polling worker reuses its Gateway. Omitted JSON fields belong to the new
+// job, and must never inherit a prior feed's continuation or collection mode.
+func TestGatewayAdmitSequentialJobsDoNotInheritClaim(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	claims := []map[string]any{
+		{"source_refresh": true, "continuation_cursor": "pipeline-page-2", "feed_mode": "pipeline.runs.v1", "feed_generation": 1},
+		{"source_refresh": true, "story_history": true, "feed_mode": "repository.story_history.v1", "feed_generation": 1},
+		{"source_refresh": true, "feed_mode": "repository.deployments.v1", "feed_generation": 1},
+		{},
+	}
+	index := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/claim"):
+			body := map[string]any{"job_id": "job", "tenant_id": "tenant", "attempt_id": "attempt", "lease_fence": 1, "contexts": []any{map[string]string{"provider": "gitlab"}}}
+			for k, v := range claims[index] {
+				body[k] = v
+			}
+			_ = json.NewEncoder(w).Encode(body)
+		case strings.HasSuffix(r.URL.Path, "/resolve"):
+			_ = json.NewEncoder(w).Encode(map[string]string{"handle": "selected"})
+		case r.Method == "GET":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"context_version": 1, "tenant_id": "tenant", "project_id": "project", "cell_id": "cell",
+				"provider": "gitlab", "attempt_id": "attempt", "lease_fence": 1, "module_generation": 1,
+				"binding_id": "binding", "binding_revision": 1, "source_generation": 1,
+				"grant_id": "grant", "consumer": "worker", "purpose": "collection", "expires_at": time.Now().Add(time.Hour),
+				"source_selections": []any{map[string]string{"tenant_id": "tenant", "project_id": "project", "source_connection_id": "connection", "record_id": "8", "record_type": "repository", "record_revision": "r1"}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	gateway := &Gateway{URL: server.URL, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil }}
+	for index = range claims {
+		job, err := gateway.Admit(t.Context(), "tenant", "job", "claim-key")
+		if err != nil {
+			t.Fatalf("job %d admission: %v", index, err)
+		}
+		if index > 0 && gateway.Claim.ContinuationCursor != "" {
+			t.Fatalf("job %d inherited cursor %q", index, gateway.Claim.ContinuationCursor)
+		}
+		if job.StoryHistory != (index == 1) {
+			t.Fatalf("job %d inherited story mode", index)
+		}
+		if index == 3 && (gateway.Claim.SourceRefresh || gateway.Claim.FeedMode != "" || gateway.Claim.FeedGeneration != 0 || job.Sources[0].FeedMode != "") {
+			t.Fatal("ordinary job inherited feed state")
+		}
+	}
+}

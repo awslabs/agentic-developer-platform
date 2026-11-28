@@ -18,6 +18,10 @@ MAX_OBJECT_BYTES = 512 * 1024 * 1024
 MAX_VECTOR_ARGUMENT_BYTES = 4 * 1024 * 1024
 
 
+class IngestionControlUnavailable(RuntimeError):
+    """A control request had an uncertain outcome; replay is operation-specific."""
+
+
 def enabled() -> bool:
     return bool(os.environ.get("INGESTION_JOB_FILE"))
 
@@ -68,7 +72,8 @@ def invoke(url: str, grant: str, operation: str, arguments: dict):
             raise ClientError(
                 {"Error": {"Code": "NoSuchKey", "Message": "Object not found"}}, operation
             )
-        raise RuntimeError(f"Ingestion operation refused ({response.status_code})")
+        error = IngestionControlUnavailable if response.status_code == 503 else RuntimeError
+        raise error(f"Ingestion operation refused ({response.status_code})")
     return response.json()["result"]
 
 
