@@ -50,3 +50,24 @@ per node and four one-GPU replicas therefore requires four distinct nodes.
 Readiness checks every original Pod and its provider-backed placement; one healthy
 replica cannot establish readiness for the entire deployment. Runtime/model
 compatibility and live inference still need verification before declaring success.
+
+## Strands decision runtime
+
+Select `SERVING_RUNTIME=strands-decider` and a qualified CUDA/PyTorch
+`STRANDS_BASE_IMAGE` by digest in the same build command. `Dockerfile.strands`
+installs the pinned upstream Strands source; the published image digest locks
+its resolved dependencies. It uses the same repository, token authentication,
+nonroot identity and health probe as the vLLM variant. The build checks installed
+Gemma 4 imports and the real decision frontend without downloading weights.
+
+Install a separate registered profile with `serving_runtime: strands-decider`
+and that image digest. Requests select `serving_framework: strands-decider`,
+the model, replica count and context length. This runtime supports fp16/bf16
+and one GPU per replica; each model must fit that GPU. The adapter uses the
+upstream bounded default of one GPU evaluation at a time per replica. HTTP
+requests may queue; client concurrency does not imply concurrent GPU forwards.
+
+Clients use `POST /v1/systemone` with Strands state/questions payloads, not chat
+completions. Benchmark the actual decision responses and queueing latency on
+the selected hardware. Native launch, budget, networking and teardown paths
+are unchanged. The general Superplane agent remains independent of workload type.

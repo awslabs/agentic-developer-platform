@@ -235,3 +235,50 @@ def test_profile_recipe_cannot_replace_existing_or_retarget(
         recipes["serving"]["role_arn"] = "new-role"
     with pytest.raises(ValueError):
         extend(environment, recipes)
+
+
+def test_strands_native_preview_uses_decision_adapter_and_replica_count(
+    tmp_path, monkeypatch
+):
+    from app.services.registered_dispatch import approved_preview
+    from app.services.proxy import create_deployment_manifest
+    from app.schemas.proxy import CreateDeploymentRequest
+    from superplane_executor.deployment_plan import validate_request
+
+    handoff, arguments = native_serving_request(tmp_path, monkeypatch, True)
+    arguments["profile"]["plan"]["serving_runtime"] = "strands-decider"
+    arguments["model_options"]["serving_framework"] = "strands-decider"
+    arguments["model_options"]["precision"] = "bf16"
+    from app.services.registered_profiles import render_registered_profiles
+
+    arguments["profile_path"].write_text(
+        render_registered_profiles("org-a", "adp-a", {"serving": arguments["profile"]})
+    )
+    preview = approved_preview(handoff, **arguments)
+    plan = validate_request(
+        preview.request,
+        preview.deployment_target,
+        org_id=arguments["principal"].org_id,
+        workspace_id=arguments["principal"].workspace_id,
+    )
+    assert plan.data["workload"]["command"] == [
+        "python3",
+        "/opt/adp-serving/strands.py",
+    ]
+    assert plan.data["serving_replicas"] == 1
+    assert (
+        CreateDeploymentRequest(
+            name="decision-test",
+            model_name="org/model",
+            serving_framework="strands-decider",
+        ).serving_framework
+        == "strands-decider"
+    )
+    with pytest.raises(ValueError, match="registered serving profile"):
+        create_deployment_manifest(
+            "test",
+            "org/model",
+            serving_framework="strands-decider",
+            namespace="tenant",
+            workspace_id="workspace-a",
+        )

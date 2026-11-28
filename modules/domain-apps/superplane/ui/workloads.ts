@@ -119,7 +119,7 @@ export function getServingCatalog(guard: ScopeGuard, workspaceId: string) {
       const model = entry.model_options;
       if (typeof model.model_name !== 'string' || model.model_name.length === 0 || model.model_name.length > 500 ||
           typeof model.precision !== 'string' || !['fp16', 'bf16', 'fp8', 'awq', 'int8'].includes(model.precision) ||
-          typeof model.serving_framework !== 'string' || !['vllm', 'sglang'].includes(model.serving_framework) || model.replicas !== 1 ||
+          typeof model.serving_framework !== 'string' || !['vllm', 'sglang', 'strands-decider'].includes(model.serving_framework) || model.replicas !== 1 ||
           typeof model.gpu_per_replica !== 'number' || !Number.isInteger(model.gpu_per_replica) || model.gpu_per_replica < 1 || model.gpu_per_replica > 8 ||
           typeof model.tensor_parallel_size !== 'number' || !Number.isInteger(model.tensor_parallel_size) || model.tensor_parallel_size < 1 || model.tensor_parallel_size > 8 ||
           (model.max_model_len !== null && (typeof model.max_model_len !== 'number' || !Number.isInteger(model.max_model_len) || model.max_model_len < 256 || model.max_model_len > 1048576))) return null;

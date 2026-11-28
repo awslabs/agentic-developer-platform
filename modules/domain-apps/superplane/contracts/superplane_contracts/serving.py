@@ -12,13 +12,16 @@ MODEL_FIELDS = {
     "tensor_parallel_size",
     "max_model_len",
 }
+RUNTIMES = {
+    "vllm": "/opt/adp-serving/serve.py",
+    "strands-decider": "/opt/adp-serving/strands.py",
+}
 
 
-def vllm_args(options, port):
-    """Build argv rather than interpolating user input into a shell command."""
+def validate_options(options, runtime):
     if (
         set(options) != MODEL_FIELDS
-        or options["serving_framework"] != "vllm"
+        or options["serving_framework"] != runtime
         or not isinstance(options["model_name"], str)
         or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,499}", options["model_name"])
         or options["precision"] not in {"fp16", "bf16", "fp8", "awq", "int8"}
@@ -36,6 +39,11 @@ def vllm_args(options, port):
         )
     ):
         raise ValueError("invalid serving model or sizing options")
+
+
+def vllm_args(options, port):
+    """Build argv rather than interpolating user input into a shell command."""
+    validate_options(options, "vllm")
     args = [
         "--model",
         options["model_name"],
@@ -59,6 +67,30 @@ def vllm_args(options, port):
     return args
 
 
+def strands_args(options, port):
+    """Strands v2 uses its decision engine on one device per replica."""
+    validate_options(options, "strands-decider")
+    if (
+        options["precision"] not in {"fp16", "bf16"}
+        or options["gpu_per_replica"] != 1
+        or options["tensor_parallel_size"] != 1
+    ):
+        raise ValueError("Strands Decider requires fp16/bf16 and one GPU per replica")
+    args = [
+        "--model",
+        options["model_name"],
+        "--host",
+        "0.0.0.0",
+        "--port",
+        str(port),
+        "--dtype",
+        {"fp16": "float16", "bf16": "bfloat16"}[options["precision"]],
+    ]
+    if options["max_model_len"] is not None:
+        args += ["--max-length", str(options["max_model_len"])]
+    return args
+
+
 def resolve_serving_profile(profile, handoff, options):
     """Opt-in runtime templates take model/counts from each reviewed request.
 
@@ -74,7 +106,7 @@ def resolve_serving_profile(profile, handoff, options):
     if "serving_runtime" not in installed:
         return profile
     if (
-        installed["serving_runtime"] != "vllm"
+        installed["serving_runtime"] not in RUNTIMES
         or installed["workload"]["kind"] != "serving"
     ):
         raise ValueError("unsupported installed serving runtime")
@@ -83,7 +115,9 @@ def resolve_serving_profile(profile, handoff, options):
     count = handoff["task"]["num_nodes"]
     if type(count) is not int or not 1 <= count <= installed["node_count"]:
         raise ValueError("requested nodes exceed installed network capacity")
-    args = vllm_args(options, plan["workload"]["port"])
+    runtime = installed["serving_runtime"]
+    renderer = vllm_args if runtime == "vllm" else strands_args
+    args = renderer(options, plan["workload"]["port"])
     # An installed catalogue is the permitted envelope. Size against the choices
     # this request actually offers SkyPilot, retaining every selected fallback.
     # A one-GPU catalogue entry must not prohibit selecting a four-GPU instance.
@@ -137,7 +171,7 @@ def resolve_serving_profile(profile, handoff, options):
             plan["hybrid"]["nodes"] = roster[:count]
     plan["model_options"] = deepcopy(options)
     plan["workload"].update(
-        command=["python3", "/opt/adp-serving/serve.py"],
+        command=["python3", RUNTIMES[runtime]],
         args=args,
         gpu_count=options["gpu_per_replica"],
     )

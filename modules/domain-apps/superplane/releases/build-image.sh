@@ -56,9 +56,18 @@ build_context="$context"
 build_options=()
 registry_tag="$IMAGE_TAG"
 if [[ "$component" == superplane-serving ]]; then
-  [[ "${VLLM_BASE_IMAGE:-}" =~ ^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$ ]] || { echo "Serving requires a digest-pinned vLLM base" >&2; exit 1; }
-  build_options+=(--build-arg "BASE_IMAGE=$VLLM_BASE_IMAGE" --label "org.opencontainers.image.base.name=$VLLM_BASE_IMAGE")
-  registry_tag="serving-$IMAGE_TAG-${VLLM_BASE_IMAGE##*@sha256:}"
+  serving_runtime="${SERVING_RUNTIME:-vllm}"
+  case "$serving_runtime" in
+    vllm) serving_base="${VLLM_BASE_IMAGE:-}" ;;
+    strands-decider)
+      serving_base="${STRANDS_BASE_IMAGE:-}"
+      build_options+=(--file "$context/Dockerfile.strands") ;;
+    *) echo "Unsupported serving runtime" >&2; exit 1 ;;
+  esac
+  [[ "$serving_base" =~ ^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$ ]] || { echo "Serving requires a digest-pinned runtime base" >&2; exit 1; }
+  build_options+=(--build-arg "BASE_IMAGE=$serving_base" --label "org.opencontainers.image.base.name=$serving_base")
+  registry_tag="serving-$IMAGE_TAG-${serving_base##*@sha256:}"
+  [[ "$serving_runtime" == vllm ]] || registry_tag="serving-strands-$IMAGE_TAG-${serving_base##*@sha256:}"
 fi
 if [[ "$component" == skypilot-api ]]; then
   [[ -z "${PYTHON_IMAGE:-}" ]] || { echo "SkyPilot uses its maintained base pins" >&2; exit 1; }
@@ -119,7 +128,7 @@ if [[ "$component" == skypilot-api ]]; then
   python3 "$context/verify_container.py" "$tag" "${verify_options[@]}"
 fi
 if [[ "$component" == superplane-serving ]]; then
-  python3 "$context/verify_container.py" "$tag"
+  python3 "$context/verify_container.py" "$tag" --runtime "$serving_runtime"
 fi
 docker push "$tag"
 aws ecr describe-images --repository-name "$ECR_REPO" --image-ids "imageTag=$registry_tag" --region "$AWS_REGION" --query 'imageDetails[0].imageDigest' --output text

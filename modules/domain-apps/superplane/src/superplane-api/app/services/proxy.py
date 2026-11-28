@@ -416,6 +416,11 @@ def create_deployment_manifest(
     Returns:
         K8s Deployment manifest as dict.
     """
+    if serving_framework == "strands-decider":
+        raise ValueError(
+            "Strands Decider requires an installed registered serving profile"
+        )
+
     # Container image selection
     images = {
         "vllm": "vllm/vllm-openai:latest",

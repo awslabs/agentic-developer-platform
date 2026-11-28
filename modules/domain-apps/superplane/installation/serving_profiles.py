@@ -39,7 +39,7 @@ def extend(environment, recipes):
         if (
             not valid_profile(source)
             or not valid_profile(runtime)
-            or serving.get("serving_runtime") != "vllm"
+            or serving.get("serving_runtime") not in {"vllm", "strands-decider"}
             or serving["workload"]["kind"] != "serving"
         ):
             raise ValueError(

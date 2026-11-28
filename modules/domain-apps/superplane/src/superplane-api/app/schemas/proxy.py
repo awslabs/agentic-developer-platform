@@ -53,7 +53,9 @@ class CreateDeploymentRequest(BaseModel):
         default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,62}$"
     )
     precision: str = Field(default="fp16", pattern="^(fp16|bf16|fp8|awq|int8)$")
-    serving_framework: str = Field(default="vllm", pattern="^(vllm|sglang)$")
+    serving_framework: str = Field(
+        default="vllm", pattern="^(vllm|sglang|strands-decider)$"
+    )
     replicas: int = Field(default=1, ge=1, le=32)
     gpu_per_replica: int = Field(default=1, ge=1, le=8)
     tensor_parallel_size: int = Field(default=1, ge=1, le=8)

@@ -505,7 +505,7 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             name=name,
             model_options=model_options,
             workload_kind=kind,
-            reusable_serving=plan.get("serving_runtime") == "vllm",
+            reusable_serving=plan.get("serving_runtime") in {"vllm", "strands-decider"},
             batch_options=(
                 {key: controller_profile["workload"][key] for key in BATCH_FIELDS}
                 if kind == "batch"

@@ -1,4 +1,4 @@
-"""Authenticate every vLLM HTTP route with the workspace's mounted token."""
+"""Authenticate every serving HTTP route with the workspace's mounted token."""
 
 import hmac
 import os

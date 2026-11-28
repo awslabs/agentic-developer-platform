@@ -420,7 +420,10 @@ class Workspace:
             }
         ]
         container["ports"] = [{"containerPort": spec["port"], "name": "http"}]
-        if spec["command"] == ["python3", "/opt/adp-serving/serve.py"]:
+        if spec["command"] in (
+            ["python3", "/opt/adp-serving/serve.py"],
+            ["python3", "/opt/adp-serving/strands.py"],
+        ):
             container["readinessProbe"] = {
                 "exec": {
                     "command": [

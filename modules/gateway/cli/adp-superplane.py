@@ -2250,7 +2250,7 @@ def deployment_arguments(command, *, required=True, serving_only=False):
     command.add_argument("--handoff-file", help="Bounded planning handoff from the SkyPilot skill; requires --product-run-id")
     command.add_argument("--product-run-id", help="Original Product run identity; requires --handoff-file")
     command.add_argument("--execution-mode", choices=("issue-agent",), help="Bind the approved plan to direct execution by its original issue agent")
-    command.add_argument("--serving-framework", choices=("vllm", "sglang"), help="Defaults to the server's choice")
+    command.add_argument("--serving-framework", choices=("vllm", "sglang", "strands-decider"), help="Defaults to the server's choice")
     command.add_argument("--replicas", type=int, help="Number of serving replicas; must fit the selected capacity")
     command.add_argument("--gpu-per-replica", type=int, help="1-8")
     command.add_argument("--tensor-parallel-size", type=int, help="1-8")

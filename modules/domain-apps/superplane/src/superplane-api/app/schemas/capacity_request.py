@@ -10,7 +10,7 @@ class CapacityModelOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model_name: str = Field(min_length=1, max_length=500)
     precision: Literal["fp16", "bf16", "fp8", "awq", "int8"] = "fp16"
-    serving_framework: Literal["vllm", "sglang"] = "vllm"
+    serving_framework: Literal["vllm", "sglang", "strands-decider"] = "vllm"
     replicas: int = Field(ge=1)
     gpu_per_replica: int = Field(default=1, ge=1, le=8)
     tensor_parallel_size: int = Field(default=1, ge=1, le=8)

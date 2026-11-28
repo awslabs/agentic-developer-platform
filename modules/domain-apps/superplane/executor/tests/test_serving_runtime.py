@@ -202,3 +202,93 @@ def test_requested_gpu_subset_controls_sizing_without_widening_installed_choices
     handoff["task"]["resources"] = {"accelerators": {"A100": 4}}
     with pytest.raises(ValueError, match="not installed"):
         resolve_serving_profile(profile, handoff, options)
+
+
+@pytest.mark.parametrize("path", ["/v1/systemone", "/invocations", "/ping"])
+async def test_decision_routes_use_workspace_authentication(
+    tmp_path, monkeypatch, path
+):
+    await test_token_is_required_for_every_serving_route(tmp_path, monkeypatch, path)
+
+
+def strands_options():
+    return dict(
+        model_name="org/decision-model",
+        precision="bf16",
+        serving_framework="strands-decider",
+        replicas=2,
+        gpu_per_replica=1,
+        tensor_parallel_size=1,
+        max_model_len=2048,
+    )
+
+
+def test_strands_runtime_resolves_model_and_sizing_without_changing_capacity():
+    profile = {
+        "plan": {
+            "serving_runtime": "strands-decider",
+            "node_count": 4,
+            "max_gpus_per_node": 1,
+            "workload": {
+                "kind": "serving",
+                "port": 8000,
+                "image": "example@sha256:" + "a" * 64,
+            },
+        }
+    }
+    resolved = resolve_serving_profile(
+        profile, {"task": {"num_nodes": 2}}, strands_options()
+    )
+    workload = resolved["plan"]["workload"]
+    assert workload["command"] == ["python3", "/opt/adp-serving/strands.py"]
+    assert workload["args"] == [
+        "--model",
+        "org/decision-model",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--dtype",
+        "bfloat16",
+        "--max-length",
+        "2048",
+    ]
+    assert workload["image"] == profile["plan"]["workload"]["image"]
+    assert profile["plan"]["node_count"] == 4
+    assert resolved["plan"]["node_count"] == 2
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"serving_framework": "vllm"},
+        {"precision": "fp8"},
+        {"gpu_per_replica": 2},
+        {"tensor_parallel_size": 2},
+        {"model_name": "$(id)"},
+    ],
+)
+def test_strands_rejects_unsupported_options(change):
+    from superplane_contracts.serving import strands_args
+
+    with pytest.raises(ValueError):
+        strands_args(strands_options() | change, 8000)
+
+
+def test_decision_pod_uses_authenticated_readiness_probe():
+    from types import SimpleNamespace
+    from superplane_executor.workspace import Workspace
+    from test_workload_boundaries import serving_plan
+
+    plan = serving_plan()
+    plan.data["workload"]["command"] = ["python3", "/opt/adp-serving/strands.py"]
+    operation = SimpleNamespace(request=SimpleNamespace(parameters={}))
+    objects = Workspace.objects(None, operation, {"namespace": "tenant"}, plan)
+    pod = objects[0]["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    assert container["readinessProbe"]["exec"]["command"] == [
+        "python3",
+        "/opt/adp-serving/probe.py",
+        "8080",
+    ]
+    assert container["env"][0]["name"] == "SUPERPLANE_AUTH_TOKEN_FILE"
