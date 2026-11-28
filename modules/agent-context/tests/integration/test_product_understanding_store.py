@@ -50,7 +50,7 @@ def understanding_database(tmp_path_factory):
 
         with pytest.MonkeyPatch.context() as monkeypatch:
             monkeypatch.setitem(sys.modules, "alembic", SimpleNamespace(op=LocalOperations()))
-            for name in ("018_product_context_storage", "019_product_understanding"):
+            for name in ("018_product_context_storage", "019_product_understanding", "021_understanding_pages", "023_guide_dependency_identity"):
                 spec = importlib.util.spec_from_file_location(name, versions / f"{name}.py")
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)

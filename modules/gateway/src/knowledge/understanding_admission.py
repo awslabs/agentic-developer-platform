@@ -74,13 +74,41 @@ async def admit(db, authority, arguments):
     ).first()
     if asset is None:
         raise deny()
+    dependencies = {}
+    if body.producer == "documentation":
+        values = [record.payload.get("dependencies", {}) for record in body.records]
+        if (
+            not values
+            or any(not isinstance(value, dict) or set(value) - {"structure"} for value in values)
+            or any(value != values[0] for value in values)
+        ):
+            raise HTTPException(422, "Guide records must agree on their structure dependency")
+        dependencies = values[0]
+        structure = await db.scalar(
+            text("""SELECT id::text FROM understanding_publications
+            WHERE tenant_id=:tenant AND product_id=:product AND asset_id=CAST(:asset AS uuid)
+              AND binding_generation=:generation AND source_revision=:revision AND source_hash=:hash
+              AND configuration_revision=:config AND producer='structure' AND state='current'"""),
+            {
+                "tenant": authority.tenant_id,
+                "product": authority.product_id,
+                "asset": authority.asset_id,
+                "generation": body.binding_generation,
+                "revision": body.source_revision,
+                "hash": body.source_hash,
+                "config": body.configuration_revision,
+            },
+        )
+        if dependencies != ({"structure": structure} if structure else {}):
+            raise HTTPException(409, "Guide dependency is not the current source structure publication")
     source = (
         (
             await db.execute(
                 text("""SELECT id, artifact_manifest FROM understanding_publications
         WHERE tenant_id=:tenant AND product_id=:product AND asset_id=CAST(:asset AS uuid)
         AND binding_generation=:generation AND source_revision=:revision AND source_hash=:hash
-        AND producer=:producer AND producer_version=:version AND configuration_revision=:config AND state!='staging'"""),
+        AND producer=:producer AND producer_version=:version AND configuration_revision=:config
+        AND dependencies=CAST(:dependencies AS jsonb) AND state!='staging'"""),
                 {
                     "tenant": authority.tenant_id,
                     "product": authority.product_id,
@@ -91,6 +119,7 @@ async def admit(db, authority, arguments):
                     "producer": body.producer,
                     "version": body.producer_version,
                     "config": body.configuration_revision,
+                    "dependencies": json.dumps(dependencies),
                 },
             )
         )
@@ -167,9 +196,9 @@ async def admit(db, authority, arguments):
     await db.execute(
         text("""INSERT INTO understanding_publications
         (id, tenant_id, product_id, asset_id, binding_generation, source_revision, source_hash,
-         producer, producer_version, configuration_revision, attempt_id, state, artifact_manifest)
+         producer, producer_version, configuration_revision, attempt_id, state, artifact_manifest, dependencies)
         VALUES (:id, :tenant, :product, CAST(:asset AS uuid), :generation, :revision, :hash,
-                :producer, :version, :config, CAST(:attempt AS uuid), 'current', CAST(:manifest AS jsonb))"""),
+                :producer, :version, :config, CAST(:attempt AS uuid), 'current', CAST(:manifest AS jsonb), CAST(:dependencies AS jsonb))"""),
         {
             "id": publication_id,
             "tenant": authority.tenant_id,
@@ -183,6 +212,7 @@ async def admit(db, authority, arguments):
             "config": body.configuration_revision,
             "attempt": authority.attempt_id,
             "manifest": json.dumps(manifest),
+            "dependencies": json.dumps(dependencies),
         },
     )
     for record in body.records:
