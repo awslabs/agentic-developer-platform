@@ -321,3 +321,12 @@ async def test_additional_passages_respect_answer_limits(indexed):
     assert len(result["sections"][0]["claims"]) == 1
     assert result["truncation"]["truncated"]
     await verify(indexed, result)
+
+
+@pytest.fixture(autouse=True)
+def no_saved_repository_publications(monkeypatch):
+    # These clients use synthetic search/guide stores; immutable source reads
+    # are exercised through real publications in test_repository_passages.py.
+    from src.knowledge import product_explain
+
+    monkeypatch.setattr(product_explain, "_repository_claims", AsyncMock(return_value=[]))

@@ -19,7 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
-from src.knowledge import capability_configuration, indexed_passages, understanding_corrections
+from src.knowledge import capability_configuration, indexed_passages, repository_passages, understanding_corrections
 from src.knowledge.guide_routes import read_guides
 from src.knowledge.product_access import require_product_access
 from src.knowledge.product_sources import current_grant
@@ -260,8 +260,42 @@ async def _service_claims(gateway_db, actor, product_id, *, lock=False, optional
     return claims
 
 
+async def _repository_claims(body, context_db, gateway_db, actor, product_id):
+    if not getattr(body, "question", ""):
+        return []  # Retained answers verify their exact signed excerpts separately.
+    rows = await context_db.execute(
+        text("""SELECT id FROM knowledge_assets WHERE tenant_id=:tenant AND product_id=:product
+            AND owner_sub IS NULL AND product_source IS NOT NULL AND status IN ('complete','partial')
+            AND (cardinality(CAST(:sources AS text[]))=0 OR id::text=ANY(CAST(:sources AS text[]))
+                OR product_source->>'binding_id'=ANY(CAST(:sources AS text[])))
+            ORDER BY id LIMIT 1001 FOR SHARE"""),
+        {"tenant": actor.org_id, "product": product_id, "sources": body.source_filters},
+    )
+    asset_ids = [str(asset_id) for asset_id in rows.scalars().all()]
+    if len(asset_ids) > 1000:
+        raise HTTPException(503, "Product source fence exceeds bound")
+    claims = await repository_passages.collect(context_db, gateway_db, actor, product_id, asset_ids, body.question)
+    for claim in claims:
+        path = claim["evidence"][0]["file"]
+        claim["_retrieval_title"] = path
+        defined = set().union(*repository_passages._declarations(claim["text"]))
+        claim["_retrieval_definition_terms"] = sorted(defined.intersection(repository_passages._terms(body.question)))
+        claim["_retrieval_definition"] = bool(claim["_retrieval_definition_terms"])
+        claim["_retrieval_is_test"] = bool(re.search(r"(?:^|/)(?:tests?|__tests__)(?:/|$)", path))
+    return claims
+
+
 async def _collect_claims(body, context_db, gateway_db, actor, product_id, result, *, lock=False, optional_missing=None):
     claims = await indexed_passages.collect(context_db, gateway_db, actor, product_id, result.items)
+    source_coverage = []
+    try:
+        claims.extend(await _repository_claims(body, context_db, gateway_db, actor, product_id))
+    except HTTPException as error:
+        if error.status_code != 503:
+            raise
+        source_coverage.append(
+            {"source_id": product_id, "kind": "repository", "coverage": {"status": "unavailable", "basis": "saved_repository_excerpt"}}
+        )
     claims.extend(await _source_records(context_db, gateway_db, actor, product_id, [item.asset.id for item in result.items], lock=lock))
     if body.source_filters:
         claims = [claim for claim in claims if claim["source_id"] in body.source_filters]
@@ -272,7 +306,6 @@ async def _collect_claims(body, context_db, gateway_db, actor, product_id, resul
             raise
         optional_missing.append("guides")
         guides = []
-    source_coverage = []
     guide_count = 0
     for guide in guides:
         if body.source_filters and guide["source_id"] not in body.source_filters:
@@ -389,6 +422,7 @@ def _retrieval_terms(value):
         "saving": "save",
     }
     terms = []
+    value = re.sub(r"([a-z])([A-Z])", r"\1 \2", value)
     for term in re.findall(r"[a-z0-9]+", value.lower()):
         term = forms.get(term, term)
         if len(term) > 4 and term.endswith("s") and not term.endswith("ss"):
@@ -458,19 +492,23 @@ def _rank_claims(claims, question="", *, covered=(), relevant_only=False):
     # Distinctive terms beat ubiquitous Product vocabulary; length normalization
     # prevents a long overview winning simply by mentioning more query words.
     documents = [_retrieval_terms(re.sub(r"\[[^\]]*\]\([^)]*\)", "", claim["text"])) for claim in claims]
-    titles = [set(_retrieval_terms(claim.get("_retrieval_title", ""))) for claim in claims]
+    titles = [set(_retrieval_terms(claim.get("_retrieval_title", "").rsplit(" / ", 1)[-1])) for claim in claims]
+    ancestors = [
+        set(_retrieval_terms(claim.get("_retrieval_title", "").rsplit(" / ", 1)[0])) - title if " / " in claim.get("_retrieval_title", "") else set()
+        for claim, title in zip(claims, titles)
+    ]
     # Thousands of terse symbol/file records must not change which guide
     # passages answer the question. Normalize within each evidence kind.
     corpora = {}
-    for claim, terms, title in zip(claims, documents, titles):
+    for claim, terms, title, ancestor in zip(claims, documents, titles, ancestors):
         corpus = corpora.setdefault(claim["kind"], {"count": 0, "length": 0, "frequencies": Counter()})
         corpus["count"] += 1
         corpus["length"] += len(terms)
-        corpus["frequencies"].update(set(terms) | title)
+        corpus["frequencies"].update(set(terms) | title | ancestor)
     for corpus in corpora.values():
         corpus["weights"] = {term: math.log(1 + (corpus["count"] - count + 0.5) / (count + 0.5)) for term, count in corpus["frequencies"].items()}
     scores = {}
-    for claim, terms, title in zip(claims, documents, titles):
+    for claim, terms, title, ancestor in zip(claims, documents, titles, ancestors):
         corpus = corpora[claim["kind"]]
         weights = corpus["weights"]
         average_length = corpus["length"] / corpus["count"] or 1
@@ -478,12 +516,12 @@ def _rank_claims(claims, question="", *, covered=(), relevant_only=False):
         length_penalty = 1.2 * (0.25 + 0.75 * len(terms) / average_length)
         score = sum(
             weights.get(term, 0)
-            * (2.2 * counts[term] / (counts[term] + length_penalty) + 2 * (term in title))
+            * (2.2 * counts[term] / (counts[term] + length_penalty) + 2 * (term in title) + 0.25 * (term in ancestor))
             * (0.1 if topics and term in intent else 1)
             * (0.3 if term in covered else 1)
             for term in words
         )
-        if topics and not topics.intersection(counts.keys() | title):
+        if words and not words.intersection(counts.keys() | title):
             score = 0
         leaf_title = set(_retrieval_terms(claim.get("_retrieval_title", "").rsplit(" / ", 1)[-1]))
         if ("test" in leaf_title or claim.get("_retrieval_is_test")) and not {"test", "verify"}.intersection(words):
@@ -492,26 +530,17 @@ def _rank_claims(claims, question="", *, covered=(), relevant_only=False):
             score *= 0.1
         scores[id(claim)] = score
 
-    # A generated topic supplies context shared by its child passages. Rank the
-    # coherent topic before its excerpts so incidental words in an unrelated
-    # fragment cannot displace the rest of a setup or diagnostic procedure.
-    topic_scores = {}
+    # A matching topic can contextualize a command block whose own words are
+    # only "uv run pytest". Preserve the parent's relevance multiplicatively:
+    # unlike the old additive topic score, an unrelated child still scores zero
+    # and siblings retain their own relative relevance. Only selected passage
+    # words count as covered, so another requested subject can still compete.
     for claim in claims:
         title = claim.get("_retrieval_title", "")
         if claim["kind"] == "guide" and " / " in title:
-            key = (claim["source_id"], title.split(" / ", 1)[0])
-            topic_scores.setdefault(key, []).append(scores[id(claim)])
-    topic_scores = {key: sum(sorted(values, reverse=True)[:3]) / min(3, len(values)) for key, values in topic_scores.items()}
-    for key in topic_scores:
-        subject_words = set(_retrieval_terms(key[1]))
-        topic_scores[key] += 10 * sum(0.1 if term in intent else 1 for term in words.intersection(subject_words))
-    procedural = bool(re.search(r"\b(?:how|run|configure|setup|diagnose|steps)\b", question, re.I))
-    for claim in claims:
-        key = (claim["source_id"], claim.get("_retrieval_title", "").split(" / ", 1)[0])
-        if key in topic_scores:
-            if procedural and ("```" in claim["text"] or re.search(r"(?m)^\s*1[.)] ", claim["text"])):
-                scores[id(claim)] *= 1.5
-            scores[id(claim)] += 10 * topic_scores[key]
+            context_terms = set(_retrieval_terms(title.split(" / ", 1)[0]))
+            context_overlap = sum((0.1 if term in intent else 1) for term in words.intersection(context_terms) if term not in covered)
+            scores[id(claim)] *= 1 + 10 * context_overlap
 
     def relevance(claim):
         return scores[id(claim)]
@@ -560,21 +589,38 @@ def _with_context(picked, claims):
 
 
 def _compound_claims(claims, body, maximum):
-    """Fit complete cited guide passages for an explicitly enumerated question.
+    """Fit complete cited passages for independently requested question parts.
 
     Keep the leading subject's best passage, then consider bounded alternatives
     for the remaining subjects together. A greedy first choice can otherwise
     spend the entire envelope on one subject's citation metadata. Other source
     mixes retain the ordinary fair rounds; no citation or prose is shortened.
     """
-    if len({claim["source_id"] for claim in claims}) != 1 or not re.search(r"\s+and\s+", body.question, re.I):
+    if len({claim["source_id"] for claim in claims}) != 1:
         return []
-    clauses = [clause for clause in re.split(r",\s*|\s+and\s+", body.question, flags=re.I) if clause.strip()]
-    if not 3 <= len(clauses) <= min(4, body.max_items) or any(len(clause.split()) > 8 or "?" in clause for clause in clauses):
+    # Preserve explicit requested parts in ordinary multi-question prompts too.
+    # Split only at question boundaries or a new interrogative clause; commas
+    # inside a procedure or condition are not independent evidence requests.
+    clauses = [
+        clause.strip(" ?")
+        for clause in re.split(
+            r"\?\s*|,\s*(?:and\s+)?(?=(?:what|where|how|which|why)\b)|\s+and\s+(?=(?:what|where|how|which|why)\b)", body.question, flags=re.I
+        )
+        if clause.strip(" ?")
+    ]
+    if len(clauses) == 1:
+        clauses = [clause for clause in re.split(r",\s*|\s+and\s+", body.question, flags=re.I) if clause.strip()]
+        if any(len(clause.split()) > 8 or "?" in clause for clause in clauses):
+            return []
+    if not 2 <= len(clauses) <= min(4, body.max_items):
+        return []
+    if any(re.search(r"\b(?:it|its|this|that|these|those|their)\b", clause, re.I) for clause in clauses[1:]):
+        # Dependent clauses need the original subject ("which tests cover it").
+        # Keep joint relevance instead of selecting unrelated tests or checks.
         return []
     guides = [claim for claim in claims if claim["kind"] == "guide"]
     choices = [_rank_claims(guides, clause, relevant_only=True)[:8] for clause in clauses]
-    if not all(choices):
+    if not all(choices) or len({id(options[0]) for options in choices}) == 1:
         return []
     # At most 8**3 combinations; cache envelope costs before enumeration.
     costs = {id(claim): _claim_bytes(claim) for options in choices for claim in options}
@@ -587,6 +633,37 @@ def _compound_claims(claims, body, maximum):
         if len(picked) <= body.max_items and size <= maximum and (best_order is None or order < best_order):
             best, best_order = picked, order
     return best
+
+
+def _implementation_pair(claims, body, maximum):
+    """Keep a matching implementation definition beside its source's explanation.
+
+    Both inputs are already admitted evidence. Reserve their complete citation
+    envelopes together before additional prose fills the response. This is
+    bounded selection, not synthesis or a waiver of applicability qualifiers.
+    """
+    if body.max_items < 2:
+        return []
+    definitions = [claim for claim in claims if claim["kind"] == repository_passages.KIND and claim.get("_retrieval_definition")]
+    ranked = _rank_claims(definitions, body.question, relevant_only=True)
+    # Retain the source reader's declaration specificity through final packing.
+    # Repetitive display prose must not displace definitions of more requested subjects.
+    ranked.sort(key=lambda claim: -len(claim.get("_retrieval_definition_terms", [])))
+    for definition in ranked[:8]:
+        guides = [
+            claim
+            for claim in claims
+            if claim["kind"] == "guide"
+            and claim["source_id"] == definition["source_id"]
+            and claim["analyzed_revision"] == definition["analyzed_revision"]
+        ]
+        for guide in _rank_claims(guides, body.question, relevant_only=True)[:8]:
+            pair = _with_context([guide, definition], claims)
+            if definition not in pair or guide not in pair:
+                continue
+            if len(pair) <= body.max_items and sum(_claim_bytes(claim) for claim in pair) <= maximum:
+                return pair
+    return []
 
 
 def _bound_claims(claims, body, model_token_limit):
@@ -614,14 +691,15 @@ def _bound_claims(claims, body, model_token_limit):
         key = (candidate["source_id"], candidate.get("_retrieval_title", "").split(" / ", 1)[0])
         return (-1 if native_order == -1 else topic_order.get(key, 0), native_order)
 
-    for candidate in _compound_claims(claims, body, maximum):
+    initial = _implementation_pair(claims, body, maximum) or _compound_claims(claims, body, maximum)
+    for candidate in initial:
         claim = _public_claim(candidate)
         selected.append(claim)
         selected_order[id(claim)] = display_order(candidate)
         used_bytes += _claim_bytes(candidate)
         remaining.remove(candidate)
         source_counts[claim["source_id"]] += 1
-        covered.update(_retrieval_terms(candidate["text"] + " " + candidate.get("_retrieval_title", "")))
+        covered.update(_retrieval_terms(candidate["text"] + " " + candidate.get("_retrieval_title", "").rsplit(" / ", 1)[-1]))
     while remaining:
         if len(selected) >= body.max_items:
             omissions["items"] += len(remaining)
@@ -630,12 +708,7 @@ def _bound_claims(claims, body, model_token_limit):
         # Retain fair source rounds while giving uncovered parts of a compound
         # question room. Only selected claims affect coverage, never a claim
         # that was skipped because its immutable citation envelope did not fit.
-        ranked.sort(
-            key=lambda claim: (
-                source_counts[claim["source_id"]],
-                topic_order.get((claim["source_id"], claim.get("_retrieval_title", "").split(" / ", 1)[0]), 0),
-            )
-        )
+        ranked.sort(key=lambda claim: source_counts[claim["source_id"]])
         for candidate in ranked:
             remaining.remove(candidate)
             additions = [item for item in _with_context([candidate], claims) if _public_claim(item) not in selected]
@@ -655,7 +728,7 @@ def _bound_claims(claims, body, model_token_limit):
                 if item in remaining:
                     remaining.remove(item)
                 source_counts[claim["source_id"]] += 1
-                covered.update(_retrieval_terms(item["text"] + " " + item.get("_retrieval_title", "")))
+                covered.update(_retrieval_terms(item["text"] + " " + item.get("_retrieval_title", "").rsplit(" / ", 1)[-1]))
             used_bytes += size
             break
     # Read the chosen guide passages in their documented workflow order while
@@ -690,6 +763,13 @@ async def verify_answer_current(answer, context_db, gateway_db, actor, product_i
         if (cited.get("kind") if isinstance(cited, dict) else cited.kind) == indexed_passages.KIND
     ]
     await indexed_passages.verify(context_db, gateway_db, actor, product_id, passages)
+    saved_passages = [
+        cited if isinstance(cited, dict) else cited.model_dump(exclude_unset=True)
+        for section in answer.sections
+        for cited in section.claims
+        if (cited.get("kind") if isinstance(cited, dict) else cited.kind) == repository_passages.KIND
+    ]
+    await repository_passages.verify(context_db, gateway_db, actor, product_id, saved_passages)
     rows = await context_db.execute(
         text("""SELECT id FROM knowledge_assets WHERE tenant_id=:tenant_id AND product_id=:product_id
             AND status IN ('complete','partial') ORDER BY id LIMIT 1001 FOR SHARE"""),
@@ -712,7 +792,7 @@ async def verify_answer_current(answer, context_db, gateway_db, actor, product_i
     for section in answer.sections:
         for cited in section.claims:
             expected = cited if isinstance(cited, dict) else cited.model_dump(exclude_unset=True)
-            if expected.get("kind") == indexed_passages.KIND:
+            if expected.get("kind") in (indexed_passages.KIND, repository_passages.KIND):
                 continue
             if not any(
                 all(claim.get(field, [] if field == "corrections" else None) == value for field, value in expected.items()) for claim in current
@@ -787,7 +867,7 @@ async def assemble_answer(body, context_db, gateway_db, actor, product_id, reque
             mixed.append({"source_id": source_id, "revisions": sorted(versions)})
     unavailable = sorted({claim["source_id"] for claim in all_claims if claim.get("service_status") == "unavailable"})
     claims = validate_claims(formatted, claims)
-    present = {claim["kind"] for claim in claims}
+    present = {"repository" if claim["kind"] == repository_passages.KIND else claim["kind"] for claim in claims}
     missing = [kind for kind in ("repository", "guide", "service") if kind not in present]
     if search_failure is not None:
         missing.append("indexed_search")
@@ -801,7 +881,7 @@ async def assemble_answer(body, context_db, gateway_db, actor, product_id, reque
             "status": "saved_evidence_only" if search_failure is not None else "searched",
             "reason": "context_search_budget_unavailable" if search_failure is not None else None,
             "message": (
-                "Repository search is unavailable. These saved guide excerpts may not answer all parts of your question."
+                "Semantic repository search is unavailable. These saved guide and source excerpts may not answer all parts of your question."
                 if search_failure is not None
                 else "Retrieved evidence is bounded to the indexed source revisions."
             ),

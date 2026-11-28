@@ -1152,3 +1152,12 @@ async def test_explain_rejects_missing_product_and_invalid_bounds(arguments):
         with pytest.raises(HTTPException) as refusal:
             await explain_tools.execute(arguments, PRINCIPAL, None, None)
         assert refusal.value.status_code == 422
+
+
+@pytest.fixture(autouse=True)
+def no_saved_repository_publications(monkeypatch):
+    # These clients use synthetic search/guide stores; immutable source reads
+    # are exercised through real publications in test_repository_passages.py.
+    from src.knowledge import product_explain
+
+    monkeypatch.setattr(product_explain, "_repository_claims", AsyncMock(return_value=[]))

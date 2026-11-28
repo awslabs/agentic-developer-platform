@@ -22,7 +22,7 @@ it('answers in the selected Product with readable, revision-pinned guide evidenc
   expect(await screen.findByRole('article', { name: 'Knowledge answer' })).toHaveTextContent('two distinct days');
   expect(screen.getByRole('link', { name: 'source' })).toHaveAttribute('href', 'https://github.com/aws-e/coach/blob/abc123/app/app.js#L148');
   expect(screen.getByText(/covers part/)).toBeVisible();
-  expect(screen.getByRole('status')).toHaveTextContent('Repository search is unavailable');
+  expect(screen.getByRole('status')).toHaveTextContent('Semantic repository search is unavailable');
   expect(screen.getByRole('heading', { name: 'Related saved knowledge' })).toBeVisible();
   expect(screen.getByLabelText('Source freshness')).toHaveTextContent('abc123');
   expect(screen.getByLabelText('Source freshness')).toHaveTextContent('does not mean the latest repository branch');
@@ -90,5 +90,23 @@ it('shows indexed evidence directly when no generated explanation is available',
   await userEvent.type(screen.getByLabelText('What do you want to understand?'), 'progress');
   await userEvent.click(screen.getByRole('button', { name: 'Ask', exact: true }));
   expect(await screen.findByText(match.text)).toBeVisible();
+  expect(screen.queryByText(/Additional source matches/)).not.toBeInTheDocument();
+});
+
+
+it('shows relevant repository passages alongside the guide without an extra expansion', async () => {
+  vi.mocked(listProductGuides).mockResolvedValue({ guides: [{ source_id: 'binding', analyzed_revision: 'abc123',
+    source_url: 'https://github.com/aws-e/coach', sections: [] } as unknown as ProductGuide] });
+  const passage = { ...answer.sections[0].claims[0], kind: 'repository_passage',
+    text: 'function saveProgress() { localStorage.setItem(key, JSON.stringify(progress)); }', citation_id: 'source-passage',
+    evidence: [{ file: 'app/app.js', first_line: 148, version_id: 'v1' }] };
+  vi.mocked(askProductKnowledge).mockResolvedValue({ ...answer, sections: [{ title: 'Evidence', claims: [...answer.sections[0].claims, passage] }] });
+  render(<ProductKnowledgeAnswer productId="coach" />);
+  await userEvent.click(screen.getByRole('button', { name: 'Ask Knowledge' }));
+  await userEvent.type(screen.getByLabelText('What do you want to understand?'), 'Where is progress saved?');
+  await userEvent.click(screen.getByRole('button', { name: 'Ask', exact: true }));
+  expect(await screen.findByText(passage.text)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'app/app.js:148' })).toHaveAttribute('href', 'https://github.com/aws-e/coach/blob/abc123/app/app.js#L148');
+  expect(screen.getByText('two distinct days')).toBeVisible();
   expect(screen.queryByText(/Additional source matches/)).not.toBeInTheDocument();
 });

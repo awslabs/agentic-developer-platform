@@ -137,7 +137,7 @@ def generate_snapshot_guide(*, snapshot: str, source_revision: str, source_hash:
     )
     for topic_index, topic in enumerate(topics, 1):
         log.info("Product guide: generating topic %d/%d: %s", topic_index, len(topics), topic["title"])
-        sources = read_files(snapshot, topic["paths"])
+        sources = read_files(snapshot, topic["paths"], focus=topic.get("focus"))
         if not sources:
             raise RuntimeError("Guide topic has no readable evidence")
         excerpted.update(source["path"] for source in sources if source.get("partial_file"))
@@ -152,7 +152,7 @@ def generate_snapshot_guide(*, snapshot: str, source_revision: str, source_hash:
         )} for source in sources]
         content = {"source_revision": source_revision, "source_hash": source_hash,
                    "topic": topic["title"], "files": numbered_sources, "omitted_files": omitted,
-                   "citation_ranges": supplied}
+                   "citation_ranges": supplied, "evidence_gaps": topic.get("evidence_gaps", [])}
         for attempt in range(2):
             encoded = json.dumps(content)
             if len(encoded.encode()) > 1024 * 1024:

@@ -141,8 +141,11 @@ def test_generation_reads_planned_runtime_and_rejects_unsupplied_citation(tmp_pa
     def model(_url, **kwargs):
         content = json.loads(kwargs["json"]["messages"][1]["content"])
         calls.append(content)
-        if len(calls) == 1:
-            assert "runtime.py" in content["files"]
+        if len(calls) == 1 or "evidence_cards" in content:
+            if len(calls) == 1:
+                assert "runtime.py" in content["files"]
+            else:
+                assert content["evidence_cards"][0]["outline"] == [{"line": 1, "text": "def retrieve():"}]
             body = json.dumps({"topics": [{"title": "Retrieval", "paths": ["runtime.py"]}]})
         else:
             assert content["files"] == [{"path": "runtime.py", "content": "1: def retrieve():\n2:     return stored_result"}]
@@ -160,7 +163,7 @@ def test_generation_reads_planned_runtime_and_rejects_unsupplied_citation(tmp_pa
         guide = generate_snapshot_guide(**args)
         assert "Returns the stored result" in guide.markdown
         assert guide.omitted_files == 33
-    assert len(calls) == (3 if outside_topic else 2)
+    assert len(calls) == (4 if outside_topic else 3)
 
 
 def test_discovery_includes_tests_without_admitting_dependencies_or_fixture_trees(tmp_path):
@@ -270,3 +273,191 @@ def test_guide_sections_retain_parent_topic_without_changing_default_wiki_titles
     markdown = "## Local development\n### Setup\nInstall dependencies. [source](setup.py#L1)\n### Verify\nRun tests. [source](tests.py#L1)"
     assert [title for title, _ in split_guide_sections(markdown)] == ["Setup", "Verify"]
     assert [title for title, _ in _guide_section_passages(markdown)] == ["Local development / Setup", "Local development / Verify"]
+
+
+def test_evidence_review_follows_local_imports_and_replaces_filename_guess(tmp_path):
+    from guide_sources import plan_topics
+
+    files = {
+        "src/settings.ts": 'import { readLaunch } from "./launch";\nexport const budget = 5;\n',
+        "src/launch.ts": "export function readLaunch() { return model; }\n",
+        "other/launch.ts": "export const unrelated = 1;\n",
+    }
+    for path, body in files.items():
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body)
+    calls = []
+    def request(prompt, content, tokens):
+        payload = json.loads(content)
+        calls.append(payload)
+        if len(calls) == 1:
+            return json.dumps({"topics": [{"title": "Effective model configuration", "paths": ["src/settings.ts"]}]})
+        cards = {card["path"]: card for card in payload["evidence_cards"]}
+        assert cards["src/settings.ts"]["references"] == ["src/launch.ts"]
+        assert cards["src/launch.ts"]["outline"] == [{"line": 1, "text": "export function readLaunch() { return model; }"}]
+        assert "other/launch.ts" not in cards
+        return json.dumps({"topics": [{"title": "Effective model configuration", "paths": ["src/launch.ts"], "focus": {"src/launch.ts": [1]}}]})
+    topics = plan_topics(str(tmp_path), list(files), True, request)
+    assert topics[0]["paths"] == ["src/launch.ts"]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("focus", [{"src/runtime.py": [999]}, {"other.py": [1]}, {"src/runtime.py": [True]}])
+def test_review_discards_unobserved_focus_without_extra_model_retries(tmp_path, focus):
+    from guide_sources import plan_topics
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/runtime.py").write_text("def execute():\n    return 1\n")
+    calls = []
+    def request(*_):
+        calls.append(1)
+        return json.dumps({"topics": [{"title": "Execution", "paths": ["src/runtime.py"], **({"focus": focus} if len(calls) == 2 else {})}]})
+    topics = plan_topics(str(tmp_path), ["src/runtime.py"], True, request)
+    assert topics[0]["paths"] == ["src/runtime.py"]
+    assert topics[0]["focus"] == {}
+    assert "ignored" in topics[0]["evidence_gaps"][0]
+    assert len(calls) == 2
+
+
+def test_reviewed_declaration_survives_large_file_excerpting(tmp_path):
+    from guide_sources import SOURCE_BYTES, read_files
+
+    lines = [f"// unrelated line {number}: " + "padding " * 8 + "\n" for number in range(12000)]
+    body = ["  // intermediate calculation: " + "detail " * 8 + "\n" for _ in range(28)]
+    lines[10400:10431] = ["export function readiness(progress) {\n", *body, "  return progress.correct / progress.attempted;\n", "}\n"]
+    (tmp_path / "app.js").write_text("".join(lines))
+    paths = ["app.js"]
+    for number in range(31):
+        path = f"helper{number}.js"
+        (tmp_path / path).write_text("const helper = 1;\n")
+        paths.append(path)
+    sources = read_files(str(tmp_path), paths, focus={"app.js": [10401]})
+    assert any("return progress.correct / progress.attempted" in source["content"] for source in sources)
+    assert sum(len(source["content"].encode()) for source in sources) <= SOURCE_BYTES
+    for source in sources:
+        if source["path"] == "app.js":
+            offset = source["first_line"] - 1
+            assert source["content"] == "".join(lines[offset:offset + len(source["content"].splitlines())])
+
+
+def test_reference_resolution_preserves_inventory_and_module_boundaries(tmp_path):
+    from guide_sources import _references
+
+    inventory = ["modules/one/src/api.py", "modules/one/src/config.py", "modules/two/src/config.py", "docs/setup.md"]
+    body = 'from src.config import settings\nfrom .config import read\nSee [setup](../../../docs/setup.md). "../../outside.py"; label = "api"'
+    assert _references("modules/one/src/api.py", body, inventory) == ["modules/one/src/config.py", "docs/setup.md"]
+
+
+def test_evidence_cards_report_partial_outline_and_bound_inspection(tmp_path):
+    from guide_sources import SOURCE_BYTES, evidence_cards
+
+    (tmp_path / "app.js").write_text("".join(f"export function handler_{number}() {{ return {number}; }}\n" for number in range(2000)))
+    cards = evidence_cards(str(tmp_path), ["app.js"], [{"title": "Handler 1999", "paths": ["app.js"]}])
+    assert len(json.dumps(cards).encode()) <= SOURCE_BYTES
+    assert cards[0]["outline_complete"] is False
+    assert all(item["text"] in (tmp_path / "app.js").read_text() for item in cards[0]["outline"])
+
+
+def test_cli_plan_review_reaches_independent_web_entry_and_runtime_dependencies(tmp_path):
+    from guide_sources import plan_topics
+
+    files = {
+        "tools/command.py": "def command(): return 1\n",
+        "modules/service/frontend/src/main.tsx": 'import { Screen } from "./Screen";\nexport const app = Screen;\n',
+        "modules/service/frontend/src/Screen.tsx": 'import { load } from "./client";\nexport function Screen() { return load(); }\n',
+        "modules/service/frontend/src/client.ts": "export function load() { return fetch('/tasks'); }\n",
+        "modules/service/api/routes.py": "def read_tasks(): return tasks\n",
+    }
+    for path, body in files.items():
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body)
+    calls = []
+    def request(_prompt, content, _tokens):
+        data = json.loads(content)
+        calls.append(data)
+        if len(calls) == 1:
+            paths = ["tools/command.py"]
+        else:
+            cards = {card["path"]: card for card in data["evidence_cards"]}
+            assert set(cards) == set(files)
+            assert cards["modules/service/frontend/src/main.tsx"]["references"] == ["modules/service/frontend/src/Screen.tsx"]
+            assert cards["modules/service/frontend/src/Screen.tsx"]["references"] == ["modules/service/frontend/src/client.ts"]
+            paths = list(files)[1:]
+        return json.dumps({"topics": [{"title": "User task display and request path", "paths": paths}]})
+    plan = plan_topics(str(tmp_path), list(files), True, request)
+    assert plan[0]["paths"] == list(files)[1:]
+    assert len(calls) == 2
+
+
+def test_runtime_roots_remain_inspected_when_initial_model_cards_are_large(tmp_path):
+    from guide_sources import SOURCE_BYTES, evidence_cards
+
+    planned = []
+    for number in range(32):
+        path = f"commands/command{number}.py"
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("".join(f"def option_{line}(): return {line}\n" for line in range(1000)))
+        planned.append(path)
+    root = "modules/service/frontend/src/main.ts"
+    dependency = "modules/service/frontend/src/client.ts"
+    for path, body in [(root, 'import { read } from "./client";\nexport const app = read;\n'), (dependency, "export function read() { return 1; }\n")]:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body)
+    topics = [{"title": "Command execution", "paths": planned[index:index + 4]} for index in range(0, 32, 4)]
+    cards = evidence_cards(str(tmp_path), [*planned, root, dependency], topics)
+    assert {root, dependency} <= {card["path"] for card in cards}
+    assert len(cards) <= 128 and len(json.dumps(cards).encode()) <= SOURCE_BYTES
+    assert any(not card["outline_complete"] for card in cards)
+
+
+def test_runtime_entry_inventory_is_balanced_and_excludes_test_entry_files():
+    from guide_sources import runtime_entrypoints
+
+    crowded = [f"modules/aaa/part{number}/main.py" for number in range(1000)]
+    web = "modules/zzz/frontend/src/main.tsx"
+    server = "modules/zzz/api/routes.py"
+    entries = runtime_entrypoints([*crowded, web, server, "modules/zzz/tests/main.py", "modules/zzz/frontend/src/mocks/server.ts"])
+    assert len(entries) == 32
+    assert web in entries[:3] and server in entries[:3]
+    assert "modules/zzz/tests/main.py" not in entries
+    assert "modules/zzz/frontend/src/mocks/server.ts" not in entries
+
+
+def test_advisory_focus_accepts_observed_opening_and_never_adds_unselected_files():
+    from guide_sources import _validate_focus
+
+    cards = [{"path": "manifest.json", "opening": '{\n  "course": "exam",\n  "items": [', "outline": [], "lines": 100},
+             {"path": "extra.json", "opening": '{}', "outline": [], "lines": 1}]
+    topics = [{"title": "Build", "paths": ["manifest.json"],
+               "focus": {"manifest.json": [1, 3, 4, True], "extra.json": [1]}, "evidence_gaps": ["Source data is partial"]}]
+    _validate_focus(topics, cards)
+    assert topics[0]["paths"] == ["manifest.json"]
+    assert topics[0]["focus"] == {"manifest.json": [1, 3]}
+    assert topics[0]["evidence_gaps"][0] == "Source data is partial"
+    assert len(topics[0]["evidence_gaps"]) == 2
+
+
+def test_advisory_focus_retains_four_anchor_limit_and_prioritizes_existing_source_gaps():
+    from guide_sources import _validate_focus
+
+    cards = [{"path": "script.sh", "opening": "\n".join(f"line{n}" for n in range(8)), "outline": [], "lines": 8}]
+    gaps = [f"Missing source {number}" for number in range(4)]
+    topics = [{"title": "Run", "paths": ["script.sh"], "focus": {"script.sh": [1, 2, 3, 4, 5]}, "evidence_gaps": gaps.copy()}]
+    _validate_focus(topics, cards)
+    assert topics[0]["focus"] == {"script.sh": [1, 2, 3, 4]}
+    assert topics[0]["evidence_gaps"] == gaps
+    topics[0]["focus"] = ["malformed"]
+    _validate_focus(topics, cards)
+    assert topics[0]["focus"] == {} and topics[0]["evidence_gaps"] == gaps
+
+
+def test_advisory_focus_does_not_relax_selected_file_authority():
+    from guide_sources import _validate_focus
+
+    topics = [{"title": "Run", "paths": ["uninspected.py"], "focus": {"uninspected.py": [1]}}]
+    with pytest.raises(RuntimeError, match="uninspected source"):
+        _validate_focus(topics, [{"path": "inspected.py", "opening": "def run(): pass", "outline": []}])

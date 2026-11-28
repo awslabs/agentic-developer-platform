@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { askProductKnowledge, listProductGuides, type ProductAnswer, type ProductGuide } from '@/services/knowledge';
 import { GuideSection, guideProse } from './GuideSection';
 import { sourceLabel } from './sourceLabel';
+import { sourceFileUrl } from './sourceFileUrl';
 
 export function ProductKnowledgeAnswer({ productId }: { productId: string }) {
   const [open, setOpen] = useState(false);
@@ -46,8 +47,8 @@ export function ProductKnowledgeAnswer({ productId }: { productId: string }) {
   }
   const current = result?.productId === productId ? result : null;
   const claims = current?.answer.sections.flatMap(section => section.claims) ?? [];
-  const explanations = claims.filter(claim => claim.kind === 'guide' || claim.kind === 'service');
-  const sourceMatches = claims.filter(claim => claim.kind !== 'guide' && claim.kind !== 'service');
+  const explanations = claims.filter(claim => ['guide', 'service', 'indexed_passage', 'repository_passage'].includes(claim.kind));
+  const sourceMatches = claims.filter(claim => !['guide', 'service', 'indexed_passage', 'repository_passage'].includes(claim.kind));
   const searchUnavailable = current?.answer.coverage.missing_sources.includes('indexed_search') ?? false;
   const citedGuides = current?.guides.filter(guide => claims.some(claim =>
     claim.kind === 'guide' && claim.source_id === guide.source_id && claim.analyzed_revision === guide.analyzed_revision)) ?? [];
@@ -55,10 +56,19 @@ export function ProductKnowledgeAnswer({ productId }: { productId: string }) {
     const guide = current?.guides.find(item => item.source_id === claim.source_id && item.analyzed_revision === claim.analyzed_revision
       && item.sections.some(section => guideProse(section).trim() === claim.text.trim()));
     const section = guide?.sections.find(item => guideProse(item).trim() === claim.text.trim());
+    const sourceGuide = current?.guides.find(item => item.source_id === claim.source_id && item.analyzed_revision === claim.analyzed_revision);
     return <div key={`${claim.citation_id}:${index}`} className="border-t pt-4">
       {guide && section ? <GuideSection guide={guide} section={section} /> : <>
-        <div className="live-markdown overflow-x-auto break-words text-sm leading-7"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]}
-          components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{claim.text}</ReactMarkdown></div>
+        {claim.kind === 'repository_passage' ? <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded bg-gray-100 p-3 text-sm dark:bg-gray-900">{claim.text}</pre>
+          : <div className="live-markdown overflow-x-auto break-words text-sm leading-7"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]}
+            components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{claim.text}</ReactMarkdown></div>}
+        {claim.kind === 'repository_passage' && <ul className="mt-3 text-sm">{claim.evidence.map((ref, refIndex) => {
+          if (typeof ref.file !== 'string') return null;
+          const line = typeof ref.first_line === 'number' ? ref.first_line : undefined;
+          const url = sourceFileUrl(sourceGuide?.source_url, ref.file, claim.analyzed_revision, line);
+          const label = `${ref.file}${line ? `:${line}` : ''}`;
+          return <li key={refIndex}>{url ? <a href={url} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline dark:text-blue-400">{label}</a> : label}</li>;
+        })}</ul>}
         <p className="mt-3 break-all text-xs text-gray-500">{claim.kind === 'service' ? 'Service result' : 'Indexed source'} · revision {claim.analyzed_revision} · {claim.evidence.length} citation(s)</p>
       </>}
     </div>;
@@ -85,7 +95,7 @@ export function ProductKnowledgeAnswer({ productId }: { productId: string }) {
       {current && <article aria-label="Knowledge answer" className="mt-5 space-y-6">
         <h3 className="font-semibold">{searchUnavailable ? 'Related saved knowledge' : 'Answer from indexed evidence'}</h3>
         {searchUnavailable && <p role="status" className="rounded border p-3">
-          Repository search is unavailable. These saved guide excerpts may not answer all parts of your question.
+          Semantic repository search is unavailable. These saved guide and source excerpts may not answer all parts of your question.
           {' '}A platform administrator needs to restore search availability before a full repository search can run.
         </p>}
         {current.answer.coverage.status !== 'complete' && <p className="text-sm text-gray-600 dark:text-gray-400">This answer covers part of the available source material.</p>}

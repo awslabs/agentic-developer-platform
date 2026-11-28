@@ -35,6 +35,7 @@ REPOSITORIES = ["00000000-0000-0000-0000-000000000021", "00000000-0000-0000-0000
 
 @pytest.fixture(autouse=True)
 def configured_product(monkeypatch):
+    monkeypatch.setattr(product_explain, "_repository_claims", AsyncMock(return_value=[]))
     monkeypatch.setattr(product_explain.capability_configuration, "load", AsyncMock(return_value=(1, SimpleNamespace(
         capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=8192),
     ))))
@@ -783,3 +784,78 @@ def test_conversational_questions_do_not_force_a_passage_for_each_comma():
     claim = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
              "evidence": [{"version_id": "v"}], "coverage": {}, "text": "The purpose, main parts and code reading path for a new team."}
     assert product_explain._compound_claims([claim], body, 8192) == []
+
+
+def test_matching_parent_topic_does_not_promote_unrelated_child_passages():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v"}], "coverage": {}}
+    budget = {**base, "_retrieval_title": "Configuration and model policy / Budget settings",
+              "text": "Set spending limits for the monthly billing period."}
+    policy = {**base, "_retrieval_title": "Configuration and model policy / Platform defaults",
+              "text": "Choose the default model in Settings. Persona preferences can override that model."}
+    body = product_explain.ExplainRequest(question="Where do I configure the default model?", max_items=1)
+    selected, _ = product_explain._bound_claims(product_explain._cite([budget, policy]), body, 8192)
+    assert [claim["text"] for claim in selected] == [policy["text"]]
+    assert product_explain._rank_claims([budget], body.question, relevant_only=True) == []
+
+
+def test_topic_order_does_not_override_relevance_to_uncovered_question_part():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v"}], "coverage": {}}
+    launch = {**base, "_retrieval_title": "Local development / Start",
+              "text": "Start the backend locally with python server.py."}
+    dependency = {**base, "_retrieval_title": "Local development / Dependencies",
+                  "text": "The local backend requires Python dependencies."}
+    health = {**base, "_retrieval_title": "Operational checks / Health endpoint",
+              "text": "Verify backend startup using curl localhost:8000/health; expect a healthy response."}
+    body = product_explain.ExplainRequest(question="How do I start the backend locally and verify a healthy startup?", max_items=2)
+    selected, _ = product_explain._bound_claims(product_explain._cite([launch, dependency, health]), body, 8192)
+    assert {claim["text"] for claim in selected} == {launch["text"], health["text"]}
+
+
+def test_two_independent_questions_keep_both_subjects_under_the_same_budget():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v"}], "coverage": {}}
+    route = {**base, "text": "The route is registered in api.py."}
+    save = {**base, "text": "Progress is saved in localStorage."}
+    noise = {**base, "text": "The route has a route prefix and route middleware."}
+    claims = product_explain._cite([route, save, noise])
+    body = product_explain.ExplainRequest(question="Where is the route registered? Where is progress saved?", max_items=2)
+    selected, bounds = product_explain._bound_claims(claims, body, 8192)
+    assert {claim["text"] for claim in selected} == {route["text"], save["text"]}
+    assert sum(product_explain._claim_bytes(claim) for claim in selected) <= bounds["effective_max_tokens"]
+
+
+def test_command_passage_keeps_its_section_context_without_repeating_topic_words():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v"}], "coverage": {}}
+    commands = {**base, "_retrieval_title": "Local setup / Commands", "text": "```sh\nuv run pytest tests/\n```"}
+    unrelated = {**base, "_retrieval_title": "Local setup / Support", "text": "Contact the infrastructure team for production capacity."}
+    ranked = product_explain._rank_claims([unrelated, commands], "How do I run locally?", relevant_only=True)
+    assert ranked == [commands]
+
+
+def test_definition_and_explanation_reserve_their_complete_envelopes_together():
+    base = {"source_id": "one", "native_revision": "r", "analyzed_revision": "r", "coverage": {},
+            "evidence": [{"version_id": "v", "object_key": "immutable/" + "x" * 500}]}
+    definition = {**base, "kind": "repository_passage", "_retrieval_definition": True,
+                  "_retrieval_definition_terms": ["risk", "score"],
+                  "text": "def risk_score(events):\n    return sum(event.weight for event in events) / len(events)"}
+    overview = {**base, "kind": "guide", "text": "The risk score is the mean event weight."}
+    extra = {**base, "kind": "guide", "text": "The risk score is displayed in the application overview panel."}
+    oversized = {**base, "kind": "guide", "text": "Risk score settings. " * 80}
+    display = {**base, "kind": "repository_passage", "_retrieval_definition": True,
+               "_retrieval_definition_terms": ["risk"],
+               "text": "def risk_view():\n    return 'risk score risk score risk score calculated'"}
+    claims = product_explain._cite([oversized, overview, extra, display, definition])
+    expected = [product_explain._public_claim(item) for item in (overview, definition)]
+    maximum = sum(product_explain._claim_bytes(item) for item in expected)
+    body = product_explain.ExplainRequest(question="How is the risk score calculated?", max_items=5, max_tokens=maximum)
+    selected, bounds = product_explain._bound_claims(claims, body, maximum)
+    assert any(claim["text"] == definition["text"] for claim in selected)
+    assert any(claim["kind"] == "guide" for claim in selected)
+    assert sum(product_explain._claim_bytes(claim) for claim in selected) <= maximum
+    assert all(not any(key.startswith("_retrieval_") for key in claim) for claim in selected)
+    assert bounds["truncated"]
+    # A definition cannot be paired with an explanation from another revision.
+    assert product_explain._implementation_pair([definition, {**overview, "analyzed_revision": "old"}], body, maximum) == []
