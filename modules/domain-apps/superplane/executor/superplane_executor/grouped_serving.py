@@ -89,7 +89,7 @@ def workload_fingerprint(target, workload_objects):
 def compose_serving_workload(
     *, group_id, workspace_id, name, target, children, workload_sha256
 ):
-    """One stable Service, allocation-owned Deployments, one replica per node.
+    """One stable Service with each allocation's approved replica placement.
 
     Partial capacity is useful: composing additional admitted children does not
     rename, resize or delete successful siblings. An empty group has no endpoint
@@ -160,17 +160,8 @@ def compose_serving_workload(
             metadata["annotations"][FINGERPRINT_ANNOTATION] = workload_sha256
             template = deployment["spec"]["template"]
             template["metadata"]["labels"].update(labels)
-            # The native nodeSelector/taint stays child-owned. This group-wide
-            # anti-affinity prevents four replicas landing on one 4-GPU node.
-            affinity = template["spec"].setdefault("affinity", {})
-            affinity.setdefault("podAntiAffinity", {}).setdefault(
-                "requiredDuringSchedulingIgnoredDuringExecution", []
-            ).append(
-                {
-                    "labelSelector": {"matchLabels": labels},
-                    "topologyKey": "kubernetes.io/hostname",
-                }
-            )
+            # Preserve the child's node selector and resource requests. Multiple
+            # replicas may share a node when its approved GPU capacity fits them.
             manifests.append(deployment)
             ownership.append(
                 {

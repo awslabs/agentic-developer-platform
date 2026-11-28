@@ -28,15 +28,17 @@ the actual provider/region/market selected, without losing the overall goal.
    `placement: native-aws-v1` profile before AWS regional alternatives, matching
    the requested purchase preference. Let SkyPilot discover regions. This does
    not require a particular provider split or prevent parallel Nebius children.
-2. Size one serving replica per requested node. Choose GPU memory for the model,
-   precision, tensor parallelism and context, then allow suitable accelerator
-   alternatives within the installed ceiling. A single SkyPilot cluster remains
-   homogeneous. Use separate children to combine provider/market placements.
+2. Size replicas from the workload's GPU memory, precision, tensor parallelism
+   and context. Multiple replicas may share a node when its GPUs, CPU and memory
+   fit their requests. Allow suitable accelerator alternatives within the installed
+   ceiling. A single SkyPilot cluster remains homogeneous. Use separate children
+   to mix node sizes and provider/market placements based on availability. Check
+   that every fallback offered to a child can fit that child's replica count.
 3. Write a private parent request file with `request_id`, `name`, `profile_ids`,
    `desired_nodes`, `model_options`, `max_cost_micros` and `deadline_utc`. The model
    options are the usual model name, precision, framework, replica count,
    GPUs per replica, tensor parallel size and maximum model length. For this
-   path `desired_nodes` equals the replica count. The hosted CLI supplies the
+   path `desired_nodes` is the node ceiling, independent of replica count. The hosted CLI supplies the
    original `product_run_id`; never copy another worker's run identity.
    This parent request needs no SkyPilot task, handoff or `capacity_task.py` run.
    Construct those only for an individual child after parent approval.
@@ -124,7 +126,7 @@ An unknown outcome occupies its capacity/budget/slot until reconciled; never
 turn a timeout into another launch. Quota failures and Spot interruptions are
 actual observations, not reasons to restart successful siblings.
 
-## Apply one shared workload and prove distinct nodes
+## Apply one shared workload and verify replica placement
 
 Read server-composed workloads as soon as the first original child node is usable.
 Start its independent replicas while other children finish joining; refresh and
@@ -132,8 +134,10 @@ reapply the group as new children are admitted. This
 returns original child Deployments and one stable private Service. Their model,
 precision, context, runtime, authentication and destination must agree. The
 known vLLM tensor-parallel argument may follow each admitted child's GPU sizing;
-other runtime/security arguments remain exact. Pod anti-affinity
-ensures that the requested replicas use distinct nodes even when a node has many GPUs.
+other runtime/security arguments remain exact. Each Deployment retains its own
+allocation's node selector and per-replica resource requests. Kubernetes may pack
+replicas onto a larger node; verify all replicas are ready and record their actual
+nodes and GPU allocations.
 
 ```sh
 adp superplane capacity workload --workspace "$WORKSPACE" --id "$PARENT" \

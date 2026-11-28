@@ -111,6 +111,69 @@ def test_parent_has_no_invented_node_or_profile_cardinality_cap():
     assert body.desired_nodes == 100
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replicas", [1, 4, 8])
+@pytest.mark.parametrize(
+    "retention,late", [("cleanup", False), ("retain", False), ("cleanup", True)]
+)
+async def test_packed_child_reaches_native_capacity_review_but_retains_cleanup(
+    monkeypatch, replicas, retention, late
+):
+    from unittest.mock import AsyncMock
+    from app.schemas.proxy import CreateDeploymentRequest
+
+    owner = parent()
+    body = CreateDeploymentRequest(
+        name="packed-serving",
+        model_name="org/model",
+        replicas=replicas,
+        profile_id="native",
+        execution_mode="issue-agent",
+        product_run_id=owner.product_run_id,
+        planning={
+            "task": {"num_nodes": 1},
+            "operation": {
+                "retention": retention,
+                "deadline_utc": (
+                    owner.deadline + timedelta(minutes=1 if late else -1)
+                ).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            },
+        },
+    )
+    monkeypatch.setattr(service, "registered_destination", AsyncMock())
+    monkeypatch.setattr(service, "parent_for", AsyncMock(return_value=owner))
+    monkeypatch.setattr(
+        service,
+        "validate_parent",
+        AsyncMock(
+            return_value=(
+                {"model_options": {"model_name": body.model_name}},
+                {"native": {"plan": {}}},
+                None,
+            )
+        ),
+    )
+
+    # Stop at the real native preview boundary: it remains responsible for GPU
+    # fit, profile validation and approval; the parent must not impose 1:1 nodes.
+    class ReachedNativeReview(Exception):
+        pass
+
+    review = AsyncMock(side_effect=ReachedNativeReview)
+    monkeypatch.setattr(service.deployment_operations, "preview_create", review)
+    db = SimpleNamespace(scalar=AsyncMock(return_value=None))
+    valid = retention == "cleanup" and not late
+    with pytest.raises(ReachedNativeReview if valid else ProvisioningRefused):
+        await service.allocate(
+            None, db, owner.org_id, owner.workspace_id, owner.id, body
+        )
+    if valid:
+        assert review.await_args.args[-1].replicas == replicas
+        assert review.await_args.args[-1].planning["task"]["num_nodes"] == 1
+    else:
+        review.assert_not_awaited()
+
+
 def test_slots_exclude_either_address_and_preserve_exact_installed_subset():
     slots = [
         {"gateway_vpc_ip": f"10.0.0.{i}", "node_tunnel_ip": f"10.1.0.{i}"}

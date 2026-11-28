@@ -136,14 +136,26 @@ def test_partial_capacity_is_preserved_as_other_providers_join():
             pod["tolerations"]
             == before["workload"][0]["spec"]["template"]["spec"]["tolerations"]
         )
-        assert pod["affinity"]["podAntiAffinity"][
-            "requiredDuringSchedulingIgnoredDuringExecution"
-        ] == [
-            {
-                "labelSelector": {"matchLabels": service["spec"]["selector"]},
-                "topologyKey": "kubernetes.io/hostname",
-            }
-        ]
+        assert pod.get("affinity") == before["workload"][0]["spec"]["template"][
+            "spec"
+        ].get("affinity")
+
+
+def test_mixed_node_sizes_preserve_gpu_requests_and_allow_replica_packing():
+    small, large = child(1), child(2)
+    large["workload"][0]["spec"]["replicas"] = 8
+    result = compose([small, large])
+    assert result["replicas"] == 9
+    for original, deployment in zip((small, large), result["workload"]):
+        pod = deployment["spec"]["template"]["spec"]
+        # Group labels must not add a scheduling constraint that leaves seven
+        # replicas Pending on an otherwise suitable eight-GPU allocation.
+        assert pod == original["workload"][0]["spec"]["template"]["spec"]
+        assert pod["containers"][0]["resources"]["requests"]["nvidia.com/gpu"] == "1"
+        assert (
+            deployment["spec"]["replicas"]
+            == original["workload"][0]["spec"]["replicas"]
+        )
 
 
 @pytest.mark.parametrize(

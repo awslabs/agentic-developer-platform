@@ -389,10 +389,6 @@ def observe(receipt, nodes, request, workload):
             }
         )
     distinct = len({p["node_uid"] for p in ready})
-    require(
-        distinct == len(ready),
-        "Ready replicas are collocated; requested distinct nodes are not satisfied",
-    )
     return {
         "group_id": receipt["group_id"],
         "ready_replicas": len(ready),

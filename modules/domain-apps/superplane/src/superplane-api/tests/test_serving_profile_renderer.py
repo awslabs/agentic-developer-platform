@@ -238,8 +238,9 @@ def test_profile_recipe_cannot_replace_existing_or_retarget(
 
 
 @pytest.mark.parametrize("concurrency", [None, 8])
+@pytest.mark.parametrize("gpus,replicas", [(1, 1), (8, 4), (8, 8)])
 def test_strands_native_preview_uses_decision_adapter_and_replica_count(
-    tmp_path, monkeypatch, concurrency
+    tmp_path, monkeypatch, concurrency, gpus, replicas
 ):
     from app.services.registered_dispatch import approved_preview
     from app.services.proxy import create_deployment_manifest
@@ -250,7 +251,15 @@ def test_strands_native_preview_uses_decision_adapter_and_replica_count(
     arguments["profile"]["plan"]["serving_runtime"] = "strands-decider"
     arguments["model_options"]["serving_framework"] = "strands-decider"
     arguments["model_options"]["precision"] = "bf16"
-    arguments["profile"]["plan"]["model_options"] = dict(arguments["model_options"])
+    arguments["model_options"]["replicas"] = replicas
+    arguments["profile"]["plan"].update(
+        accelerators=["H100:1", "H100:8"], physical_gpus=8, max_gpus_per_node=8
+    )
+    handoff["task"]["resources"]["accelerators"] = {"H100": gpus}
+    arguments["profile"]["plan"]["model_options"] = {
+        **arguments["model_options"],
+        "replicas": 1,
+    }
     if concurrency is not None:
         arguments["profile"]["plan"]["workload"]["max_concurrency"] = concurrency
     from app.services.registered_profiles import render_registered_profiles
@@ -279,7 +288,10 @@ def test_strands_native_preview_uses_decision_adapter_and_replica_count(
         "python3",
         "/opt/adp-serving/strands.py",
     ]
-    assert plan.data["serving_replicas"] == 1
+    assert plan.data["serving_replicas"] == replicas
+    assert plan.data["node_count"] == 1
+    assert plan.data["workload"]["gpu_count"] == 1
+    assert plan.data["accelerators"] == [f"H100:{gpus}"]
     argv = plan.data["workload"]["args"]
     if concurrency is None:
         assert "--max-concurrency" not in argv

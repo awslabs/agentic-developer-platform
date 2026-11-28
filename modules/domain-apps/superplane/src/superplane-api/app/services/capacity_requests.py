@@ -486,13 +486,9 @@ async def allocate(request, db, org_id, workspace_id, capacity_request_id, body)
             ).replace(tzinfo=UTC)
         except (KeyError, ValueError, TypeError):
             raise ProvisioningRefused("allocation deadline is invalid") from None
-        if (
-            deadline > parent.deadline
-            or operation.get("retention") != "cleanup"
-            or nodes != body.replicas
-        ):
+        if deadline > parent.deadline or operation.get("retention") != "cleanup":
             raise ProvisioningRefused(
-                "allocation must use one replica per node and the parent cleanup deadline"
+                "allocation must retain cleanup within the parent deadline"
             )
         if "hybrid_node_slots" in operation:
             raise ProvisioningRefused("hybrid slots are selected by the capacity owner")

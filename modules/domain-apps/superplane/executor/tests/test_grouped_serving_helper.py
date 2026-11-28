@@ -136,9 +136,11 @@ def test_confirmed_local_uid_is_republished_after_lost_parent_receipt_write():
     assert all(e["uid"] for e in published[-1]["objects"])
 
 
-def status_fixture():
+def status_fixture(replicas=1):
     api = Kubernetes()
-    value = compose([child(1)])
+    allocation = child(1)
+    allocation["workload"][0]["spec"]["replicas"] = replicas
+    value = compose([allocation])
     receipt = helper.apply(value, None, api, lambda r: None)
     deployment = next(o for o in api.objects.values() if o["kind"] == "Deployment")
     owner = {
@@ -195,6 +197,28 @@ def test_status_counts_original_ready_nodes_and_rejects_changed_workloads():
     pod["spec"]["containers"][0]["args"] = ["--model", "foreign/model"]
     with pytest.raises(ValueError, match="approved child workload"):
         helper.observe(receipt, nodes, request, value)
+
+
+def test_status_accepts_multiple_approved_replicas_on_one_original_node():
+    value, receipt, request, pod, node, rs = status_fixture(replicas=8)
+    pods = []
+    for i in range(8):
+        item = deepcopy(pod)
+        item["metadata"].update(name=f"pod-{i}", uid=f"pod-uid-{i}")
+        pods.append(item)
+
+    def packed(method, path, body=None):
+        if "/pods?" in path:
+            return 200, {"items": pods}
+        return request(method, path, body)
+
+    nodes = [{"name": "node", "uid": "node-uid", "provider_id": "original-provider-id"}]
+    status = helper.observe(receipt, nodes, packed, value)
+    assert status["ready_replicas"] == 8
+    assert status["distinct_ready_nodes"] == 1
+    node["metadata"]["uid"] = "replacement"
+    with pytest.raises(ValueError, match="Original node UID/provider changed"):
+        helper.observe(receipt, nodes, packed, value)
 
 
 def test_management_status_reads_live_node_from_original_execution(monkeypatch):
