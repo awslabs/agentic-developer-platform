@@ -534,6 +534,14 @@ export interface SecurityRunInput {
   continuum_target?: { target_id: string; target_sha256: string };
 }
 
+export interface SecurityContinuumWork {
+  state: 'pending' | 'settled' | 'unknown';
+  scan_status: string;
+  inventory_complete: boolean;
+  finding_counts: Record<'CONFIRMED' | 'DISCARDED' | 'SUBMITTED' | 'VALIDATING', number> | null;
+  issue_counts: Record<'CREATED' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED', number> | null;
+}
+
 export interface SecurityRunMonitoring {
   state: 'not_started' | 'current' | 'overdue' | 'degraded' | 'finished' | 'recovery_pending';
   progress_state: 'unknown' | 'observed' | 'suspected_stalled';
@@ -553,6 +561,7 @@ export interface SecurityRunMonitoring {
     phases?: { name: string; status?: string; native_status?: string }[];
     tasks?: { task_id: string; status: string; created_at?: string; updated_at?: string }[]
       | { running: number; completed: number; failed: number; stopped: number; unknown: number };
+    work_quiescence?: SecurityContinuumWork;
   };
 }
 

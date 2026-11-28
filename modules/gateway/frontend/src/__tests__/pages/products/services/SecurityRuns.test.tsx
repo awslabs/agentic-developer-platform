@@ -456,6 +456,60 @@ describe('Security assessment lifecycle', () => {
     } finally { view.unmount(); vi.useRealTimers(); }
   });
 
+  function continuumRun(): SecurityRun {
+    return { ...observed, state: 'running', provider_state: 'running',
+      input: { configuration_revision: 4, binding_id: 'binding-one', capability: 'vulnerability_remediation', sources: [] },
+      monitoring: { ...observed.monitoring!, state: 'current', latest_observation: {
+        native_status: 'SUCCEEDED', outcome: 'running', progress_coverage: 'complete',
+        work_quiescence: { state: 'pending', scan_status: 'SUCCEEDED', inventory_complete: true,
+          finding_counts: { CONFIRMED: 19, DISCARDED: 0, SUBMITTED: 0, VALIDATING: 0 },
+          issue_counts: { CREATED: 1, IN_PROGRESS: 18, COMPLETED: 0, FAILED: 0 } },
+      } } };
+  }
+
+  it('follows Continuum fix jobs after the scan succeeds without treating patches as repository remediation', async () => {
+    const running = continuumRun();
+    const view = await followRunningAssessment(undefined, running);
+    try {
+      const progress = screen.getByRole('status', { name: 'Continuum progress' });
+      expect(progress).toHaveTextContent('The AWS scan has finished. Continuum is still processing findings and generating remediation patches.');
+      expect(progress).toHaveTextContent('Findings: 19 confirmed · 0 being checked.');
+      expect(progress).toHaveTextContent('Fix jobs: 0 completed · 19 in progress · 0 failed.');
+      expect(screen.queryByText('Task progress has not been reported yet.')).not.toBeInTheDocument();
+      const completed = { ...running, state: 'partial', provider_state: 'completed', monitoring: { ...running.monitoring!,
+        latest_observation: { ...running.monitoring!.latest_observation!, work_quiescence: {
+          ...running.monitoring!.latest_observation!.work_quiescence!, state: 'settled' as const,
+          issue_counts: { CREATED: 0, IN_PROGRESS: 0, COMPLETED: 18, FAILED: 1 },
+        } } } };
+      vi.mocked(listSecurityRuns).mockResolvedValue({ items: [completed] });
+      vi.mocked(getSecurityRun).mockResolvedValue({ value: completed, etag: '"fix-jobs-settled"' });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(progress).toHaveTextContent('Fix jobs: 18 completed · 0 in progress · 1 failed.');
+      expect(progress).not.toHaveTextContent('still processing');
+      expect(screen.getByText('Local run state: partial')).toBeInTheDocument();
+      expect(submitSecurityRun).not.toHaveBeenCalled();
+      expect(mutateSecurityRun).not.toHaveBeenCalled();
+    } finally { view.unmount(); vi.useRealTimers(); }
+  });
+
+  it.each(['unknown', 'missing', 'invalid'] as const)('does not invent Continuum counts when progress is %s', async kind => {
+    const run = continuumRun();
+    const work = run.monitoring!.latest_observation!.work_quiescence!;
+    if (kind === 'unknown') { work.state = 'unknown'; work.inventory_complete = false; }
+    else if (kind === 'missing') { work.finding_counts = null; work.issue_counts = null; }
+    else work.issue_counts!.COMPLETED = -1;
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [run] });
+    vi.mocked(getSecurityRun).mockResolvedValue({ value: run, etag: '"unverified-counts"' });
+    mount(); await selectRecordedAssessment();
+    const progress = screen.getByRole('status', { name: 'Continuum progress' });
+    expect(progress).toHaveTextContent(kind === 'unknown'
+      ? 'Continuum progress could not be verified at the last check.' : 'Finding and fix progress has not been reported yet.');
+    expect(progress).not.toHaveTextContent('Fix jobs:');
+    expect(progress).not.toHaveTextContent('Findings:');
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+    expect(mutateSecurityRun).not.toHaveBeenCalled();
+  });
+
   it('continues refreshing an expired assessment while results are being recovered', async () => {
     const recovering: SecurityRun = { ...observed, state: 'expired', monitoring: { ...observed.monitoring!, state: 'recovery_pending' } };
     const view = await followRunningAssessment(undefined, recovering);

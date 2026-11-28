@@ -1,6 +1,7 @@
 import DevOpsSetupPanel from './DevOpsSetupPanel';
 import RunAccess from './RunAccess';
 import SecurityContinuumSource from './SecurityContinuumSource';
+import SecurityContinuumProgress from './SecurityContinuumProgress';
 import SecurityRunStages from './SecurityRunStages';
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ProductSourceNameContext } from './useProductSourceLabels';
@@ -429,7 +430,9 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
           branch={detail.value.continuum_target_detail.selector.record_revision}
           sourceCommit={detail.value.continuum_target_detail.source_ref.record_revision}
           targetBranch={detail.value.input?.capability === 'code_review' ? undefined : detail.value.continuum_target_detail.selector.record_revision} />}
-        {taskCounts ? <div className="security-metrics" aria-label="Observed task progress">
+        {detail.value.input?.capability === 'vulnerability_remediation'
+          ? <SecurityContinuumProgress work={observation?.work_quiescence} active={followingRun(detail.value)} />
+          : taskCounts ? <div className="security-metrics" aria-label="Observed task progress">
           <div className="security-metric"><strong>{taskCounts.completed}</strong><span>Tasks completed</span></div>
           <div className="security-metric"><strong>{taskCounts.running}</strong><span>Tasks running</span></div>
           <div className="security-metric"><strong>{taskCounts.failed}</strong><span>Tasks failed</span></div>
