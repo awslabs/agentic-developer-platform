@@ -285,17 +285,28 @@ async def _repository_claims(body, context_db, gateway_db, actor, product_id):
     return claims
 
 
-async def _collect_claims(body, context_db, gateway_db, actor, product_id, result, *, lock=False, optional_missing=None):
-    claims = await indexed_passages.collect(context_db, gateway_db, actor, product_id, result.items)
+async def _collect_claims(body, context_db, gateway_db, actor, product_id, result, *, lock=False, optional_missing=None, repository_snapshot=None):
     source_coverage = []
-    try:
-        claims.extend(await _repository_claims(body, context_db, gateway_db, actor, product_id))
-    except HTTPException as error:
-        if error.status_code != 503:
-            raise
-        source_coverage.append(
-            {"source_id": product_id, "kind": "repository", "coverage": {"status": "unavailable", "basis": "saved_repository_excerpt"}}
-        )
+    saved = []
+    if repository_snapshot is None:
+        # Finish external source I/O before indexed/source readers acquire
+        # caller-owned Project grant locks. Preserve the original claim order.
+        try:
+            saved = await _repository_claims(body, context_db, gateway_db, actor, product_id)
+        except HTTPException as error:
+            if error.status_code != 503:
+                raise
+            source_coverage.append(
+                {"source_id": product_id, "kind": "repository", "coverage": {"status": "unavailable", "basis": "saved_repository_excerpt"}}
+            )
+    else:
+        saved = deepcopy(repository_snapshot["claims"])
+        source_coverage.extend(deepcopy(repository_snapshot["coverage"]))
+        # Request-local immutable excerpts need authority revalidation, not a
+        # second S3/KMS pass under the first pass's caller-owned grant locks.
+        await repository_passages.verify(context_db, gateway_db, actor, product_id, _cite([_public_claim(claim) for claim in saved]))
+    claims = await indexed_passages.collect(context_db, gateway_db, actor, product_id, result.items)
+    claims.extend(saved)
     claims.extend(await _source_records(context_db, gateway_db, actor, product_id, [item.asset.id for item in result.items], lock=lock))
     if body.source_filters:
         claims = [claim for claim in claims if claim["source_id"] in body.source_filters]
@@ -887,6 +898,14 @@ async def assemble_answer(body, context_db, gateway_db, actor, product_id, reque
         search_failure = error
         result = KnowledgeSearchResponse(items=[], query=body.question)
     all_claims, source_coverage = await _collect_claims(body, context_db, gateway_db, actor, product_id, result)
+    repository_snapshot = {
+        "claims": [claim for claim in all_claims if claim["kind"] == repository_passages.KIND],
+        "coverage": [
+            item
+            for item in source_coverage
+            if item["kind"] == "repository" and item["coverage"] == {"status": "unavailable", "basis": "saved_repository_excerpt"}
+        ],
+    }
     current_claims = [
         claim
         for claim in all_claims
@@ -900,7 +919,9 @@ async def assemble_answer(body, context_db, gateway_db, actor, product_id, reque
     if before_release is not None:
         await before_release()
     await require_product_access(gateway_db, actor, product_id, lock=True)
-    if (all_claims, source_coverage) != await _collect_claims(body, context_db, gateway_db, actor, product_id, result, lock=True):
+    if (all_claims, source_coverage) != await _collect_claims(
+        body, context_db, gateway_db, actor, product_id, result, lock=True, repository_snapshot=repository_snapshot
+    ):
         raise HTTPException(404, "Product evidence is no longer available")
     mixed = []
     revisions = {}

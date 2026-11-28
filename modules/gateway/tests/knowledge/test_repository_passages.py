@@ -1,5 +1,6 @@
 """Published bytes, not forged paths or a new inference, feed saved-source answers."""
 
+import asyncio
 import hashlib
 import io
 import json
@@ -334,6 +335,7 @@ async def test_paid_search_unavailable_assembles_saved_source_then_reverifies_ch
     typed = ProductAnswerEvidence.model_validate_json(json.dumps(answer))
     await product_explain.verify_answer_current(typed, repository.db, repository.db, ACTOR, PRODUCT)
     assert search.await_count == 1
+    assert repository.s3.get_object.call_count == 1
     await repository.db.execute(text("UPDATE knowledge_assets SET status='removed'"))
     with pytest.raises(HTTPException) as error:
         await product_explain.verify_answer_current(typed, repository.db, repository.db, ACTOR, PRODUCT)
@@ -400,3 +402,135 @@ async def test_assembler_keeps_verified_definition_with_guide_before_large_prose
     typed = ProductAnswerEvidence.model_validate_json(json.dumps(answer))
     await product_explain.verify_answer_current(typed, repository.db, repository.db, ACTOR, PRODUCT)
     assert search.await_count == 1
+    assert repository.s3.get_object.call_count == 1
+
+
+@pytest.mark.parametrize("search_available", [False, True])
+async def test_external_reads_do_not_hold_project_grant_lock_and_final_fence_does(repository, monkeypatch, search_available):
+    from sqlalchemy.exc import DBAPIError
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from src.knowledge import product_explain
+    from src.knowledge.search_billing import SearchBudgetUnavailable
+
+    db = repository.db
+    await db.execute(text("CREATE TABLE projects (id integer PRIMARY KEY)"))
+    await db.execute(text("INSERT INTO projects VALUES (1)"))
+    await db.commit()
+    sessions = async_sessionmaker(db.bind)
+    grant_events = []
+
+    async def grant(gateway, *args, lock=True, **kwargs):
+        grant_events.append(lock)
+        if lock:
+            await gateway.execute(text("SELECT id FROM projects WHERE id=1 FOR SHARE"))
+        return SimpleNamespace(binding=SimpleNamespace(generation=1))
+
+    async def acquire_project_update():
+        async with sessions() as writer:
+            await writer.execute(text("SET LOCAL lock_timeout='100ms'"))
+            await writer.execute(text("SELECT id FROM projects WHERE id=1 FOR UPDATE"))
+            await writer.rollback()
+
+    loop = asyncio.get_running_loop()
+    original_read = passages._read
+
+    def observed_read(storage, key):
+        # This runs at the real external-I/O boundary, on its worker thread.
+        assert grant_events and not any(grant_events)
+        asyncio.run_coroutine_threadsafe(acquire_project_update(), loop).result(timeout=5)
+        return original_read(storage, key)
+
+    monkeypatch.setattr(passages, "_read", observed_read)
+    monkeypatch.setattr(passages, "current_grant", grant)
+    monkeypatch.setattr(product_explain, "current_grant", grant)
+    monkeypatch.setattr(product_explain, "require_product_access", AsyncMock())
+    monkeypatch.setattr(product_explain, "read_guides", AsyncMock(return_value=[]))
+    monkeypatch.setattr(product_explain, "_service_claims", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        product_explain.capability_configuration,
+        "load",
+        AsyncMock(return_value=(1, SimpleNamespace(capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=8192)))),
+    )
+    item = SimpleNamespace(asset=SimpleNamespace(id=repository.asset))
+    search = AsyncMock(return_value=SimpleNamespace(items=[item] if search_available else []))
+    if not search_available:
+        search.side_effect = SearchBudgetUnavailable()
+    monkeypatch.setattr(product_explain, "search_knowledge", search)
+
+    async def indexed(context, gateway, actor, product, items):
+        if items:
+            # Successful search also locks source grants before releasing hits.
+            await grant(gateway, lock=True)
+        return []
+
+    monkeypatch.setattr(product_explain.indexed_passages, "collect", indexed)
+    answer = await product_explain.assemble_answer(
+        product_explain.ExplainRequest(question="How do I deploy?"), db, db, ACTOR, PRODUCT, SimpleNamespace(state=SimpleNamespace())
+    )
+    assert any(claim["kind"] == passages.KIND for claim in answer["sections"][0]["claims"])
+    assert repository.s3.get_object.call_count == 1
+    assert grant_events[:2] == [False, False] and any(grant_events[2:])
+    with pytest.raises(DBAPIError):
+        await acquire_project_update()
+    await db.rollback()
+    await acquire_project_update()
+
+
+@pytest.mark.parametrize("change", ["revoked", "publication", "manifest", "attempt", "configuration"])
+async def test_changed_source_before_final_fence_rejects_cached_excerpts_without_rereading(repository, monkeypatch, change):
+    from src.knowledge import product_explain
+    from src.knowledge.search_billing import SearchBudgetUnavailable
+
+    monkeypatch.setattr(product_explain, "require_product_access", AsyncMock())
+    monkeypatch.setattr(product_explain, "current_grant", repository.grant)
+    monkeypatch.setattr(product_explain, "read_guides", AsyncMock(return_value=[]))
+    monkeypatch.setattr(product_explain, "_service_claims", AsyncMock(return_value=[]))
+    monkeypatch.setattr(product_explain, "search_knowledge", AsyncMock(side_effect=SearchBudgetUnavailable()))
+    monkeypatch.setattr(
+        product_explain.capability_configuration,
+        "load",
+        AsyncMock(return_value=(1, SimpleNamespace(capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=8192)))),
+    )
+
+    async def alter():
+        if change == "revoked":
+            repository.grant.side_effect = HTTPException(404)
+        elif change == "publication":
+            await repository.db.execute(text("UPDATE understanding_publications SET state='superseded'"))
+        elif change == "manifest":
+            await repository.db.execute(text("UPDATE understanding_publications SET artifact_manifest='[]'"))
+        elif change == "attempt":
+            await repository.db.execute(text("UPDATE knowledge_assets SET ingestion_attempt_id='00000000-0000-0000-0000-000000000999'"))
+        else:
+            await repository.db.execute(text("UPDATE knowledge_assets SET metadata=jsonb_set(metadata,'{context_plan,configuration_revision}','2')"))
+
+    with pytest.raises(HTTPException) as error:
+        await product_explain.assemble_answer(
+            product_explain.ExplainRequest(question="How do I deploy?"),
+            repository.db,
+            repository.db,
+            ACTOR,
+            PRODUCT,
+            SimpleNamespace(state=SimpleNamespace()),
+            before_release=alter,
+        )
+    assert error.value.status_code == 404
+    assert repository.s3.get_object.call_count == 1
+
+
+async def test_revocation_during_external_read_is_rechecked_before_signing(repository, monkeypatch):
+    signing = Mock(wraps=passages._signing_key())
+    monkeypatch.setattr(passages, "_signing_key", lambda: signing)
+    original_read = passages._read
+
+    def revoke_after_read(storage, key):
+        data = original_read(storage, key)
+        repository.grant.side_effect = HTTPException(404)
+        return data
+
+    monkeypatch.setattr(passages, "_read", revoke_after_read)
+    with pytest.raises(HTTPException) as error:
+        await collect(repository)
+    assert error.value.status_code == 404
+    signing.sign.assert_not_called()

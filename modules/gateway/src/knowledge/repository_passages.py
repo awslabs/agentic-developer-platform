@@ -57,7 +57,7 @@ def _terms(question):
     return words
 
 
-async def _rows(context_db, gateway_db, actor, product_id, asset_ids, record_ids=None):
+async def _rows(context_db, gateway_db, actor, product_id, asset_ids, record_ids=None, *, lock_grant=True):
     if not asset_ids:
         return []
     result = await context_db.execute(
@@ -90,7 +90,7 @@ async def _rows(context_db, gateway_db, actor, product_id, asset_ids, record_ids
         asset_id = row["asset_id"]
         if asset_id not in checked:
             try:
-                grant = await current_grant(gateway_db, actor.org_id, product_id, row["product_source"], lock=True)
+                grant = await current_grant(gateway_db, actor.org_id, product_id, row["product_source"], lock=lock_grant)
                 checked[asset_id] = grant.binding.generation
             except HTTPException as error:
                 if error.status_code not in (403, 404, 409):
@@ -288,7 +288,11 @@ def _source_hash(row):
 
 
 async def collect(context_db, gateway_db, actor, product_id, asset_ids, question):
-    rows = await _rows(context_db, gateway_db, actor, product_id, asset_ids)
+    # The grant joins Project. Do not retain its SHARE lock during external
+    # object reads: concurrent paid admission needs that row FOR UPDATE.
+    # Immutable publication/file locks stay in place; release verifies the
+    # signed excerpts through the short, locked verify() path below.
+    rows = await _rows(context_db, gateway_db, actor, product_id, asset_ids, lock_grant=False)
     if not rows:
         return []
     storage = await product_storage.load_storage(context_db, actor.org_id, product_id)
@@ -317,6 +321,7 @@ async def collect(context_db, gateway_db, actor, product_id, asset_ids, question
                 break
     rows = fair_rows
     bodies, claims, files = {}, [], 0
+    used_rows = {}
     attempted = set()
     for row in rows:
         if files >= MAX_FILES:
@@ -367,11 +372,28 @@ async def collect(context_db, gateway_db, actor, product_id, asset_ids, question
                     "max_artifacts": MAX_OBJECTS,
                 },
             }
-            try:
-                claim["passage_signature"] = base64.b64encode(_signing_key().sign(_signed_bytes(claim, actor.org_id, product_id))).decode()
-            except EnvelopeError as error:
-                raise HTTPException(503, "Product evidence verification is unavailable") from error
             claims.append(claim)
+            used_rows[(row["publication_id"], row["record_id"])] = row
+    if claims:
+        # Reattest source authority after I/O and before signing. This is still
+        # an intermediate collection; final response release locks authority.
+        current = await _rows(
+            context_db,
+            gateway_db,
+            actor,
+            product_id,
+            {row["asset_id"] for row in used_rows.values()},
+            {row["record_id"] for row in used_rows.values()},
+            lock_grant=False,
+        )
+        current = {(row["publication_id"], row["record_id"]): row for row in current}
+        if any(current.get(key) != row for key, row in used_rows.items()):
+            raise HTTPException(404, "Product evidence is no longer available")
+        try:
+            for claim in claims:
+                claim["passage_signature"] = base64.b64encode(_signing_key().sign(_signed_bytes(claim, actor.org_id, product_id))).decode()
+        except EnvelopeError as error:
+            raise HTTPException(503, "Product evidence verification is unavailable") from error
     return claims
 
 

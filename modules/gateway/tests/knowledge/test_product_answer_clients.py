@@ -580,8 +580,9 @@ async def test_bounds_accessibility_and_legacy(monkeypatch):
     stale = {**pinned[0], "native_revision": "repo-a-rev-6"}
     source_coverage = [{"source_id": GUIDE, "kind": "guide", "coverage": "partial"}]
 
-    async def collect(body, _context_db, _gateway_db, _actor, _product_id, result, *, lock=False):
+    async def collect(body, _context_db, _gateway_db, _actor, _product_id, result, *, lock=False, repository_snapshot=None):
         assert {str(item.asset.id) for item in result.items} == set(REPOSITORIES)
+        assert repository_snapshot == ({"claims": [], "coverage": []} if lock else None)
         return (
             [
                 claim

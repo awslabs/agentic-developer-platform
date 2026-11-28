@@ -598,7 +598,7 @@ async def test_search_guard_preserved_while_current_stored_evidence_remains_read
         assert "may not answer" in response["retrieval"]["message"]
         assert response["freshness"]["basis"] == "indexed_revision_not_branch_head"
         assert response["freshness"]["sources"] == [{"source_id": "one", "analyzed_revision": "r"}]
-        assert collect.await_args.kwargs == {"lock": True}
+        assert collect.await_args.kwargs == {"lock": True, "repository_snapshot": {"claims": [], "coverage": []}}
         assert access.await_count == 2
     assert search.await_count == 1
 
