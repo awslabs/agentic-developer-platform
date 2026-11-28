@@ -51,6 +51,9 @@ def upgrade(args):
     if getattr(args, 'dev_box_config', None) and not (dev_box_only or getattr(args, 'dev_box', None) == 'on'):
         raise ValueError('--dev-box-config requires --dev-box on or --dev-box-only')
     gitlab_only = getattr(args, 'gitlab_only', False)
+    include_door = getattr(args, 'include_worker_door', False)
+    if include_door and (not args.update or args.gateway_only or factory_only or gitlab_only):
+        raise ValueError('--include-worker-door requires --update with full or --dev-box-only scope')
     gitlab_plan_only = getattr(args, 'gitlab_plan_only', False)
     if getattr(args, 'product_onboarding', None) == 'on' and getattr(args, 'product_profile', None) == 'off':
         raise ValueError('Guided Product onboarding requires Product profiles; --product-onboarding on conflicts with --product-profile off')
@@ -89,6 +92,8 @@ def upgrade(args):
             flags.extend(['--' + option.replace('_', '-'), value])
     if dev_box_only:
         flags.append('--dev-box-only')
+    if include_door:
+        flags.append('--include-worker-door')
     if gitlab_only:
         flags.append('--gitlab-only')
     if gitlab_plan_only:
@@ -127,7 +132,7 @@ def upgrade(args):
         raise ValueError('This release does not support scripted worker migration')
     for flag in ('--confirm-destructive', '--allow-known-claude-gap', '--agent-factory-only',
                  '--chat', '--chat-exception', '--dev-box', '--dev-box-only', '--dev-box-config', '--product-profile',
-                 '--product-onboarding',
+                 '--product-onboarding', '--include-worker-door',
                  '--gitlab', '--gitlab-only', '--gitlab-plan-only', '--gitlab-config'):
         if flag in flags and flag + ')' not in script.read_text():
             raise ValueError(f'This release does not support {flag}; select a release containing this fix')
@@ -136,6 +141,7 @@ def upgrade(args):
                    environment=args.env, region=args.region,
                    scope='gitlab-only' if gitlab_only else 'dev-box-only' if dev_box_only else 'agent-factory-only' if factory_only else 'gateway-only' if args.gateway_only else 'full',
                    operation='plan' if gitlab_plan_only else 'deploy',
+                   include_worker_door=include_door,
                    mode=mode, status='running', started_at=datetime.now(timezone.utc).isoformat())
     receipt_path = directory / f'release-{mode}.json'
 
@@ -197,6 +203,7 @@ def main():
     parser.add_argument('--product-profile', choices=('on', 'off'), help='Select Product profiles; omitted updates preserve the current setting')
     parser.add_argument('--product-onboarding', choices=('on', 'off'), help='Select guided Product onboarding; requires profiles and preserves omitted update settings')
     parser.add_argument('--dev-box-only', action='store_true', help='Upgrade platform and the optional Dev Box module')
+    parser.add_argument('--include-worker-door', action='store_true', help='Include the installed stored-content Door in a Dev Box update; full updates discover it automatically')
     parser.add_argument('--gitlab', choices=('on', 'off'), default=os.environ.get('ADP_GITLAB') or None, help='Optional GitLab; omitted upgrades retain installed selection')
     parser.add_argument('--gitlab-only', action='store_true', help='Add/update GitLab on an existing gateway without redeploying core')
     parser.add_argument('--gitlab-plan-only', action='store_true', help='Prepare private GitLab plans without applying; requires --gitlab-only')

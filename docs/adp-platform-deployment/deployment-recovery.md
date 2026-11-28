@@ -33,11 +33,19 @@ To deliberately rerun a completed phase and everything after it:
 ```
 
 Earlier phases must have completed in the same run. Phase names, in execution
-order, are `bootstrap`, `platform`, `gateway-infra`, `gateway`, `gateway-alb`,
+order, are `bootstrap`, `platform`, `gateway-infra`, `worker-door`, `gateway`, `gateway-alb`,
 `broker`, `admin`, `webhook`, `factory`, `context`, `finalize`, `frontend`, `verify`.
 Frontend publication runs near the end despite its historical “Step 6” label.
 The gateway phase includes its image build, rollout and pricing finalization;
 a failure inside that phase repeats that phase, not earlier infrastructure.
+
+An installed stored-content Door is updated in `worker-door` before new Gateway
+writers. Its selection, original lineage and any `--include-worker-door` flag
+are part of the resume binding. A failed Door build, migration or ready check
+stops Gateway rollout. Resolve that failure and resume the same checkout/options;
+the failed stage reads current original state and makes fresh plans. It reuses
+an existing immutable image for the same source revision. Changing source or
+selection requires a new run; never edit checkpoint hashes or replay a preview.
 
 Checkpoints live in the ignored `.adp-deploy-checkpoints/` directory, separately
 from the agent-maintained `.adp-deploy-state.json`. They contain status and input

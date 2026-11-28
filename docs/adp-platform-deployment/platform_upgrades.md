@@ -133,6 +133,35 @@ omitted its state. Agent-context remains optional and is upgraded only when
 already installed. Explicit scope flags select a partial maintenance operation;
 they do not certify that the entire platform is deployed.
 
+Full updates also discover an installed **stored-content worker Door** in its
+original `<environment>/modules/worker-door/terraform.tfstate`. This independent
+module is distinct from full Agent Context: its retained image builder does not
+select ingestion, Neptune or other Context services. Fresh installs leave an
+absent Door uninstalled. An unreadable or foreign original state, or a missing
+retained resource, stops discovery instead of being treated as absence.
+Missing replaceable bootstrap/migration Jobs can be recreated on a retry.
+
+For a selected Dev Box update that also needs newer Door code and migrations:
+
+```bash
+./deploy.sh --aws-profile customer --env dev --region us-east-1 --update \
+  --dev-box-only --dev-box-config /private/dev-box.json --include-worker-door
+```
+
+The same flag works with `--release`. It requires an existing owned Door and
+is accepted only for full updates or `--dev-box-only`; other partial scopes
+retain their existing boundary. Use the confirmed named AWS profile. The
+`worker-door` checkpoint runs after Gateway infrastructure and before Gateway
+runtime rollout. It previews the original builder with no changes, reuses or
+builds one immutable source-SHA `context-mcp` image through canonical CodeBuild,
+then runs the existing Door installer with a fresh plan and no IAM mutations.
+Migration and ready checks must pass before Gateway rollout continues. Existing
+storage, original state lineage and worker activation settings are preserved.
+Private selection, build and native-install receipts are printed for review.
+SDK failures retain a private `failure.json` with the operation, error code and
+known target resource, without request bodies or credentials.
+This step never installs missing builder prerequisites or enables workers.
+
 When factory state is missing, preflight requires existing gateway and
 webhook-ingress states and prepares an additive factory installation through
 the same saved-plan gate. It uses the existing broker's single allowed GitHub

@@ -71,6 +71,9 @@ CHAT_EXCEPTION="${ADP_CHAT_EXCEPTION:-}"
 DEV_BOX_MODE="${ADP_DEV_BOX:-}"
 DEV_BOX_ONLY=false
 DEV_BOX_CONFIG=""
+INCLUDE_WORKER_DOOR=false
+WORKER_DOOR_MODE=off
+WORKER_DOOR_LINEAGE=-
 GITLAB_MODE="${ADP_GITLAB:-}"
 GITLAB_ONLY=false
 GITLAB_PLAN_ONLY=false
@@ -115,6 +118,7 @@ while [ "$#" -gt 0 ]; do
     --chat-exception) CHAT_EXCEPTION="${2:?--chat-exception requires a qualification/exception record reference}"; GITLAB_CORE_OPTIONS=true; shift ;;
     --dev-box) DEV_BOX_MODE="${2:?--dev-box requires on or off}"; GITLAB_CORE_OPTIONS=true; shift ;;
     --dev-box-only) DEV_BOX_ONLY=true; DEV_BOX_MODE=on ;;
+    --include-worker-door) INCLUDE_WORKER_DOOR=true ;;
     --dev-box-config) DEV_BOX_CONFIG="${2:?--dev-box-config requires a private JSON file}"; GITLAB_CORE_OPTIONS=true; shift ;;
     --gitlab) GITLAB_MODE="${2:?--gitlab requires on or off}"; shift ;;
     --gitlab-only) GITLAB_ONLY=true ;;
@@ -140,7 +144,7 @@ while [ "$#" -gt 0 ]; do
       echo "  --resume               Resume completed named phases for this source and target"
       echo "  --from PHASE           Rerun PHASE and later phases (requires matching checkpoints)"
       echo "  --allow-known-claude-gap Accept the reviewed pricing gap across accounts"
-      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend product-profile gitlab verify"
+      echo "  Phases: bootstrap platform gateway-infra worker-door gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend product-profile gitlab verify"
       echo "Target: --env <dev|staging|prod> --region <aws-region> (AWS_PROFILE selects account)"
       echo ""
       echo "Scope:"
@@ -148,6 +152,8 @@ while [ "$#" -gt 0 ]; do
       echo "  --agent-factory-only   Platform + agent-factory only"
       echo "  --agent-context-only   Platform + agent-context only"
       echo "  --dev-box-only         Add Dev Box to an existing environment (includes gateway rollout for dashboards)"
+      echo "  --include-worker-door  Include the installed stored-content Door with --update --dev-box-only"
+      echo "                         Full updates discover it automatically; absent modules stay uninstalled"
       echo "  --gitlab-only          Add/update GitLab on an existing gateway; requires --update"
       echo "  --gitlab-plan-only     Save private GitLab plans without applying; requires --gitlab-only"
       echo "  --gitlab on|off        Optional GitLab (fresh default off; omitted updates retain selection)"
@@ -192,6 +198,12 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 export AWS_DEFAULT_REGION="$AWS_REGION" ADP_REGION="$AWS_REGION"
+if [ "$INCLUDE_WORKER_DOOR" = true ]; then
+  [ "$UPDATE_MODE" = true ] || { echo "--include-worker-door requires --update" >&2; exit 2; }
+  for excluded in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$GITLAB_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
+    [ "$excluded" = false ] || { echo "--include-worker-door requires full or --dev-box-only update scope" >&2; exit 2; }
+  done
+fi
 case "$GITLAB_MODE" in
   on|off|"") ;;
   *) echo "--gitlab requires on or off" >&2; exit 2 ;;
@@ -544,6 +556,20 @@ fi
 if [ "$RESUME" = true ] && { [ "$DESTROY" = true ] || [ "$CI_MODE" = true ]; }; then
   fail "--resume/--from cannot be combined with --destroy or --ci"
 fi
+# Discover only the independent stored-content Door, using its original state.
+# Bind selection and lineage before checkpoints; each execution reads fresh state.
+if [ "$UPDATE_MODE" = true ] && { [ "$_SCOPE_COUNT" -eq 0 ] || [ "$INCLUDE_WORKER_DOOR" = true ]; }; then
+  WORKER_DOOR_SELECTION_DIR=$(mktemp -d "${TMPDIR:-/tmp}/adp-worker-door-selection.XXXXXX")
+  WORKER_DOOR_SELECTION="$WORKER_DOOR_SELECTION_DIR/selection.json"
+  WORKER_DOOR_ARGS=(--update --scope full)
+  [ "$DEV_BOX_ONLY" = false ] || WORKER_DOOR_ARGS=(--update --scope dev-box)
+  [ "$INCLUDE_WORKER_DOOR" = false ] || WORKER_DOOR_ARGS+=(--include)
+  WORKER_DOOR_SELECTION_RESULT=$(python3 "$SCRIPT_DIR/upgrade-worker-door.py" select \
+    --account "$ACCOUNT_ID" --env "$ENVIRONMENT" --region "$AWS_REGION" \
+    --selection "$WORKER_DOOR_SELECTION" "${WORKER_DOOR_ARGS[@]}") \
+    || fail "Cannot safely discover the installed worker Door"
+  IFS=: read -r WORKER_DOOR_MODE WORKER_DOOR_LINEAGE <<< "$WORKER_DOOR_SELECTION_RESULT"
+fi
 if [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
   source "$SCRIPT_DIR/deploy-checkpoints.sh"
   deploy_checkpoint_init
@@ -559,6 +585,9 @@ if [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
     deploy_checkpoint note dev-box-mode "$DEV_BOX_MODE" || fail "Cannot record the Dev Box mode in the deployment journal"
   fi
   deploy_checkpoint note gitlab-mode "$GITLAB_MODE" || fail "Cannot record the GitLab selection"
+  if [ "$WORKER_DOOR_MODE" = on ]; then
+    deploy_checkpoint note worker-door-selection "$WORKER_DOOR_SELECTION" || fail "Cannot record the Door selection"
+  fi
 fi
 
 
@@ -1480,6 +1509,21 @@ PYENGINE
 fi
 
 deploy_phase_complete
+fi
+
+refresh_credentials
+# Migrate and verify the retained Door before newer Gateway writers roll out.
+# This calls only the original image-builder preview and stored-content installer.
+if deploy_phase_begin worker-door; then
+  if [ "$WORKER_DOOR_MODE" = on ]; then
+    step "Update installed stored-content worker Door"
+    python3 "$SCRIPT_DIR/upgrade-worker-door.py" run --account "$ACCOUNT_ID" \
+      --env "$ENVIRONMENT" --region "$AWS_REGION" --selection "$WORKER_DOOR_SELECTION" \
+      || fail "Worker Door migration or readiness failed; Gateway rollout has not started"
+  else
+    echo "Skipping worker Door (not selected)"
+  fi
+  deploy_phase_complete
 fi
 
 refresh_credentials
