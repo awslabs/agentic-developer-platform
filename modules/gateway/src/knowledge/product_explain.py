@@ -8,6 +8,7 @@ from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from datetime import UTC, datetime
+from itertools import product
 from types import SimpleNamespace
 from typing import Annotated, Literal
 from uuid import UUID
@@ -294,6 +295,8 @@ async def _collect_claims(body, context_db, gateway_db, actor, product_id, resul
                 # Section titles carry intent absent from terse section prose.
                 # Use them for selection only; preserve the cited answer text.
                 claim["_retrieval_title"] = section.get("title", "")
+                paths = section.get("source_paths", [])
+                claim["_retrieval_is_test"] = bool(paths) and all("/tests/" in "/" + path for path in paths)
                 if guide_count < 50 and section.get("record_id"):
                     annotation = await understanding_corrections.read(context_db, actor.org_id, product_id, section["record_id"])
                     if annotation["corrections"]:
@@ -347,6 +350,7 @@ def _retrieval_terms(value):
         "retrieval": "retrieve",
         "retrieving": "retrieve",
         "searchable": "search",
+        "ingestion": "ingest",
         "enforcement": "enforce",
         "generation": "generate",
         "generating": "generate",
@@ -364,7 +368,7 @@ def _retrieval_terms(value):
     return terms
 
 
-def _rank_claims(claims, question="", *, covered=()):
+def _rank_claims(claims, question="", *, covered=(), relevant_only=False):
     words = set(_retrieval_terms(question)) - {
         "a",
         "an",
@@ -432,14 +436,14 @@ def _rank_claims(claims, question="", *, covered=()):
         )
         if topics and not topics.intersection(counts.keys() | title):
             score = 0
-        if "test" in title and "test" not in words:
+        if ("test" in title or claim.get("_retrieval_is_test")) and "test" not in words:
             score *= 0.25
         scores[id(claim)] = score
 
     def relevance(claim):
         return scores[id(claim)]
 
-    claims = sorted(claims, key=relevance, reverse=True)
+    claims = sorted((claim for claim in claims if not relevant_only or relevance(claim) > 0), key=relevance, reverse=True)
     groups = {}
     for claim in claims:
         groups.setdefault(claim["source_id"], deque()).append(claim)
@@ -452,6 +456,44 @@ def _rank_claims(claims, question="", *, covered=()):
     return ranked
 
 
+def _public_claim(claim):
+    return {key: value for key, value in claim.items() if not key.startswith("_retrieval_")}
+
+
+def _claim_bytes(claim):
+    return len(json.dumps(_public_claim(claim), ensure_ascii=False, sort_keys=True).encode("utf-8"))
+
+
+def _compound_claims(claims, body, maximum):
+    """Fit complete cited guide passages for an explicitly enumerated question.
+
+    Keep the leading subject's best passage, then consider bounded alternatives
+    for the remaining subjects together. A greedy first choice can otherwise
+    spend the entire envelope on one subject's citation metadata. Other source
+    mixes retain the ordinary fair rounds; no citation or prose is shortened.
+    """
+    if len({claim["source_id"] for claim in claims}) != 1 or not re.search(r"\s+and\s+", body.question, re.I):
+        return []
+    clauses = [clause for clause in re.split(r",\s*|\s+and\s+", body.question, flags=re.I) if clause.strip()]
+    if not 3 <= len(clauses) <= min(4, body.max_items):
+        return []
+    guides = [claim for claim in claims if claim["kind"] == "guide"]
+    choices = [_rank_claims(guides, clause, relevant_only=True)[:8] for clause in clauses]
+    if not all(choices):
+        return []
+    # At most 8**3 combinations; cache envelope costs before enumeration.
+    costs = {id(claim): _claim_bytes(claim) for options in choices for claim in options}
+    best, best_order = [], None
+    for ranks in product(*(range(len(options)) for options in choices[1:])):
+        picked = [choices[0][0], *(options[rank] for options, rank in zip(choices[1:], ranks))]
+        picked = list({id(claim): claim for claim in picked}.values())
+        size = sum(costs[id(claim)] for claim in picked)
+        order = (sum(ranks), max(ranks), -size)
+        if size <= maximum and (best_order is None or order < best_order):
+            best, best_order = picked, order
+    return best
+
+
 def _bound_claims(claims, body, model_token_limit):
     maximum = min(body.max_tokens, model_token_limit)
     selected = []
@@ -462,6 +504,14 @@ def _bound_claims(claims, body, model_token_limit):
     selected_order = {}
     covered = set()
     source_counts = Counter()
+    for candidate in _compound_claims(claims, body, maximum):
+        claim = _public_claim(candidate)
+        selected.append(claim)
+        selected_order[id(claim)] = source_order[id(candidate)]
+        used_bytes += _claim_bytes(candidate)
+        remaining.remove(candidate)
+        source_counts[claim["source_id"]] += 1
+        covered.update(_retrieval_terms(candidate["text"] + " " + candidate.get("_retrieval_title", "")))
     while remaining:
         if len(selected) >= body.max_items:
             omissions["items"] += len(remaining)
@@ -472,8 +522,8 @@ def _bound_claims(claims, body, model_token_limit):
         # that was skipped because its immutable citation envelope did not fit.
         ranked.sort(key=lambda claim: source_counts[claim["source_id"]])
         for candidate in ranked:
-            claim = {key: value for key, value in candidate.items() if key != "_retrieval_title"}
-            size = len(json.dumps(claim, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+            claim = _public_claim(candidate)
+            size = _claim_bytes(candidate)
             remaining.remove(candidate)
             if used_bytes + size > maximum:
                 omissions["tokens"] += 1

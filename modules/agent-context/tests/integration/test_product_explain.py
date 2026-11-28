@@ -663,3 +663,52 @@ def test_guide_selection_survives_arrival_of_structural_records():
     body = product_explain.ExplainRequest(question="Where is entry_917?", max_items=1)
     selected, _ = product_explain._bound_claims(raw + guides, body, 8192)
     assert selected == [raw[917]]
+
+
+@pytest.mark.parametrize("background_count", [0, 1001])
+@pytest.mark.parametrize("question", ["Explain repository ingestion, guide generation and retrieval",
+                                     "Explain repository ingestion, guide generation, and retrieval"])
+def test_enumerated_workflow_reserves_space_for_each_subject_and_its_citations(background_count, question):
+    base = {"source_id": "repository", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "immutable-v1", "start": 0, "end": 90}], "coverage": {}}
+    ingest = {**base, "_retrieval_title": "Repository ingest", "text": "Repository ingestion clones the pinned source."}
+    detailed = {**base, "_retrieval_title": "Guide generation",
+                "text": "Guide generation plans guide generation and validates the frozen snapshot.",
+                "evidence": [{**base["evidence"][0], "object_key": "immutable/" + "x" * 400}]}
+    compact = {**base, "_retrieval_title": "Guide generation", "text": "Guide generation publishes cited sections."}
+    retrieve = {**base, "_retrieval_title": "Retrieval", "text": "Retrieval reads current publications under caller authority."}
+    guides = product_explain._cite([ingest, detailed, compact, retrieve])
+    raw = [{**base, "kind": "repository", "text": f"Source file module_{index}.py"} for index in range(background_count)]
+    expected = [{k: v for k, v in claim.items() if not k.startswith("_retrieval_")} for claim in [ingest, compact, retrieve]]
+    budget = sum(len(json.dumps(claim, ensure_ascii=False, sort_keys=True).encode()) for claim in expected)
+    body = product_explain.ExplainRequest(question=question, max_items=3, max_tokens=budget)
+    selected, bounds = product_explain._bound_claims(raw + guides, body, budget)
+    assert selected == expected
+    assert selected[1]["evidence"] == compact["evidence"]
+    assert bounds["accounting"] == "claim_json_utf8_bytes_upper_bound"
+    assert bounds["effective_max_tokens"] == budget
+    assert sum(len(json.dumps(claim, ensure_ascii=False, sort_keys=True).encode()) for claim in selected) <= budget
+
+
+def test_compound_planning_requires_evidence_for_every_subject_and_retains_source_fairness():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v"}], "coverage": {}}
+    claims = [{**base, "text": "Ingestion clones code."}, {**base, "text": "Generation publishes guides."},
+              {**base, "text": "Retrieval reads guides."}]
+    body = product_explain.ExplainRequest(question="Explain ingestion, generation and an unsupported_zebra")
+    assert product_explain._compound_claims(claims, body, 8192) == []
+    body = product_explain.ExplainRequest(question="Explain ingestion, generation and retrieval")
+    assert product_explain._compound_claims(claims + [{**claims[0], "source_id": "two"}], body, 8192) == []
+    assert product_explain._compound_claims(claims, body, 1) == []
+
+
+def test_test_evidence_without_test_heading_does_not_replace_runtime_explanation():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v"}], "coverage": {}}
+    runtime = {**base, "_retrieval_title": "Retrieval", "text": "Retrieval reads the scoped search index under current authority."}
+    test = {**base, "_retrieval_title": "ACL isolation rules", "_retrieval_is_test": True,
+            "text": "Retrieval checks retrieval coverage and retrieval boundaries against fixture assertions."}
+    body = product_explain.ExplainRequest(question="Explain retrieval", max_items=1)
+    selected, _ = product_explain._bound_claims([test, runtime], body, 8192)
+    assert selected[0]["text"] == runtime["text"]
+    assert not any(key.startswith("_retrieval_") for key in selected[0])
