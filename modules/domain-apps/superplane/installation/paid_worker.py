@@ -18,8 +18,8 @@ WORKER = "superplane-paid-worker"
 UNAVAILABLE = "paid-worker-binding-attestation-unavailable"
 
 
-def nebius_profile(env, profile):
-    """Nebius compute credentials are distinct from its AWS EKS/SSM identity."""
+def hybrid_profile(env, profile):
+    """Hybrid execution uses the registered Product AWS identity per request."""
     from .controller_profiles import registered_contract
 
     if not registered_contract()(profile):
@@ -203,13 +203,20 @@ def validate(env, lock, *, retain_worker=False):
         )
         require(
             all(
-                nebius_profile(env, profile)
-                if profile.get("plan", {}).get("provider") == "nebius"
+                hybrid_profile(env, profile)
+                if (
+                    profile.get("plan", {}).get("provider") == "nebius"
+                    or (
+                        env.get("direct_execution") is True
+                        and profile.get("plan", {}).get("bootstrap_mode")
+                        == "skypilot-hybrid"
+                    )
+                )
                 else profile.get("binding", profile.get("selector", {})).get("role_arn")
                 == config["provider_role_arn"]
                 for profile in registered.values()
             ),
-            "registered AWS profiles must match the installed SkyPilot provider identity; Nebius profiles require their own compute and AWS hybrid bindings",
+            "registered profiles require the installed provider identity or exact Product credential and hybrid target bindings",
         )
     schema = config["operation_schema"]
     require(
