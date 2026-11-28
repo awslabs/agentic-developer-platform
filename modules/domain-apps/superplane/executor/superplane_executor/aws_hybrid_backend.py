@@ -166,7 +166,7 @@ class AWSHybridBackend(NebiusBackend):
                 )
                 require(
                     isinstance(row["state"], str)
-                    and re.fullmatch(r"[A-Z_]+", row["state"])
+                    and re.fullmatch(r"[A-Z_-]+", row["state"])
                 )
             require(
                 exact_ids(value["absent_" + key], pattern)

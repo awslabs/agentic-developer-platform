@@ -170,9 +170,13 @@ def read_inventory(aws, provider):
     return aws.inventory(value, provider=provider)
 
 
-async def test_real_client_retains_spot_and_eni_absence(plugins, monkeypatch):
+@pytest.mark.parametrize("instance_state", ["running", "shutting-down"])
+async def test_real_client_retains_spot_and_eni_absence(
+    plugins, monkeypatch, instance_state
+):
     _, aws = plugins
     provider = Provider(aws)
+    provider.instance["State"]["Name"] = instance_state
     monkeypatch.setattr(aws, "handle_for", lambda name: None)
 
     async def authorize():
@@ -187,6 +191,8 @@ async def test_real_client_retains_spot_and_eni_absence(plugins, monkeypatch):
     scope = selection()
     retained = backend.inventory_seed(scope, scope["cluster_name"] + "-12345678")
     result = await backend.inventory(scope, previous=retained)
+    assert result["observation"]["instances"][0]["state"] == instance_state.upper()
+    assert result["observation"]["absent_instance_ids"] == []
     assert result["retention"]["spot_request_ids"] == [SIR]
     assert result["retention"]["network_interface_ids"] == [ENI]
     assert result["observation"]["security_groups"] == []  # existing shared SG
