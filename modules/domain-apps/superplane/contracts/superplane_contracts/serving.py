@@ -95,6 +95,29 @@ def strands_args(options, port, *, max_concurrency=None):
     return args
 
 
+def render_serving_workload(plan, options):
+    """Render installed runtime options before validating an execution workload."""
+    runtime = plan["serving_runtime"]
+    if runtime not in RUNTIMES or plan["workload"]["kind"] != "serving":
+        raise ValueError("unsupported installed serving runtime")
+    workload = deepcopy(plan["workload"])
+    renderer = vllm_args if runtime == "vllm" else strands_args
+    runtime_options = {}
+    if "max_concurrency" in workload:
+        concurrency = workload.pop("max_concurrency")
+        if runtime != "strands-decider":
+            raise ValueError("installed max_concurrency requires Strands Decider")
+        if type(concurrency) is not int or concurrency < 1:
+            raise ValueError("Strands max_concurrency must be a positive integer")
+        runtime_options["max_concurrency"] = concurrency
+    workload.update(
+        command=["python3", RUNTIMES[runtime]],
+        args=renderer(options, workload["port"], **runtime_options),
+        gpu_count=options["gpu_per_replica"],
+    )
+    return workload
+
+
 def resolve_serving_profile(profile, handoff, options):
     """Opt-in runtime templates take model/counts from each reviewed request.
 
@@ -119,17 +142,7 @@ def resolve_serving_profile(profile, handoff, options):
     count = handoff["task"]["num_nodes"]
     if type(count) is not int or not 1 <= count <= installed["node_count"]:
         raise ValueError("requested nodes exceed installed network capacity")
-    runtime = installed["serving_runtime"]
-    renderer = vllm_args if runtime == "vllm" else strands_args
-    runtime_options = {}
-    if "max_concurrency" in plan["workload"]:
-        concurrency = plan["workload"].pop("max_concurrency")
-        if runtime != "strands-decider":
-            raise ValueError("installed max_concurrency requires Strands Decider")
-        if type(concurrency) is not int or concurrency < 1:
-            raise ValueError("Strands max_concurrency must be a positive integer")
-        runtime_options["max_concurrency"] = concurrency
-    args = renderer(options, plan["workload"]["port"], **runtime_options)
+    workload = render_serving_workload(installed, options)
     # An installed catalogue is the permitted envelope. Size against the choices
     # this request actually offers SkyPilot, retaining every selected fallback.
     # A one-GPU catalogue entry must not prohibit selecting a four-GPU instance.
@@ -182,9 +195,5 @@ def resolve_serving_profile(profile, handoff, options):
         else:
             plan["hybrid"]["nodes"] = roster[:count]
     plan["model_options"] = deepcopy(options)
-    plan["workload"].update(
-        command=["python3", RUNTIMES[runtime]],
-        args=args,
-        gpu_count=options["gpu_per_replica"],
-    )
+    plan["workload"] = workload
     return resolved

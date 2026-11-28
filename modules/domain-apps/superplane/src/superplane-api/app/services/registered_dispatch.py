@@ -375,6 +375,12 @@ def validate_registration_profile(org_id, operation_id, binding, profile_id, pro
     )
 
     selected = execution_profile(profile, binding, profile["plan"]["cluster_id"])
+    if "serving_runtime" in profile["plan"]:
+        from superplane_contracts.serving import render_serving_workload
+
+        selected["workload"] = render_serving_workload(
+            profile["plan"], selected["model_options"]
+        )
     kind = selected["workload"]["kind"]
     build_deployment_preview(
         org_id=str(org_id),

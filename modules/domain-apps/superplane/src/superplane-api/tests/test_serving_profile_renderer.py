@@ -250,12 +250,23 @@ def test_strands_native_preview_uses_decision_adapter_and_replica_count(
     arguments["profile"]["plan"]["serving_runtime"] = "strands-decider"
     arguments["model_options"]["serving_framework"] = "strands-decider"
     arguments["model_options"]["precision"] = "bf16"
+    arguments["profile"]["plan"]["model_options"] = dict(arguments["model_options"])
     if concurrency is not None:
         arguments["profile"]["plan"]["workload"]["max_concurrency"] = concurrency
     from app.services.registered_profiles import render_registered_profiles
 
     arguments["profile_path"].write_text(
         render_registered_profiles("org-a", "adp-a", {"serving": arguments["profile"]})
+    )
+    # Discovery validates the installed template before a request renders it.
+    from app.services.registered_dispatch import validate_registration_profile
+
+    validate_registration_profile(
+        "org-a",
+        arguments["operation_id"],
+        arguments["binding"] | {"name": "decision-test"},
+        "serving",
+        arguments["profile"],
     )
     preview = approved_preview(handoff, **arguments)
     plan = validate_request(
