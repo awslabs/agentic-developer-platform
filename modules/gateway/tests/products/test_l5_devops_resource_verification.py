@@ -378,14 +378,28 @@ async def test_ecs_managed_reader_uses_api_consent_and_installed_worker(test_cli
         return {"Role": state["role"]}
 
     def create_role(**kwargs):
-        assert kwargs == {"RoleName": spec["role_name"], "AssumeRolePolicyDocument": json.dumps(spec["trust"]), "Tags": spec["tags"]}
-        state["role"] = {"Arn": spec["role_arn"], "AssumeRolePolicyDocument": spec["trust"], "Tags": spec["tags"]}
+        assert kwargs == {
+            "RoleName": spec["role_name"],
+            "AssumeRolePolicyDocument": json.dumps(spec["trust"]),
+            "Tags": spec["tags"],
+            "PermissionsBoundary": spec["permissions_boundary_arn"],
+        }
+        state["role"] = {
+            "Arn": spec["role_arn"],
+            "AssumeRolePolicyDocument": spec["trust"],
+            "Tags": spec["tags"],
+            "PermissionsBoundary": {"PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": spec["policy_arn"]},
+        }
 
     item.iam.get_role.side_effect = read_role
     item.iam.create_role.side_effect = create_role
-    item.iam.list_role_policies.side_effect = lambda **kwargs: {"PolicyNames": [spec["policy_name"]] if "policy" in state else []}
-    item.iam.put_role_policy.side_effect = lambda **kwargs: state.update(policy=json.loads(kwargs["PolicyDocument"]))
-    item.iam.get_role_policy.side_effect = lambda **kwargs: {"PolicyDocument": state["policy"]}
+    item.iam.list_role_policies.return_value = {"PolicyNames": []}
+    item.iam.get_policy.return_value = {"Policy": {"Arn": spec["policy_arn"], "DefaultVersionId": "v1"}}
+    item.iam.get_policy_version.return_value = {"PolicyVersion": {"Document": spec["policy"]}}
+    item.iam.list_attached_role_policies.side_effect = lambda **kwargs: {"AttachedPolicies": state.get("attached", [])}
+    item.iam.attach_role_policy.side_effect = lambda **kwargs: state.update(
+        attached=[{"PolicyName": spec["policy_name"], "PolicyArn": kwargs["PolicyArn"]}]
+    )
     ecs = Mock()
     cluster = "arn:aws:ecs:us-east-1:123456789012:cluster/application"
     ecs.describe_clusters.return_value = {"clusters": [{"clusterArn": cluster}], "failures": []}
@@ -401,12 +415,19 @@ async def test_ecs_managed_reader_uses_api_consent_and_installed_worker(test_cli
     completed = await test_client.get(setup.path + "/binding-operations/" + accepted["operation_id"])
     assert completed.json()["state"] == "succeeded", completed.text
     item.iam.create_role.assert_called_once()
-    item.iam.put_role_policy.assert_called_once()
+    item.iam.attach_role_policy.assert_called_once_with(RoleName=spec["role_name"], PolicyArn=spec["policy_arn"])
+    item.iam.put_role_policy.assert_not_called()
     references = await test_client.get(setup.path + "/bindings/" + item.operation["binding_id"] + "/resources")
     assert references.status_code == 200, references.text
     assert references.json()["resource_refs"][0]["record_id"] == body["resource_arn"]
     policies = [json.loads(call.kwargs["session_policy"]) for call in setup.assumed.call_args_list]
-    assert any(any("iam:CreateRole" in statement["Action"] for statement in policy["Statement"]) for policy in policies)
+    creation = [s for p in policies for s in p["Statement"] if s["Action"] == "iam:CreateRole"]
+    # The broker rechecks authority before each provider call; every renewed
+    # setup session must require the boundary, while CreateRole executes once.
+    assert creation and all(s["Condition"]["StringEquals"]["iam:PermissionsBoundary"] == spec["policy_arn"] for s in creation)
+    attachment = [s for p in policies for s in p["Statement"] if s["Action"] == "iam:AttachRolePolicy"]
+    assert attachment and all(s["Condition"]["StringEquals"]["iam:PolicyARN"] == spec["policy_arn"] for s in attachment)
+    assert all("iam:PutRolePolicy" not in s["Action"] and "iam:CreatePolicyVersion" not in s["Action"] for p in policies for s in p["Statement"])
     assert all(len(json.dumps(policy, separators=(",", ":"))) <= 2048 for policy in policies)
     setup.native.create_backlog_task.assert_not_called()
 
@@ -967,9 +988,18 @@ async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_cli
     assert selected["resource_selection"]["replace_association"] == {"association_id": "association-one", "role_arn": item.selection["role_arn"]}
     resource = ResourceSelection(**selected["resource_selection"])
     spec = managed_role_spec(resource, "arn:aws:aidevops:us-east-1:123456789012:agentspace/new-space")
-    item.iam.get_role.return_value = {"Role": {"Arn": spec["role_arn"], "AssumeRolePolicyDocument": spec["trust"], "Tags": spec["tags"]}}
-    item.iam.list_role_policies.return_value = {"PolicyNames": [spec["policy_name"]]}
-    item.iam.get_role_policy.return_value = {"PolicyDocument": spec["policy"]}
+    item.iam.get_role.return_value = {
+        "Role": {
+            "Arn": spec["role_arn"],
+            "AssumeRolePolicyDocument": spec["trust"],
+            "Tags": spec["tags"],
+            "PermissionsBoundary": {"PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": spec["policy_arn"]},
+        }
+    }
+    item.iam.list_role_policies.return_value = {"PolicyNames": []}
+    item.iam.list_attached_role_policies.return_value = {"AttachedPolicies": [{"PolicyName": spec["policy_name"], "PolicyArn": spec["policy_arn"]}]}
+    item.iam.get_policy.return_value = {"Policy": {"Arn": spec["policy_arn"], "DefaultVersionId": "v1"}}
+    item.iam.get_policy_version.return_value = {"PolicyVersion": {"Document": spec["policy"]}}
     item.function.get_function_event_invoke_config.return_value = {"FunctionArn": resource.resource_arn}
     trail = Mock()
     trail.lookup_events.return_value = {"Events": []}
@@ -1040,7 +1070,6 @@ async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_cli
     assert grant.revoked_at is not None
     trail.lookup_events.assert_called_once()
     if denied_read:
-        from l5_services.models.devops_space import DevopsSpaceIntent
         from sqlalchemy import select
 
         from src.l5_setup_access_execution import repeatable_access_failure
@@ -1080,3 +1109,71 @@ async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_cli
             if statement["Effect"] == "Allow" and statement["Resource"] == "*":
                 actions = statement["Action"] if isinstance(statement["Action"], list) else [statement["Action"]]
                 assert set(actions) <= {"aidevops:ListAgentSpaces", "cloudtrail:LookupEvents"}
+    if not denied_read:
+        from l5_services.devops.access_policy import PolicyUnavailable, access_policy_document
+
+        from src import l5_devops_resource_revalidation as revalidation
+
+        receipt = await db_session.get(
+            DevopsSpaceIntent,
+            (setup.tenant, journal["effects"]["access_policy"]["policy_ref"]["record_id"]),
+            populate_existing=True,
+        )
+        original = deepcopy(receipt.resource_observation)
+        initial = access_policy_document(binding, receipt, now=datetime.now(UTC))
+        future = datetime.now(UTC) + timedelta(minutes=20)
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return future
+
+        monkeypatch.setattr(revalidation, "datetime", Clock)
+        provider = AsyncMock(return_value=SimpleNamespace(client=lambda name: clients[name]))
+        monkeypatch.setattr(revalidation.DevopsService, "selected_provider", provider)
+        with pytest.raises(PolicyUnavailable):
+            access_policy_document(binding, receipt, now=future)
+        proof = await revalidation.revalidate(db_session, binding, receipt, binding.scope["owner_id"])
+        assert access_policy_document(binding, receipt, now=future, readback=proof) == initial
+        assert receipt.resource_observation == original
+        session_policy = provider.call_args.kwargs["session_policy"]
+        assert len(session_policy) <= 2048
+        refreshed = json.loads(session_policy)
+        assert [s for s in refreshed["Statement"] if s["Effect"] == "Deny"] == [
+            {
+                "Effect": "Deny",
+                "Action": "*",
+                "Resource": "*",
+                "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": proof.valid_until.isoformat()}},
+            }
+        ]
+        cloudtrail = next(s for s in refreshed["Statement"] if s["Action"] == "cloudtrail:LookupEvents")
+        assert cloudtrail["Resource"] == ["*"]
+        assert cloudtrail["Condition"] == {"StringEquals": {"aws:RequestedRegion": resource.region}}
+        allowed = {
+            action
+            for statement in refreshed["Statement"]
+            if statement["Effect"] == "Allow"
+            for action in (statement["Action"] if isinstance(statement["Action"], list) else [statement["Action"]])
+        }
+        assert allowed == {
+            "iam:GetRole",
+            "iam:ListRolePolicies",
+            "iam:GetRolePolicy",
+            "iam:ListAttachedRolePolicies",
+            "iam:SimulatePrincipalPolicy",
+            "iam:GetPolicy",
+            "iam:GetPolicyVersion",
+            "aidevops:ListAssociations",
+            "aidevops:GetAssociation",
+            *resource.allowed_actions(),
+        }
+        assert sum(s["Action"] == ["iam:GetPolicy", "iam:GetPolicyVersion"] for s in refreshed["Statement"]) == 1
+        assert trail.lookup_events.call_count == 2
+        assert trail.lookup_events.call_args.kwargs["LookupAttributes"] == [{"AttributeKey": "ResourceName", "AttributeValue": resource.resource_arn}]
+        assert trail.lookup_events.call_args.kwargs["MaxResults"] == 1
+        setup.native.update_association.assert_called_once()
+        setup.native.associate_service.assert_called_once()
+        item.iam.create_role.assert_not_called()
+        item.iam.attach_role_policy.assert_not_called()
+        item.iam.put_role_policy.assert_not_called()

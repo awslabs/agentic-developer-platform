@@ -140,8 +140,8 @@ def setup_policy(intent, verified, expires_at, binding=None):
 
 
 def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
-    """One association and read-only verification; resource roles use inline policies."""
-    from l5_services.devops.resource_scope import ResourceSelection
+    """One association and read-only verification; managed readers are bounded."""
+    from l5_services.devops.resource_scope import ResourceSelection, managed_role_spec
 
     selection = ResourceSelection(**verified["resource_selection"])
     selection.fingerprint()
@@ -157,10 +157,8 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     # Both credential phases retain the established native identity/scope checks.
     policy = json.loads(setup_policy(intent, verified, expires_at, binding))
+    spec = managed_role_spec(selection, space_arn(binding)) if selection.manage_role else None
     if role_setup:
-        from l5_services.devops.resource_scope import managed_role_spec
-
-        spec = managed_role_spec(selection, space_arn(binding))
         if not selection.manage_role or spec["role_arn"] != selection.role_arn:
             raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
         condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
@@ -177,7 +175,23 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
                     },
                     {
                         "Effect": "Allow",
-                        "Action": ["iam:CreateRole", "iam:TagRole"],
+                        "Action": ["iam:GetPolicy", "iam:GetPolicyVersion"],
+                        "Resource": spec["policy_arn"],
+                        "Condition": condition,
+                    },
+                    {
+                        "Effect": "Allow",
+                        "Action": "iam:CreateRole",
+                        "Resource": selection.role_arn,
+                        "Condition": {
+                            **condition,
+                            "StringEquals": {"aws:RequestTag/adp:scope": scope, "iam:PermissionsBoundary": spec["policy_arn"]},
+                            "ForAllValues:StringEquals": {"aws:TagKeys": ["adp:scope"]},
+                        },
+                    },
+                    {
+                        "Effect": "Allow",
+                        "Action": "iam:TagRole",
                         "Resource": selection.role_arn,
                         "Condition": {
                             **condition,
@@ -187,9 +201,9 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
                     },
                     {
                         "Effect": "Allow",
-                        "Action": "iam:PutRolePolicy",
+                        "Action": "iam:AttachRolePolicy",
                         "Resource": selection.role_arn,
-                        "Condition": {**condition, "StringEquals": {"aws:ResourceTag/adp:scope": scope}},
+                        "Condition": {**condition, "StringEquals": {"aws:ResourceTag/adp:scope": scope, "iam:PolicyARN": spec["policy_arn"]}},
                     },
                 ],
             },
@@ -236,6 +250,10 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
             },
         ]
     )
+    if spec:
+        policy["Statement"].append(
+            {"Effect": "Allow", "Action": ["iam:GetPolicy", "iam:GetPolicyVersion"], "Resource": spec["policy_arn"], "Condition": condition}
+        )
     if selection.diagnostic_access:
         # Never put Resource:* beside the function/log actions above.
         policy["Statement"].append(
@@ -246,10 +264,14 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
                 "Condition": {**condition, **selection.conditions()["cloudtrail:LookupEvents"]},
             }
         )
+    if selection.diagnostic_access or spec:
         # One common expiry deny is equivalent to repeating the same strict
         # expiry on every allow and keeps the inline STS policy below 2,048
         # characters. No allow's action/resource/other conditions are widened.
         for statement in policy["Statement"]:
+            # Some statements share the input condition object. Copy before
+            # removing expiry so each statement retains the same checked bound.
+            statement["Condition"] = dict(statement["Condition"])
             statement["Condition"].pop("DateLessThan")
             if not statement["Condition"]:
                 statement.pop("Condition")

@@ -65,9 +65,18 @@ async def managed_selection(client, item):
     assert response.status_code == 200, response.text
     item.selection = response.json()["resource_selection"]
     spec = response.json()["managed_role"]
-    item.iam.get_role.return_value = {"Role": {"Arn": spec["role_arn"], "AssumeRolePolicyDocument": spec["trust"], "Tags": spec["tags"]}}
-    item.iam.list_role_policies.return_value = {"PolicyNames": [spec["policy_name"]]}
-    item.iam.get_role_policy.return_value = {"PolicyDocument": spec["policy"]}
+    item.iam.get_role.return_value = {
+        "Role": {
+            "Arn": spec["role_arn"],
+            "AssumeRolePolicyDocument": spec["trust"],
+            "Tags": spec["tags"],
+            "PermissionsBoundary": {"PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": spec["permissions_boundary_arn"]},
+        }
+    }
+    item.iam.list_role_policies.return_value = {"PolicyNames": []}
+    item.iam.list_attached_role_policies.return_value = {"AttachedPolicies": [{"PolicyName": spec["policy_name"], "PolicyArn": spec["policy_arn"]}]}
+    item.iam.get_policy.return_value = {"Policy": {"Arn": spec["policy_arn"], "DefaultVersionId": "v1"}}
+    item.iam.get_policy_version.return_value = {"PolicyVersion": {"Document": spec["policy"]}}
     item.association["configuration"]["aws"]["assumableRoleArn"] = spec["role_arn"]
 
 
@@ -89,6 +98,7 @@ async def failed_legacy_check(client, db, item, monkeypatch):
     assert failed.state == "failed" and failed.gaps == ["native_scope_mismatch"]
     item.setup.native.associate_service.assert_not_called()
     item.iam.get_role.assert_not_called()
+    item.iam.get_policy.assert_not_called()
     receipt = await db.get(DevopsSpaceIntent, (item.setup.tenant, item.operation["operation_id"]), populate_existing=True)
     assert receipt.resource_observation["association_journal"]["state"] == "not_submitted"
     # Reproduce the exact old persisted record; no production reset path exists.
@@ -154,6 +164,8 @@ async def test_real_broker_preflight_evidence_recovers_same_workspace(test_clien
     assert response.json()["state"] == "succeeded", response.text
     item.setup.native.associate_service.assert_called_once()
     item.iam.create_role.assert_not_called()
+    item.iam.attach_role_policy.assert_not_called()
+    item.iam.put_role_policy.assert_not_called()
     item.setup.native.create_agent_space.assert_called_once()
     item.setup.native.create_backlog_task.assert_not_called()
     operation = await db_session.get(BindingOperation, (item.setup.tenant, intent.operation_id), populate_existing=True)

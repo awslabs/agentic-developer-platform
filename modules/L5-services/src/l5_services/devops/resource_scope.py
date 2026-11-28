@@ -11,7 +11,8 @@ class ScopeError(ValueError):
 
 
 def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
-                        allowed_actions: dict[str, set[str]], *, inline_only=False, conditions=None) -> dict:
+                        allowed_actions: dict[str, set[str]], *, inline_only=False, conditions=None,
+                        managed_spec=None) -> dict:
     """Inspect every identity grant; an additional allow cannot hide behind a scoped grant."""
     role_name = role_arn.rsplit("/", 1)[-1]
     role = iam.get_role(RoleName=role_name).get("Role") or {}
@@ -45,13 +46,26 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
                 raise ScopeError("role_policy_discovery_incomplete")
             visited.add(marker)
 
+    documents = {}
+
     def policy_document(policy_arn):
+        if policy_arn in documents:
+            return documents[policy_arn]
         version = iam.get_policy(PolicyArn=policy_arn)["Policy"]["DefaultVersionId"]
         document = iam.get_policy_version(PolicyArn=policy_arn, VersionId=version)["PolicyVersion"]["Document"]
-        return {"arn": policy_arn, "version_id": version, "document": document}
+        documents[policy_arn] = {"arn": policy_arn, "version_id": version, "document": document}
+        return documents[policy_arn]
 
     attached = list(pages(iam.list_attached_role_policies, "AttachedPolicies"))
-    if inline_only and (attached or role.get("PermissionsBoundary")):
+    if managed_spec and (
+        role_arn != managed_spec["role_arn"]
+        or sorted(role.get("Tags", []), key=lambda tag: tag["Key"]) != managed_spec["tags"]
+        or role.get("PermissionsBoundary") != {
+            "PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": managed_spec["policy_arn"]}
+        or attached != [{"PolicyName": managed_spec["policy_name"], "PolicyArn": managed_spec["policy_arn"]}]
+    ):
+        raise ScopeError("managed_resource_boundary_mismatch")
+    if inline_only and not managed_spec and (attached or role.get("PermissionsBoundary")):
         raise ScopeError("resource_role_requires_inline_policy")
     managed = sorted((policy_document(policy["PolicyArn"])
                       for policy in attached),
@@ -59,6 +73,8 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
     inline = [{"name": name, "document": iam.get_role_policy(
         RoleName=role_name, PolicyName=name)["PolicyDocument"]}
         for name in sorted(pages(iam.list_role_policies, "PolicyNames"))]
+    if managed_spec and (inline or managed[0]["document"] != managed_spec["policy"]):
+        raise ScopeError("managed_resource_policy_mismatch")
     policies = [item["document"] for item in [*managed, *inline]]
     if not policies:
         raise ScopeError("role_permissions_unknown")
@@ -67,7 +83,8 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
     boundary_policy = boundary_snapshot["document"] if boundary_snapshot else None
     granted = set()
     boundary_granted = set()
-    for policy in [*policies, *([boundary_policy] if boundary_policy else [])]:
+    for policy, is_boundary in [*((item, False) for item in policies),
+                                *([(boundary_policy, True)] if boundary_policy else [])]:
         if not isinstance(policy, dict) or "Statement" not in policy:
             raise ScopeError("role_permissions_unknown")
         statements = policy["Statement"]
@@ -95,7 +112,7 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
                     resource not in allowed_actions[action] for resource in resources
                 ):
                     raise ScopeError("unselected_policy_resource")
-                if policy is boundary_policy:
+                if is_boundary:
                     boundary_granted.add(action)
                 else:
                     granted.add(action)
@@ -258,11 +275,16 @@ def managed_role_spec(selection, space_arn):
                       "ArnEquals": {"aws:SourceArn": space_arn}}}]}
     policy = {"Version": "2012-10-17", "Statement": selection.policy_statements()}
     # A permissions change invalidates the old role selection and its consent.
-    digest = policy_digest({"space_arn": space_arn, "selection": selected, "trust": trust, "policy": policy})
+    digest = policy_digest({"space_arn": space_arn, "selection": selected, "trust": trust, "policy": policy,
+                            "provisioning": "immutable-boundary-v1"})
     role_name = f"adp-devops-reader-{digest[:32]}"
+    policy_name = f"{role_name}-reads"
+    policy_arn = f"arn:aws:iam::{selection.account_id}:policy/adp/l5/{policy_name}"
     return {"role_name": role_name,
             "role_arn": f"arn:aws:iam::{selection.account_id}:role/{role_name}",
             "tags": [{"Key": "adp:scope", "Value": digest}],
             "trust": trust,
-            "policy_name": "selected-workload-reads",
+            "policy_name": policy_name,
+            "policy_arn": policy_arn,
+            "permissions_boundary_arn": policy_arn,
             "policy": policy}

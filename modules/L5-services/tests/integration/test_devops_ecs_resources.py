@@ -34,11 +34,21 @@ def missing(operation):
 
 
 class IAM:
-    def __init__(self):
-        self.role, self.policy = None, None
-        self.creates, self.puts = 0, 0
+    def __init__(self, selection):
+        self.spec = managed_role_spec(selection, SPACE)
+        self.role, self.policy = None, deepcopy(self.spec["policy"])
+        self.attached, self.inline = [], []
+        self.creates, self.attaches = 0, 0
         self.lose_create = False
-        self.lose_put = False
+        self.lose_attach = False
+
+    def get_policy(self, **args):
+        assert args == {"PolicyArn": self.spec["policy_arn"]}
+        return {"Policy": {"Arn": self.spec["policy_arn"], "DefaultVersionId": "v1"}}
+
+    def get_policy_version(self, **args):
+        assert args == {"PolicyArn": self.spec["policy_arn"], "VersionId": "v1"}
+        return {"PolicyVersion": {"Document": deepcopy(self.policy)}}
 
     def get_role(self, **args):
         if self.role is None:
@@ -47,27 +57,25 @@ class IAM:
 
     def create_role(self, **args):
         self.creates += 1
+        assert args["PermissionsBoundary"] == self.spec["permissions_boundary_arn"]
         self.role = {"Arn": "arn:aws:iam::123456789012:role/" + args["RoleName"],
-                     "AssumeRolePolicyDocument": json.loads(args["AssumeRolePolicyDocument"]), "Tags": args["Tags"]}
+                     "AssumeRolePolicyDocument": json.loads(args["AssumeRolePolicyDocument"]), "Tags": args["Tags"],
+                     "PermissionsBoundary": {"PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": args["PermissionsBoundary"]}}
         if self.lose_create:
             raise ClientError({"Error": {"Code": "ServiceFailure"}}, "CreateRole")
 
     def list_attached_role_policies(self, **args):
-        return {"AttachedPolicies": []}
+        return {"AttachedPolicies": deepcopy(self.attached)}
 
     def list_role_policies(self, **args):
-        return {"PolicyNames": ["selected-workload-reads"] if self.policy else []}
+        return {"PolicyNames": self.inline}
 
-    def put_role_policy(self, **args):
-        self.puts += 1
-        self.policy = json.loads(args["PolicyDocument"])
-        if self.lose_put:
-            raise ClientError({"Error": {"Code": "ServiceFailure"}}, "PutRolePolicy")
-
-    def get_role_policy(self, **args):
-        if self.policy is None:
-            raise missing("GetRolePolicy")
-        return {"PolicyDocument": deepcopy(self.policy)}
+    def attach_role_policy(self, **args):
+        assert args == {"RoleName": self.spec["role_name"], "PolicyArn": self.spec["policy_arn"]}
+        self.attaches += 1
+        self.attached = [{"PolicyName": self.spec["policy_name"], "PolicyArn": self.spec["policy_arn"]}]
+        if self.lose_attach:
+            raise ClientError({"Error": {"Code": "ServiceFailure"}}, "AttachRolePolicy")
 
     def simulate_principal_policy(self, **args):
         return {"EvaluationResults": [{"EvalDecision": "allowed"}]}
@@ -92,14 +100,14 @@ def test_ecs_selection_rejects_widened_scope(selection, field, value):
         replace(selection, **{field: value}).fingerprint()
 
 
-@pytest.mark.parametrize("lost", [None, "lose_create", "lose_put"])
+@pytest.mark.parametrize("lost", [None, "lose_create", "lose_attach"])
 def test_managed_role_reconciles_without_duplicate_writes(selection, lost):
-    iam = IAM()
+    iam = IAM(selection)
     if lost:
         setattr(iam, lost, True)
     first = ensure_resource_role(iam, selection, SPACE)
     assert ensure_resource_role(iam, selection, SPACE) == first
-    assert iam.creates == iam.puts == 1
+    assert iam.creates == iam.attaches == 1
 
 
 def test_permission_changes_invalidate_the_reviewed_role(selection, monkeypatch):
@@ -109,21 +117,21 @@ def test_permission_changes_invalidate_the_reviewed_role(selection, monkeypatch)
     monkeypatch.setattr(ResourceSelection, "allowed_actions", lambda self: actions)
     assert managed_role_spec(selection, SPACE)["role_arn"] != original["role_arn"]
     with pytest.raises(AccessDenied, match="managed_resource_role_outside_binding"):
-        ensure_resource_role(IAM(), selection, SPACE)
+        ensure_resource_role(IAM(selection), selection, SPACE)
 
 
 def test_failed_policy_install_retains_the_actual_denial(selection):
-    iam = IAM()
-    iam.put_role_policy = Mock(side_effect=ClientError({"Error": {"Code": "AccessDenied"}}, "PutRolePolicy"))
+    iam = IAM(selection)
+    iam.attach_role_policy = Mock(side_effect=ClientError({"Error": {"Code": "AccessDenied"}}, "AttachRolePolicy"))
     with pytest.raises(AccessDenied, match="managed_resource_role_AccessDenied"):
         ensure_resource_role(iam, selection, SPACE)
     assert iam.creates == 1
-    iam.put_role_policy.assert_called_once()
+    iam.attach_role_policy.assert_called_once()
 
 
-@pytest.mark.parametrize("tamper", ["trust", "policy", "tags", "boundary"])
+@pytest.mark.parametrize("tamper", ["trust", "policy", "tags", "boundary", "missing_boundary", "attachment", "inline"])
 def test_managed_role_never_overwrites_conflicts(selection, tamper):
-    iam = IAM()
+    iam = IAM(selection)
     ensure_resource_role(iam, selection, SPACE)
     if tamper == "trust":
         iam.role["AssumeRolePolicyDocument"]["Statement"][0]["Principal"] = {"AWS": "*"}
@@ -131,17 +139,37 @@ def test_managed_role_never_overwrites_conflicts(selection, tamper):
         iam.policy["Statement"][0]["Resource"] = "*"
     elif tamper == "tags":
         iam.role["Tags"] = []
-    else:
+    elif tamper == "boundary":
         iam.role["PermissionsBoundary"] = {"PermissionsBoundaryArn": "other"}
-    with pytest.raises(AccessDenied, match="managed_resource_role_conflict"):
+    elif tamper == "missing_boundary":
+        del iam.role["PermissionsBoundary"]
+    elif tamper == "attachment":
+        iam.attached.append({"PolicyName": "AdministratorAccess", "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"})
+    else:
+        iam.inline = ["unexpected-inline-policy"]
+    with pytest.raises(AccessDenied, match="managed_resource_(role|boundary)_conflict"):
         ensure_resource_role(iam, selection, SPACE)
-    assert iam.creates == iam.puts == 1
+    assert iam.creates == iam.attaches == 1
+
+
+@pytest.mark.parametrize("failure", ["absent", "broader", "different_region"])
+def test_boundary_must_exist_and_match_before_any_role_write(selection, failure):
+    iam = IAM(selection)
+    if failure == "absent":
+        iam.get_policy = Mock(side_effect=missing("GetPolicy"))
+    elif failure == "broader":
+        iam.policy["Statement"].append({"Effect": "Allow", "Action": "*", "Resource": "*"})
+    else:
+        iam.policy["Statement"][0]["Condition"] = {"StringEquals": {"aws:RequestedRegion": "us-west-2"}}
+    with pytest.raises(AccessDenied):
+        ensure_resource_role(iam, selection, SPACE)
+    assert iam.creates == iam.attaches == 0
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("foreign", [False, True])
 async def test_ecs_actual_readbacks_precede_association(selection, foreign):
-    iam = IAM()
+    iam = IAM(selection)
     ensure_resource_role(iam, selection, SPACE)
     ecs, logs, native, session = Mock(), Mock(), Mock(), Mock()
     ecs.describe_clusters.return_value = {"clusters": [{"clusterArn": selection.cluster_arn}], "failures": []}
@@ -174,7 +202,7 @@ def test_diagnostic_policy_is_explicit_and_does_not_widen_workload_reads(selecti
     spec = managed_role_spec(diagnostic, SPACE)
     assert spec['role_arn'] != old['role_arn']
     diagnostic = replace(diagnostic, role_arn=spec['role_arn'])
-    iam = IAM()
+    iam = IAM(diagnostic)
     ensure_resource_role(iam, diagnostic, SPACE)
     evaluate = lambda: evaluate_role_scope(iam, diagnostic.role_arn, SPACE, diagnostic.account_id,
                                           diagnostic.allowed_actions(), conditions=diagnostic.conditions())

@@ -59,10 +59,18 @@ in an investigation or authorize a native repository integration.
 including the cluster and service names. The response includes the canonical
 `resource_selection`; use it unchanged in the consent and check requests below.
 
-Managed setup derives one role name from the connection, selected resources and
-native space. The response includes its exact trust, policy and scope tag for
-review. The worker provisions it only under resource-verification consent, using
-a separate IAM-only broker session. It reconciles lost write responses by reading
+Managed setup derives one role name from the connection, selected resources,
+native space and provisioning contract. The response includes its exact trust,
+read policy, required permissions-boundary ARN and scope tag for review. The
+infrastructure owner installs that managed read policy. The worker requires it
+as the role's permissions boundary during `CreateRole`, then attaches only that
+same policy as the role's identity permissions. It cannot write inline policies,
+change the boundary, edit policy versions or attach another policy. The connection
+prerequisite explicitly denies those changes on the selected reader and policy.
+
+The worker provisions the reader only under resource-verification consent, using
+a separate IAM-only broker session. It checks the installed boundary document
+before any role write and reconciles lost create/attach responses by reading
 the same role. Conflicting trust, tags, attached policies, boundaries or inline
 permissions stop setup; it never overwrites them. Ordinary verification and run
 sessions receive no IAM write authority. Existing selections and their digests
@@ -72,13 +80,15 @@ The AWS connection must permit installation of that exact reader. The response's
 `installation_inputs` are consumed by the separate Terraform root
 `modules/L5-services/infra/devops-resource-provisioning/`, with its own private
 backend. An AWS administrator reviews this connection permission prerequisite;
-it attaches one dedicated managed policy and does not create the workload reader,
+it creates the immutable reader policy and attaches one separate setup policy to
+the connection. It does not create the workload reader,
 space, association, or run. Those remain ADP API/worker operations. No connection
 trust or other connection policy is changed. The created reader is retained for
-the workspace; removing the prerequisite does not delete it. The optional
-`workload` object returned in `installation_inputs` also installs the exact
-workload reads and native DevOps association permissions. Omit it to preserve
-an existing IAM-only installation.
+the workspace; removing the prerequisite does not delete it. The required
+`workload` object returned in `installation_inputs` defines the boundary's exact
+reads and the connection's native DevOps association permissions. Older unbounded
+managed-reader provisioning requests require a new selection and consent; setup
+does not add a boundary to, or rewrite, an existing reader.
 
 ### Diagnostic access and setup Tasks
 
