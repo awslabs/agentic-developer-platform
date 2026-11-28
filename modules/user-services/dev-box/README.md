@@ -145,20 +145,27 @@ operator approval. Actual two-owner cloud qualification remains #7217's work.
 
 ## Controller operation path
 
-An enabled policy must set a positive maximum lease in minutes before new
-admissions; idle stop is optional, but if set must be positive. A successful
-setup or explicit start records a new lease. Owners may report host activity or
+An enabled policy must set a positive lease window in minutes before new
+admissions. New canonical installations use `lease_mode="inactivity"`, a
+30-minute renewable window and shutdown after 72 hours of inactivity. Renewal
+preserves the same owner, host and run, and requires current infrastructure
+accounting and sufficient remaining allowance. It does not count as activity.
+Existing installations retain fixed leases unless explicitly opted in; fixed
+leases stop at their deadline even while work is active. Idle stop is optional
+for fixed leases and required for inactivity mode.
+
+A successful setup or explicit start records a new lease. Owners may report host activity or
 assistant activity through `POST /cloud-desktops/{desktop_id}/activity` with
 `{"kind":"host"}` or `{"kind":"assistant","busy":true}`. Assistant activity
 never overwrites the host's activity. A busy report defers idle shutdown for
-up to 15 minutes unless the maximum lease expires first. Reporting
+up to 15 minutes per report unless the authorized lease expires first. Reporting
 `{"kind":"assistant","busy":false}` records consolidation completion. The
 periodic controller queues a durable stop on inactivity or lease expiry;
 pending lifecycle work delays the decision, and an accepted fresh heartbeat
 cancels a not-yet-started idle stop. After provider intent begins, a new
 heartbeat is rejected rather than promising the host will remain running.
 Expired busy work is recorded as a timeout event, or as interrupted when a
-maximum lease takes precedence; neither is silently marked complete.
+fixed lease or failed renewal takes precedence; neither is silently marked complete.
 
 Admission requires positive `BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES` and
 `BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES` alongside the deployment ID and an
@@ -176,12 +183,16 @@ Cost admission also requires positive deployment-wide
 `BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD`, plus organization policy values for
 `max_storage_gb`, `max_running_hours`, `budget_usd`, and the approved EC2
 instance-hour, disk GB-hour and snapshot GB-hour rates. Pending compute reserves
-a full maximum lease; all reserved or retained storage reserves **24 hours** at
+a full lease window; all reserved or retained storage reserves **24 hours** at
 the larger approved storage rate. Admission refuses work if observed costs plus
 these conservative allowances exceed either limit. These are estimates, not a
 real-time AWS billing hard cap. Provider inventory gaps and unpriced resources
 remain unknown, never zero-cost evidence; changing approved rates begins a new
 observation interval instead of repricing unobserved history.
+
+In inactivity mode, admission and renewal also include unmetered resource time,
+unconsumed lease reservations and committed renewal intents. A renewed window
+cannot borrow capacity from an unsettled or unverified observation.
 
 Authenticated owner status at `GET /cloud-desktops/{desktop_id}` includes
 `infrastructure_cost`, with known estimates separate from reconciled billing,
