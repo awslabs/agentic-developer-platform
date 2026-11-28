@@ -932,18 +932,36 @@ async def test_instances_read_still_cannot_enter_the_upstream_forwarder(monkeypa
     from starlette.requests import Request
 
     monkeypatch.setattr(dashboard_module, "crew_http_client", lambda: pytest.fail("host contacted"))
-    request = Request({"type": "http", "method": "GET", "path": "/api/instances", "raw_path": b"/api/instances",
-                       "query_string": b"", "headers": [], "scheme": "https", "server": ("crew.example.test", 443)})
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/instances",
+            "raw_path": b"/api/instances",
+            "query_string": b"",
+            "headers": [],
+            "scheme": "https",
+            "server": ("crew.example.test", 443),
+        }
+    )
     with pytest.raises(HTTPException) as refused:
         await dashboard_module.forward_crew_http(request, SimpleNamespace(endpoint="http://pod-a.test"))
     assert refused.value.status_code == 403 and refused.value.detail == {"error": "crew_path_denied"}
 
 
-@pytest.mark.parametrize("case, expected", [
-    ("unauthenticated", 401), ("missing_cookie", 409), ("wrong_owner", 404),
-    ("expired_cookie", 409), ("old_generation", 409), ("other_target", 409),
-    ("fenced_target", 409), ("disabled_proxy", 404),
-])
+@pytest.mark.parametrize(
+    "case, expected",
+    [
+        ("unauthenticated", 401),
+        ("missing_cookie", 409),
+        ("wrong_owner", 404),
+        ("expired_cookie", 409),
+        ("old_generation", 409),
+        ("other_target", 409),
+        ("fenced_target", 409),
+        ("disabled_proxy", 404),
+    ],
+)
 async def test_instances_disabled_response_never_replaces_authentication_or_target_denial(dashboard, monkeypatch, case, expected):
     app, host_app, _, upstream = dashboard
     monkeypatch.setattr(dashboard_module, "crew_rate_and_connection", AsyncMock(side_effect=AssertionError("host contacted")))
@@ -963,9 +981,11 @@ async def test_instances_disabled_response_never_replaces_authentication_or_targ
     elif case == "other_target":
         headers = {"Cookie": signed_cookie(target_ref="another-pod")}
     elif case == "fenced_target":
+
         class Fenced:
             async def resolve(self, *_args, **_kwargs):
                 raise CrewLeaseFencedError("lease_fenced")
+
         host_app.dependency_overrides[get_target_resolver] = lambda: Fenced()
     elif case == "disabled_proxy":
         monkeypatch.setenv("CREW_PROXY_ENABLED", "false")
@@ -975,12 +995,23 @@ async def test_instances_disabled_response_never_replaces_authentication_or_targ
     assert upstream == []
 
 
-@pytest.mark.parametrize("method, path", [
-    (method, "/api/instances") for method in ("POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
-] + [("GET", path) for path in (
-    "/api/instances/", "/api/instances/remote", "/api/instances?diagnose=1",
-    "/api/%69nstances", "/api/%2569nstances", "/API/instances", "/api//instances", "/api/instances;extra",
-)])
+@pytest.mark.parametrize(
+    "method, path",
+    [(method, "/api/instances") for method in ("POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")]
+    + [
+        ("GET", path)
+        for path in (
+            "/api/instances/",
+            "/api/instances/remote",
+            "/api/instances?diagnose=1",
+            "/api/%69nstances",
+            "/api/%2569nstances",
+            "/API/instances",
+            "/api//instances",
+            "/api/instances;extra",
+        )
+    ],
+)
 async def test_instances_disabled_contract_does_not_admit_other_requests(dashboard, monkeypatch, method, path):
     app, host_app, resolved, upstream = dashboard
     host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
