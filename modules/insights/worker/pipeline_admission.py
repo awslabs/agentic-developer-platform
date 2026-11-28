@@ -63,17 +63,18 @@ def admit_pipelines(pages, scope, *, sink, token, authorized, enabled):
     actor = {'org_id': scope['tenant_id'], 'user_id': scope['consumer']}
     # Keep repeated revisions in separate admissions; catalog identities stay unique.
     for source in sorted({record['source_connection_id'] for record in records}):
-        batches, selected, seen = [], [], set()
+        # Each round contains at most one revision per run. Preserve each
+        # run's revision order without starting a new upload for every run.
+        rounds, occurrences = [], {}
         for record in records:
             if record['source_connection_id'] != source:
                 continue
-            if record['record_id'] in seen or len(selected) == 1000:
-                batches.append(selected)
-                selected, seen = [], set()
-            selected.append(record)
-            seen.add(record['record_id'])
-        if selected:
-            batches.append(selected)
+            position = occurrences.get(record['record_id'], 0)
+            occurrences[record['record_id']] = position + 1
+            if position == len(rounds):
+                rounds.append([])
+            rounds[position].append(record)
+        batches = [group[start:start + 1000] for group in rounds for start in range(0, len(group), 1000)]
         for selected in batches:
             data = b''.join(json.dumps(record, sort_keys=True, separators=(',', ':')).encode() + b'\n' for record in selected)
             revision = scope['receipt']['content_digest']

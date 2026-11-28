@@ -8,9 +8,11 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -136,7 +138,7 @@ class DeploymentPublicationTest(unittest.TestCase):
             )
         )
 
-    def body(self, *, second_state="success", split=False, native_commit=None):
+    def body(self, *, second_state="success", split=False, native_commit=None, status_count=2):
         repository_url = "https://api.github.com/repos/example-org/example-repo"
         if self.source["Tool"] == "gitlab":
             repository_url = None
@@ -175,6 +177,8 @@ class DeploymentPublicationTest(unittest.TestCase):
                     "created_at": "2026-11-01T10:05:00Z",
                 },
             ]
+        if status_count > 2:
+            statuses.extend({**statuses[-1], "id": 103 + index} for index in range(status_count - 2))
         items, policies = [], []
         for status in statuses:
             native = {
@@ -304,6 +308,38 @@ class DeploymentPublicationTest(unittest.TestCase):
             [],
         )
         self.assertEqual(len(self.rows()["items"]), 3)
+
+    def test_bounded_parallel_admissions_preserve_replay_digest(self):
+        body = self.body(status_count=24)
+        self.scope["receipt"]["items"] = 24
+        admission = importlib.import_module("deployment_runtime").UploadSessions
+        original = admission.create
+        barrier = threading.Barrier(8, timeout=10)
+        lock = threading.Lock()
+        active = peak = 0
+
+        def concurrent_create(*args, **kwargs):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            try:
+                barrier.wait()
+                return original(*args, **kwargs)
+            finally:
+                with lock:
+                    active -= 1
+
+        with patch.object(admission, "create", concurrent_create):
+            first = self.publish(body)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(peak, 8)
+        self.assertEqual(len(self.rows()["items"]), 24)
+        self.restart()
+        replay = self.publish(body)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), first.json())
+        self.assertEqual(len(self.rows()["items"]), 24)
 
     def test_foreign_source_rejected_without_admission(self):
         body = self.body()

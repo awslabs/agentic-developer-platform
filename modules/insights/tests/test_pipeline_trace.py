@@ -62,6 +62,22 @@ class PipelineTraceTest(unittest.TestCase):
                                          product_id=scope['product_id'], admission_ids=ids, generation=1)
             self.assertEqual(manifest['history']['row_count'], 2)
 
+    def test_many_runs_batch_revisions_without_losing_history(self):
+        from insights.datasets import story_trace as history
+        pages = [source_page(native_id=str(number), revision=f"revision-{revision}")[0]
+                 for number in range(12) for revision in range(3)]
+        scope = {'tenant_id': 'example-tenant', 'project_id': 'example-project', 'product_id': 'example-product',
+                 'consumer': 'worker', 'source_keys': [SOURCE_KEY], 'window': WINDOW, 'receipt': {'content_digest': 'c' * 64}}
+        with tempfile.TemporaryDirectory() as directory:
+            storage = AdmissionS3(directory)
+            sink = S3Admission(storage, 'bucket', 'key')
+            admit_pipelines(pages, scope, sink=sink, token='token', authorized=lambda: True, enabled=lambda: True)
+            ids = [path.stem for path in Path(directory).rglob('uploads/manifests/*.json')]
+            self.assertEqual(len(ids), 3)
+            _, manifest = history.build(storage, 'bucket', sink, tenant_id=scope['tenant_id'], project_id=scope['project_id'],
+                                         product_id=scope['product_id'], admission_ids=ids, generation=1)
+            self.assertEqual(manifest['history']['row_count'], 36)
+
     def test_story_joins_head_and_merge_runs_without_cross_repository_matches(self):
         common = {'tenant_id': 'tenant', 'project_id': 'project', 'product_id': 'product',
                   'source_connection_id': 'connection', 'source_system': 'gitlab', 'source_scope': '8',

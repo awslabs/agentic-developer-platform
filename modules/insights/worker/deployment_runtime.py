@@ -5,6 +5,7 @@ import binascii
 import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request as URLRequest
@@ -306,8 +307,8 @@ def deployment_router(gateway_url, sink, *, enabled, opener=urlopen):
 
                 admission = UploadSessions(AdmissionAuthority(), sink, enabled=enabled)
                 actor = {"org_id": tenant_id, "user_id": scope["consumer"]}
-                receipts = []
-                for record, policy_revision in prepared:
+                def admit_record(item):
+                    record, policy_revision = item
                     identity = [
                         record[field]
                         for field in (
@@ -403,7 +404,12 @@ def deployment_router(gateway_url, sink, *, enabled, opener=urlopen):
                         or receipt["admission_id"] != session["session_id"]
                     ):
                         raise ValueError("admission readback mismatch")
-                    receipts.append(receipt["digest"])
+                    return receipt["digest"]
+
+                # Sessions have distinct record identities; map preserves receipt
+                # order so replay keeps the same dataset digest.
+                with ThreadPoolExecutor(max_workers=8) as executor:
+                    receipts = list(executor.map(admit_record, prepared))
                 if current() != scope:
                     raise PermissionError("publication authority changed")
                 return {

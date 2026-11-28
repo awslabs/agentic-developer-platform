@@ -13,6 +13,51 @@ from src.products.connector_policy import descriptor_digest
 from src.products.models import ConnectorEvidenceDependency, ProductOperation
 
 
+async def resume_story_parents(db, operation, job, source):
+    """Carry references only from the completed predecessor that issued this cursor."""
+    cursor = job.request.get("continuation_cursor")
+    if not cursor or operation.request.get("story_policy_refs"):
+        return
+    previous = await db.scalar(
+        select(ProductOperation)
+        .where(
+            ProductOperation.tenant_id == operation.tenant_id,
+            ProductOperation.product_id == operation.product_id,
+            ProductOperation.project_id == operation.project_id,
+            ProductOperation.operation == "collectConnectorSources",
+            ProductOperation.state == "succeeded",
+            ProductOperation.request["story_history"].as_boolean().is_(True),
+            ProductOperation.request["source_refresh"].as_boolean().is_(True),
+            ProductOperation.request["cell_id"].as_string() == job.request["cell_id"],
+            ProductOperation.request["cutoff"].as_string() == job.request["cutoff"],
+            ProductOperation.receipt["continuation_cursor"].as_string() == cursor,
+        )
+        .order_by(ProductOperation.created_at.desc())
+        .limit(1)
+    )
+    children = previous.request.get("children", []) if previous is not None else []
+    if not 1 <= len(children) <= 20:
+        raise HTTPException(409, detail={"code": "story_parent_not_collected"})
+    for child_id in children:
+        child = await db.get(ProductOperation, (operation.tenant_id, child_id))
+        if (
+            child is None
+            or child.operation != "collectConnectorSource"
+            or child.state != "succeeded"
+            or child.request.get("job_id") != previous.id
+            or child.receipt != previous.receipt
+            or (child.binding_id, child.binding_generation) != (operation.binding_id, operation.binding_generation)
+            or child.request.get("source_ref") != source
+        ):
+            continue
+        retained = child.request.get("story_policy_refs", {})
+        if not isinstance(retained, dict) or len(retained) > 1000:
+            raise HTTPException(409, detail={"code": "policy_capacity_exceeded"})
+        operation.request = {**operation.request, "story_policy_refs": retained, "story_parent_operation_id": child.id}
+        return
+    raise HTTPException(409, detail={"code": "story_parent_not_collected"})
+
+
 async def register_story_source(db, tenant_id, project_id, cell_id, operation_id, source):
     """Pin the selected source before a new story context is first observed."""
     from src.internal.connector_context_routes import _latest_dependencies
@@ -23,6 +68,7 @@ async def register_story_source(db, tenant_id, project_id, cell_id, operation_id
     job = await db.get(ProductOperation, (tenant_id, operation.request["job_id"]))
     if job is None or not job.request.get("story_history"):
         return
+    await resume_story_parents(db, operation, job, source)
     latest = await _latest_dependencies(db, tenant_id, project_id, cell_id, [source])
     existing = latest.get(descriptor_digest(source))
     if existing is not None:
@@ -87,6 +133,9 @@ async def register_story_page(db, current, operation_id, kind, result, limit, na
         parent = observed.get(parent_kind + ":" + parent_id)
         if parent is None:
             raise HTTPException(409, detail={"code": "story_parent_not_collected"})
+        retained = await _latest_dependencies(db, current["tenant_id"], current["project_id"], current["cell_id"], [parent])
+        if descriptor_digest(parent) not in retained or any(item.state != "active" for item in retained.values()):
+            raise HTTPException(409, detail={"code": "policy_denied"})
         dependencies.append(parent)
     candidates = [(source, [])]
     try:
