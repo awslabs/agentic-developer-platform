@@ -305,7 +305,7 @@ async def test_joined_history_uses_real_operator_gateway_receipt(
             c.operation_id,
         )
         data = json.loads(raw) if isinstance(raw, str) else raw
-        meta = data["aws_hybrid_execution"]
+        meta = data["aws_hybrid_execution" if c.aws_hybrid else "nebius_execution"]
         payload = await connection.fetchval(
             "SELECT request_payload FROM harness_operations WHERE operation_id=$1",
             c.operation_id,
@@ -370,6 +370,7 @@ async def test_joined_history_uses_real_operator_gateway_receipt(
                 intent,
                 deployment_operations.stored_preview(intent),
                 c.operation_id,
+                db=db,
             )
     assert not any(
         p in {"/launch", "/down", "/internal/aws-hybrid/hybrid-action"}

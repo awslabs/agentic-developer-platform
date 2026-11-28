@@ -68,7 +68,10 @@ def consent_metadata(values, descriptor):
 
 
 class OwnerContext:
-    def __init__(self, request, owner, intent, original, principal, operation_id):
+    def __init__(
+        self, request, owner, intent, original, principal, operation_id, db=None
+    ):
+        self.db = db
         self.request, self.owner, self.intent = request, owner, intent
         self.original, self.principal, self.operation_id = (
             original,
@@ -174,11 +177,12 @@ class OwnerContext:
             await require_deployment_registration(
                 domain, operation, operation_connection=shared
             )
-            binding = await require_current(
+            binding, member_target = await require_current(
                 domain,
                 operation.request,
                 org_id=actor.org_id,
                 workspace_id=actor.workspace_id,
+                with_membership=True,
             )
             target = await domain.fetchrow(
                 "SELECT w.id::text AS workspace_id,w.org_id::text AS domain_org_id,"
@@ -191,7 +195,7 @@ class OwnerContext:
         require(target is not None, "Original cleanup target unavailable")
         self.operation, self.target = (
             operation,
-            {**dict(target), "registered_binding": binding},
+            {**dict(target), "registered_binding": binding, **member_target},
         )
         await self.history()
         return operation
@@ -572,7 +576,7 @@ class OwnerContext:
         )
 
 
-async def observe_cancelled(request, owner, intent, original, operation_id):
+async def observe_cancelled(request, owner, intent, original, operation_id, *, db=None):
     """Optional recovery after normal cancellation commits; never submit effects."""
     principal = await GrantBackedAuthority(async_session_factory).resolve(
         org_id=str(intent.org_id),
@@ -586,7 +590,7 @@ async def observe_cancelled(request, owner, intent, original, operation_id):
         or original.request.parameters.get("registered_execution_mode") != "issue-agent"
     ):
         return
-    context = OwnerContext(request, owner, intent, original, principal, operation_id)
+    context = OwnerContext(request, owner, intent, original, principal, operation_id, db)
     await context.current()
     pools = SimpleNamespace(
         domain_pool=SimpleNamespace(acquire=owner.domain_connect),
@@ -750,4 +754,9 @@ async def observe_cancelled(request, owner, intent, original, operation_id):
                 result.detail,
             )
     finally:
-        await sky.aclose()
+        from app.services.management_nodes import close
+
+        try:
+            await close(context)
+        finally:
+            await sky.aclose()

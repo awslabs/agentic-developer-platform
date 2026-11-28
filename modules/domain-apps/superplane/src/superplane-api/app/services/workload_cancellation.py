@@ -262,7 +262,9 @@ async def cancel(
         from app.services.cancelled_execution_cleanup import observe_cancelled
 
         try:
-            await observe_cancelled(request, owner, intent, original, operation_id)
+            await observe_cancelled(
+                request, owner, intent, original, operation_id, db=db
+            )
         except Exception as error:
             # Cancellation is already committed. A denied/incomplete provider
             # observation must not undo it or claim that cleanup succeeded.

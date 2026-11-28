@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 import httpx
 from harness_jobs.identity import OperationRefused
+from harness_jobs.recovery_grant import RecoveryGrant
 from superplane_executor.plan import Plan
 from superplane_executor.serving_csr import approval, validate_node
 
@@ -126,10 +127,17 @@ async def request(context, method, path, *, body=None, content_type=None):
     )
     require(allowed)
     loop = asyncio.get_running_loop()
-    deadline = min(
-        context.operation.grant.lease.expires_at,
-        Plan.operation_deadline(context.operation),
-    )
+    if isinstance(context.operation.grant, RecoveryGrant):
+        # Recovery observes the original allocation under its current claim.
+        # The expired execution deadline cannot authorize mutations or block
+        # these reads; verify_request still checks the actual recovery grant.
+        require(method == "GET")
+        deadline = context.operation.grant.lease.expires_at
+    else:
+        deadline = min(
+            context.operation.grant.lease.expires_at,
+            Plan.operation_deadline(context.operation),
+        )
     stopped = Event()
     binding = json.dumps(
         [config, authority.document, str(context.intent.workspace_id)], sort_keys=True

@@ -14,7 +14,9 @@ from kubernetes import client
 import pytest
 from urllib3 import HTTPResponse
 
-from harness_jobs.identity import OperationRefused
+from harness_jobs.identity import OperationRefused, ResolvedPrincipal
+from harness_jobs.leases import ExecutionLease
+from harness_jobs.recovery_grant import RecoveryGrant
 from superplane_bootstrap.errors import BootstrapRefused
 from superplane_bootstrap.kube_grants import KubeGrants
 from superplane_bootstrap.target import VerifiedTarget
@@ -352,3 +354,60 @@ async def test_reused_transport_does_not_reuse_a_previous_authorization(transpor
         await nodes.request(transport.context, "PATCH", NODE, body=[])
     assert transport.setups == 1
     assert len(transport.calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["read", "patch", "delete", "revoked", "expired"])
+async def test_recovery_reads_use_live_claim_after_original_deadline(
+    transport, monkeypatch, case
+):
+    now = datetime.now(UTC)
+    original_deadline = now - timedelta(days=1)
+    lease = ExecutionLease(
+        operation_id="original-operation",
+        org_id="org",
+        workspace_id="workspace",
+        holder="recovery-holder",
+        fence_token=2,
+        attempt_id="recovery-attempt",
+        expires_at=now + timedelta(minutes=2),
+        acquired_at=now,
+        runtime_deadline=original_deadline,
+        attempts=1,
+    )
+    transport.context.operation.grant = RecoveryGrant(
+        ResolvedPrincipal(
+            "org", "workspace", "owner", frozenset({"workspace:recover"})
+        ),
+        lease,
+    )
+    transport.context.operation.request = SimpleNamespace(
+        action="provision",
+        parameters={
+            "registered_deadline_utc": original_deadline.strftime("%Y-%m-%dT%H:%M:%SZ")
+        },
+    )
+    if case == "revoked":
+        def revoke():
+            transport.context.verify.side_effect = OperationRefused("claim revoked")
+
+        transport.refresh = revoke
+    elif case == "expired":
+        def expire():
+            monkeypatch.setattr(
+                nodes,
+                "datetime",
+                SimpleNamespace(now=lambda _: lease.expires_at + timedelta(seconds=1)),
+            )
+
+        transport.refresh = expire
+    method = {"patch": "PATCH", "delete": "DELETE"}.get(case, "GET")
+    if case == "read":
+        result = await nodes.request(transport.context, method, NODE)
+        assert result.status_code == 200
+        assert transport.events == ["refresh", "native", "http"]
+        transport.context.verify.assert_awaited_once_with(require_active=False)
+    else:
+        with pytest.raises(OperationRefused):
+            await nodes.request(transport.context, method, NODE)
+        assert transport.calls == []
