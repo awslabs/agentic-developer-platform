@@ -259,10 +259,12 @@ def run_alembic(url: str, *args: str) -> subprocess.CompletedProcess:
             )
             if path.is_dir()
         )
-    return subprocess.run(
-        [sys.executable, "-m", "alembic", *args],
+    command = [sys.executable, "-m", "alembic", *args]
+    process = subprocess.Popen(
+        command,
         cwd=GATEWAY_ROOT,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         env={
             **runtime_env,
@@ -271,8 +273,20 @@ def run_alembic(url: str, *args: str) -> subprocess.CompletedProcess:
             "BG_RDS_IAM_AUTH": "false",
             "PYTHONPATH": os.pathsep.join(map(str, python_paths)),
         },
-        check=False,
     )
+    try:
+        stdout, stderr = process.communicate()
+    except BaseException:
+        # pytest-timeout interrupts communicate with a BaseException. Preserve
+        # the active revision/error and reap this child before re-raising it.
+        if process.poll() is None:
+            process.kill()
+        stdout, stderr = process.communicate()
+        from tests.subprocess_diagnostics import report_child_failure
+
+        report_child_failure("Interrupted Alembic " + " ".join(args), stdout, stderr, secrets=(url, to_async_url(url)))
+        raise
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def upgrade(url: str, revision: str = "head") -> None:

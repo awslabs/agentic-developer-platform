@@ -22,7 +22,7 @@ the layout detection in both directions, cover a partial checkout, and assert th
 invocation itself (``sys.executable -m alembic``, cwd) plus the fact that no
 inherited production database/AWS configuration reaches the subprocess.
 
-``subprocess.run`` is mocked: this file is about the command and environment that
+``subprocess.Popen`` is mocked: this file is about the command and environment that
 ``run_alembic`` constructs, so it must neither need a server nor skip.
 """
 
@@ -32,6 +32,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -50,12 +51,12 @@ def invoke(monkeypatch):
     def _invoke(gateway_root: Path, *args: str) -> dict:
         calls: list[dict] = []
 
-        def fake_run(cmd, **kwargs):
+        def fake_popen(cmd, **kwargs):
             calls.append({"cmd": cmd, **kwargs})
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            return SimpleNamespace(returncode=0, communicate=lambda: ("", ""))
 
         monkeypatch.setattr(conftest_postgres, "GATEWAY_ROOT", gateway_root)
-        monkeypatch.setattr(conftest_postgres.subprocess, "run", fake_run)
+        monkeypatch.setattr(conftest_postgres.subprocess, "Popen", fake_popen)
 
         # A production-shaped ambient environment that must not be inherited,
         # beside the one interpreter variable that must be preserved. The other
@@ -103,9 +104,9 @@ def test_packaged_app_root_uses_only_app_and_drops_production_env(invoke):
     assert _python_path(call) == [str(app)]
     assert call["cmd"] == [sys.executable, "-m", "alembic", "upgrade", "head"]
     assert call["cwd"] == app
-    assert call["capture_output"] is True
+    assert call["stdout"] == subprocess.PIPE
+    assert call["stderr"] == subprocess.PIPE
     assert call["text"] is True
-    assert call["check"] is False
 
     env = call["env"]
     # Fixture database, never the inherited production one, and IAM auth off.
