@@ -1333,6 +1333,72 @@ async def test_trusted_job_claim_context_renew_and_finish(test_client, db_sessio
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cursor_mode", ["initial", "legacy", "pinned"])
+async def test_refresh_publication_window_matches_completed_readback(test_client, db_session, two_sources, cursor_mode):
+    pinned_end = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    cursor = {"kind": "workflow_run", "page": 3}
+    if cursor_mode == "pinned":
+        cursor["until"] = pinned_end
+    selected = {
+        **two_sources,
+        "body": {
+            **two_sources["body"],
+            "grant_ids": two_sources["body"]["grant_ids"][-1:],
+            "source_refresh": True,
+            "continuation_cursor": None if cursor_mode == "initial" else json.dumps(cursor),
+        },
+    }
+    created, path, claim = await admit(test_client, selected)
+    lease = {key: claim[key] for key in ("attempt_id", "lease_fence")}
+    original = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], selected["body"]["grant_ids"][0]))
+    binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], original.binding_id))
+    exported = await test_client.post(
+        selected["path"].replace("collection-jobs", "collection-grants"),
+        json={
+            "binding_id": binding.id,
+            "binding_generation": binding.generation,
+            "binding_revision": binding.revision,
+            "cell_id": original.cell_id,
+            "consumer": original.consumer,
+            "purpose": "export",
+        },
+        headers={**selected["headers"], "Idempotency-Key": "window-export-" + binding.id},
+    )
+    assert exported.status_code == 201, exported.text
+    receipt = {"batch_id": "12345678-1234-1234-1234-123456789abc", "content_digest": "a" * 64, "items": 1}
+    finished = await test_client.post(path + "/finish", json={**lease, "state": "succeeded", **receipt})
+    assert finished.status_code == 200, finished.text
+    readback = await test_client.get(selected["path"] + "/" + created["job_id"])
+    assert readback.status_code == 200, readback.text
+    backfill = readback.json()["backfill"]
+    expected_end = pinned_end if cursor_mode == "pinned" else claim["window_end"]
+    assert backfill["window_end"] == expected_end
+    continuation = await test_client.post(path + "/export", json=lease)
+    assert continuation.status_code == 200, continuation.text
+    assert continuation.json()["window"] == [backfill["cutoff"], expected_end]
+    authorization = {"Authorization": "Bearer " + continuation.json()["publication_token"]}
+    authority = await test_client.post(path + "/publication-authority", headers=authorization)
+    assert authority.status_code == 200, authority.text
+    assert authority.json()["window"] == {"start": backfill["cutoff"], "end": expected_end}
+
+    if cursor_mode == "pinned":
+        job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+        token_hash = job.request["publication_token_hash"]
+        for invalid in ["{", "[]", '{"until":null}', '{"until":"2026-01-01T00:00:00"}', json.dumps({"until": "2099-01-01T00:00:00Z"})]:
+            job.request = {**job.request, "continuation_cursor": invalid}
+            await db_session.commit()
+            for response in (
+                await test_client.get(selected["path"] + "/" + created["job_id"]),
+                await test_client.post(path + "/export", json=lease),
+                await test_client.post(path + "/publication-authority", headers=authorization),
+            ):
+                assert response.status_code == 409, response.text
+                assert response.json()["detail"] == {"code": "invalid_collection_window"}
+            await db_session.refresh(job)
+            assert job.request["publication_token_hash"] == token_hash
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("boundary", ["collection_revoked", "delegation_revoked", "continuation_expired"])
 async def test_completed_job_creates_export_only_continuation(test_client, db_session, two_sources, app, boundary):
     _, path, claim = await admit(test_client, two_sources)

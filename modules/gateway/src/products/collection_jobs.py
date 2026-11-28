@@ -133,6 +133,20 @@ def feed_identity(job):
     return {"feed_mode": mode, "feed_generation": admission["binding_generation"]} if mode else {}
 
 
+def collection_window_end(job):
+    created_at = _aware(job.created_at)
+    if not job.request.get("source_refresh"):
+        return created_at.isoformat()
+    try:
+        cursor = json.loads(job.request.get("continuation_cursor") or "{}")
+        window_end = datetime.fromisoformat(cursor.get("until", created_at.isoformat()))
+        if window_end.tzinfo is None or window_end > created_at:
+            raise ValueError()
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(409, detail={"code": "invalid_collection_window"}) from None
+    return window_end.isoformat()
+
+
 async def enabled(db, tenant):
     admission = await _lock_module(db, tenant)
     if not _flags_enabled() or admission is not None and not admission.enabled:
@@ -955,18 +969,11 @@ async def observe_job(
         if job.request.get("source_refresh"):
             receipt = job.receipt if isinstance(job.receipt, dict) else {}
             feed = feed_identity(job)
-            try:
-                cursor = json.loads(job.request.get("continuation_cursor") or "{}")
-                window_end = datetime.fromisoformat(cursor.get("until", result["created_at"]))
-                if window_end.tzinfo is None or window_end > _aware(job.created_at):
-                    raise ValueError()
-            except (ValueError, TypeError, AttributeError):
-                raise HTTPException(409, detail={"code": "invalid_collection_window"}) from None
             result["backfill"] = {
                 "complete": receipt.get("continuation_cursor") is None,
                 "next_cursor": receipt.get("continuation_cursor"),
                 "cutoff": job.request["cutoff"],
-                "window_end": window_end.isoformat(),
+                "window_end": collection_window_end(job),
                 **({"feed_mode": feed["feed_mode"], "binding_generation": feed["feed_generation"]} if feed else {}),
             }
             result["publication_required"] = bool(
@@ -1345,6 +1352,7 @@ async def export_continuation(tenant: str, job_id: str, body: LeaseInput, reques
         or not 0 <= receipt["items"] <= 100000
     ):
         raise HTTPException(409, detail={"code": "stale_export_work"})
+    window_end = collection_window_end(job)
     export_children = job.request.get("export_children")
     if export_children is None:
         selected = []
@@ -1482,7 +1490,7 @@ async def export_continuation(tenant: str, job_id: str, body: LeaseInput, reques
     return {
         "receipt": receipt,
         "cell_id": job.request["cell_id"],
-        "window": [job.request["cutoff"], _aware(job.created_at).isoformat()],
+        "window": [job.request["cutoff"], window_end],
         "contexts": contexts,
         **feed_identity(job),
         "publication_token": token,
@@ -1676,7 +1684,7 @@ async def verify_publication_authority(tenant: str, job_id: str, db: AsyncSessio
         "cell_id": job.request["cell_id"],
         "source_keys": keys,
         "source_bindings": source_bindings,
-        "window": {"start": job.request["cutoff"], "end": _aware(job.created_at).isoformat()},
+        "window": {"start": job.request["cutoff"], "end": collection_window_end(job)},
         "deployment_coverage": {
             "complete": (
                 job.request.get("source_refresh") is True
