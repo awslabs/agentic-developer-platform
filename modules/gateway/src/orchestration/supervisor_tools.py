@@ -185,6 +185,8 @@ async def inspect(db, flow, check, payload):
 
         return dict(status="observed", node_id=node.id, checkpoint=await read_context(binding))
     if kind == "pull_request":
+        from .supervisor_ci import bounded_ci, github_failures, gitlab_failures
+
         if binding.provider == "gitlab":
             from .gitlab_provider import GitlabFlowClient
 
@@ -193,6 +195,7 @@ async def inspect(db, flow, check, payload):
             return dict(
                 status="observed",
                 provider="gitlab",
+                ci=await bounded_ci(gitlab_failures(api, binding, change)),
                 change={
                     k: change.get(k) for k in ("web_url", "state", "sha", "source_branch", "merge_status", "detailed_merge_status", "head_pipeline")
                 },
@@ -204,11 +207,13 @@ async def inspect(db, flow, check, payload):
         if any(change[side]["repo"]["id"] != binding.provider_repository_id for side in ("base", "head")):
             raise HTTPException(409, "PR repository identity changed")
         head = change["head"]["sha"]
-        checks = (await api.request(binding, "GET", f"/repos/{binding.repo}/commits/{head}/check-runs", params={"per_page": 20})).json()
+        checks = (await api.request(binding, "GET", f"/repos/{binding.repo}/commits/{head}/check-runs", params={"per_page": 100})).json()
         return dict(
             status="observed",
             provider="github",
             head=head,
+            ci=await bounded_ci(github_failures(api, binding, head, checks.get("check_runs", []))),
+            checks_truncated=checks.get("total_count", 0) > len(checks.get("check_runs", [])),
             change={k: change.get(k) for k in ("html_url", "state", "merged", "draft", "mergeable_state", "merge_commit_sha")},
             checks=[{k: c.get(k) for k in ("name", "status", "conclusion", "html_url")} for c in checks.get("check_runs", [])],
         )
