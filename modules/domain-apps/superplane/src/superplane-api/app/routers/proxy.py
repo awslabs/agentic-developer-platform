@@ -1,7 +1,6 @@
 """Workspace observations and governed controller deployment operations."""
 
 import uuid
-import asyncio
 from pydantic import BaseModel, ConfigDict, Field
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -540,8 +539,10 @@ async def direct_capacity_response(
     from app.services.direct_execution import execute
 
     try:
-        async with asyncio.timeout(25):
-            return await execute(request, db, org_id, workspace_id, dep_id, action)
+        # Provider transports and the original execution lease/deadline bound
+        # this finite call. A response cutoff must not repeatedly cancel healthy
+        # finalization before its original provider result can be recorded.
+        return await execute(request, db, org_id, workspace_id, dep_id, action)
     except TimeoutError:
         raise HTTPException(
             503,

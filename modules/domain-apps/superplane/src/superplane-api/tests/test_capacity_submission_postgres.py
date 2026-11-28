@@ -29,19 +29,6 @@ async def interrupted_capacity(
     journalled = False
     closed = []
     response_deadlines = []
-    if response_timeout:
-        from types import SimpleNamespace
-        from app.routers import proxy
-
-        def controlled_timeout(seconds):
-            assert seconds == 25
-            timer = asyncio.timeout(None)
-            response_deadlines.append(timer)
-            return timer
-
-        monkeypatch.setattr(
-            proxy, "asyncio", SimpleNamespace(timeout=controlled_timeout)
-        )
     complete = direct.complete_submission
     remember = Provider.remember
     verify = direct.Context.verify
@@ -85,7 +72,15 @@ async def interrupted_capacity(
     monkeypatch.setattr(direct.Context, "verify", verified)
     monkeypatch.setattr(SkyPilot, "submit", submitted)
     monkeypatch.setattr(SkyPilot, "aclose", closed_client)
-    task = asyncio.create_task(c.invoke("launch"))
+
+    async def invoke():
+        if response_timeout:
+            async with asyncio.timeout(None) as timer:
+                response_deadlines.append(timer)
+                return await c.invoke("launch")
+        return await c.invoke("launch")
+
+    task = asyncio.create_task(invoke())
     await asyncio.wait_for(reached.wait(), 15)
     if response_timeout:
         response_deadlines[0].reschedule(asyncio.get_running_loop().time())
@@ -117,12 +112,8 @@ async def interrupted_capacity(
             )
     proceed.set()
     if response_timeout:
-        from fastapi import HTTPException
-
-        with pytest.raises(HTTPException) as error:
+        with pytest.raises(TimeoutError):
             await asyncio.wait_for(task, 15)
-        assert error.value.status_code == 503
-        assert "capacity request timed out" in error.value.detail
     else:
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 15)
