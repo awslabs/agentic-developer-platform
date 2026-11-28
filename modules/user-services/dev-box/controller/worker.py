@@ -44,6 +44,7 @@ from controller.identity import (
 from controller.launch import LaunchTemplate, reconcile_setup
 from controller.state import reconcile_state
 from controller.usage import reconcile_usage
+from controller.activity_lease import renew_activity_leases
 
 logger = logging.getLogger(__name__)
 
@@ -334,7 +335,12 @@ async def scan_once(
     cloudwatch=None,
 ):
     await schedule_stops(session_factory, deployment_id, run_store=run_store)
-    await reconcile_usage(session_factory, ec2, deployment_id, launch_template)
+    try:
+        await reconcile_usage(session_factory, ec2, deployment_id, launch_template)
+    except Exception:
+        logger.exception("Dev Box accounting unavailable; renewal withheld, due stops still execute")
+    else:
+        await renew_activity_leases(session_factory, ec2, ssm, run_store, deployment_id)
     async with session_factory() as db:
         operations = list(
             (

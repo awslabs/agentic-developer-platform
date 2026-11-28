@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ChatDataError, type ChatDataClient } from './gateway/chat-data-client';
 import { modelOutputBlock, type ChatModelRequest } from './gateway/chat-model-contract';
-import { CrewHostModelRouteError, invokeCrewHostAwsCredentials, invokeCrewHostGithubToken, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostOrchestration, invokeCrewHostResponses, invokeCrewHostTools } from './crew-host-model-route';
+import { CrewHostModelRouteError, invokeCrewHostAwsCredentials, invokeCrewHostGithubToken, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostOrchestration, invokeCrewHostResponses, invokeCrewHostTools, reportCrewHostActivity } from './crew-host-model-route';
 
 const replySchema = z.object({
   content: z.array(modelOutputBlock).max(64),
@@ -24,6 +24,14 @@ function routeFailure(error: CrewHostModelRouteError): ChatDataError {
 export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDataClient {
   const client = {
     withSignal: (next: AbortSignal) => crewHostModelClient(route, next),
+    reportActivity: async (busy: boolean) => {
+      signal?.throwIfAborted();
+      try { await reportCrewHostActivity(route, busy, signal); }
+      catch (error) {
+        if (error instanceof CrewHostModelRouteError) throw routeFailure(error);
+        throw unavailable(error);
+      }
+    },
     // #8380: the adapter's `/tools*` branch hands the shim's request here; it rides the same
     // signed host identity as a model call and is refused with it.
     requestTools: async (method: 'GET' | 'POST', path: string, body?: unknown) => {

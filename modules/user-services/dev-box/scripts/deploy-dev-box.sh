@@ -320,7 +320,7 @@ fi
 # pins their digests from the same files, infra/crew_bootstrap.tf).
 CREW_BUNDLE_URI=""; CREW_MANIFEST_URI=""; CREW_SOURCE_REVISION=""
 CREW_HELPERS=(image/install_crew.py image/write_enrollment.py image/write_host_certificate.py image/verify_crew_ready.py
-  image/restore_crew_host.py image/checkpoint_crew_host.py
+  image/restore_crew_host.py image/checkpoint_crew_host.py image/renew_crew_lease.py
   ../../agent-factory/agent/scripts/crew_checkpoint.py)
 if [ "$CREW_BOOTSTRAP" = user-data ]; then
   [ -n "$CREW_BUNDLE_SHA" ] || CREW_BUNDLE_SHA=$(ssm_or_empty "$SSM_PREFIX/crew-bundle-sha256")
@@ -421,6 +421,23 @@ FOUNDATION_ARGS=(-var-file="$FOUNDATION_TFVARS" -var "account_id=$ACCOUNT_ID" -v
 # environment's SSM pin when no explicit config or CLI model was supplied.
 [ -z "$CREW_MODEL_ID" ] || FOUNDATION_ARGS+=(-var "crew_model_id=$CREW_MODEL_ID")
 FOUNDATION_ARGS+=(-var "run_table_kms_key_arn=$RUN_TABLE_KMS_KEY_ARN")
+# New installs use inactivity leases. Omitted mode on an existing installation
+# preserves its published choice; legacy installations retain their fixed lease.
+LEASE_MODE=$(tfvar "$FOUNDATION_TFVARS" lease_mode)
+if [ -z "$LEASE_MODE" ]; then
+  LEASE_MODE=$(ssm_or_empty "$SSM_PREFIX/lease-mode")
+  if [ -z "$LEASE_MODE" ]; then
+    if [ -n "$(ssm_or_empty "$SSM_PREFIX/deployment-id")" ]; then LEASE_MODE=fixed; else LEASE_MODE=inactivity; fi
+  fi
+fi
+[[ "$LEASE_MODE" = fixed || "$LEASE_MODE" = inactivity ]] || inputs_missing "lease_mode must be fixed or inactivity"
+FOUNDATION_ARGS+=(-var "lease_mode=$LEASE_MODE")
+# Bare Terraform retains legacy fixed-mode timeouts. The canonical inactivity
+# path supplies a short authorization window and 72h grace only when omitted.
+if [ "$LEASE_MODE" = inactivity ]; then
+  [ -n "$(tfvar "$FOUNDATION_TFVARS" max_lease_minutes)" ] || FOUNDATION_ARGS+=(-var "max_lease_minutes=30")
+  [ -n "$(tfvar "$FOUNDATION_TFVARS" idle_stop_minutes)" ] || FOUNDATION_ARGS+=(-var "idle_stop_minutes=4320")
+fi
 if [ -z "$(tfvar "$FOUNDATION_TFVARS" controller_principal_arn)" ] && [ -z "$(tfvar "$FOUNDATION_TFVARS" eks_oidc_provider_arn)" ]; then
   OIDC_ISSUER=$(aws eks describe-cluster --name "adp-${ENVIRONMENT}-eks-cluster" --query 'cluster.identity.oidc.issuer' --output text 2>/dev/null || true)
   [ -n "$OIDC_ISSUER" ] && [ "$OIDC_ISSUER" != "None" ] || inputs_missing "cannot resolve the EKS OIDC issuer for adp-${ENVIRONMENT}-eks-cluster; set eks_oidc_provider_arn in $FOUNDATION_TFVARS"
@@ -526,6 +543,12 @@ else
   RUNTIME_ROLE_ARN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["controller_runtime_role_arn"]["value"])' "$OUTPUTS_JSON")
   [ -n "$RUNTIME_ROLE_ARN" ] || inputs_missing "controller_runtime_role_arn is empty: the tfvars supply controller_principal_arn, so run that principal's controller yourself or clear controller_principal_arn"
   kubectl get namespace "$CONTROLLER_NAMESPACE" >/dev/null 2>&1 || inputs_missing "namespace $CONTROLLER_NAMESPACE does not exist"
+  # envFrom is read only at pod creation. Capacity changes do not change the
+  # release manifest, so bind the pod template to these settings independently.
+  # Always compute it, including retries after the ConfigMap was already updated.
+  CONTROLLER_CONFIG_SHA=$(python3 -c 'import hashlib, json, sys
+value = json.dumps(json.loads(sys.argv[1]), sort_keys=True, separators=(",", ":"))
+print(hashlib.sha256(value.encode()).hexdigest())' "$DESIRED_CM")
   kubectl create configmap dev-box-controller-code -n "$CONTROLLER_NAMESPACE" --from-file="$MODULE_ROOT/controller" \
     --dry-run=client -o yaml | kubectl apply --server-side --field-manager=adp-dev-box-controller --force-conflicts -f - >/dev/null
   kubectl create configmap dev-box-release -n "$CONTROLLER_NAMESPACE" --from-file=release.json="$MANIFEST_JSON" --from-file=outputs.json="$OUTPUTS_JSON" \
@@ -536,6 +559,7 @@ else
       -e "s|__GATEWAY_IMAGE__|${GATEWAY_IMAGE}|g" \
       -e "s|__DEPLOYMENT_ID__|${DEPLOYMENT_ID}|g" \
       -e "s|__RELEASE_SHA256__|${RELEASE_SHA}|g" \
+      -e "s|__DEV_BOX_CONFIG_SHA256__|${CONTROLLER_CONFIG_SHA}|g" \
       -e "s|__SOURCE_REVISION__|${SOURCE_SHA}|g" \
       -e "s|__CODE_CONFIGMAP__|dev-box-controller-code|g" \
       -e "s|__RELEASE_CONFIGMAP__|dev-box-release|g" \

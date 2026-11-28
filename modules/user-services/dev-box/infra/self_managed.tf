@@ -83,12 +83,14 @@ variable "max_disk_gb" {
   default     = 0
 }
 variable "max_live_boxes" {
-  type    = number
-  default = 2
+  description = "Organization and deployment capacity for live boxes and released boxes with retained resources. This limit does not precreate instances; max_running_boxes controls concurrent running capacity."
+  type        = number
+  default     = 100
 }
 variable "max_running_boxes" {
-  type    = number
-  default = 1
+  description = "Organization and deployment concurrent running-box ceiling. Storage, running-hours and infrastructure budget limits are enforced independently."
+  type        = number
+  default     = 100
 }
 variable "max_storage_gb" {
   description = "Organization and deployment storage ceiling in GB; defaults to max_live_boxes * max_disk_gb * (1 + snapshot_retention_count): each live-box slot budgets its own workspace disk plus a full nightly DLM chain (controller/cleanup.py's reaper caps a released box's chain far below this once its source volume is verified deleted, so this is the live-box worst case, not the released one)."
@@ -109,8 +111,18 @@ variable "budget_usd" {
   }
 }
 variable "max_lease_minutes" {
-  type    = number
-  default = 600
+  description = "Paid runtime window; a hard limit in fixed mode, renewed after capacity checks in inactivity mode."
+  type        = number
+  default     = 600
+}
+variable "lease_mode" {
+  description = "fixed stops at the admitted lease; inactivity renews bounded paid windows until idle shutdown."
+  type        = string
+  default     = "fixed"
+  validation {
+    condition     = contains(["fixed", "inactivity"], var.lease_mode)
+    error_message = "lease_mode must be fixed or inactivity."
+  }
 }
 variable "idle_stop_minutes" {
   description = "Idle shutdown in minutes; 0 disables idle stop."
@@ -213,6 +225,7 @@ locals {
     max_running_hours         = var.max_running_hours
     budget_usd                = var.budget_usd
     max_lease_minutes         = var.max_lease_minutes
+    lease_mode                = var.lease_mode
     idle_stop_minutes         = var.idle_stop_minutes > 0 ? var.idle_stop_minutes : null
     instance_hour_rate_usd    = var.instance_hour_rate_usd
     disk_gb_hour_rate_usd     = var.disk_gb_hour_rate_usd
@@ -369,6 +382,7 @@ resource "aws_iam_role_policy" "controller_runtime" {
 resource "aws_ssm_parameter" "stage" {
   for_each = {
     "deployment-id"                = var.deployment_id
+    "lease-mode"                   = var.lease_mode
     "max-deployment-live-boxes"    = tostring(var.max_live_boxes)
     "max-deployment-running-boxes" = tostring(var.max_running_boxes)
     "max-deployment-storage-gb"    = tostring(local.max_storage_gb)

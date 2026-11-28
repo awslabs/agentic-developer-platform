@@ -11,7 +11,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +19,7 @@ from src.auth.middleware import get_current_user_context
 from src.cloud_desktop.capacity import check_capacity
 from src.cloud_desktop.checkpoint_health import checkpoint_health
 from src.cloud_desktop.host_identity import current_host
+from src.cloud_desktop.policy import policy_for_update
 from src.cloud_desktop.ssh_access import issue_ssh_credentials
 from src.cloud_desktop.status import infrastructure_status
 from src.crew.generation import advance_owner_generation, lock_owner_generation
@@ -189,39 +190,6 @@ def digest(action: str, data: dict) -> str:
     return hashlib.sha256(json.dumps({"action": action, **data}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-async def policy_for_update(db: AsyncSession, org_id: str, deployment: str) -> DevBoxPolicy:
-    if db.bind.dialect.name == "postgresql":
-        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("dev-box:" + deployment))))
-    policy = await db.scalar(select(DevBoxPolicy).where(DevBoxPolicy.org_id == org_id, DevBoxPolicy.deployment_id == deployment).with_for_update())
-    if (
-        not policy
-        or not policy.enabled
-        or policy.max_live_boxes <= 0
-        or policy.max_running_boxes <= 0
-        or policy.max_disk_gb <= 0
-        or not policy.max_storage_gb
-        or policy.max_storage_gb <= 0
-        or not policy.max_running_hours
-        or policy.max_running_hours <= 0
-        or not policy.budget_usd
-        or policy.budget_usd <= 0
-        or any(
-            rate is None or rate <= 0
-            for rate in (
-                policy.instance_hour_rate_usd,
-                policy.disk_gb_hour_rate_usd,
-                policy.snapshot_gb_hour_rate_usd,
-            )
-        )
-        or not policy.allowed_sizes
-        or not policy.max_lease_minutes
-        or policy.max_lease_minutes <= 0
-        or (policy.idle_stop_minutes is not None and policy.idle_stop_minutes <= 0)
-    ):
-        raise HTTPException(403, "Dev Box policy is disabled or incomplete")
-    return policy
-
-
 async def replay(db: AsyncSession, user_id: str, org_id: str, deployment: str, key: str, request_digest: str) -> DevBoxOperation | None:
     operation = await db.scalar(
         select(DevBoxOperation).where(
@@ -344,7 +312,7 @@ async def ensure_box(
         # previous machine); a succeeded-but-unverified operation keeps the 409 below.
         policy = await policy_for_update(db, context.org_id, deployment)
         # The box already holds its live and running slot (desired running since the first setup).
-        await check_capacity(db, policy, deployment, new_box=False, admitted=True)
+        await check_capacity(db, policy, deployment, new_box=False, admitted=True, box_id=box.id)
         box.machine_generation = advance_owner_generation(await lock_owner_generation(db, context.org_id, user_id))
         box.observed_state = "unknown"
         box.status = "requested"
@@ -496,6 +464,15 @@ async def host_binding_state(db: AsyncSession, box: DevBox) -> str:
 
 async def box_response(db: AsyncSession, box: DevBox) -> dict:
     template = await db.get(DevBoxTemplate, box.template_id)
+    policy = await db.scalar(select(DevBoxPolicy).where(DevBoxPolicy.org_id == box.org_id, DevBoxPolicy.deployment_id == box.deployment_id))
+    latest = max(
+        value.replace(tzinfo=value.tzinfo or UTC)
+        for value in (
+            box.last_activity_at or box.created_at,
+            box.assistant_activity_at or box.created_at,
+        )
+    )
+    renewal = box.lease_renewal or {}
     return {
         "contract_version": 1,
         "desktop_id": box.id,
@@ -508,6 +485,10 @@ async def box_response(db: AsyncSession, box: DevBox) -> dict:
         "profile": box.profile,
         "template": template.name if template else None,
         "lease_expires_at": box.lease_expires_at,
+        "lease_mode": policy.lease_mode if policy else "fixed",
+        "inactivity_shutdown_at": latest + timedelta(minutes=policy.idle_stop_minutes) if policy and policy.idle_stop_minutes else None,
+        "lease_renewal_state": renewal.get("state"),
+        "lease_renewal_reason": renewal.get("reason"),
         "crew_bootstrap": crew_bootstrap_mode(),
         "host_readiness_refusal": await host_readiness_refusal(db, box),
         "host_binding": await host_binding_state(db, box),
@@ -1007,7 +988,7 @@ async def change_state(
         # the next start without another browser enrollment. Release revokes it (#8223).
         await fence_host(db, box, keep_devices=(action == "stop"))
     if policy is not None:
-        await check_capacity(db, policy, deployment, new_box=False)
+        await check_capacity(db, policy, deployment, new_box=False, box_id=box.id)
         box.lease_expires_at = datetime.now(UTC) + timedelta(minutes=policy.max_lease_minutes)
         box.last_activity_at = datetime.now(UTC)
     if action == "replace":
@@ -1050,7 +1031,7 @@ async def change_state(
         if growth_gb:
             # The existing capacity reservation counts the old template until this
             # transaction switches it. Include the upgrade's extra storage now.
-            await check_capacity(db, policy, deployment, new_box=False, requested_disk_gb=growth_gb)
+            await check_capacity(db, policy, deployment, new_box=False, requested_disk_gb=growth_gb, box_id=box.id)
         if isinstance(request, ReplaceRequest):
             snapshot = await db.scalar(
                 select(DevBoxResource).where(

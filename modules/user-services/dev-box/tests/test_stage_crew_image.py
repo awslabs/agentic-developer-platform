@@ -33,7 +33,8 @@ if name == 'git':
     else: print('a' * 40)
 elif name == 'kubectl': print('arn:aws:iam::111122223333:role/gateway')
 elif name == 'terraform':
-    if '/infra/platform' not in args[0]: sys.exit(73)
+    if '/infra/platform' not in args[0]:
+        if not (os.environ.get('FIXTURE_FOUNDATION_PLAN') and 'init' in args): sys.exit(73)
     if 'show' in args: print('{"resource_changes": []}')
     if 'apply' in args:
         state.update({prefix+'kms-key-arn': 'arn:aws:kms:us-east-1:111122223333:key/'+'a'*36,
@@ -332,3 +333,27 @@ def test_owner_verification_opt_out_never_discovers_credentials(tmp_path, skip, 
     assert result.returncode == 0, result.stderr
     assert not calls.exists()
     assert 'No operator token available' not in result.stdout
+
+
+@pytest.mark.parametrize("published,explicit,expected", [(None, None, "inactivity"), ("legacy", None, "fixed"),
+    ("fixed", None, "fixed"), ("inactivity", None, "inactivity"), ("inactivity", "fixed", "fixed")])
+def test_canonical_stage_preserves_legacy_leases_and_defaults_only_new_inactivity(stage, published, explicit, expected):
+    stage.published()
+    values = json.loads(stage.state.read_text())
+    if published:
+        values[PREFIX + "deployment-id"] = "customer-box"
+        if published != "legacy":
+            values[PREFIX + "lease-mode"] = published
+    stage.state.write_text(json.dumps(values))
+    if explicit:
+        stage.foundation.write_text(stage.foundation.read_text() + f'lease_mode = "{explicit}"\nmax_lease_minutes = 17\nidle_stop_minutes = 7\n')
+    values.update({PREFIX + "kms-key-arn": "arn:aws:kms:us-east-1:111122223333:key/" + "a" * 36,
+                   PREFIX + "ssm-endpoint-security-group-id": "sg-0123456789abcdef0"})
+    stage.state.write_text(json.dumps(values))
+    stage.env["FIXTURE_FOUNDATION_PLAN"] = "1"
+    result = stage.run("--dry-run")
+    assert result.returncode == 0, result.stdout + result.stderr
+    plan, = [line for line in result.stdout.splitlines() if line.startswith("dry-run: terraform") and "/infra/platform" not in line]
+    assert f"lease_mode={expected}" in plan
+    assert ("max_lease_minutes=30" in plan) == (expected == "inactivity" and not explicit)
+    assert ("idle_stop_minutes=4320" in plan) == (expected == "inactivity" and not explicit)

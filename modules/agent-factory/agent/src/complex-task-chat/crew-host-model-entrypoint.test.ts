@@ -97,7 +97,7 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     expect(gitlabFinishedAfterLaunch).toBe(true);
     expect(reported.map(line => { try { return JSON.parse(line); } catch { return line; } })).toContainEqual(
       expect.objectContaining({ event: 'crew_tools_warmup', status: 200 }));
-    expect(reported.slice(1)).toEqual(['probe saw /opt/adp/crew/current/clients/node_modules/.bin/claude',
+    expect(reported.slice(1)).toEqual(['probe saw /opt/adp/crew/current/host/claude',
       'Crew host model: claude-agent-acp --version failed (ENOENT)']);
     expect(environment.AWS_ACCESS_KEY_ID).toBeUndefined();
     const invoke = () => fetch(`${supervisor.adapter.baseUrl}/v1/messages`, { method: 'POST',

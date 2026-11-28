@@ -27,7 +27,7 @@ HELPERS = sorted(IMAGE_DIR.glob("*.py")) + [CHECKPOINT]
 # Shipped onto the guest by crew.pkr.hcl / crew-bootstrap.sh.tftpl (render_template.py is build-side only).
 INSTALLED = ("install_crew.py", "write_enrollment.py", "write_host_certificate.py", "verify_crew_ready.py",
              "restore_crew_host.py", "checkpoint_crew_host.py", "crew_checkpoint.py", "seal_image.py",
-             "reconnect_ssh.py")
+             "reconnect_ssh.py", "renew_crew_lease.py")
 
 # A `def` line (or its continuation) carrying `X | None` / `None | X` / `-> X | Y` in annotations.
 PEP604_IN_ANNOTATION = re.compile(r"(?m)^\s*(?:def\s.*|[\w*]+.*,\s*)?\w+\s*:\s*[\w\[\], .]+\s*\|\s*(?:None|[\w\[\]]+)\s*[=,)]|->\s*[\w\[\], .]+\s*\|")

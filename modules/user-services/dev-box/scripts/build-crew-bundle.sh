@@ -297,7 +297,7 @@ tar -xzf "$STAGE/host/adp/adp-skills.tar.gz" -C "$STAGE/host/adp/skills" --trans
 # owner shell, so the wrapper shadows /usr/bin/gh; the credential helper is wired system-wide by
 # the image (prepare_shell.sh). Both fetch the token from the loopback adapter per call.
 install -m 0755 "$REPO_ROOT/modules/agent-factory/agent-worker-image/adp_cred/devbox.py" "$STAGE/host/adp-cred"
-for helper in adp-github-token gh git-credential-adp; do
+for helper in adp-github-token gh git-credential-adp adp-work-activity claude codex; do
   install -m 0755 "$REPO_ROOT/$AGENT_DIR/host/$helper" "$STAGE/host/$helper"
 done
 # The real GitHub CLI the wrapper execs (host/gh-cli/gh): the build instance cannot reach

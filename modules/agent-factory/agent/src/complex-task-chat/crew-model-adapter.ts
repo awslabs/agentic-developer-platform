@@ -398,6 +398,24 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       response.end();
       return;
     }
+    if (request.method === 'POST' && request.url === '/activity') {
+      const current = scope;
+      try {
+        current.signal?.throwIfAborted();
+        if (scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+        const input = z.object({ busy: z.boolean() }).strict().parse(await readBody(request, 1024));
+        const mark = (current.client as unknown as { reportActivity?: (busy: boolean) => Promise<void> }).reportActivity;
+        if (!mark) { respond(response, 503, 'Host work activity unavailable', 'api_error'); return; }
+        await mark.call(current.client, input.busy);
+        current.signal?.throwIfAborted();
+        if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+        response.writeHead(204, { 'cache-control': 'no-store' }).end();
+      } catch (error) {
+        const status = error instanceof z.ZodError ? 400 : error instanceof ChatDataError ? error.status ?? 409 : 503;
+        respond(response, status, 'Host work activity refused', 'api_error');
+      }
+      return;
+    }
     if (request.method === 'POST' && request.url === '/aws/credentials') {
       const current = scope;
       try {

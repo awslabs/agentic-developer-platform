@@ -173,6 +173,7 @@ class DevBoxPolicyResponse(BaseModel):
     snapshot_gb_hour_rate_usd: Decimal | None
     max_lease_minutes: int | None
     idle_stop_minutes: int | None
+    lease_mode: Literal["fixed", "inactivity"] = "fixed"
     budget_usd: Decimal | None
 
 

@@ -241,9 +241,12 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
         'regex("^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/dev-box/image-inputs/[0-9a-f]{64}/crew\\\\.tar\\\\.gz$", var.crew_bundle_s3_uri)',
         '"${path.root}/write_enrollment.py"',
         '"${path.root}/verify_crew_ready.py"',
+        '"${path.root}/renew_crew_lease.py"',
+        'destination = "/tmp/adp-renew-crew-lease.py"',
         "install -m 0700 -o root -g root /tmp/adp-write-enrollment.py",
         "install -m 0700 -o root -g root /tmp/adp-write-host-certificate.py",
         "install -m 0700 -o root -g root /tmp/adp-verify-crew-ready.py",
+        "install -m 0700 -o root -g root /tmp/adp-renew-crew-lease.py /opt/adp/crew/renew_crew_lease.py",
         "install -m 0700 -o root -g root /tmp/adp-restore-crew-host.py",
         "install -m 0700 -o root -g root /tmp/adp-checkpoint-crew-host.py",
         "install -m 0600 -o root -g root /tmp/adp-crew-checkpoint.py",
@@ -270,7 +273,7 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
     ):
         assert forbidden not in source.lower()
     # Guest helpers, image sealer and profile travel through the tunnel; the bundle does not.
-    assert source.count('provisioner "file"') == 9
+    assert source.count('provisioner "file"') == 10
     assert "crew.tar.gz" not in "".join(
         re.findall(r'provisioner "file" \{[^}]*\}', source)
     )
@@ -281,6 +284,11 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
     assert '"$GUEST_PYTHON" /tmp/adp-install-crew.py --manifest' in source.replace(
         "\\", ""
     )
+    assert (
+        "sudo python3 -I -c 'import sys; sys.path.insert(0, \"/opt/adp/crew\"); "
+        "import checkpoint_crew_host, restore_crew_host, write_enrollment, "
+        "write_host_certificate, renew_crew_lease'"
+    ) in source.replace("\\", "")
     assert source.index("adp-install-crew.py --manifest") < source.index(
         '"sudo rm -rf /var/tmp/adp-crew-inputs"'
     )

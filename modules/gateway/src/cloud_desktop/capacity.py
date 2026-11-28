@@ -1,6 +1,7 @@
 """Shared durable capacity checks for admission and delayed provider actions."""
 
 import os
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
@@ -107,7 +108,18 @@ def _running_time_capacity_detail(*, scope: str, limit_hours, current_hours, own
     )
 
 
-async def check_capacity(db, policy: DevBoxPolicy, deployment: str, *, new_box: bool, admitted: bool = False, requested_disk_gb: int = 0) -> None:
+async def check_capacity(
+    db,
+    policy: DevBoxPolicy,
+    deployment: str,
+    *,
+    new_box: bool,
+    admitted: bool = False,
+    requested_disk_gb: int = 0,
+    box_id: str | None = None,
+    lease_expiry=None,
+    now=None,
+) -> None:
     live_limit = deployment_limit("BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES")
     running_limit = deployment_limit("BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES")
     live = await db.scalar(
@@ -171,6 +183,20 @@ async def check_capacity(db, policy: DevBoxPolicy, deployment: str, *, new_box: 
         deployment_budget = Decimal(str(os.getenv("BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD", "0")))
     except InvalidOperation:
         raise HTTPException(403, "Dev Box deployment budget is not configured") from None
+    exposure = None
+    if await db.scalar(
+        select(func.count(DevBoxPolicy.id)).where(
+            DevBoxPolicy.deployment_id == deployment,
+            DevBoxPolicy.lease_mode == "inactivity",
+        )
+    ):
+        from src.cloud_desktop.lease_capacity import lease_exposure
+
+        now = now or datetime.now(UTC)
+        expiry = lease_expiry or (None if admitted else now + timedelta(minutes=policy.max_lease_minutes))
+        exposure = await lease_exposure(
+            db, deployment, now=now, candidate_policy=policy if not admitted else None, candidate_box_id=box_id, candidate_expiry=expiry
+        )
     # Captured from the org-scoped pass (first iteration below) so the deployment-wide pass can
     # report "your portion" of a shared limit without exposing the cross-tenant total.
     own_storage_usage: dict | None = None
@@ -249,6 +275,11 @@ async def check_capacity(db, policy: DevBoxPolicy, deployment: str, *, new_box: 
         current_running = running if org_id is not None else deployment_running
         pending_hours = Decimal(current_running + (0 if admitted else 1)) * Decimal(lease_minutes) / Decimal(60)
         projected_hours = Decimal(charged_hours) + pending_hours
+        projected_cost = Decimal(charged_cost) + pending_hours * instance_rate
+        if exposure is not None:
+            scoped = [exposure[org_id]] if org_id is not None else exposure.values()
+            projected_hours = sum((item[0] for item in scoped), Decimal(0))
+            projected_cost = sum((item[1] for item in scoped), Decimal(0))
         if org_id is not None:
             own_hours_usage = projected_hours
         scope = "org" if org_id is not None else "deployment"
@@ -275,6 +306,6 @@ async def check_capacity(db, policy: DevBoxPolicy, deployment: str, *, new_box: 
                     own_usage=own_hours_usage,
                 ),
             )
-        allowance = pending_hours * instance_rate + storage * Decimal(24) * max(disk_rate, snapshot_rate)
-        if Decimal(charged_cost) + allowance > budget_limit:
+        allowance = storage * Decimal(24) * max(disk_rate, snapshot_rate)
+        if projected_cost + allowance > budget_limit:
             raise HTTPException(403, "Dev Box budget allowance exhausted")

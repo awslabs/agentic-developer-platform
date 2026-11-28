@@ -8,7 +8,7 @@
  * real work had succeeded (dev 2026-10-19, #8223).
  */
 import { constants, closeSync, fstatSync, openSync, readFileSync, statSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { parseVerificationKeys } from '../control-envelope';
 
@@ -38,14 +38,35 @@ const authoritySchema = z.object({
   verification_keys: z.record(z.string(), z.string()),
 }).strict();
 
+const renewalSchema = z.object({
+  run_id: z.string().uuid(), tenant_id: z.string().min(1), user_id: z.string().min(1),
+  box_id: z.string().min(1), instance_ref: z.string().min(1), lease_generation: z.number().int().positive(),
+  base_lease_expires_at: z.number().int().positive(), lease_expires_at: z.number().int().positive(),
+  renewal_id: z.string().uuid(),
+}).strict();
+
 export function currentCrewHostAuthority(authorityFile = HOST_AUTHORITY, readyFile = HOST_READY,
-  profileFile = '/opt/adp/crew/current/profile.json', nowSeconds = Math.floor(Date.now() / 1000), trustedUid = 0) {
+  profileFile = '/opt/adp/crew/current/profile.json', nowSeconds = Math.floor(Date.now() / 1000), trustedUid = 0,
+  renewalFile = join(dirname(authorityFile), 'crew-lease-renewal.json')) {
   const authority = authoritySchema.parse(readTrustedJson(authorityFile, trustedUid));
   const ready = readTrustedJson(readyFile, trustedUid);
   const profile = readTrustedJson(profileFile, trustedUid);
   const bound = ['run_id', 'tenant_id', 'user_id', 'box_id', 'instance_ref', 'private_ip',
     'profile_revision', 'restore_manifest_version', 'lease_generation'];
-  if (authority.lease_expires_at <= nowSeconds ||
+  let expiresAt = authority.lease_expires_at;
+  try {
+    const renewal = renewalSchema.parse(readTrustedJson(renewalFile, trustedUid));
+    const identity = ['run_id', 'tenant_id', 'user_id', 'box_id', 'instance_ref', 'lease_generation'] as const;
+    if (identity.every(field => renewal[field] === authority[field]) &&
+        renewal.base_lease_expires_at === authority.lease_expires_at) {
+      expiresAt = Math.max(expiresAt, renewal.lease_expires_at);
+    }
+  } catch (error) {
+    // Only absence preserves the legacy receipt path. An unsafe/malformed
+    // extension cannot lend authority; a valid older generation is ignored.
+    if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT')) throw error;
+  }
+  if (expiresAt <= nowSeconds ||
       bound.some(field => ready[field] !== authority[field as keyof typeof authority]) ||
       profile.revision !== authority.profile_revision) {
     throw new Error('Crew host authority is stale or unverified');

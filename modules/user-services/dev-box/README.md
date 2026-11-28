@@ -96,12 +96,25 @@ new setup and start operations. The approved `dev_box_template_versions` row
 fixes the image/profile revision, instance size and disk size. The policy must allow that
 size, disk and total live-box and running-box limits. Admission locks the policy
 row, checks capacity and existing owner reservation, and writes the logical box,
-pending operation and admission
-event in one transaction. A non-released box consumes a slot, even if it has
-not reached a provider. Until #7372 reconciles running capacity, every such
-reservation conservatively consumes both limits. The database also enforces one
-live owner reservation, one active operation per box and one digest per
+pending operation and admission event in one transaction. A non-released box
+consumes a live slot, even if it has not reached a provider. Stopped boxes keep
+their live slot and free running capacity after the stop is observed; pending
+or uncertain outcomes conservatively hold running capacity. Released boxes
+with retained resources also consume live capacity until their deletion is
+verified. The database also enforces one live owner reservation, one active
+operation per box and one digest per
 owner/org/deployment/key.
+
+The Terraform foundation defaults to 100 live slots and 100 concurrent running
+boxes. These limits do not precreate EC2 instances. Explicit overrides remain
+in effect, and storage, running hours and infrastructure budget are enforced
+independently. The default infrastructure allowance is 400 cumulative running
+hours and USD 250. If `max_storage_gb` is zero, its existing derived ceiling is
+`max_live_boxes * max_disk_gb * (1 + snapshot_retention_count)`; an explicit
+positive storage ceiling is preserved. Portable customer JSON also defaults
+omitted `max_live_boxes` to 100 and requires an explicit `max_running_boxes`,
+storage, hours and budget, as described in the
+[setup guide](../../../docs/adp-platform-deployment/dev-box-setup.md).
 
 `POST /cloud-desktops` accepts only `{ "template": "assistant", "profile":
 "crew" }` plus a required `Idempotency-Key` header. Start, stop and release
@@ -132,20 +145,27 @@ operator approval. Actual two-owner cloud qualification remains #7217's work.
 
 ## Controller operation path
 
-An enabled policy must set a positive maximum lease in minutes before new
-admissions; idle stop is optional, but if set must be positive. A successful
-setup or explicit start records a new lease. Owners may report host activity or
+An enabled policy must set a positive lease window in minutes before new
+admissions. New canonical installations use `lease_mode="inactivity"`, a
+30-minute renewable window and shutdown after 72 hours of inactivity. Renewal
+preserves the same owner, host and run, and requires current infrastructure
+accounting and sufficient remaining allowance. It does not count as activity.
+Existing installations retain fixed leases unless explicitly opted in; fixed
+leases stop at their deadline even while work is active. Idle stop is optional
+for fixed leases and required for inactivity mode.
+
+A successful setup or explicit start records a new lease. Owners may report host activity or
 assistant activity through `POST /cloud-desktops/{desktop_id}/activity` with
 `{"kind":"host"}` or `{"kind":"assistant","busy":true}`. Assistant activity
 never overwrites the host's activity. A busy report defers idle shutdown for
-up to 15 minutes unless the maximum lease expires first. Reporting
+up to 15 minutes per report unless the authorized lease expires first. Reporting
 `{"kind":"assistant","busy":false}` records consolidation completion. The
 periodic controller queues a durable stop on inactivity or lease expiry;
 pending lifecycle work delays the decision, and an accepted fresh heartbeat
 cancels a not-yet-started idle stop. After provider intent begins, a new
 heartbeat is rejected rather than promising the host will remain running.
 Expired busy work is recorded as a timeout event, or as interrupted when a
-maximum lease takes precedence; neither is silently marked complete.
+fixed lease or failed renewal takes precedence; neither is silently marked complete.
 
 Admission requires positive `BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES` and
 `BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES` alongside the deployment ID and an
@@ -163,12 +183,16 @@ Cost admission also requires positive deployment-wide
 `BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD`, plus organization policy values for
 `max_storage_gb`, `max_running_hours`, `budget_usd`, and the approved EC2
 instance-hour, disk GB-hour and snapshot GB-hour rates. Pending compute reserves
-a full maximum lease; all reserved or retained storage reserves **24 hours** at
+a full lease window; all reserved or retained storage reserves **24 hours** at
 the larger approved storage rate. Admission refuses work if observed costs plus
 these conservative allowances exceed either limit. These are estimates, not a
 real-time AWS billing hard cap. Provider inventory gaps and unpriced resources
 remain unknown, never zero-cost evidence; changing approved rates begins a new
 observation interval instead of repricing unobserved history.
+
+In inactivity mode, admission and renewal also include unmetered resource time,
+unconsumed lease reservations and committed renewal intents. A renewed window
+cannot borrow capacity from an unsettled or unverified observation.
 
 Authenticated owner status at `GET /cloud-desktops/{desktop_id}` includes
 `infrastructure_cost`, with known estimates separate from reconciled billing,
@@ -1028,6 +1052,39 @@ and attaching through the default socket must fail; verify the socket directory
 is 0700. Finally, stop/start the box, reconnect, and confirm the old `sleep`
 process is gone. This is a live procedure, not a result established by the
 offline image tests. Do not share transcripts containing private box identifiers.
+
+### Activity from owner commands and agent turns
+
+The guest bundle's `claude` and `codex` wrappers install managed lifecycle hooks
+alongside the owner's existing hooks and settings. A submitted turn, tool work
+or active subagent reports activity through the existing authenticated host
+route every 30 seconds, including gaps between model requests. Completion,
+failure, interruption and permission waits retire the corresponding active
+scope. Crew uses the same Claude wrapper through its ACP backend; the Crew
+service and an idle CLI prompt do not report work just because they exist.
+
+The wrapper becomes the native CLI with `exec`, preserving its PID, process
+group, terminal, standard streams and exit status. Its separate observer is
+bound to that PID and start time and exits when the client exits. Hooks store
+only activity flags and hashed session identifiers in a private temporary
+directory; prompts, commands and credentials are not recorded there. Existing
+managed credentials are used without a separate login or token replacement.
+
+Owner interactive Bash shells mark command starts and observe CPU and I/O
+changes in the command's owned process tree, including background jobs after
+the prompt returns. An open terminal, sleeping process or idle server does not
+send recurring activity. A silent wait for remote work with no local progress
+does not itself count as activity; native agent turns have their own explicit
+work signal. Process progress is not a detector of useful work or stalled jobs.
+An existing custom DEBUG trap is preserved, in which case automatic Bash
+command tracking is not installed. Agent lifecycle hooks still work.
+
+These marks feed the deployment's inactivity policy. They do not bypass its
+infrastructure budget, running-hours limits, owner/generation checks or explicit
+stop/release operations. The host scope reader also accepts an atomic,
+root-owned lease-renewal receipt only for the exact current identity and base
+lease; a credential refresh alone is not activity. These guest changes require
+a new verified bundle and image through the canonical release build.
 
 ### GitHub as the owner: `gh` and `git` on the box (#8555)
 

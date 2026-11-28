@@ -19,8 +19,9 @@ The Dev Box infrastructure budget does not supply or expand model budgets.
 
 Keep this JSON outside source control. The following values are illustrative;
 replace them with your target bindings and chosen limits. Monetary rates must
-be decimal strings, and disk/hour/count limits must be JSON integers. There are
-no inherited development budget or capacity values in this input path.
+be decimal strings, and disk/hour/count limits must be JSON integers. This input
+path does not copy development configuration. Omitted `max_live_boxes` defaults
+to 100; running capacity, storage, hours and budget remain explicit inputs.
 
 ```json
 {
@@ -40,13 +41,14 @@ no inherited development budget or capacity values in this input path.
     "template_revision": "r1",
     "workspace_disk_gb": 50,
     "max_disk_gb": 50,
-    "max_live_boxes": 1,
-    "max_running_boxes": 1,
-    "max_storage_gb": 150,
-    "max_running_hours": 3,
-    "max_lease_minutes": 60,
-    "idle_stop_minutes": 15,
-    "budget_usd": "10",
+    "max_live_boxes": 100,
+    "max_running_boxes": 100,
+    "max_storage_gb": 15000,
+    "max_running_hours": 400,
+    "lease_mode": "inactivity",
+    "max_lease_minutes": 30,
+    "idle_stop_minutes": 4320,
+    "budget_usd": "250",
     "instance_hour_rate_usd": "0.2",
     "disk_gb_hour_rate_usd": "0.0001",
     "snapshot_gb_hour_rate_usd": "0.0001",
@@ -64,10 +66,38 @@ no inherited development budget or capacity values in this input path.
 }
 ```
 
+The 100 live slots include running and stopped boxes, plus released boxes with
+retained resources. This is capacity; installation does not create 100 EC2
+instances. The example admits up to 100 running boxes while independently
+enforcing storage, cumulative running hours and infrastructure budget. Those
+limits may be reached before all live or running slots are used. Its 15,000 GB
+storage ceiling allows 100 workspace disks of 50 GB plus two snapshots each;
+choose explicit lower values for a smaller installation. Existing explicit
+limits always take precedence over defaults.
+
+New canonical installations use `lease_mode="inactivity"`: a box shuts down after
+72 hours without developer or assistant activity. Command starts, observable CPU or I/O progress from tracked shell jobs, and
+active assistant operations count as activity. An open idle terminal, a silent
+sleep or remote wait, or background daemon presence alone does not. The controller renews the same host run in
+30-minute budget windows; renewal itself never resets the inactivity clock.
+`lease_expires_at` reports the current authorized window, while
+`inactivity_shutdown_at` reports the inactivity deadline. Storage, cumulative
+running-hour and dollar limits can stop a box sooner. Missing infrastructure
+accounting, revoked host authority or failed renewal also lets that short window
+expire safely; a 72-hour setting does not reserve 72 hours of compute in advance.
+
+An update that omits `lease_mode` preserves the published mode. Older stages
+without a published mode remain `fixed`, with their existing explicit timeouts
+or legacy Terraform defaults. Select inactivity explicitly to opt in. Bounded
+tests can keep `lease_mode="fixed"` and their approved `max_lease_minutes`; fixed
+leases always stop at that deadline even when work is active. Existing enrolled
+hosts need a Crew image containing the renewal helper and matching receipt reader
+before inactivity mode can extend their windows.
+
 For existing private-DNS SSM endpoints, set `create_ssm_endpoints=false` and add
 `existing_ssm_endpoint_security_group_id` to `platform`; preserve their original
-owner. Optional foundation inputs are `private_subnet_ids`, `allowed_sizes`,
-`fallback_sizes`, `instance_hour_rates_usd`, `rds_resource_id`, `rds_username` and
+owner. Optional foundation inputs are `max_live_boxes`, `private_subnet_ids`,
+`allowed_sizes`, `fallback_sizes`, `instance_hour_rates_usd`, `rds_resource_id`, `rds_username` and
 `snapshot_schedule`. Each additional admitted instance size requires its own
 explicit rate. The installer discovers the live gateway IRSA role, EKS OIDC,
 RDS resource, registry encryption key and private STS endpoint groups as before.
