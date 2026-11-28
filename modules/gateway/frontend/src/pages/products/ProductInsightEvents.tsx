@@ -77,7 +77,8 @@ export default function ProductInsightEvents({ productId, projectId }: { product
       <button disabled={!cursors.length || query.isFetching} onClick={() => setCursors(previous => previous.slice(0, -1))}>Previous events</button>
         <button disabled={!query.data.next_cursor || query.isFetching} onClick={() => setCursors(previous => [...previous, query.data!.next_cursor!])}>Next events</button>
       </div>
-      {!!query.data.grouped_records && <p className="product-muted">{query.data.grouped_records} repeated pipeline and deployment snapshots grouped. Source status changes and retries remain separate; original S3 evidence is retained.</p>}
+      <p className="product-muted">Each deployment appears once with its latest reported result. Expand its history to see status changes, jobs and evidence within the selected collection window.</p>
+      {!!query.data.grouped_records && <p className="product-muted">{query.data.grouped_records} related records grouped. Original S3 evidence is retained.</p>}
       {query.data.items.length ? <div className="insights-events-scroll"><table className="insights-events-table">
         <caption className="sr-only">Events received by Insights</caption>
         <thead><tr><th scope="col">Activity</th><th scope="col">Result</th><th scope="col">Source</th><th scope="col">When</th></tr></thead>
@@ -90,10 +91,27 @@ export default function ProductInsightEvents({ productId, projectId }: { product
               <strong>{eventTitle(row)}</strong>
               {(row.environment || row.source_commit) && <p className="product-muted">{row.environment}{row.environment && row.source_commit ? ' · ' : ''}{row.source_commit && <span title={row.source_commit}>Commit {row.source_commit.slice(0, 8)}</span>}</p>}
               {link && <a className="insights-event-link" href={link} target="_blank" rel="noopener noreferrer">Open in {providerLabel(row.source_system)} ↗</a>}
-              <details className="insights-event-evidence"><summary>Evidence details</summary>
+              {row.history ? <details className="insights-event-evidence"><summary>Deployment history · {row.history_count} {row.history_count === 1 ? 'update' : 'updates'}</summary>
+                {row.history_count! > row.history.length && <p>Showing the latest {row.history.length} of {row.history_count} updates in this window.</p>}
+                <ol>{row.history.map(observation => {
+                  const outcome = eventStatus(observation.status);
+                  return <li key={observation.id}>
+                    <span className={`insights-event-status ${outcome.tone}`}><span aria-hidden="true">{outcome.mark}</span> {outcome.label}</span>
+                    {' · '}<time dateTime={observation.observed_at ?? observation.event_time ?? observation.received_at}>{date(observation.observed_at ?? observation.event_time ?? observation.received_at)}</time>
+                    {!observation.observed_at && !observation.event_time && ' (collection time)'}
+                    {observation.native_job_id && <span> · Job #{observation.native_job_id}</span>}
+                    {observation.native_status_id && <span> · Status #{observation.native_status_id}</span>}
+                    <details><summary>Evidence details</summary>
+                      <p>Record: {observation.record_id}</p><p>Revision: {observation.record_revision || 'Not reported'}</p>
+                      {observation.source_commit && <p>Commit: {observation.source_commit}</p>}
+                      <p>Collected: {date(observation.received_at)}</p><p>Receipt: {observation.receipt_id}</p><p>Storage status: {observation.stage}</p>
+                    </details>
+                  </li>;
+                })}</ol>
+              </details> : <details className="insights-event-evidence"><summary>Evidence details</summary>
                 <p>Record: {row.record_id}</p><p>Revision: {row.record_revision || 'Not reported'}</p>
                 <p>Collected: {date(row.received_at)}</p><p>Receipt: {row.receipt_id}</p><p>Storage status: {row.stage}</p>
-              </details>
+              </details>}
             </div></div></td>
             <td><span className={`insights-event-status ${result.tone}`} title={row.status ?? 'Event received; no outcome reported'}><span aria-hidden="true">{result.mark}</span> {result.label}</span></td>
             <td>{sourceLabel(row.source_connection_id, row.source_scope, row.url)}</td>

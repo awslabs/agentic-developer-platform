@@ -11,6 +11,12 @@ export async function refreshInsightDataset(productId: string, projectId: string
   return result;
 }
 
+export interface DeploymentObservation {
+  id: string; status: string | null; observed_at?: string; event_time: string | null;
+  received_at: string; record_id: string; record_revision: string; receipt_id: string;
+  stage: 'admitted' | 'stored'; native_job_id?: string; native_status_id?: string; source_commit?: string;
+}
+
 export interface InsightEvent {
   id: string; tenant_id: string; product_id: string; project_id: string;
   source_connection_id: string; source_system: string; source_scope: string | null;
@@ -19,6 +25,8 @@ export interface InsightEvent {
   receipt_id: string; stage: 'admitted' | 'stored'; dependencies: string[];
   native_id?: string; native_number?: string; deployment_id?: string;
   source_commit?: string; environment?: string; url?: string;
+  observed_at?: string; native_job_id?: string; native_status_id?: string;
+  history_count?: number; history?: DeploymentObservation[];
   story_ref?: StoryTrace['subject_ref'];
 }
 
@@ -72,6 +80,13 @@ export async function getInsightEvents(productId: string, projectId: string, sta
       (row.event_time === null || typeof row.event_time === 'string') && (row.status === null || typeof row.status === 'string') &&
       (row.source_scope === null || typeof row.source_scope === 'string') && ['admitted', 'stored'].includes(row.stage) &&
       ['native_id', 'native_number', 'deployment_id', 'source_commit', 'environment', 'url'].every(key => row[key as keyof InsightEvent] === undefined || typeof row[key as keyof InsightEvent] === 'string') &&
+      (row.history === undefined && row.history_count === undefined || row.event_type === 'deployment_attempt' &&
+        Number.isSafeInteger(row.history_count) && row.history_count! > 0 && Array.isArray(row.history) &&
+        row.history.length === Math.min(row.history_count!, 100) && row.history.every(item => item &&
+          ['id', 'received_at', 'record_id', 'record_revision', 'receipt_id'].every(key => typeof item[key as keyof DeploymentObservation] === 'string') &&
+          (item.status === null || typeof item.status === 'string') && (item.event_time === null || typeof item.event_time === 'string') &&
+          ['admitted', 'stored'].includes(item.stage) &&
+          ['observed_at', 'native_job_id', 'native_status_id', 'source_commit'].every(key => item[key as keyof DeploymentObservation] === undefined || typeof item[key as keyof DeploymentObservation] === 'string'))) &&
       (row.story_ref === undefined || row.event_type === 'story_issue' &&
         row.story_ref.source_connection_id === row.source_connection_id &&
         row.story_ref.source_system === row.source_system && ['github', 'gitlab'].includes(row.story_ref.source_system) &&

@@ -88,6 +88,26 @@ describe('Received Insights events', () => {
     expect(screen.getByText('Record: pipeline-record')).not.toBeVisible();
   });
 
+  it('shows one deployment with collapsed status history and nested evidence', async () => {
+    const deployment = { ...rows[0], event_type: 'deployment_attempt', deployment_id: '24', status: 'succeeded',
+      title: 'deployment-record', record_id: 'deployment-record', history_count: 2,
+      history: [
+        { ...rows[0], id: 'running', status: 'running', native_job_id: '514', receipt_id: 'receipt-running' },
+        { ...rows[0], id: 'success', status: 'succeeded', native_job_id: '515', receipt_id: 'receipt-success' },
+      ] };
+    vi.mocked(getInsightEvents).mockResolvedValue({ ...response, items: [deployment], total_items: 1 });
+    mount();
+    expect(await screen.findByText('Deployment #24')).toBeVisible();
+    expect(screen.getAllByRole('row')).toHaveLength(2);
+    expect(screen.getByText('Running')).not.toBeVisible();
+    await userEvent.click(screen.getByText('Deployment history · 2 updates'));
+    expect(screen.getByText('Running')).toBeVisible();
+    expect(screen.getByText(/Job #515/)).toBeVisible();
+    expect(screen.getByText('Receipt: receipt-running')).not.toBeVisible();
+    await userEvent.click(screen.getAllByText('Evidence details')[0]);
+    expect(screen.getByText('Receipt: receipt-running')).toBeVisible();
+  });
+
   it('does not render unsafe source links', async () => {
     vi.mocked(getInsightEvents).mockResolvedValue({ ...response, items: [{ ...rows[0], url: 'javascript:alert(1)' }] });
     mount();
@@ -113,7 +133,7 @@ describe('Received Insights events', () => {
     mount();
     await screen.findByRole('table');
     expect(screen.getByText('Showing 1–7 of 92 activities · More available')).toBeVisible();
-    expect(screen.getByText(/60 repeated pipeline and deployment snapshots grouped/)).toBeVisible();
+    expect(screen.getByText(/60 related records grouped/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Next events' }).compareDocumentPosition(screen.getByRole('table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Next events' }));
     await waitFor(() => expect(getInsightEvents).toHaveBeenLastCalledWith('product', 'project', expect.any(String), expect.any(String), undefined, undefined, 'next', expect.any(AbortSignal)));

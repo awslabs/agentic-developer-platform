@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT / "emitter"))
-from insights.worker.events import EventReader, events_router
+from insights.worker.events import EventReader, deployment_summaries, events_router
 from s3_admission import S3Admission, S3UsageSink
 from upload_sessions import SessionDeclaration, UploadSessions
 
@@ -159,9 +159,39 @@ class EventTests(unittest.TestCase):
                                                          source_connection_id="connection"))
         self.admit(records)
         result = self.read()
-        self.assertEqual(result["total_items"], 3)
-        self.assertEqual(result["grouped_records"], 1)
-        self.assertEqual({row["status"] for row in result["items"]}, {"succeeded", "failed"})
+        self.assertEqual(result["total_items"], 1)
+        self.assertEqual(result["grouped_records"], 3)
+        history = result["items"][0]["history"]
+        self.assertEqual(result["items"][0]["source_system"], "gitlab")
+        self.assertEqual(result["items"][0]["history_count"], 3)
+        self.assertEqual({row["status"] for row in history}, {"succeeded", "failed"})
+        self.assertEqual({row["native_job_id"] for row in history}, {"514", "515"})
+        self.assertTrue(all(row["receipt_id"] and row["record_revision"] for row in history))
+        self.authority.denied.add("connection")
+        self.assertEqual(self.read()["items"], [])
+
+    def test_deployment_latest_source_status_and_scope_safe_bounded_history(self):
+        base = dict(id="running", tenant_id="tenant", product_id="product", project_id="project",
+                    source_connection_id="connection", source_scope="8", deployment_id="24",
+                    environment="staging", event_type="deployment_attempt", status="running",
+                    observed_at="2026-11-23T09:00:00Z", event_time="2026-11-23T08:00:00Z",
+                    received_at="2026-11-24T12:00:00Z", dependencies=["connection"], record_id="record",
+                    record_revision="revision", receipt_id="receipt", stage="admitted")
+        success = base | dict(id="success", status="succeeded", observed_at="2026-11-23T10:00:00Z",
+                              received_at="2026-11-23T12:00:00Z")
+        others = [base | {field: "other", "id": field} for field in (
+            "tenant_id", "product_id", "project_id", "source_connection_id", "source_scope", "environment", "deployment_id")]
+        grouped = deployment_summaries([success, base, *others])
+        self.assertEqual(len(grouped), 8)
+        row = next(row for row in grouped if row["history_count"] == 2)
+        self.assertEqual(row["status"], "succeeded")
+        self.assertEqual(row["event_time"], success["observed_at"])
+        self.assertEqual([item["status"] for item in row["history"]], ["running", "succeeded"])
+        self.assertEqual(row["id"], deployment_summaries([base])[0]["id"])
+        bounded, = deployment_summaries([base | {"id": str(i)} for i in range(101)])
+        self.assertEqual(bounded["history_count"], 101)
+        self.assertEqual(len(bounded["history"]), 100)
+        self.assertNotIn("dependencies", bounded["history"][0])
 
     def test_all_source_types_and_original_event_time_without_story_link(self):
         kinds = [("github", "story_issue"), ("gitlab", "commit"), ("jenkins", "cicd_tasks"),

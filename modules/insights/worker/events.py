@@ -80,6 +80,32 @@ def activity_identity(record, row):
     return (row["source_connection_id"], scope, tuple(row["dependencies"]), *identity), preference
 
 
+def deployment_summaries(rows):
+    """One deployment per repository/environment, with bounded evidence history."""
+    deployments, result = {}, []
+    for row in rows:
+        if row["event_type"] != "deployment_attempt" or not row.get("deployment_id") or not row["source_scope"]:
+            result.append(row)
+            continue
+        key = tuple(row.get(field) for field in (
+            "tenant_id", "product_id", "project_id", "source_connection_id", "source_scope", "deployment_id", "environment"))
+        deployments.setdefault(key, []).append(row)
+    for key, observations in deployments.items():
+        observations.sort(key=lambda row: (instant(row.get("observed_at") or row["event_time"] or row["received_at"]), row["id"]))
+        latest = observations[-1]
+        summary = dict(latest)
+        summary["id"] = hashlib.sha256(encoded(["deployment-summary", *key])).hexdigest()
+        summary["event_time"] = latest.get("observed_at") or latest["event_time"]
+        summary["dependencies"] = sorted({source for row in observations for source in row["dependencies"]})
+        summary["history_count"] = len(observations)
+        summary["history"] = [{field: row[field] for field in (
+            "id", "status", "observed_at", "event_time", "received_at", "record_id", "record_revision",
+            "receipt_id", "stage", "native_job_id", "native_status_id", "source_commit") if field in row}
+            for row in observations[-100:]]
+        result.append(summary)
+    return result
+
+
 class EventReader:
     def __init__(self, sink, authorize, secret, *, clock=time.monotonic):
         self.sink, self.authorize, self.secret = sink, authorize, secret
@@ -174,10 +200,23 @@ class EventReader:
             "record_id": record_id, "record_revision": revision, "receipt_id": receipt,
             "stage": stage, "dependencies": dependencies,
         }
-        for field in ("native_id", "native_number", "deployment_id", "source_commit", "environment", "url"):
+        for field in ("native_id", "native_number", "deployment_id", "source_commit", "environment", "url",
+                      "native_job_id", "native_status_id"):
             value = record.get(field)
             if isinstance(value, str) and value:
                 row[field] = value[:2048 if field == "url" else 160]
+        if kind == "deployment_attempt" and record.get("observed_at"):
+            try:
+                row["observed_at"] = instant(record["observed_at"]).isoformat().replace("+00:00", "Z")
+            except (AttributeError, TypeError, ValueError):
+                pass
+        if kind == "deployment_attempt" and record.get("observer") in ("github", "gitlab"):
+            row["source_system"] = record["observer"]
+            repository = record.get("source_repository_url")
+            if row["source_system"] == "github" and isinstance(repository, str):
+                match = re.fullmatch(r"https://api\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", repository)
+                if match:
+                    row["url"] = f"https://github.com/{match[1]}/deployments"
         # Native issue numbers are distinct from global record IDs. Preserve the
         # qualified source identity so the UI can open the existing story reader.
         number = record.get("native_number")
@@ -406,7 +445,7 @@ class EventReader:
             previous = unique.get(identity)
             if previous is None or preference > self.activity_keys[previous["id"]][1]:
                 unique[identity] = row
-        rows = sorted(unique.values(), key=lambda row: (
+        rows = sorted(deployment_summaries(unique.values()), key=lambda row: (
             instant(row["event_time"] or row["received_at"]), row["received_at"], row["id"]), reverse=True)
         snapshot = hashlib.sha256(encoded(rows)).hexdigest()
         scope = [tenant_id, product_id, project_id, viewer_id, start, end, limit, source, event_type, snapshot]
