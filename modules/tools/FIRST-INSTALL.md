@@ -162,6 +162,10 @@ Use the fixed source with RuntimeDefault seccomp, dropped capabilities and no
 privilege escalation. The shared module pins Kubernetes provider `~> 3.2.1`:
 this includes the upstream fix for all-null resource identities left by failed
 creates. The three existing Kubernetes addresses remain unchanged.
+If this checkout still locks Kubernetes 2.x, initialization preserves a private
+copy of that dependency lock and replaces only its obsolete Kubernetes selection.
+Normal Terraform initialization resolves the new version and checksums; other
+provider selections and the original backend/state remain in place.
 
 The installer supports an explicit, state-only recovery for this case:
 

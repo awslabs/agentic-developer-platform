@@ -58,6 +58,41 @@ def read(path):
     return json.loads(Path(path).read_text(), object_pairs_hook=unique_object)
 
 
+def migrate_browser_provider_lock(path, directory):
+    """Let normal init select Kubernetes 3.2 without upgrading other providers.
+
+    TF_DATA_DIR does not relocate the configuration's dependency lock. A clean
+    checkout upgraded after a failed Browser create can still select 2.x there.
+    Retain its exact bytes privately and remove only that obsolete selection;
+    Terraform resolves the source constraint and generates the new checksums.
+    This never reads or writes Terraform state.
+    """
+    if not path.exists() and not path.is_symlink():
+        return False
+    require(path.is_file() and not path.is_symlink(), "regular shared provider lock required")
+    before = path.read_bytes()
+    blocks = list(re.finditer(
+        rb'(?m)^provider "registry\.terraform\.io/hashicorp/kubernetes" \{(?P<body>[^{}]*)^\}\r?\n?', before))
+    if len(blocks) != 1:
+        return False  # Native init diagnoses a missing, malformed or duplicate selection.
+    block = blocks[0]
+    versions = re.findall(rb'(?m)^\s*version\s*=\s*"([^"]+)"\s*$', block["body"])
+    if len(versions) != 1 or not re.fullmatch(rb"2\.[0-9]+\.[0-9]+", versions[0]):
+        return False
+    backup = directory / "dependency-lock.before.hcl"
+    with os.fdopen(os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+        stream.write(before)
+    after = before[:block.start()] + before[block.end():]
+    temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
+    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, path.stat().st_mode & 0o777), "wb") as stream:
+        stream.write(after)
+        stream.flush()
+        os.fsync(stream.fileno())
+    require(path.read_bytes() == before, "shared provider lock changed during migration")
+    os.replace(temporary, path)
+    return True
+
+
 def comparable_state(state):
     """Terraform emits its unordered check maps as arrays on each state pull.
 
@@ -340,7 +375,13 @@ class Installer:
         write(directory / "backend.json", backend)
         env = {**self.env, "TF_DATA_DIR": str(directory / "terraform-data"), "TF_CLI_CONFIG_FILE": str(directory / "terraform.rc")}
         (directory / "terraform.rc").write_text("disable_checkpoint = true\n")
+        provider_lock = ROOT / ROOTS[stage] / ".terraform.lock.hcl"
+        migrated = stage == "shared" and migrate_browser_provider_lock(provider_lock, directory)
         self.tf(stage, env, "init", "-input=false", "-no-color", "-reconfigure", f"-backend-config={directory / 'backend.json'}")
+        if migrated:
+            after = directory / "dependency-lock.after.hcl"
+            with os.fdopen(os.open(after, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+                stream.write(provider_lock.read_bytes())
         self.tf(stage, env, "validate", "-no-color")
         return env
 
