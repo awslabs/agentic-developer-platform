@@ -227,13 +227,15 @@ def test_replace_only_exact_reviewed_association(selection, failure):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('outcome', ['configured', 'absent', 'denied', 'wrong_function', 'cloudtrail_denied'])
+@pytest.mark.parametrize('outcome', ['configured', 'latest', 'absent', 'denied', 'wrong_function', 'wrong_qualifier', 'cloudtrail_denied'])
 async def test_diagnostic_actual_reads_and_absent_async_configuration(selection, outcome):
     selected = replace(selection, workload_kind='lambda', cluster_name=None, diagnostic_access=True,
                        resource_arn='arn:aws:lambda:us-east-1:123456789012:function:api')
     aws_lambda, trail, session = Mock(), Mock(), Mock()
     session.client.side_effect = lambda name: {'lambda': aws_lambda, 'cloudtrail': trail}[name]
     aws_lambda.get_function_event_invoke_config.return_value = {'FunctionArn': selected.resource_arn}
+    if outcome in {'latest', 'wrong_qualifier'}:
+        aws_lambda.get_function_event_invoke_config.return_value = {'FunctionArn': selected.resource_arn + (':$LATEST' if outcome == 'latest' else ':another-alias')}
     if outcome in {'absent', 'denied'}:
         aws_lambda.get_function_event_invoke_config.side_effect = ClientError({'Error': {'Code': 'ResourceNotFoundException' if outcome == 'absent' else 'AccessDeniedException'}}, 'GetFunctionEventInvokeConfig')
     if outcome == 'wrong_function':
@@ -242,7 +244,7 @@ async def test_diagnostic_actual_reads_and_absent_async_configuration(selection,
     if outcome == 'cloudtrail_denied':
         trail.lookup_events.side_effect = ClientError({'Error': {'Code': 'AccessDeniedException'}}, 'LookupEvents')
     call = AWSAccessAdapter(None)._diagnostic_reads(session, selected)
-    if outcome in {'denied', 'wrong_function', 'cloudtrail_denied'}:
+    if outcome in {'denied', 'wrong_function', 'wrong_qualifier', 'cloudtrail_denied'}:
         with pytest.raises(AccessDenied):
             await call
     else:

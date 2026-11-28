@@ -348,7 +348,9 @@ class AWSAccessAdapter:
             try:
                 config = await asyncio.to_thread(session.client("lambda").get_function_event_invoke_config,
                                                  FunctionName=selection.resource_arn)
-                if config.get("FunctionArn") != selection.resource_arn:
+                # An unqualified request selects $LATEST; AWS may echo that
+                # qualifier. Other versions/aliases are outside this selection.
+                if config.get("FunctionArn") not in {selection.resource_arn, selection.resource_arn + ":$LATEST"}:
                     raise AccessDenied("retry_configuration_readback_outside_selection")
                 observations["async_invoke_configuration"] = "configured"
             except ClientError as error:
