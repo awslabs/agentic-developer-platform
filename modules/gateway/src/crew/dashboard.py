@@ -29,7 +29,7 @@ from src.crew.connections import (
 from src.crew.handoff import crew_host_client, mint_crew_link
 from src.crew.handoff_tickets import HandoffTicketUnavailableError, consume_handoff_ticket, verify_handoff_ticket
 from src.crew.keepalive import is_event_stream, keepalive_seconds, keepalive_stream
-from src.crew.path_policy import require_dashboard_path
+from src.crew.path_policy import is_disabled_instances_read, require_dashboard_path
 from src.crew.proxy import active_crew_target, current_crew_owner, get_target_resolver
 from src.crew.targets import CrewOwner, CrewTargetResolver, ResolvedCrewTarget
 from src.crew.tickets import CREW_TICKET_LIFETIME_SECONDS, mint_crew_ticket, verify_crew_ticket
@@ -189,7 +189,8 @@ async def crew_access(
     # The session stays usable: record_crew_developer_activity opens its own
     # transaction and commits.
     await db.rollback()
-    require_dashboard_path(connection.scope)
+    if not is_disabled_instances_read(connection.scope):
+        require_dashboard_path(connection.scope)
     target = await active_crew_target(owner, resolver)
     cookie = connection.cookies.get("adp_crew")
     if not cookie:
@@ -528,6 +529,16 @@ def create_crew_dashboard() -> FastAPI:
         identity: Annotated[TokenContext, Depends(crew_identity)],
         db: Annotated[AsyncSession, Depends(get_db)],
     ):
+        if is_disabled_instances_read(request.scope):
+            # Crew 0.11.2 recognizes this top-level code as an unsupported
+            # capability. It must not obscure authentication/lease failures:
+            # crew_access has already checked the current owner, host and cookie.
+            # Instance reads and mutations are never forwarded to the host.
+            return JSONResponse(
+                {"error": "Instance management is disabled for this dashboard.", "code": "instances_disabled"},
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             await record_crew_developer_activity(db, target)
         return await crew_rate_and_connection(request, target, identity)
