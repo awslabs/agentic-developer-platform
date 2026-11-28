@@ -16,8 +16,9 @@
 .insights-events-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .insights-events-table th, .insights-events-table td { padding: 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--product-line); }
 .insights-events-table th { color: var(--product-muted); font-weight: 600; white-space: nowrap; }
-.insights-events-table td:nth-child(-n+2) { min-width: 160px; }
-.insights-events-table details { min-width: 200px; max-width: 500px; overflow-wrap: anywhere; }
+.insights-events-table td:first-child { min-width: 280px; }
+.insights-events-table td:last-child { min-width: 150px; }
+.insights-events-table details { max-width: 500px; overflow-wrap: anywhere; }
 .product-content-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 22px; align-items: start; }
 /* Surface, border, radius and shadow come from the shared blueprint-card style. */
 .product-card { padding: 24px; min-width: 0; }
@@ -166,3 +167,21 @@
   .product-workspace .product-profile-resource { flex-wrap: wrap; }
   .product-workspace .product-profile-resource > .min-w-0 { min-width: 65%; }
 }
+
+.insights-event-heading { display: flex; gap: 12px; align-items: flex-start; }
+.insights-event-heading strong { display: block; font-weight: 600; margin: 3px 0; }
+.insights-event-icon { width: 22px; height: 22px; flex: 0 0 22px; color: var(--color-primary-600); margin-top: 3px; }
+.insights-event-kind { display: block; color: var(--product-muted); font-size: 12px; margin-bottom: 3px; }
+.insights-event-status { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; border-radius: 6px; padding: 4px 8px; font-size: 12px; font-weight: 600; background: var(--color-gray-100); color: var(--product-muted); }
+.insights-event-status.success { background: #e8f6ee; color: #17613a; }
+.insights-event-status.failure { background: #fff0ed; color: #a32d21; }
+.insights-event-status.running { background: #eaf1ff; color: #244b99; }
+.insights-event-link { display: inline-block; color: var(--color-primary-600); font-size: 13px; text-decoration: underline; margin: 5px 0; }
+.insights-event-evidence { margin-top: 8px; font-size: 12px; }
+.insights-event-evidence summary { color: var(--product-muted); font-weight: 400; }
+.insights-collection-summary { font-size: 13px; color: var(--product-muted); }
+.insights-feed-details { border-top: 1px solid var(--product-line); padding-top: 18px; }
+.insights-feed-row { border-bottom: 1px solid var(--product-line); padding: 16px 0; font-size: 13px; }
+.dark .insights-event-status.success { background: #123c2a; color: #9ae6b4; }
+.dark .insights-event-status.failure { background: #4c2525; color: #fecaca; }
+.dark .insights-event-status.running { background: #203457; color: #bfdbfe; }

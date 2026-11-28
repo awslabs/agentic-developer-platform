@@ -114,6 +114,46 @@ class EventTests(unittest.TestCase):
         with patch("insights.worker.events.MAX_ROWS", 1):
             self.assertEqual(len(self.read()["items"]), 1)
 
+    def test_identical_evidence_is_read_once_across_collection_receipts(self):
+        record = self.record("github", "pipeline_run", "pipeline-125")
+        for index in range(5):
+            self.admit([record], key=f"collection-{index}")
+        original = self.storage.get_object
+        reads = []
+        def read(**kwargs):
+            if "/objects/" in kwargs["Key"]:
+                reads.append(kwargs["Key"])
+            return original(**kwargs)
+        with patch.object(self.storage, "get_object", read):
+            result = self.read()
+        self.assertEqual(len(result["items"]), 1)
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(result["items"][0]["record_id"], "pipeline-125")
+        # Reuse is per request and must never cache a caller's source authority.
+        self.authority.denied.add("github")
+        self.assertEqual(self.read()["items"], [])
+
+    def test_pipeline_presentation_preserves_source_context_without_raw_payload(self):
+        self.admit([self.record("gitlab", "pipeline_run", "pipeline-125") | {
+            "native_id": "125", "source_commit": "a" * 40,
+            "environment": "staging", "url": "https://gitlab.example/coach/-/pipelines/125",
+        }])
+        row = self.read()["items"][0]
+        self.assertEqual(row["native_id"], "125")
+        self.assertEqual(row["source_commit"], "a" * 40)
+        self.assertEqual(row["url"], "https://gitlab.example/coach/-/pipelines/125")
+        self.assertNotIn("payload", row)
+
+    def test_parallel_final_authority_check_still_denies_revoked_source(self):
+        self.admit([self.record("gitlab", "pipeline_run", "125")])
+        calls = []
+        def allowed(source, scope):
+            calls.append((source, scope))
+            return len(calls) == 1
+        with self.assertRaises(HTTPException) as error:
+            EventReader(self.sink, allowed, "secret").read(**self.params)
+        self.assertEqual(error.exception.status_code, 403)
+
     def test_metadata_reads_overlap_but_source_validation_and_limits_still_apply(self):
         from threading import Barrier
         for index in range(2):
@@ -222,6 +262,7 @@ class EventTests(unittest.TestCase):
         self.assertEqual(len(result["items"]), 1)
         self.assertEqual(result["items"][0]["event_type"], "cicd_pipelines")
         self.assertEqual(result["items"][0]["stage"], "stored")
+        self.assertEqual(result["items"][0]["native_number"], "7")
 
     def test_issue_filter_does_not_scan_unrelated_pipeline_history(self):
         from test_pipeline_publication import source_page, publisher, SOURCE_KEY, WINDOW

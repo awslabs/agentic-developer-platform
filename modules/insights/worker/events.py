@@ -18,7 +18,8 @@ from insights.datasets import catalog
 from insights.pipelines.publisher import validate_source_bindings
 
 
-MAX_OBJECTS = 1000
+# Admission state and session metadata are counted separately from payloads.
+MAX_OBJECTS = 2000
 MAX_BYTES = 64 * 1024 * 1024
 MAX_ROWS = 10000
 IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,255}\Z")
@@ -87,6 +88,13 @@ class EventReader:
             self.allowed[key] = self.authorize(source, scope)
         return self.allowed[key]
 
+    def check_access(self, references, *, fresh=False):
+        pending = sorted({key for key in references if fresh or key not in self.allowed}, key=repr)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            results = list(executor.map(lambda key: self.authorize(*key), pending))
+        self.allowed.update(zip(pending, results))
+        return all(results)
+
     def add(self, record, received_at, receipt, stage, sources=()):
         if (record.get("tenant_id"), record.get("project_id")) != (self.tenant, self.project):
             raise ValueError("event outside tenant/project")
@@ -121,6 +129,10 @@ class EventReader:
             "record_id": record_id, "record_revision": revision, "receipt_id": receipt,
             "stage": stage, "dependencies": dependencies,
         }
+        for field in ("native_id", "native_number", "deployment_id", "source_commit", "environment", "url"):
+            value = record.get(field)
+            if isinstance(value, str) and value:
+                row[field] = value[:2048 if field == "url" else 160]
         # Native issue numbers are distinct from global record IDs. Preserve the
         # qualified source identity so the UI can open the existing story reader.
         number = record.get("native_number")
@@ -153,12 +165,14 @@ class EventReader:
         def metadata():
             items = (item for item in self.listed(prefix + "states/")
                      if not item.get("LastModified") or self.start <= item["LastModified"] <= self.end)
-            # Only bounded metadata reads overlap. Validation, authority checks,
-            # object verification and event ordering remain in the reader thread.
+            # Bounded I/O overlaps; scope validation and authority checks remain
+            # in the reader thread.
             with ThreadPoolExecutor(max_workers=8) as executor:
                 while batch := list(islice(items, 8)):
                     yield from executor.map(load, batch)
 
+        admitted = []
+        distinct = {}
         for item, manifest, session in metadata():
             if manifest is None:
                 continue
@@ -184,23 +198,53 @@ class EventReader:
                 key = prefix + f"objects/{admission}/{index}"
                 if part["key"] != key or part["schema_version"] != "admission-v2":
                     raise ValueError("invalid admitted object")
-                content, metadata = self.read_object(key, maximum=part["size"])
-                if len(content) != part["size"] or hashlib.sha256(content).hexdigest() != part["sha256"]:
-                    raise ValueError("admitted object digest mismatch")
-                lines = content.splitlines()
-                if len(lines) != part["record_count"]:
-                    raise ValueError("admitted count mismatch")
-                count += len(lines)
-                for line in lines:
-                    record = json.loads(line)
-                    if not catalog.RECORD_SCHEMA.is_valid(record):
+                identity = (part["sha256"], part["size"], part["record_count"])
+                distinct.setdefault(identity, part)
+                count += part["record_count"]
+            if count != manifest["record_count"]:
+                raise ValueError("invalid admission count")
+            admitted.append((modified, manifest))
+
+        # Scheduled collections often admit the exact same source bytes. Read
+        # each distinct content once, without sharing data/authority across users
+        # or requests. Bounded parallel reads avoid a round trip per payload.
+        def payload(part):
+            return part, self.read_object(part["key"], maximum=part["size"])
+
+        verified = {}
+        parts = iter(distinct.values())
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            while batch := list(islice(parts, 8)):
+                for part, (content, metadata) in executor.map(payload, batch):
+                    if len(content) != part["size"] or hashlib.sha256(content).hexdigest() != part["sha256"]:
+                        raise ValueError("admitted object digest mismatch")
+                    lines = content.splitlines()
+                    if len(lines) != part["record_count"]:
+                        raise ValueError("admitted count mismatch")
+                    records = [json.loads(line) for line in lines]
+                    if any(not catalog.RECORD_SCHEMA.is_valid(record) for record in records):
                         raise ValueError("invalid admitted record")
+                    verified[(part["sha256"], part["size"], part["record_count"])] = (records, metadata)
+
+        references = set()
+        for records, _ in verified.values():
+            for record in records:
+                source = record["source_connection_id"]
+                scope = str(record["source_scope"]) if record.get("source_scope") is not None else None
+                references.add((source, scope))
+                references.update((other, None) for other in catalog.record_sources(record, self.tenant, self.project) if other != source)
+        self.check_access(references)
+
+        for modified, manifest in admitted:
+            for part in manifest["objects"]:
+                if part.get("report") is not None:
+                    continue
+                records, metadata = verified[(part["sha256"], part["size"], part["record_count"])]
+                for record in records:
                     sources = catalog.record_sources(record, self.tenant, self.project)
                     if not sources <= set(manifest["sources"]):
                         raise ValueError("invalid admitted sources")
-                    self.add(record, modified or metadata.get("LastModified"), admission, "admitted", sources)
-            if count != manifest["record_count"]:
-                raise ValueError("invalid admission count")
+                    self.add(record, modified or metadata.get("LastModified"), manifest["receipt"]["admission_id"], "admitted", sources)
 
     def registry(self):
         prefix = self.sink._prefix(self.tenant, self.project)
@@ -235,12 +279,8 @@ class EventReader:
 
     def pipelines(self):
         prefix = f"pipelines/v1/{self.tenant}/{self.project}/datasets/"
-        for item in self.listed(prefix):
-            if not item["Key"].endswith("/manifest.json"):
-                continue
+        def load(item):
             modified = item.get("LastModified")
-            if modified and not self.start <= modified <= self.end:
-                continue
             version = item["Key"][len(prefix):].split("/")[0]
             content, metadata = self.read_object(item["Key"])
             manifest = json.loads(content)
@@ -264,18 +304,35 @@ class EventReader:
             table = parquet.read_table(io.BytesIO(raw), use_threads=False)
             if table.num_rows != part["row_count"] or table.num_rows != manifest["row_count"] or table.num_rows > MAX_ROWS:
                 raise ValueError("pipeline count mismatch")
-            for row in table.to_pylist():
+            return modified or metadata.get("LastModified"), version, declared, table.to_pylist()
+
+        def batches():
+            items = (item for item in self.listed(prefix) if item["Key"].endswith("/manifest.json")
+                     and (not item.get("LastModified") or self.start <= item["LastModified"] <= self.end))
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                while batch := list(islice(items, 8)):
+                    yield from executor.map(load, batch)
+
+        for modified, version, declared, rows in batches():
+            for row in rows:
                 if ((row["tenant_id"], row["project_id"]) != (self.tenant, self.project)
                         or (row["provider"], row["connection_id"], row["scope"]) not in declared):
                     raise ValueError("pipeline row outside source")
                 normalized = json.loads(row["normalized_json"])
+                native = row["native_id"].split(":")
+                number = native[-2] if row["provider"] == "github" else native[-1]
+                url = normalized.get("Url")
+                if row["provider"] == "github" and isinstance(url, str):
+                    match = re.fullmatch(r"https://api\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/([0-9]+)(?:/attempts/[0-9]+)?", url)
+                    url = f"https://github.com/{match[1]}/actions/runs/{match[2]}" if match else None
                 self.add({"tenant_id": self.tenant, "project_id": self.project,
+                          "native_number": number if number.isdecimal() else None, "url": url,
                           "source_connection_id": row["connection_id"], "source_scope": row["scope"],
                           "source_system": row["provider"], "record_type": "cicd_pipelines",
                           "record_id": row["native_id"], "record_revision": row["source_revision"],
                           "event_time": normalized.get("StartedDate"), "title": normalized.get("Name"),
                           "status": row["result"] or row["status"]},
-                         modified or metadata.get("LastModified"), version, "stored")
+                         modified, version, "stored")
 
     def read(self, *, tenant_id, product_id, project_id, viewer_id, start, end, limit=50, cursor=None, source=None, event_type=None):
         if (not self.secret or any(not IDENTIFIER.fullmatch(value) for value in (tenant_id, product_id, project_id, viewer_id))
@@ -316,7 +373,7 @@ class EventReader:
         selected = [row for row in rows if (source is None or row["source_connection_id"] == source) and (event_type is None or row["event_type"] == event_type)]
         page = selected[position:position + limit]
         # Recheck authority immediately before exposing either rows or facets.
-        if not all(self.access(key[0], key[1], fresh=True) for key, allowed in list(self.allowed.items()) if allowed):
+        if not self.check_access([key for key, allowed in self.allowed.items() if allowed], fresh=True):
             raise HTTPException(403, detail="access_denied")
         next_cursor = None
         if position + limit < len(selected):

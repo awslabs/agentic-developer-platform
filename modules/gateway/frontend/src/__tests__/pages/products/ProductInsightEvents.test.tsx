@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ProductInsightEvents from '@/pages/products/ProductInsightEvents';
@@ -29,6 +29,17 @@ beforeEach(() => { vi.resetAllMocks(); vi.mocked(getInsightEvents).mockResolvedV
 afterEach(() => { vi.useRealTimers(); });
 
 describe('Received Insights events', () => {
+  it('matches repository scope when several repositories share a connection', async () => {
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [
+      { id: 'one', project_id: 'project', status: 'active', selection: { kind: 'repository', provider: 'gitlab', native_id: '7', namespace: 'other', connection_ref: { kind: 'managed_gitlab', id: 'shared' } } },
+      { id: 'two', project_id: 'project', status: 'active', selection: { kind: 'repository', provider: 'gitlab', native_id: '8', namespace: 'tenant-internal/product-internal/coach', connection_ref: { kind: 'managed_gitlab', id: 'shared' } } },
+    ] });
+    vi.mocked(getInsightEvents).mockResolvedValue({ ...response, items: [{ ...rows[0], source_connection_id: 'shared', source_scope: '8', source_system: 'gitlab' }], sources: ['shared'] });
+    mount();
+    expect(await screen.findByRole('cell', { name: 'GitLab · coach' })).toBeVisible();
+    expect(screen.queryByRole('cell', { name: 'GitLab · other' })).not.toBeInTheDocument();
+  });
+
   it('shows healthy empty, backfill, pending and unconfigured feeds without inferring completeness from empty Events', async () => {
     const base = { feed: 'github', mode: 'repository.story_history.v1', binding_id: 'binding', source_connection_id: 'source',
       connection_state: 'healthy', state: 'current' as const, last_attempt_at: '2026-11-23T12:00:00Z',
@@ -43,9 +54,12 @@ describe('Received Insights events', () => {
         { ...base, feed: 'github', binding_id: null, state: 'not_configured', owner_action: 'Connect the source.' }] });
     vi.mocked(getInsightEvents).mockResolvedValue({ ...response, items: [] });
     mount();
-    expect(await screen.findByText(/github · repository.story_history.v1: current/)).toBeVisible();
-    expect(screen.getByText(/gitlab · repository.story_history.v1: backfilling/)).toBeVisible();
-    expect(screen.getByText(/jira · repository.story_history.v1: publication pending/)).toBeVisible();
+    await screen.findByText(/4 collection feeds/);
+    expect(screen.getByText(/GitHub · Issues and pull requests: current/)).not.toBeVisible();
+    await userEvent.click(screen.getByText('Collection details', { exact: true }));
+    expect(screen.getByText(/GitHub · Issues and pull requests: current/)).toBeVisible();
+    expect(screen.getByText(/GitLab · Issues and pull requests: backfilling/)).toBeVisible();
+    expect(screen.getByText(/jira · Issues and pull requests: publication pending/)).toBeVisible();
     expect(screen.getByText(/Action: Connect the source/)).toBeVisible();
     expect(screen.getAllByText(/Admitted: Not reported/)).toHaveLength(4);
     expect(await screen.findByText(/No received events match/)).toBeVisible();
@@ -54,10 +68,44 @@ describe('Received Insights events', () => {
     mount();
     expect(await screen.findByRole('table', { name: 'Events received by Insights' })).toBeVisible();
     expect(screen.getAllByRole('row')).toHaveLength(rows.length + 1);
-    expect(screen.getByRole('columnheader', { name: 'Received' })).toBeVisible();
-    expect(screen.getByRole('columnheader', { name: 'Event time' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Activity' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'When' })).toBeVisible();
     expect(screen.getByRole('option', { name: 'new provider event' })).toBeVisible();
     expect(getInsightEvents).toHaveBeenCalledWith('product', 'project', expect.any(String), expect.any(String), undefined, undefined, undefined, expect.any(AbortSignal));
+  });
+
+  it('shows a readable pipeline outcome, commit and safe CI link', async () => {
+    vi.mocked(getInsightEvents).mockResolvedValue({ ...response, items: [{ ...rows[0],
+      event_type: 'pipeline_run', title: 'pipeline-record', record_id: 'pipeline-record', native_id: '125',
+      status: 'success', source_system: 'gitlab', source_commit: 'b507335c6f11057c25449d03a94d22e4053eafc5',
+      url: 'https://gitlab.example/coach/-/pipelines/125',
+    }] });
+    mount();
+    expect(await screen.findByText('CI pipeline #125')).toBeVisible();
+    expect(screen.getByText('Passed')).toBeVisible();
+    expect(screen.getByText('Commit b507335c')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open in GitLab ↗' })).toHaveAttribute('href', 'https://gitlab.example/coach/-/pipelines/125');
+    expect(screen.getByText('Record: pipeline-record')).not.toBeVisible();
+  });
+
+  it('does not render unsafe source links', async () => {
+    vi.mocked(getInsightEvents).mockResolvedValue({ ...response, items: [{ ...rows[0], url: 'javascript:alert(1)' }] });
+    mount();
+    await screen.findByRole('table');
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('waits for a slow event read before scheduling the next refresh', async () => {
+    vi.useFakeTimers();
+    let finish!: (value: typeof response) => void;
+    vi.mocked(getInsightEvents).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(getInsightEvents).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(getInsightEvents).mock.calls[0][7]?.aborted).toBe(false);
+    await act(async () => { finish(response); await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(getInsightEvents).toHaveBeenCalledTimes(2);
   });
 
   it('sends filters and resets pagination when the source changes', async () => {
@@ -79,7 +127,7 @@ describe('Received Insights events', () => {
     view.unmount();
     vi.mocked(getInsightEvents).mockRejectedValue({ status: 503 });
     mount();
-    expect(await screen.findByRole('alert')).toHaveTextContent('reader is currently unavailable');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Events are temporarily unavailable');
     expect(screen.queryByText(/No received events match/)).not.toBeInTheDocument();
   });
 });

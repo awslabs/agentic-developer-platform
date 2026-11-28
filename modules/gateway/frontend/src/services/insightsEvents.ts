@@ -17,6 +17,8 @@ export interface InsightEvent {
   event_type: string; event_time: string | null; received_at: string;
   title: string; status: string | null; record_id: string; record_revision: string;
   receipt_id: string; stage: 'admitted' | 'stored'; dependencies: string[];
+  native_id?: string; native_number?: string; deployment_id?: string;
+  source_commit?: string; environment?: string; url?: string;
   story_ref?: StoryTrace['subject_ref'];
 }
 
@@ -67,6 +69,7 @@ export async function getInsightEvents(productId: string, projectId: string, sta
       ['id', 'tenant_id', 'source_connection_id', 'source_system', 'event_type', 'received_at', 'title', 'record_id', 'record_revision', 'receipt_id'].every(key => typeof row[key as keyof InsightEvent] === 'string') &&
       (row.event_time === null || typeof row.event_time === 'string') && (row.status === null || typeof row.status === 'string') &&
       (row.source_scope === null || typeof row.source_scope === 'string') && ['admitted', 'stored'].includes(row.stage) &&
+      ['native_id', 'native_number', 'deployment_id', 'source_commit', 'environment', 'url'].every(key => row[key as keyof InsightEvent] === undefined || typeof row[key as keyof InsightEvent] === 'string') &&
       (row.story_ref === undefined || row.event_type === 'story_issue' &&
         row.story_ref.source_connection_id === row.source_connection_id &&
         row.story_ref.source_system === row.source_system && ['github', 'gitlab'].includes(row.story_ref.source_system) &&
