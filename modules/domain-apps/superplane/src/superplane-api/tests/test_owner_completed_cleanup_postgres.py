@@ -252,8 +252,9 @@ async def test_owner_resolves_interrupted_failed_prejoin_step(
 
 @pytest.mark.parametrize("nebius_run", ["aws-native"], indirect=True)
 @pytest.mark.parametrize("receipt", [True, False, "earlier"])
+@pytest.mark.parametrize("cancelled_prefix", [False, True, "unfinished-finalize"])
 async def test_joined_history_uses_real_operator_gateway_receipt(
-    nebius_run, monkeypatch, receipt
+    nebius_run, monkeypatch, receipt, cancelled_prefix
 ):
     from app.services.nebius_execution import gateway_command
     from types import SimpleNamespace
@@ -270,13 +271,26 @@ async def test_joined_history_uses_real_operator_gateway_receipt(
             "finalize-node",
         ):
             await c.invoke(f"{action}-{i}")
+    if cancelled_prefix == "unfinished-finalize":
+        # Simulate interruption after provider completion, before outcome commit.
+        async with c.connections.connect() as connection:
+            await connection.execute(
+                "UPDATE harness_provider_call_intent SET stage='intended',outcome=NULL "
+                "WHERE operation_id=$1 AND operation_kind='finalize-node-1'",
+                c.operation_id,
+            )
     c.down_status = "FAILED"
     monkeypatch.setattr(
         nebius_execution,
         "reconcile_failed_step",
         AsyncMock(return_value=(False, False)),
     )
-    await c.invoke("down")
+    if cancelled_prefix:
+        # The operator removed compute after setup stopped. No synthetic down
+        # call may be inserted to turn the confirmed prefix into a complete plan.
+        c.cloud.exists = False
+    else:
+        await c.invoke("down")
     c.kube.nodes.clear()
     c.cloud.activations.clear()
     c.cloud.managed.clear()

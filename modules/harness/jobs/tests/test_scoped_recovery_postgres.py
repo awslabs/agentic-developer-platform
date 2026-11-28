@@ -378,3 +378,56 @@ async def test_claim_expiring_during_inventory_cannot_settle(connection):
         )
         is None
     )
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_only_cancelled_prefix_prepares_inventory(connection, cancelled):
+    from .test_recovery_postgres import _derive_step_key, _plan_operation
+
+    record, lease = await _plan_operation(
+        OperationStore(),
+        connection,
+        steps=[
+            dict(
+                step_id="step-1", provider="prov", operation_kind="create", target="t1"
+            ),
+            dict(
+                step_id="step-2", provider="prov", operation_kind="create", target="t2"
+            ),
+        ],
+    )
+    await record_intent(
+        connection,
+        lease,
+        idempotency_key=await _derive_step_key(record, "step-1"),
+        provider="prov",
+        operation_kind="create",
+        target="t1",
+    )
+    await connection.execute(
+        "UPDATE harness_operation_leases "
+        "SET expires_at=clock_timestamp()-interval '1 second' "
+        "WHERE operation_id=$1",
+        record.operation_id,
+    )
+    if cancelled:
+        await connection.execute(
+            "UPDATE harness_operations SET cancel_requested_at=clock_timestamp() "
+            "WHERE operation_id=$1",
+            record.operation_id,
+        )
+    prepared = []
+
+    async def prepare(claim, calls):
+        assert not connection.is_in_transaction()
+        prepared.append(claim.operation_id)
+        return True
+
+    report = await sweep_scoped_expired_leases(
+        connection,
+        principal=principal(org="org-a", workspace="ws-1"),
+        observe_call=_succeeded,
+        prepare_settlement=prepare,
+    )
+    assert prepared == ([record.operation_id] if cancelled else [])
+    assert report.results[0].action == ("cancelled" if cancelled else "retried")
