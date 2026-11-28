@@ -10,7 +10,7 @@ per deployment; subsequent releases use the same workflow.
 |---|---|---|
 | Dev Box | Stopped test box → Start → published host-key enrollment when needed → Crew target → native Crew dashboard reply → normal owner SSH and managed Codex reply; ADP CLI present | Stop the same generation, verify EC2 stopped and model receipts; retain workspace |
 | Tools | Canonical `adp mcp` discovery, Search with sources, Answer with citations, Browser content/inspection/link navigation | Close original Browser/executions; independently read provider termination |
-| GitLab | New test issue → actual `@agent-aidlc` invocation → four published, digest-bound inception approvals → Product-bound flow acceptance → Developer and Reviewer execution → verified MR merge → independent merged-file/diff checks → native human evaluation gate | Close test issue and archive completed flow; retain planner artifacts and delivery evidence |
+| GitLab | New test issue → actual `@agent-aidlc` invocation with EKS worker/image/exit proof → four published, digest-bound inception approvals → Product-bound flow acceptance → Developer and Reviewer execution → verified MR merge → independent merged-file/diff checks → native human evaluation gate | Close test issue and archive completed flow; retain planner artifacts and delivery evidence |
 
 The GitLab task adds one run-specific JSON file with independently specified
 content. It tests the delivery mechanism without executing agent-generated code
@@ -48,13 +48,26 @@ OIDC convention. Do not supply credentials in dispatch inputs.
    connections and worker readiness through normal setup. Grant finite Project and
    user limits that cover inception as well as delivery. The workflow never raises
    those limits; `max_spend_usd` is the additional accepted *delivery-flow* ceiling.
+   Configure the actual EKS cluster, namespace, worker service account, ScaledJob
+   and agent authority table. The first planner's two-way invocation/Pod binding,
+   image digest, exit and Job completion are captured before its first approval,
+   while the short-lived completed Job still exists. Developer/Reviewer history
+   proves subsequent delivery; the workflow does not claim a Pod trace for every
+   later worker.
 4. Supply stable HTTPS fixture pages containing public text and one ordinary link
    for ADP Browser. Select bounded Search/Answer queries. Do not use a customer
    dashboard, login page, private document or a page that requires a challenge.
+   Enable Search, Answer, Browser start/inspect/step/close through normal tenant,
+   team and owner tool controls. Preflight checks each capability's effective
+   `/auth/tools/access` readiness before paid calls; installation or discovery
+   alone does not establish permission to navigate.
 5. Use a private, versioned S3 bucket for `deployment-live/*` journals. The scoped
    role needs Get/PutObject and prefix-limited ListBucket, read access to the exact
-   test login secret, and the selected artifact/provider read APIs (EC2, Lambda,
-   EKS and the Browser operations table/AgentCore session). It does not need IAM
+   test login secret, and the selected artifact/provider read APIs (EC2, ECR,
+   Lambda, EKS, AgentCore gateway/targets/session, and the exact Tools execution,
+   Browser operations and agent authority DynamoDB tables). Configure the test
+   user's actual nonempty Tools team ID; it binds provider/store ownership.
+   It does not need IAM
    writes, account teardown, `ssm:SendCommand`, broad secrets access or admin tokens.
    Owner SSH receives short-lived permissions from the deployed Dev Box service.
 6. Put the reviewed configuration in the protected environment secret
@@ -63,7 +76,10 @@ OIDC convention. Do not supply credentials in dispatch inputs.
 
 The runner needs Python 3.12, Bash, Git, `jq`, AWS CLI v2, OpenSSH, OpenSSL, Session
 Manager plugin, `kubectl`, and GitLab CLI **1.125.0 or newer**. Python dependencies and Chromium
-are installed by the workflow. `preflight` catches missing host dependencies.
+are installed by the workflow. Required host dependencies and the minimum `glab`
+version are checked before target role assumption, and again before AWS/auth in
+local runs. Only selected-suite clients and configured provenance clients are
+required.
 The runner also needs network access to the deployed API, native GitLab, Crew,
 and the AWS/provider endpoints. OIDC credentials are always checked against the
 configured account before runtime work.
@@ -74,8 +90,17 @@ configured account before runtime work.
 these can differ. The workflow accepts only test-source commits already on main.
 On recovery it requires exactly the original source and configuration hash.
 
+Each suite requires its relevant components; a gateway-only receipt cannot
+qualify another runtime. The configuration uses these exact module names:
+
+| Suite | Required provenance components |
+|---|---|
+| Dev Box | `gateway` (Kubernetes), `devbox-image` (AMI) |
+| Tools | `gateway`, `tools-facade`, `tools-browser` (Kubernetes), `tools-shared` (Lambda) |
+| GitLab | `gateway` (Kubernetes), `agent-worker` (ECR) |
+
 Each selected module is read live (digest-pinned Kubernetes deployment, Lambda
-image/code hash, or qualified AMI). Its exact artifact is compared with the
+image/code hash, ECR digest, or qualified AMI). Its exact artifact is compared with the
 configuration and a versioned private compatibility receipt. Normalize the
 canonical installer's reviewed artifact/fingerprint evidence into this small
 receipt, retaining its original evidence references in the private object:
@@ -93,7 +118,12 @@ receipt, retaining its original evidence references in the private object:
 
 Do not invent a compatibility receipt from image tags. Retained artifacts may
 come from older source only when canonical input/fingerprint verification proves
-compatibility. Tests record the actual source/artifact and proof hash.
+compatibility. Tests record the actual source/artifact and proof hash. Dev Box compares the
+started instance's actual AMI. Tools checks facade → AgentCore target → shared
+Lambda and Browser execution-store bindings. GitLab compares the initial
+planner's actual EKS worker image with the qualified ECR artifact. Worker Pod
+specs must use that digest-pinned image and the normal shared ScaledJob template
+without a `JOB_NAME` override.
 The tracked `.adp-deploy-state.json` is historical source data and is never read
 as current deployment state. Use the target's actual release-install/upgrade
 receipts and runtime readback when preparing its private configuration.
@@ -139,8 +169,15 @@ gh workflow run deployment-live-tests.yml --ref main \
   another gate or issue another prompt.
 - `continue` can answer **unattempted** GitLab stage decisions and finish that
   same flow within its original bounds. It never creates a new issue/flow or
-  retries an attempted mutation with an uncertain response. For Dev Box/Tools it
-  only observes the original acceptance and performs cleanup.
+  replays a paid trigger. Lost GitLab gate/archive replies require exact recorded
+  plan, gate, reason/time or archive readback. For Dev Box/Tools it observes the
+  original acceptance and performs cleanup. A lost Stop response can use the
+  existing canonical POST with the **same** owner, box, action, body and
+  idempotency key to recover its receipt; the server checks replay before state
+  changes. It never submits Start in a restored mode or selects a replacement key.
+  Tools closing/pending responses are polled by the exact owned execution store,
+  requiring both `closed` and `cleanup_status=confirmed`. Unknown model/UI output
+  remains incomplete when no safe readback is available.
 - `cleanup` acts on recorded test fixtures only. Dev Box stops, Tools closes, and
   completed GitLab flows archive. An active/failed GitLab flow is left bounded by
   its accepted expiry/cap and reported `cleanup_pending` for canonical owner
@@ -152,6 +189,29 @@ canonical CLI's operation record, mirrored before its provider request. Restore
 and reconcile original IDs after loss; do not issue a replacement operation to
 hide uncertainty. A mutated target, owner, source, artifact or config stops
 recovery until the discrepancy is understood.
+
+GitLab approvals require the original expiry, explicit human evaluation and the
+exact bounded story description, then read back the published story before flow
+acceptance. Merely mentioning the output filename somewhere in a plan cannot
+pass. Acceptance preserves the reviewed draft and verifies the canonical next
+plan version: its exact human decision, granted principal/content stamps, and
+unchanged graph/scope/bounds. Delivery and evaluation use that granted version's
+new hash, including recovery after a lost acceptance response. Model-producing inception stages require completed invocations and recorded
+UsageLog cost/call/token totals. When run-cap reservation data is exposed, it must
+show zero outstanding reservations; when the optional display is absent, the
+report states that reservation visibility is unavailable and makes no settlement
+claim for it. The accepted delivery flow still requires its enforced budget to
+have no unresolved reservations. The host's publication/registration-only stages are checked for
+completion separately; missing model fields there are not reported as measured
+zero. Tools verifies all tracked Search/Answer operations settled and provider
+cleanup; this is not a reconciliation of the provider invoice.
+
+GitLab OAuth cleanup uses strict remote revocation. If it cannot be confirmed,
+the run fails and retains only the isolated private runner credential directory
+for immediate recovery; that directory is never uploaded to S3/evidence. It is
+not durable across ephemeral-runner loss. The test owner must then use GitLab's
+**Authorized Applications** to revoke the dedicated ADP CLI authorization. A
+successful local file deletion or CLI logout exit code is not revocation proof.
 
 The implementation is offline-tested. A deployment is qualified only after its
 actual dispatched suites pass, independent checks pass, and cleanup/usage settle.

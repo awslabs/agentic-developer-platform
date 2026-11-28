@@ -21,6 +21,7 @@ def main(argv=None):
     result = {"suite": args.suite, "mode": args.mode, "status": "failed", "cleanup": "not_started"}
     context = scenario = None
     cleanup_failure = None
+    preserve_private_credentials = False
     try:
         target = json.loads(os.environ.pop("ADP_LIVE_TARGET_JSON"))
         context = Context(target, args.directory, args.qualification, args.release_sha, mode=args.mode, suite=args.suite)
@@ -83,7 +84,8 @@ def main(argv=None):
             try:
                 scenario.logout()
             except Exception:
-                result["credential_cleanup"] = "pending"
+                preserve_private_credentials = True
+                result["credential_cleanup"] = "pending_private_runner_container_retained"
                 result["status"] = "failed"
         if context:
             try:
@@ -92,7 +94,8 @@ def main(argv=None):
                 result["status"], result["journal_failure"] = "failed", "final_journal_write_failed"
         # Also remove an isolated login created by a partially failed Context.
         # Credentials, SSH keys and grant URLs never enter the evidence directory.
-        shutil.rmtree(args.directory.parent / (args.suite + "-auth"), ignore_errors=True)
+        if not preserve_private_credentials:
+            shutil.rmtree(args.directory.parent / (args.suite + "-auth"), ignore_errors=True)
         save(args.directory / "summary.json", result)
         print(json.dumps(result, sort_keys=True))
         if os.environ.get("GITHUB_STEP_SUMMARY"):

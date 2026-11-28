@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from .common import Journal, Refused, ROOT
-from .gitlab import Gitlab, artifact_digest, validate_proposal, validate_stage
+from .gitlab import Gitlab, artifact_digest, fixture_task, validate_proposal, validate_stage
 from .tools import Tools, unique
 
 
@@ -89,17 +89,26 @@ def test_changed_arguments_do_not_reuse_an_operation_receipt(tmp_path):
         j.once("note", {"body": "two"}, lambda: pytest.fail("must not send"))
 
 
+BOUNDS = {"max_spend_usd": "2.00", "expires_at": "2030-01-01T00:00:00Z"}
+
+
+def fixture_story():
+    return {"key": "story", "title": "Qualification", "repository": "group/test", "depends_on": [],
+            "description": fixture_task("qualification/live-1.json")}
+
+
 def fixture_plan():
     config = {"repository": "group/test", "instance": "https://gitlab.example.test",
               "gitlab_project_id": 1, "product_id": "product", "project_id": "project",
               "max_spend_usd": "2.00", "max_attempts_per_node": 3}
     connection = {"provider": "gitlab", "instance": config["instance"], "project_id": 1}
-    story = {"kind": "story", "delivery_mode": "code_only", "evidence_expectations": ["verified-merge"],
+    story = {"address": "flow/epic/wave/story", "title": "Qualification", "issue_ref": "2", "kind": "story", "delivery_mode": "code_only", "evidence_expectations": ["verified-merge"],
              "executor": {"persona": "agent-codex-developer"}, "repository_identity": "group/test",
              "provider_repository_id": 1, "repository_connection": connection}
-    evaluation = {**story, "kind": "eval"}
+    evaluation = {**story, "kind": "eval", "address": "flow/epic/wave/eval"}
     document = {"product_id": "product", "project_id": "project", "nodes": [story, evaluation],
-                "proposed_execution_policy": {"allowed_actions": ["develop", "review", "repair", "merge"],
+                "proposed_execution_policy": {"expires_at": BOUNDS["expires_at"],
+                    "evaluation_acceptance": {evaluation["address"]: "human"}, "allowed_actions": ["develop", "review", "repair", "merge"],
                     "repository_ids": ["group/test"], "environment_connection_ids": [],
                     "limits": {"max_spend_usd": "2.00", "max_attempts_per_node": 3}}}
     return config, document
@@ -122,12 +131,12 @@ def test_planner_cannot_expand_fixture_execution(change):
     else:
         plan["nodes"].append(copy.deepcopy(plan["nodes"][0]))
     with pytest.raises(Refused):
-        validate_proposal(plan, config, "qualification/live-1.json")
+        validate_proposal(plan, config, "qualification/live-1.json", BOUNDS, fixture_story())
 
 
 def test_valid_native_code_only_plan():
     config, plan = fixture_plan()
-    validate_proposal(plan, config, "qualification/live-1.json")
+    validate_proposal(plan, config, "qualification/live-1.json", BOUNDS, fixture_story())
 
 
 @pytest.mark.parametrize("changed", ["questions", "bounds", "scope"])
@@ -295,3 +304,63 @@ def test_observation_does_not_pass_previous_acceptance_with_pending_cleanup(tmp_
                        "--release-sha", "1" * 40, "--directory", str(tmp_path / "report")])
     assert result == 1
     assert json.loads((tmp_path / "report/summary.json").read_text())["failure"] == "original_acceptance_cleanup_pending"
+
+
+@pytest.mark.parametrize("suite,missing,provenance", [
+    ("devbox", "openssl", []),
+    ("devbox", "ssh", []),
+    ("devbox", "ssh-keygen", []),
+    ("devbox", "session-manager-plugin", []),
+    ("tools", "kubectl", [{"kind": "kubernetes"}]),
+    ("gitlab", "glab", []),
+    ("tools", "jq", []),
+])
+def test_required_tools_fail_before_any_cloud_or_login(suite, missing, provenance, tmp_path, monkeypatch):
+    from . import common
+    import boto3
+    target = json.loads((ROOT / "tests/e2e/deployment_live/target.example.json").read_text())
+    target["provenance"] = provenance
+    monkeypatch.setattr(common.shutil, "which", lambda name: None if name == missing else "/example/bin/" + name)
+    monkeypatch.setattr(boto3, "Session", lambda **_: pytest.fail("dependency failure must precede AWS/auth"))
+    with pytest.raises(Refused, match="runner_dependency_missing_" + missing.replace("-", "_")):
+        common.Context(target, tmp_path / "evidence", "live-1", "1" * 40, mode="run", suite=suite)
+    assert not (tmp_path / "evidence").exists()
+
+
+@pytest.mark.parametrize("version,allowed", [
+    ("glab 1.124.9 (example)", False),
+    ("unparseable version", False),
+    ("glab 1.125.0 (example)", True),
+    ("glab version 2.0.0", True),
+])
+def test_glab_minimum_is_checked_locally_without_update_or_prompt(version, allowed, monkeypatch):
+    from . import common
+    monkeypatch.setattr(common.shutil, "which", lambda name: "/example/bin/" + name)
+    calls = []
+
+    def fake_command(argv, *, env, timeout):
+        calls.append(argv)
+        assert env["GLAB_CHECK_UPDATE"] == "false" and env["GLAB_PROMPT_DISABLED"] == "true"
+        assert timeout == 10
+        return version.encode()
+
+    monkeypatch.setattr(common, "command", fake_command)
+    if allowed:
+        common.validate_dependencies({"provenance": []}, "gitlab")
+    else:
+        with pytest.raises(Refused, match="runner_glab_version_unsupported"):
+            common.validate_dependencies({"provenance": []}, "gitlab")
+    assert calls == [["glab", "version"]]
+
+
+def test_tools_only_without_kubernetes_does_not_require_unselected_clients(monkeypatch):
+    from . import common
+    checked = []
+
+    def installed(name):
+        checked.append(name)
+        return "/example/bin/" + name if name in {"aws", "bash", "git", "jq"} else None
+
+    monkeypatch.setattr(common.shutil, "which", installed)
+    common.validate_dependencies({"provenance": [{"kind": "lambda"}]}, "tools")
+    assert set(checked) == {"aws", "bash", "git", "jq"}

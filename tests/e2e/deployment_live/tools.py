@@ -46,7 +46,11 @@ class Tools:
         texts = [item["text"] for item in response.get("content", []) if item.get("type") == "text"]
         require(len(texts) == 1, "mcp_receipt_missing")
         value = json.loads(texts[0])
-        require(not response.get("isError") or value.get("status") in {"pending", "unknown"}, "mcp_tool_refused")
+        pending_close = (name == "adp___execution_close" and value.get("execution_id")
+                         and value.get("state") in {"closing", "closed"}
+                         and value.get("cleanup_status") in {"pending", "unknown", "confirmed"})
+        require(not response.get("isError") or value.get("status") in {"pending", "unknown"} or pending_close,
+                "mcp_tool_refused")
         return value
 
     def settled(self, receipt):
@@ -109,12 +113,51 @@ class Tools:
         return json.loads(content)
 
     def preflight(self):
+        access = self.c.api.request("GET", "/auth/tools/access")
+        owner = self.c.target["owner"]
+        require(access.get("tenant_id") == owner["org_id"] and access.get("user_id") == owner["user_id"]
+                and access.get("team_id") == self.config["team_id"], "tools_access_owner_changed")
+        tools = {item["name"]: item for item in access["tools"]}
+        for name in ("websearch.search", "websearch.answer", "browser.start", "browser.inspect", "browser.step", "browser.close"):
+            require(tools.get(name, {}).get("ready") is True, "tool_not_ready_" + name.replace(".", "_"))
+        self.runtime_bindings()
         listing = self.client.request("tools/list")
         required = {"websearch___search", "websearch___answer", "browser___start", "browser___inspect",
                     "browser___step", "browser___close", "adp___operation_status", "adp___artifact_read",
                     "adp___execution_close", "adp___operation_retry"}
         require(required <= {tool["name"] for tool in listing["tools"]}, "required_mcp_tools_not_advertised")
         self.c.journal.record("tools.discovery", {"version": self.client.version, "required": sorted(required)})
+
+    def runtime_bindings(self):
+        components = {c["module"]: c for c in self.c.target["provenance"]}
+        control = self.c.client("bedrock-agentcore-control")
+        gateway = control.get_gateway(gatewayIdentifier=self.config["agentcore_gateway_id"])
+        require(gateway["status"] == "READY", "tools_gateway_not_ready")
+        facade = components["tools-facade"]
+        deployment = self.c.kube(facade["cluster"], facade["namespace"], "deployment", facade["id"])
+        container = next(c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == facade["container"])
+        env = {v["name"]: v.get("value") for v in container.get("env", [])}
+        require(env.get("ADP_TOOLS_AGENTCORE_URL") == gateway["gatewayUrl"]
+                and env.get("ADP_TOOLS_EXECUTION_TABLE") == self.config["facade_execution_table"],
+                "tools_facade_runtime_binding_changed")
+        shared = self.c.client("lambda").get_function(FunctionName=components["tools-shared"]["id"])
+        require(shared["Configuration"]["Environment"]["Variables"]["BROWSER_OPERATIONS_TABLE"]
+                == self.config["browser_operations_table"], "tools_shared_store_binding_changed")
+        require(set(self.config["agentcore_targets"]) == {"websearch", "browser"}, "tools_target_selection_incomplete")
+        for name, identifier in self.config["agentcore_targets"].items():
+            target = control.get_gateway_target(gatewayIdentifier=self.config["agentcore_gateway_id"], targetId=identifier)
+            require(target["status"] == "READY" and target["targetId"] == identifier
+                    and target["name"] == name
+                    and target["targetConfiguration"]["mcp"]["lambda"]["lambdaArn"] == shared["Configuration"]["FunctionArn"],
+                    "tools_provider_target_changed")
+        browser = components["tools-browser"]
+        deployment = self.c.kube(browser["cluster"], browser["namespace"], "deployment", browser["id"])
+        container = next(c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == browser["container"])
+        env = {v["name"]: v.get("value") for v in container.get("env", [])}
+        require(env.get("BROWSER_OPERATIONS_TABLE") == self.config["browser_operations_table"],
+                "tools_browser_store_binding_changed")
+        self.c.journal.record("tools.runtime_bindings", {"facade_to_gateway": True,
+            "gateway_to_shared_lambda": True, "browser_to_execution_store": True})
 
     def run(self):
         search = self.call("websearch___search", {"query": self.config["search_query"]}, "search")
@@ -143,6 +186,38 @@ class Tools:
         self.c.journal.record("tools.assertions", {"search_sources": True, "answer_sources": True,
                                "browser_content_and_navigation": True, "authenticated_browser_login": "not_supported_by_mcp"})
 
+    def execution_closed(self, receipt, tool):
+        execution = receipt["execution_id"]
+        row = self.c.client("dynamodb").get_item(TableName=self.config["facade_execution_table"],
+            Key={"execution_id": {"S": execution}}, ConsistentRead=True).get("Item", {})
+        owner = self.c.target["owner"]
+        require(all(row.get(key, {}).get("S") == value for key, value in {
+            "execution_id": execution, "tenant_id": owner["org_id"], "owner_id": owner["user_id"],
+            "team_id": self.config["team_id"], "binding": "human", "tool": tool,
+        }.items()), "original_tool_execution_owner_changed")
+        if row.get("state", {}).get("S") != "closed" or row.get("cleanup_status", {}).get("S") != "confirmed":
+            return None
+        if tool in {"websearch___search", "websearch___answer"}:
+            require(row.get("cleanup_evidence", {}).get("S") == "all_operations_settled"
+                    and row.get("operation_tracking", {}).get("S") == "1"
+                    and int(row.get("accepted_operations", {}).get("N", "0")) > 0
+                    and row.get("unresolved_operations", {}).get("N") == "0", "tool_operations_not_settled")
+        else:
+            require(row.get("cleanup_evidence", {}).get("S") == "provider_terminated", "tool_provider_not_terminated")
+        return {"execution_id": execution, "state": "closed", "cleanup_status": "confirmed",
+                "cleanup_evidence": row["cleanup_evidence"]["S"]}
+
+    def close_execution(self, stage, receipt, tool):
+        def readback(_=None):
+            return poll(lambda: self.execution_closed(receipt, tool), seconds=180, interval=5)
+        self.c.journal.once("tools.close_execution." + stage,
+            {"ref": receipt["operation_ref"], "execution_id": receipt["execution_id"], "tool": tool},
+            lambda: self.read("adp___execution_close", {"operation_ref": receipt["operation_ref"]}),
+            reconcile=readback)
+        # Pending close responses and lost replies both reattach to this exact
+        # execution's owner-bound store. They never send another close/prompt.
+        self.c.journal.record("tools." + stage + ".closed", readback())
+
     def cleanup(self):
         state = self.c.journal.value
         for stage, name, args in (
@@ -160,16 +235,13 @@ class Tools:
             closed = self.call("browser___close", binding, "browser_close")
             require(any(item.get("termination_confirmed") is True for item in objects(closed)),
                     "browser_provider_termination_unconfirmed")
-        for stage in ("search", "answer", "browser_start"):
+        for stage, tool in (("search", "websearch___search"), ("answer", "websearch___answer"),
+                            ("browser_start", "browser___start")):
             receipt = state.get("tools." + stage + ".receipt")
             if receipt:
-                value = self.c.journal.once("tools.close_execution." + stage, {"ref": receipt["operation_ref"]},
-                    lambda: self.read("adp___execution_close", {"operation_ref": receipt["operation_ref"]}))
-                require(value.get("status") == "confirmed" or value.get("state") == "closed"
-                        or any(v.get("cleanup_status") == "confirmed" for v in objects(value)),
-                        "tool_execution_close_unconfirmed")
+                self.close_execution(stage, receipt, tool)
         # Independent provider and execution-store readback, using the same owner
-        # partition as GatewayBrowser, verifies actual termination and settlement.
+        # partition as GatewayBrowser, verifies actual termination. Operation settlement is not invoice reconciliation.
         start = state.get("tools.browser_start.receipt")
         if start:
             owner = self.c.target["owner"]

@@ -22,6 +22,12 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[3]
 CLI = ROOT / "modules/gateway/cli"
 SUITES = ("devbox", "tools", "gitlab")
+REQUIRED_PROVENANCE = {
+    "devbox": {"gateway": "kubernetes", "devbox-image": "ami"},
+    "tools": {"gateway": "kubernetes", "tools-facade": "kubernetes",
+              "tools-shared": "lambda", "tools-browser": "kubernetes"},
+    "gitlab": {"gateway": "kubernetes", "agent-worker": "ecr"},
+}
 
 
 class Refused(RuntimeError):
@@ -89,6 +95,7 @@ def config(value):
     require(value["devbox"]["max_lease_minutes"] <= 60, "invalid_devbox_lease_limit")
     require(value["gitlab"].get("dedicated_test_project") is True, "dedicated_gitlab_project_required")
     require(value["devbox"].get("dedicated_test_box") is True, "dedicated_devbox_required")
+    require(isinstance(value["tools"].get("team_id"), str) and value["tools"]["team_id"], "tool_team_identity_required")
     return value
 
 
@@ -96,6 +103,30 @@ def command(argv, *, data=None, timeout=120, env=None):
     result = subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=env)
     require(result.returncode == 0, "subprocess_failed")
     return result.stdout
+
+
+def validate_dependencies(target, suite):
+    """Refuse locally before AWS, owner login, journals or runtime operations.
+
+    Optional tools follow the selected suite and configured provenance probes;
+    a Tools-only run does not require the Dev Box SSH stack or GitLab CLI.
+    """
+    require(suite in SUITES, "invalid_suite")
+    executables = {"bash", "jq", "git", "aws"}
+    if any(component.get("kind") == "kubernetes" for component in target["provenance"]):
+        executables.add("kubectl")
+    if suite == "devbox":
+        executables.update({"openssl", "ssh", "ssh-keygen", "session-manager-plugin"})
+    if suite == "gitlab":
+        executables.add("glab")
+    for name in sorted(executables):
+        require(shutil.which(name), "runner_dependency_missing_" + name.replace("-", "_"))
+    if suite == "gitlab":
+        minimum = module("adp_gitlab_auth").MIN_GLAB
+        environment = {**os.environ, "GLAB_CHECK_UPDATE": "false", "GLAB_PROMPT_DISABLED": "true"}
+        version = command(["glab", "version"], env=environment, timeout=10).decode(errors="replace")
+        match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", version)
+        require(match and tuple(map(int, match.groups())) >= minimum, "runner_glab_version_unsupported")
 
 
 def poll(read, *, seconds, interval=10):
@@ -132,11 +163,16 @@ class Journal:
         require(result.get("VersionId") not in (None, "null"), "journal_bucket_versioning_required")
         self.etag = result["ETag"]
 
-    def once(self, name, request, action, *, project=lambda value: value):
+    def once(self, name, request, action, *, project=lambda value: value, reconcile=None):
         existing = self.value["operations"].get(name)
         if existing:
             require(existing["request_hash"] == digest(request), "operation_binding_changed")
-            require(existing["status"] == "confirmed", "uncertain_operation_requires_readback")
+            if existing["status"] != "confirmed":
+                require(reconcile is not None, "uncertain_operation_requires_readback")
+                result = reconcile(existing)
+                require(result is not None, "uncertain_operation_requires_readback")
+                existing.update(status="confirmed", result=project(result), finished_at=time.time(), reconciled=True)
+                self.flush()
             return existing.get("result")
         entry = {"status": "attempted", "request_hash": digest(request), "started_at": time.time()}
         self.value["operations"][name] = entry
@@ -157,7 +193,7 @@ class Context:
         from botocore.config import Config
 
         self.target, self.directory = config(target), Path(directory)
-        require(all(shutil.which(name) for name in ("bash", "jq", "git", "aws")), "runner_cli_dependency_missing")
+        validate_dependencies(self.target, suite)
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.qualification, self.mode, self.suite = qualification, mode, suite
         require(re.fullmatch(r"live-[0-9]+", qualification), "invalid_qualification_id")
@@ -221,17 +257,35 @@ class Context:
         actual = self.api.request("GET", "/auth/me")
         part = auth["AccessToken"].split(".")[1]
         subject = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["sub"]
-        require(subject == owner["subject"] and actual.get("user_id") in {owner["subject"], owner["user_id"]}
-                and actual.get("org_id") == owner["org_id"],
-                "adp_owner_mismatch")
+        require(subject == owner["subject"] and actual.get("user_id") == subject
+                and actual.get("org_id") == owner["org_id"], "adp_owner_mismatch")
+        # Gate decisions use TokenContext.user_id (SSO subject); Tools stores use
+        # the separately configured internal canonical User.id.
+        self.actor_id = actual["user_id"]
+        self.journal.record("adp.actor_id", self.actor_id)
 
-    def mutate(self, name, path, body=None, *, method="POST", headers=None, project=lambda v: v):
+    def mutate(self, name, path, body=None, *, method="POST", headers=None, project=lambda v: v, reconcile=None):
         return self.journal.once(name, {"method": method, "path": path, "body": body},
-            lambda: self.api.request(method, path, body, extra_headers=headers), project=project)
+            lambda: self.api.request(method, path, body, extra_headers=headers), project=project, reconcile=reconcile)
+
+    def kube(self, cluster, namespace, kind, name):
+        kubeconfig = self.directory.parent / (self.suite + "-" + cluster + "-kubeconfig")
+        if not kubeconfig.exists():
+            command(["aws", "eks", "update-kubeconfig", "--name", cluster,
+                     "--region", self.target["region"], "--kubeconfig", str(kubeconfig)])
+        return json.loads(command(["kubectl", "--kubeconfig", str(kubeconfig), "--request-timeout=20s",
+                                  "-n", namespace, "get", kind, name, "-o", "json"]))
 
     def provenance(self):
+        required = REQUIRED_PROVENANCE[self.suite]
+        components = self.target["provenance"]
+        for name, kind in required.items():
+            require(len([c for c in components if c.get("module") == name and c.get("kind") == kind]) == 1,
+                    "required_suite_provenance_missing_" + name.replace("-", "_"))
         observed = []
-        for component in self.target["provenance"]:
+        for component in components:
+            if component["module"] not in required:
+                continue
             # Read actual immutable AMI/digests, independently of the reviewed compatibility receipt.
             kind = component["kind"]
             if kind == "ami":
@@ -244,11 +298,7 @@ class Context:
                         and row["Configuration"].get("LastUpdateStatus") == "Successful", "lambda_not_ready")
                 actual = row["Code"].get("ResolvedImageUri", row["Configuration"].get("CodeSha256"))
             elif kind == "kubernetes":
-                kubeconfig = self.directory.parent / (self.suite + "-kubeconfig")
-                command(["aws", "eks", "update-kubeconfig", "--name", component["cluster"],
-                         "--region", self.target["region"], "--kubeconfig", str(kubeconfig)])
-                row = json.loads(command(["kubectl", "--kubeconfig", str(kubeconfig), "-n", component["namespace"],
-                                          "get", "deployment", component["id"], "-o", "json"]))
+                row = self.kube(component["cluster"], component["namespace"], "deployment", component["id"])
                 container = next(c for c in row["spec"]["template"]["spec"]["containers"] if c["name"] == component["container"])
                 actual = container["image"]
                 require("@sha256:" in actual, "deployment_image_must_be_digest_pinned")
@@ -256,6 +306,14 @@ class Context:
                 require(replicas > 0 and row["status"].get("observedGeneration") == row["metadata"]["generation"]
                         and all(row["status"].get(k) == replicas for k in ("availableReplicas", "updatedReplicas", "readyReplicas"))
                         and row["status"].get("unavailableReplicas", 0) == 0, "deployment_rollout_incomplete")
+            elif kind == "ecr":
+                fingerprint = component["artifact"].rsplit("@", 1)[-1]
+                require(re.fullmatch(r"sha256:[0-9a-f]{64}", fingerprint), "worker_image_digest_required")
+                row = self.client("ecr").describe_images(repositoryName=component["id"],
+                    imageIds=[{"imageDigest": fingerprint}])["imageDetails"]
+                require(len(row) == 1 and row[0]["imageDigest"] == fingerprint, "worker_image_unavailable")
+                actual = (self.target["account_id"] + ".dkr.ecr." + self.target["region"] + ".amazonaws.com/"
+                          + component["id"] + "@" + fingerprint)
             else:
                 raise Refused("unsupported_provenance_probe")
             require(actual == component["artifact"], "deployed_artifact_changed")

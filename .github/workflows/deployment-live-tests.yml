@@ -52,6 +52,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Validate source and dispatch before credentials
         id: inputs
         env:
@@ -93,6 +94,21 @@ jobs:
         run: |
           python -m pip install -r tests/e2e/deployment_live/requirements.txt
           python -m playwright install chromium
+      - name: Validate runner dependencies before target credentials
+        if: steps.inputs.outputs.selected == 'true'
+        env:
+          ADP_LIVE_TARGET_JSON: ${{ secrets.ADP_LIVE_TARGET_JSON }}
+          LIVE_SUITE: ${{ matrix.suite }}
+        run: |
+          python -c 'import json, os; from tests.e2e.deployment_live.common import config, validate_dependencies; validate_dependencies(config(json.loads(os.environ["ADP_LIVE_TARGET_JSON"])), os.environ["LIVE_SUITE"])'
+      - name: Preserve runner identity for private CI evidence
+        if: steps.inputs.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          test -n "$AWS_ROLE_ARN"
+          test -f "$AWS_WEB_IDENTITY_TOKEN_FILE"
+          printf 'CI_EVIDENCE_RUNNER_ROLE_ARN=%s\n' "$AWS_ROLE_ARN" >> "$GITHUB_ENV"
+          printf 'CI_EVIDENCE_RUNNER_TOKEN_FILE=%s\n' "$AWS_WEB_IDENTITY_TOKEN_FILE" >> "$GITHUB_ENV"
       - name: Assume protected target identity
         if: steps.inputs.outputs.selected == 'true'
         uses: ./.github/actions/trusted-deployment

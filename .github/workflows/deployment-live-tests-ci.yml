@@ -6,6 +6,13 @@ on:
       - .github/workflows/deployment-live-tests*.yml
       - modules/gateway/cli/adp-mcp.py
       - modules/gateway/cli/adp-devbox.py
+      - modules/gateway/cli/adp_gitlab_auth.py
+      - modules/gateway/src/orchestration/compile.py
+      - modules/gateway/src/orchestration/execution_policy.py
+      - modules/gateway/src/orchestration/controls.py
+      - modules/gateway/src/orchestration/registration.py
+      - modules/gateway/src/orchestration/adapters/github_comments.py
+      - modules/tools/facade/tools_facade/executions.py
       - modules/agent-factory/agent-worker-image/lib/gitlab_aidlc.py
   push:
     branches: [main]
@@ -18,6 +25,10 @@ jobs:
   offline:
     runs-on: arc-runner-org
     timeout-minutes: 10
+    env:
+      AWS_EC2_METADATA_DISABLED: 'true'
+      AWS_CONFIG_FILE: /dev/null
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
     defaults:
       run:
         shell: >-
@@ -29,13 +40,11 @@ jobs:
           bash --noprofile --norc -e -o pipefail {0}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python -m pip install pytest==9.0.3 -r tests/e2e/deployment_live/requirements.txt
       - name: Offline recovery and contract checks
-        env:
-          AWS_EC2_METADATA_DISABLED: 'true'
-          AWS_CONFIG_FILE: /dev/null
-          AWS_SHARED_CREDENTIALS_FILE: /dev/null
-        run: python -m pytest -q tests/e2e/deployment_live/test_contracts.py
+        run: python -m pytest -q tests/e2e/deployment_live

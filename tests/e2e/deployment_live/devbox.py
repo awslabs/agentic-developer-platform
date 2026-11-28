@@ -69,17 +69,31 @@ class Devbox:
             require(box["observed_state"] == "stopped", "test_box_must_start_stopped")
         self.c.journal.record("devbox.generation", box["machine_generation"])
         self.c.journal.record("devbox.initial_state", box["observed_state"])
-        for executable in ("ssh", "ssh-keygen", "aws", "session-manager-plugin"):
-            import shutil
-            require(shutil.which(executable), "devbox_runner_dependency_missing")
-
     def operation(self, action):
         key = self.c.qualification + "-" + action
-        response = self.c.mutate("devbox." + action, self.path + "/" + action,
-                                  headers={"Idempotency-Key": key})
+        require(action in {"start", "stop"}, "unsupported_devbox_lifecycle_action")
+        require(action != "start" or self.c.mode == "run", "start_not_allowed_during_recovery")
+        generation = self.box()["machine_generation"]
+        request = {"desktop_id": self.box_id, "generation": generation, "action": action,
+                   "idempotency_key": key, "body": None}
+
+        def submit():
+            require(self.box()["machine_generation"] == generation, "devbox_generation_changed")
+            return self.c.api.request("POST", self.path + "/" + action, None,
+                                      extra_headers={"Idempotency-Key": key})
+
+        # The canonical route returns the existing receipt for this exact key and
+        # request digest before changing state. Recovery never chooses a new key;
+        # only Stop may use this receipt lookup in a restored workflow.
+        response = self.c.journal.once("devbox." + action, request, submit,
+            reconcile=(lambda _: submit()) if action == "stop" else None)
+        require(response["desktop_id"] == self.box_id, "devbox_operation_identity_changed")
 
         def read():
             result = self.c.api.request("GET", self.path + "/operations/" + response["operation_id"])
+            self.box()
+            require(result["desktop_id"] == self.box_id and result["operation_id"] == response["operation_id"],
+                    "devbox_operation_identity_changed")
             require(result["status"] != "failed", "devbox_operation_failed")
             return result if result["status"] == "succeeded" else None
 
@@ -140,6 +154,12 @@ class Devbox:
             return target if target.get("health") == "ready" else None
 
         target = poll(ready, seconds=600)
+        images = [p for p in self.c.target["provenance"] if p["module"] == "devbox-image" and p["kind"] == "ami"]
+        require(len(images) == 1, "devbox_image_provenance_missing")
+        instance = self.c.client("ec2").describe_instances(InstanceIds=[target["host_instance_ref"]])["Reservations"][0]["Instances"][0]
+        require(instance["InstanceId"] == target["host_instance_ref"] and instance["ImageId"] == images[0]["artifact"],
+                "running_devbox_image_not_qualified")
+        self.c.journal.record("devbox.runtime_image", {"instance_id": instance["InstanceId"], "ami": instance["ImageId"]})
         self.c.journal.record("devbox.target", {"instance": target["host_instance_ref"],
                                                "run_id": target["host_run_id"], "lease": {
                                                    k: target["lease"][k] for k in ("target_kind", "target_ref", "generation")}})
@@ -219,7 +239,14 @@ class Devbox:
     def cleanup(self):
         if "devbox.start" in self.c.journal.value["operations"]:
             box = self.box()
-            if box["observed_state"] != "stopped":
+            if box["observed_state"] == "stopped" and box["desired_state"] != "stopped":
+                # A lost Start reply can leave a still-stopped instance with an
+                # admitted start. Wait for that original transition; don't claim
+                # cleanup while it can subsequently start in the background.
+                poll(lambda: self.box()["observed_state"] == "running"
+                     or self.box()["desired_state"] == "stopped", seconds=600)
+                box = self.box()
+            if box["observed_state"] != "stopped" or "devbox.stop" in self.c.journal.value["operations"]:
                 self.operation("stop")
             poll(lambda: self.box()["observed_state"] == "stopped", seconds=600)
             target = self.c.journal.value.get("devbox.target")
