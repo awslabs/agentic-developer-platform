@@ -22,6 +22,16 @@ repair and reruns all enrolled checks on the final tree. Historical passing
 checks never certify later edits. Delivery choice and optional rescan remain
 unchanged; this adds no reviewer or scan.
 
+A validation tool can lose its response after earlier checks have already
+finished. Recovery accepts the remaining pending call, or the host's explicit
+empty `unknown` outcome, only when a single matching validation-service job has
+an owner-fenced cancelled settlement. Every earlier validation must have its own
+confirmed serial model/tool call and matching completed native job, result and
+artifact digest. Missing, overlapping, unmatched or active work blocks recovery.
+All original tool and job records remain unchanged. A previous timeout stays a
+timeout; cancellation supplies no passing test result. The linked continuation
+must run the enrolled checks again on its final candidate.
+
 ## Reconcile a logged response that hit its output limit
 
 `agentauth.task_logged_response_recovery.reconcile_logged_response` is operator

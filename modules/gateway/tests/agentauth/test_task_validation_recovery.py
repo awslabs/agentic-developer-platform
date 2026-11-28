@@ -264,3 +264,199 @@ async def test_cancelled_validation_evidence_is_rechecked_after_ledger_reads(can
     result = await inspect(cancelled)
     assert result["allowed"] is False
     assert result["blocker"]["code"] == "task_recovery_changed"
+
+
+def empty_unknown(case):
+    case.tool.update(
+        operation_status="unknown",
+        content=None,
+        is_error=False,
+        claimed_at="1970-01-01T00:01:39Z",
+        completed_at="1970-01-01T00:01:59Z",
+    )
+
+
+@pytest.fixture
+def cancelled_after_timeout(cancelled):
+    s = cancelled
+    empty_unknown(s)
+    result = {"check": "regression", "commit": "b" * 40, "status": "failed", "reason": "timeout", "output": "", "exitCode": None}
+    artifact = {
+        "artifact_id": "art_" + OWNER,
+        "content_type": "application/json",
+        "content_sha256": payload_digest(result),
+        "byte_length": len(rfc8785.dumps(result)),
+    }
+    s.prior = {
+        **s.tool,
+        "arrived_at": "TOOL#" + hashlib.sha256(b"call_prior").hexdigest(),
+        "call_id": "call_prior",
+        "turn_id": "prior",
+        "operation_status": "confirmed",
+        "content": rfc8785.dumps({"artifact": artifact, "result": result}).decode(),
+        "claimed_at": "1970-01-01T00:00:49Z",
+        "completed_at": "1970-01-01T00:01:31Z",
+    }
+    s.prior["request_digest"] = payload_digest(
+        {key: s.prior[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
+    )
+    s.prior_model = deepcopy(s.operation)
+    s.prior_model.update(arrived_at="MODEL#prior", turn_id="prior")
+    s.prior_model["responses_response"]["output"][0]["call_id"] = "call_prior"
+    s.prior_job = {
+        **deepcopy(s.job),
+        "arrived_at": "VALIDATION#" + OWNER,
+        "operation_id": OWNER,
+        "phase": "completed",
+        "created_at": 50,
+        "delivered_at": 51,
+        "started_at": 52,
+        "settled_at": 90,
+        "result": result,
+        "result_digest": payload_digest(result),
+    }
+    s.native["validation_operation_count"] = 2
+    original_put = s.put
+
+    def put():
+        original_put()
+        for table, row in (("requests", s.prior), ("requests", s.prior_model), ("validation", s.prior_job)):
+            s.client.put_item(TableName=table, Item=_serialize(row))
+
+    s.put = put
+    s.put()
+    return s
+
+
+async def test_empty_unknown_tool_requires_native_cancelled_settlement(cancelled):
+    empty_unknown(cancelled)
+    cancelled.put()
+    before = inventories(cancelled)
+    assert (await inspect(cancelled))["allowed"] is True
+    assert inventories(cancelled) == before
+    assert cancelled.tool["operation_status"] == "unknown" and cancelled.tool["content"] is None
+
+
+async def test_prior_timeout_and_later_cancelled_check_can_continue_without_claiming_pass(cancelled_after_timeout):
+    s = cancelled_after_timeout
+    before = inventories(s)
+    result = await inspect(s)
+    assert result["allowed"] is True
+    assert result["proof"]["priced_total_usd"] == "2.50"
+    assert inventories(s) == before
+    assert s.prior_job["result"]["status"] == "failed"
+    assert s.job["result"] is None and s.tool["operation_status"] == "unknown"
+    s.budget.settle_admission.assert_not_called()
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+async def test_multiple_prior_checks_require_complete_serial_evidence(cancelled_after_timeout, overlap):
+    s = cancelled_after_timeout
+    operation_id = "10000000-0000-4000-8000-000000000006"
+    content = json.loads(s.prior["content"])
+    content["result"].update(reason="process_failed", exitCode=1)
+    content["artifact"].update(content_sha256=payload_digest(content["result"]), byte_length=len(rfc8785.dumps(content["result"])))
+    prior = {
+        **s.prior,
+        "arrived_at": "TOOL#" + hashlib.sha256(b"call_second").hexdigest(),
+        "call_id": "call_second",
+        "turn_id": "second",
+        "content": rfc8785.dumps(content).decode(),
+        "claimed_at": "1970-01-01T00:01:30Z" if overlap else "1970-01-01T00:01:31Z",
+        "completed_at": "1970-01-01T00:01:38Z",
+    }
+    prior["request_digest"] = payload_digest(
+        {key: prior[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
+    )
+    model = deepcopy(s.prior_model)
+    model.update(arrived_at="MODEL#second", turn_id="second")
+    model["responses_response"]["output"][0]["call_id"] = "call_second"
+    job = {
+        **s.prior_job,
+        "arrived_at": "VALIDATION#" + operation_id,
+        "operation_id": operation_id,
+        "created_at": 92,
+        "delivered_at": 93,
+        "started_at": 94,
+        "settled_at": 97,
+        "result": content["result"],
+        "result_digest": payload_digest(content["result"]),
+    }
+    s.native["validation_operation_count"] = 3
+    s.put()
+    for table, row in (("requests", prior), ("requests", model), ("validation", job)):
+        s.client.put_item(TableName=table, Item=_serialize(row))
+    before = inventories(s)
+    assert (await inspect(s))["allowed"] is not overlap
+    assert inventories(s) == before
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "unknown_content",
+        "unknown_error",
+        "unknown_result",
+        "unknown_time",
+        "unknown_job_predates_call",
+        "missing_unknown_field",
+        "prior_pending",
+        "prior_error",
+        "prior_model",
+        "prior_result",
+        "prior_artifact",
+        "prior_length",
+        "prior_identity",
+        "job_digest",
+        "job_order",
+        "prior_job_predates_call",
+        "tool_order",
+        "missing_job",
+    ],
+)
+async def test_serial_recovery_rejects_ambiguous_or_unbound_evidence(cancelled_after_timeout, fault):
+    s = cancelled_after_timeout
+    if fault == "unknown_content":
+        s.tool["content"] = "{}"
+    elif fault == "unknown_error":
+        s.tool["is_error"] = True
+    elif fault == "unknown_result":
+        s.tool["result"] = None
+    elif fault == "unknown_time":
+        s.tool["completed_at"] = "1970-01-01T00:02:01Z"
+    elif fault == "unknown_job_predates_call":
+        s.tool["claimed_at"] = "1970-01-01T00:01:41Z"
+    elif fault == "missing_unknown_field":
+        del s.tool["content"]
+    elif fault == "prior_pending":
+        s.prior["operation_status"] = "pending"
+    elif fault == "prior_error":
+        s.prior["is_error"] = True
+    elif fault == "prior_model":
+        s.prior_model["responses_response"]["output"][0]["call_id"] = "other"
+    elif fault in {"prior_result", "prior_artifact", "prior_length"}:
+        content = json.loads(s.prior["content"])
+        if fault == "prior_result":
+            content["result"]["status"] = "passed"
+        elif fault == "prior_artifact":
+            content["artifact"]["content_sha256"] = "0" * 64
+        else:
+            content["artifact"]["byte_length"] += 1
+        s.prior["content"] = rfc8785.dumps(content).decode()
+    elif fault == "prior_identity":
+        s.prior["runtime_attempt_id"] = OWNER
+    elif fault == "job_digest":
+        s.prior_job["result_digest"] = "0" * 64
+    elif fault == "job_order":
+        s.prior_job["settled_at"] = 103
+    elif fault == "prior_job_predates_call":
+        s.prior["claimed_at"] = "1970-01-01T00:00:51Z"
+    elif fault == "tool_order":
+        s.prior["completed_at"] = "1970-01-01T00:01:50Z"
+    s.put()
+    if fault == "missing_job":
+        s.client.delete_item(TableName="validation", Key=_serialize({k: s.prior_job[k] for k in ("event_id", "arrived_at")}))
+    before = inventories(s)
+    assert (await inspect(s))["allowed"] is False
+    assert inventories(s) == before
+    s.budget.settle_admission.assert_not_called()
