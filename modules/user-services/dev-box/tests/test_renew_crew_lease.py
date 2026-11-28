@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+from threading import Barrier, Event
 import uuid
 
 import pytest
@@ -84,19 +85,62 @@ def test_untrusted_stale_and_unfunded_allowances_cannot_publish(host, bad):
 
 def test_atomic_publication_never_exposes_partial_json_to_concurrent_readers(host):
     root, _, _ = host
+    # Every round starts with all readers sampling and ends only after every
+    # reader sees the newly published receipt. A fast reader cannot finish its
+    # lifetime before a scheduled writer starts, as a fixed iteration count can.
+    start, sampled, finish = (Barrier(5, timeout=30) for _ in range(3))
+    published, aborted = Event(), Event()
+    path = root / "crew-lease-renewal.json"
+
+    def abort():
+        aborted.set()
+        published.set()
+        for barrier in (start, sampled, finish):
+            barrier.abort()
+
+    def observe():
+        try:
+            return json.loads(path.read_bytes())
+        except FileNotFoundError:
+            return None  # Only before the first atomic publication.
+
     def reader():
         observed = []
-        for _ in range(2000):
-            try:
-                observed.append(json.loads((root / "crew-lease-renewal.json").read_bytes()))
-            except FileNotFoundError:
-                pass
-        return observed
-    with ThreadPoolExecutor(max_workers=5) as executor:
+        try:
+            for index in range(30):
+                start.wait()
+                prior = observe()
+                assert (prior is None) == (index == 0)
+                sampled.wait()  # The writer cannot begin until all readers sampled.
+                while not published.is_set() and not aborted.is_set():
+                    row = observe()
+                    if row is not None:
+                        observed.append(row)
+                if aborted.is_set():
+                    return observed
+                row = observe()
+                assert row is not None and row["lease_expires_at"] == 3000 + index * 1000
+                observed.append(row)
+                finish.wait()
+            return observed
+        except BaseException:
+            abort()
+            raise  # Malformed/partial JSON must fail; only initial absence is allowed.
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
         readers = [executor.submit(reader) for _ in range(4)]
-        for index in range(30):
-            renew(host, id=str(uuid.uuid4()), prepared_at=1500 + index * 1000,
-                  **{"from": 2000 + index * 1000}, expires_at=3000 + index * 1000)
-        seen = [row for future in readers for row in future.result()]
-    assert seen
-    assert all(row["base_lease_expires_at"] == 2000 and row["lease_expires_at"] % 1000 == 0 for row in seen)
+        try:
+            for index in range(30):
+                published.clear()
+                start.wait()
+                sampled.wait()
+                renew(host, id=str(uuid.uuid4()), prepared_at=1500 + index * 1000,
+                      **{"from": 2000 + index * 1000}, expires_at=3000 + index * 1000)
+                published.set()
+                finish.wait()
+            observations = [future.result() for future in readers]
+        finally:
+            abort()  # Release all waiters on a writer/assertion failure, too.
+    expected = {3000 + index * 1000 for index in range(30)}
+    assert all({row["lease_expires_at"] for row in rows} == expected for rows in observations)
+    assert all(row["base_lease_expires_at"] == 2000 for rows in observations for row in rows)
