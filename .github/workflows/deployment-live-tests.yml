@@ -92,8 +92,11 @@ jobs:
       - name: Install test dependencies
         if: steps.inputs.outputs.selected == 'true'
         run: |
+          # Bundled Node needs libatomic before Playwright can install Chromium's libraries.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libatomic1
           python -m pip install -r tests/e2e/deployment_live/requirements.txt
-          python -m playwright install chromium
+          python -m playwright install chromium --with-deps
       - name: Validate runner dependencies before target credentials
         if: steps.inputs.outputs.selected == 'true'
         env:

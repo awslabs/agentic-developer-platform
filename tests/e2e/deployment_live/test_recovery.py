@@ -503,3 +503,19 @@ def test_recorded_model_usage_can_pass_without_optional_run_cap_display():
     assert evidence["usage_evidence"] == "recorded_usage"
     assert evidence["reservation_visibility"] == "unavailable_not_claimed"
     assert evidence["budget_usage"] is None
+
+
+def test_browser_system_dependencies_are_ready_before_target_identity():
+    import shlex
+    import yaml
+    workflow = yaml.load((common.ROOT / ".github/workflows/deployment-live-tests.yml").read_text(), Loader=yaml.BaseLoader)
+    steps = workflow["jobs"]["acceptance"]["steps"]
+    install_index = next(i for i, step in enumerate(steps) if step.get("name") == "Install test dependencies")
+    identity_index = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    assert install_index < identity_index
+    commands = [shlex.split(line) for line in steps[install_index]["run"].splitlines()
+                if line.strip() and not line.lstrip().startswith("#")]
+    atomic = ["sudo", "apt-get", "install", "-y", "--no-install-recommends", "libatomic1"]
+    browser = ["python", "-m", "playwright", "install", "chromium", "--with-deps"]
+    assert commands.index(["sudo", "apt-get", "update"]) < commands.index(atomic) < commands.index(browser)
+    assert all("playwright" not in command for command in commands[:commands.index(atomic)])

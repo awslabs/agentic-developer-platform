@@ -75,8 +75,11 @@ OIDC convention. Do not supply credentials in dispatch inputs.
    values privately. Do not commit a real target configuration.
 
 The runner needs Python 3.12, Bash, Git, `jq`, AWS CLI v2, OpenSSH, OpenSSL, Session
-Manager plugin, `kubectl`, and GitLab CLI **1.125.0 or newer**. Python dependencies and Chromium
-are installed by the workflow. Required host dependencies and the minimum `glab`
+Manager plugin, `kubectl`, and GitLab CLI **1.125.0 or newer**. The ARC runner must
+support the existing `sudo apt-get` setup. Before assuming the target identity,
+the workflow installs `libatomic1` for Playwright's bundled Node, Python
+dependencies, then Chromium with `--with-deps` to install its required system
+libraries. Required host dependencies and the minimum `glab`
 version are checked before target role assumption, and again before AWS/auth in
 local runs. Only selected-suite clients and configured provenance clients are
 required.
