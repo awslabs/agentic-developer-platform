@@ -260,7 +260,12 @@ async function main() {
     await tokenLifecycle.withGitHubTokenRenewal(executeSession);
   }
 }
-main().catch(error => {
+main().catch(async error => {
+  // Admission and snapshot validation precede reporter creation. The worker
+  // streams this adapter's output, so preserve those failures through the same
+  // private, redacted diagnostic channel used after the reporter starts.
+  try { (await shared('failure-report')).writeFailureReport(error); }
+  catch { console.error('[worker] Failure diagnostic could not be persisted'); }
   // Name the failure class so an operator can tell a binding mismatch from a model
   // or tool failure without a debugger. Only the error's own message is printed,
   // bounded and single-line; provider bodies and tokens never reach this path.

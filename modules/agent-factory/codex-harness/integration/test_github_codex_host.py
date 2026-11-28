@@ -15,7 +15,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize("persona,mode", [(p, "success") for p in ["architect", "product", "pm", "intent-refinement"]]
-                         + [("product", "gitlab-context")]
+                         + [("product", "gitlab-context"), ("product", "admission-refused")]
                          + [("operations", m) for m in ["operations-restored", "operations-recovered"]]
                          + [("architect", m) for m in ["steer", "unknown", "tampered", "repository-mismatch", "repository-read", "transient", "persistent-http", "budget-http", "long-discussion", "large-discussion", "many-tools", "large-output", "broken-stream"]])
 def test_packaged_github_sdk(tmp_path, persona, mode):
@@ -31,6 +31,15 @@ def test_packaged_github_sdk(tmp_path, persona, mode):
     shared = tmp_path / "app/dist"
     shared.mkdir()
     (shared / "package.json").write_text('{"type":"module"}')
+    # Use the actual shared failure writer across the packaged entrypoint's
+    # ESM boundary, including failures before its runtime reporter exists.
+    failure_source = PACKAGE.parent / "agent/src/failure-report.ts"
+    compiled_failure = subprocess.check_output([node, "--input-type=module", "-e",
+        "import ts from 'typescript'; import {readFileSync} from 'node:fs'; "
+        "process.stdout.write(ts.transpileModule(readFileSync(process.argv[1], 'utf8'), "
+        "{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText);",
+        str(failure_source)], cwd=PACKAGE, text=True)
+    (shared / "failure-report.js").write_text(compiled_failure)
     token = tmp_path / "app/codex-reviewer/dist"
     token.mkdir(parents=True)
     (token / "package.json").write_text('{"type":"module"}')
@@ -131,6 +140,9 @@ const context = JSON.parse(process.env.FIXTURE_CONTEXT);
 context.deadlineMs = Date.now() + 45000;
 let pending;
 export async function admitCodexPersonaModel() {
+  if (process.env.FIXTURE_MODE === 'admission-refused') {
+    throw Error('Shared Codex persona requires current signed session and model authority');
+  }
   return { runId: 'fixture-run', model: 'gpt-5-codex', snapshotDigest: 'a'.repeat(64), generation: 1, evidenceId: 'fixture', context };
 }
 export async function codexPersonaOperation(body) {
@@ -246,6 +258,7 @@ export async function createCodexPersonaReporter() {
            'FIXTURE_CONTEXT': json.dumps(context), 'FIXTURE_STORY_BOARD': json.dumps(story_board),
            'ADP_REPOSITORY_CONTEXT': json.dumps(advisory) if advisory else '',
            'ADP_REPOSITORY_PROVIDER': 'gitlab' if advisory else 'github',
+           'ADP_FAILURE_REPORT_FILE': str(artifacts / 'failure.json'),
            **({'ADP_ENGINE_OPERATIONS_STORY': 'true', 'ADP_ENGINE_OPERATIONS_EXECUTOR': 'true',
                'ADP_OPERATIONS_REPORT_FILE': str(artifacts / 'report.json'),
                'ADP_OPERATIONS_STORY_CONTEXT': json.dumps({'repository': 'owner/repo', 'issue': 12, 'title': 'Restore progress', 'workflows': ['deploy.yml']})} if operational else {}), 'FIXTURE_ARTIFACTS': str(artifacts), 'SIGV4_PROXY_PORT': str(server.server_port)}
@@ -259,7 +272,27 @@ export async function createCodexPersonaReporter() {
     success = operational or mode in {'success', 'gitlab-context', 'steer', 'repository-read', 'transient', 'long-discussion', 'large-discussion', 'many-tools', 'large-output'}
     assert (result.returncode == 0) == success, result.stderr
     assert (artifacts / 'report.json').exists() == success
-    assert len(requests) == (4 if mode == 'operations-recovered' else 3 if operational else 36 if mode == 'many-tools' else 3 if mode in {'persistent-http', 'budget-http'} else 2 if mode in {'steer', 'repository-read', 'transient'} else 0 if mode in {'tampered', 'repository-mismatch'} else 1), result.stderr
+    assert len(requests) == (4 if mode == 'operations-recovered' else 3 if operational else 36 if mode == 'many-tools' else 3 if mode in {'persistent-http', 'budget-http'} else 2 if mode in {'steer', 'repository-read', 'transient'} else 0 if mode in {'admission-refused', 'tampered', 'repository-mismatch'} else 1), result.stderr
+    if mode == 'admission-refused':
+        diagnostic = artifacts / 'failure.json'
+        assert json.loads(diagnostic.read_text()) == {
+            'status': 'agent_failed',
+            'error': {'message': 'Shared Codex persona requires current signed session and model authority'},
+        }
+        assert diagnostic.stat().st_mode & 0o777 == 0o600
+        assert not (artifacts / 'failed').exists(), 'Admission failed before reporter creation'
+        assert not (artifacts / 'operations.jsonl').exists(), 'No operation may run after refused admission'
+        # This is the streamed worker's real diagnostic readback path. Neither
+        # captured stderr nor an invented reviewer failure is needed.
+        import importlib.util
+        from types import SimpleNamespace
+
+        spec = importlib.util.spec_from_file_location('codex_failure', PACKAGE.parent / 'agent-worker-image/lib/codex_failure.py')
+        failure = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(failure)
+        summary = failure.failure_summary(SimpleNamespace(returncode=result.returncode, stdout=diagnostic.read_text(), stderr=None))
+        assert 'Shared Codex persona requires current signed session and model authority' in summary
+        assert 'without failure diagnostics' not in summary
     if success:
         progress = (artifacts / 'progress.txt').read_text()
         assert progress.count('Starting the repository assessment.') == 1
