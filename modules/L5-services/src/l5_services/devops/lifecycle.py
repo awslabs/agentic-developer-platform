@@ -16,7 +16,7 @@ from l5_services.adapters.devops.aws_access import AccessDenied
 from l5_services.adapters.devops.integrations import IntegrationAccessDenied
 from l5_services.models.devops_space import DevopsSpaceIntent
 from l5_services.devops.prevention import PreventionPolicy, prevention_readiness, require_native_budget
-from l5_services.devops.resource_verification import AssociationSubmission, association_journal, recover_legacy_preflight
+from l5_services.devops.resource_verification import AssociationSubmission, association_journal, recover_legacy_preflight, replacement_journal
 
 
 class SpaceLifecycle:
@@ -343,7 +343,7 @@ class SpaceLifecycle:
         pending = {"status": "verifying", "reason": "rechecking_current_access",
                    "scope_fingerprint": scope_fingerprint, "verification_id": verification_id,
                    "association_journal": recover_legacy_preflight(
-                       association_journal(receipt.resource_observation), preflight_recovery,
+                       replacement_journal(receipt.resource_observation, resource_selection), preflight_recovery,
                        receipt=receipt, attempt_id=attempt_id, scope_fingerprint=scope_fingerprint)}
         submission = AssociationSubmission(self.sessions, receipt, pending, attempt_id)
         async with self.sessions() as session:
@@ -386,6 +386,14 @@ class SpaceLifecycle:
             interrupted = exc
             observation = {"status": "blocked", "reason": "resource_verification_interrupted",
                            "scope_fingerprint": scope_fingerprint, "checked_at": self.clock().isoformat()}
+        if observation.get("status") == "blocked":
+            # Retain the owner's candidate for a later supported preparation,
+            # including untagged workloads. Blocked status is never readiness.
+            observation.update(resource_selection=resource_selection.document(),
+                               resource_arn=resource_selection.resource_arn,
+                               telemetry_arn=resource_selection.telemetry_arn,
+                               role_arn=resource_selection.role_arn,
+                               native_space_id=receipt.native_space_id)
         observation = submission.observed(observation)
         async with self.sessions() as session:
             updated = await session.execute(update(DevopsSpaceIntent).where(

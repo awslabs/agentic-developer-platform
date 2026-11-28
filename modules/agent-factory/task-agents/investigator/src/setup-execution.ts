@@ -17,7 +17,7 @@ export async function finishSetup(start: StartFrame, host: HostBridge, control: 
   document: Record<string, unknown>, turnsRequested: number, resume?: Journal): Promise<InvestigationOutcome> {
   control.throwIfCancelled();
   let journal = resume ?? await setupOperation(host, { action: 'plan', document });
-  const context = start.inputs!.l5_setup as { execution: { expires_at: string } };
+  const context = start.inputs!.l5_setup as { execution: { mode: string; expires_at: string } };
   const deadline = Math.min(Date.parse(context.execution.expires_at), Date.parse(start.limits?.deadline_at ?? context.execution.expires_at));
   let last = '';
   // A recovered process rechecks its retained phase once. Native gates are
@@ -56,7 +56,8 @@ export async function finishSetup(start: StartFrame, host: HostBridge, control: 
     await host.progress('Your update arrived after the last setup step. It has not changed the saved setup; edit the fields for a new request.', 'analysis');
   }
   const ready = journal.phase === 'ready';
-  const summary = ready ? 'Automatic investigation setup is ready. The controlled alarm, native report and registered findings were verified.'
+  const summary = ready && context.execution.mode === 'configure_access' ? 'Workload reader and selected diagnostic access were verified. No investigation was started.'
+    : ready ? 'Automatic investigation setup is ready. The controlled alarm, native report and registered findings were verified.'
     : `Setup needs attention at ${journal.phase}: ${journal.error?.code || 'verification incomplete'}. Completed steps are retained.`;
   await host.progress(summary, 'synthesis');
   control.throwIfCancelled();

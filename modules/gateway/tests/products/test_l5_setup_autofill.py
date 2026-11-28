@@ -269,7 +269,7 @@ async def test_incident_refreshes_expired_sources_before_repository_read(test_cl
     async def connection_access(*args):
         return await db_session.get(ChannelTenantMap, "setup-connection", populate_existing=True)
 
-    async def incident(*args):
+    async def incident(*args, **kwargs):
         if source_changed:
             form.rows[0].revision += 1
             await db_session.flush()

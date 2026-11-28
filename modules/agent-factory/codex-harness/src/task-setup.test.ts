@@ -141,3 +141,18 @@ test('rejected inspections cannot supply evidence or satisfy required discovery'
   for (const kind of ['deployment', 'alarms', 'reader']) setup.observe('l5_setup.inspect', { kind, target_id: 'selected' }, receipt(kind, {}));
   assert.deepEqual(JSON.parse(setup.report(JSON.stringify(document)).documents[0].content), document);
 });
+
+test('diagnostic access uses a prepared setup tool and reports access readiness without an investigation claim', async () => {
+  const { SetupTask } = await import(modulePath);
+  const selectedValues = { ...values, access_profile: 'diagnostics' };
+  const c = { ...context, execution: { mode: 'configure_access' }, evidence: [{ id: 'selected', kind: 'investigation_target', value: selectedValues }] };
+  const d = { ...document, values: selectedValues, sources: { ...document.sources, access_profile: 'selected' } };
+  assert.throws(() => new SetupTask({ inputs: { l5_setup: c } }, [{ permission: 'l5_setup.inspect' }]), /execution missing/);
+  const setup = new SetupTask({ inputs: { l5_setup: c } }, [{ permission: 'l5_setup.inspect' }, { permission: 'l5_setup.execute' }]);
+  for (const kind of ['deployment', 'alarms', 'reader']) setup.observe('l5_setup.inspect', { kind, target_id: 'selected' }, receipt(kind, {}));
+  setup.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'ready', plan: { document: d } }));
+  const report = setup.report(JSON.stringify(d));
+  assert.match(report.summary, /diagnostic access were verified/);
+  assert.match(report.summary, /No investigation was started/);
+  assert.deepEqual(JSON.parse(report.documents[0].content), d);
+});

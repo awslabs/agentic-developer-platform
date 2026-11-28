@@ -74,6 +74,8 @@ async def revalidate(db, binding, receipt, owner_id):
     ]
     for statement in statements:
         statement["Condition"] = {"DateLessThan": {"aws:CurrentTime": expiry.isoformat()}}
+        if isinstance(statement["Action"], str):
+            statement["Condition"].update(resource.conditions().get(statement["Action"], {}))
     policies = observed.get("effective_scope", {}).get("policy_snapshot", {})
     pinned_policies = [p["arn"] for p in policies.get("managed_policies", [])]
     if policies.get("permissions_boundary"):

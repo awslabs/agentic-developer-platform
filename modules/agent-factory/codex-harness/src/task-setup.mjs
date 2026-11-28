@@ -11,7 +11,7 @@ export class SetupTask {
       || c.evidence.some(e => !e || typeof e.id !== 'string' || typeof e.kind !== 'string')) throw new Error('Invalid setup context');
     if (securityFields[c.capability] && (c.service_id !== 'security' || c.discovery?.version !== 3 || c.execution)) throw new Error('Invalid Security setup admission');
     if (c.discovery && !tools.some(t => t.permission === 'l5_setup.inspect')) throw new Error('Prepared setup inspection missing');
-    if (c.execution && (c.execution.mode !== 'configure_and_test' || !tools.some(t => t.permission === 'l5_setup.execute'))) throw new Error('Prepared setup execution missing');
+    if (c.execution && (!['configure_and_test', 'configure_access'].includes(c.execution.mode) || !tools.some(t => t.permission === 'l5_setup.execute'))) throw new Error('Prepared setup execution missing');
     this.reads = new Set();
     if (c.continuation) {
       // This context is issued by the protected Product continuation endpoint
@@ -89,7 +89,7 @@ export class SetupTask {
       if (!['ready'].includes(this.journal.phase) && !this.journal.stopped && !this.journal.error) throw new Error('Setup verification incomplete');
     }
     const ready = this.journal?.phase === 'ready' && !this.journal.error && !this.journal.stopped;
-    const summary = ready ? 'Automatic investigation setup is ready. The controlled alarm, native report and registered findings were verified.'
+    const summary = ready && c.execution?.mode === 'configure_access' ? 'Workload reader and selected diagnostic access were verified. No investigation was started.' : ready ? 'Automatic investigation setup is ready. The controlled alarm, native report and registered findings were verified.'
       : c.execution ? `Setup needs attention at ${this.journal.phase}: ${this.journal.error?.code || 'stopped'}. Completed steps are retained.`
       : 'Setup values are available to edit. Activation and execution remain subject to the selected capability’s existing checks.';
     return { summary, findings: [], uncertainties: [...document.notes, ...(c.execution && !ready ? [summary] : [])],

@@ -26,6 +26,7 @@ from l5_services.models.base import Base as L5Base
 from l5_services.models.binding import Binding
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.orm import Session
 
 from src.auth import dependencies, native_launch_revocation
 from src.auth.aws_connection_authority import connection_binding
@@ -89,6 +90,44 @@ async def test_engine(tmp_path, sqlite_schemas):
         yield engine
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+async def security_actor_wakeups(test_engine):
+    """Wake offline actors after their work commits, without idle SQL polling."""
+    from src.products.models import ProductOperation
+    from src.products.security_evidence_model import SecurityEvidenceEvent
+    from src.products.source_capture_jobs import OPERATION
+
+    wakeups = SimpleNamespace(human=asyncio.Event(), capture=asyncio.Event())
+    key = "offline_security_actor_wakeups"
+
+    def pending(session, _):
+        if session.get_bind() is not test_engine.sync_engine:
+            return
+        for row in session.new:
+            if isinstance(row, SecurityEvidenceEvent) and (row.kind == "request" or row.kind.startswith("credential_")):
+                session.info.setdefault(key, set()).add("human")
+            elif isinstance(row, ProductOperation) and row.operation == OPERATION and row.state == "pending":
+                session.info.setdefault(key, set()).add("capture")
+
+    def committed(session):
+        if session.in_nested_transaction():
+            return
+        for actor in session.info.pop(key, ()):
+            getattr(wakeups, actor).set()
+
+    def rolled_back(session):
+        session.info.pop(key, None)
+
+    listeners = (("after_flush", pending), ("after_commit", committed), ("after_rollback", rolled_back))
+    for name, listener in listeners:
+        event.listen(Session, name, listener)
+    try:
+        yield wakeups
+    finally:
+        for name, listener in listeners:
+            event.remove(Session, name, listener)
 
 
 @pytest.fixture
@@ -481,6 +520,7 @@ async def test_real_owner_consent_and_provider_admission(original_setup, externa
 @pytest.mark.parametrize("readback_after_expiry", [False, True], ids=["current", "expired"])
 async def test_original_selector_readback_and_partial_receipts(
     original_setup,
+    security_actor_wakeups,
     external_security_providers,
     compiled_dispatch_catalogue,  # noqa: F811
     store,  # noqa: F811
@@ -669,20 +709,21 @@ async def test_original_selector_readback_and_partial_receipts(
 
             async def capture_worker():
                 while True:
-                    identity = await claim_capture(c.factory)
-                    if identity is None:
-                        await asyncio.sleep(0.05)
-                        continue
-                    await run_capture(c.factory, identity)
-                    async with c.factory() as db:
-                        job = await db.get(ProductOperation, identity[:2])
-                        assert job.state == "succeeded", job.receipt
-                        assert job.attempt_count == 1 and job.lease_owner is None
-                        completed_captures.append(job)
+                    await security_actor_wakeups.capture.wait()
+                    security_actor_wakeups.capture.clear()
+                    while (identity := await claim_capture(c.factory)) is not None:
+                        await run_capture(c.factory, identity)
+                        async with c.factory() as db:
+                            job = await db.get(ProductOperation, identity[:2])
+                            assert job.state == "succeeded", job.receipt
+                            assert job.attempt_count == 1 and job.lease_owner is None
+                            completed_captures.append(job)
 
             async def human_actions():
                 expected = {"credential_" + slot for slot in ("api", "cli", "mcp", "legacy_ui")}
                 while True:
+                    await security_actor_wakeups.human.wait()
+                    security_actor_wakeups.human.clear()
                     async with c.factory() as db:
                         events = list(await db.scalars(select(SecurityEvidenceEvent).where(SecurityEvidenceEvent.kind.in_({"request", *expected}))))
                     requests = [event for event in events if event.kind == "request"]
@@ -768,7 +809,6 @@ async def test_original_selector_readback_and_partial_receipts(
                             )
                             assert response.status_code == 200, response.text
                         processed.add(request.id)
-                    await asyncio.sleep(0.05)
 
             actor_task = asyncio.create_task(human_actions())
             capture_task = asyncio.create_task(capture_worker())

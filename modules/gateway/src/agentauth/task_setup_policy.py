@@ -26,7 +26,7 @@ def prepared_tools(context):
         )
     return SETUP_TOOLS | (
         {"l5_setup.execute"}
-        if context.get("discovery", {}).get("version") == 2 and context.get("execution", {}).get("mode") == "configure_and_test"
+        if context.get("discovery", {}).get("version") == 2 and context.get("execution", {}).get("mode") in {"configure_and_test", "configure_access"}
         else set()
     )
 

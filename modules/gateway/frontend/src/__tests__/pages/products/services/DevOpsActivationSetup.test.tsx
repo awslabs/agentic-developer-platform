@@ -66,6 +66,40 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('explicit DevOps resource and activation setup', () => {
+  it.each([false, true])('refreshes access Task readback without changing configuration and rejects a blocked binding (%s)', async blockedBinding => {
+    const task: setupApi.SetupTask = { task_id: 'task', status: 'running', idempotency_key: 'key',
+      execution: { phase: 'ready' }, request: { inputs: { l5_setup: {
+        context_id: 'context', capability: 'investigation', selection: { environment_binding_id: 'env', repository_binding_id: null },
+        execution: { mode: 'configure_access' }, evidence: [{ id: 'incident_setup', value: {
+          configuration_hash: configuration.hash, binding_id: binding.binding_id, binding_generation: binding.generation,
+        } }],
+      } } } };
+    const draft = await setupApi.readSetupDraft('product', 'project', 'investigation');
+    vi.mocked(setupApi.readSetupDraft).mockResolvedValue({ ...draft, task, selection: task.request.inputs.l5_setup.selection });
+    let finish!: (snapshot: setupApi.SetupTaskSnapshot) => void;
+    vi.mocked(setupApi.readSetupTask).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    vi.mocked(setupApi.downloadSetupDocument).mockResolvedValue({ schema_version: 'l5.setup-autofill.v1',
+      context_id: 'context', capability: 'investigation', values: {}, sources: {}, notes: [] });
+    const { onActivated } = renderSetup();
+    await read();
+    await waitFor(() => expect(setupApi.readSetupTask).toHaveBeenCalled());
+    const verified = { ...binding, generation: 3, revision: 5, ...(blockedBinding ? { state: 'blocked', gaps: ['access_denied'] } : {}) };
+    vi.mocked(api.listResourceBindings).mockResolvedValue({ items: [verified] });
+    vi.mocked(api.readResourceBinding).mockResolvedValue({ value: verified, etag: '"binding-5"' });
+    vi.mocked(api.readResourceAccessPolicy).mockResolvedValue({ ...policy, document: { ...policy.document, binding_generation: 3, binding_revision: 5 } });
+    await act(async () => finish({ task_id: 'task', status: 'completed', input_request: null, result: { artifact_ids: ['artifact'] }, error: null }));
+    if (blockedBinding) {
+      expect(await screen.findByRole('alert')).toHaveTextContent('Resolve the selected binding gaps');
+      expect(api.readVerifiedResources).not.toHaveBeenCalled();
+    } else {
+      expect(await screen.findByText(/Verified workload references and access policy read/)).toBeVisible();
+      expect(api.readResourceAccessPolicy).toHaveBeenCalledWith('product', 'project', 'binding');
+    }
+    expect(onActivated).not.toHaveBeenCalled();
+    expect(api.grantResourceConsent).not.toHaveBeenCalled();
+    expect(api.verifyResource).not.toHaveBeenCalled();
+    expect(api.activateInvestigation).not.toHaveBeenCalled();
+  });
   it('allows discovery of active setup without exposing mutation controls', async () => {
     const activeConfig = { ...current, value: { ...configuration, settings: { ...configuration.settings, enabled: true } } };
     vi.mocked(getDevOpsConfiguration).mockResolvedValue(activeConfig);

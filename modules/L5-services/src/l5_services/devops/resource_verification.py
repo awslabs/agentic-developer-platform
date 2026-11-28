@@ -42,6 +42,23 @@ def recover_legacy_preflight(journal, proof, *, receipt, attempt_id, scope_finge
             "previous": journal}
 
 
+def replacement_journal(observation, selection):
+    """Admit one reviewed update after an observed prior association.
+
+    An incomplete update retains its submission marker. A new owner request
+    alone can never erase uncertainty about a previous provider mutation.
+    """
+    journal = association_journal(observation)
+    prior = selection.replace_association
+    if (prior and journal["state"] == "observed"
+            and observation.get("association_id") == prior["association_id"]
+            and observation.get("role_arn") == prior["role_arn"]
+            and observation.get("association_status") == "valid"):
+        return {"version": 1, "state": "not_submitted", "operation": "update_association",
+                "previous_association": prior, "previous_observation_sha256": policy_digest(observation)}
+    return journal
+
+
 class AssociationSubmission:
     def __init__(self, sessions, receipt, pending, attempt_id):
         self.sessions = sessions
@@ -78,7 +95,7 @@ class AssociationSubmission:
         self.journal = journal
 
     def before_call(self, operation):
-        if operation == "associate_service":
+        if operation in {"associate_service", "update_association"}:
             pending = asyncio.run_coroutine_threadsafe(self.started(), self.loop)
             try:
                 pending.result(timeout=12)
@@ -97,7 +114,7 @@ class AssociationSubmission:
         class JournaledClient:
             def __getattr__(self, name):
                 method = getattr(client, name)
-                if name != "associate_service":
+                if name not in {"associate_service", "update_association"}:
                     return method
 
                 def invoke(*args, **kwargs):

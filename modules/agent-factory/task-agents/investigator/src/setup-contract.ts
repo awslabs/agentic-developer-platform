@@ -8,12 +8,12 @@ export const securityFields: Record<string, readonly string[]> = {
 };
 export const fields: Record<string, readonly string[]> = {
   ...securityFields,
-  investigation: ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode', 'role_arn', 'alarm_arns', 'investigation_guidance'],
+  investigation: ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode', 'role_arn', 'access_profile', 'alarm_arns', 'investigation_guidance'],
   release_readiness: ['branch', 'base_revision', 'head_revision', 'pipeline', 'deployment_target'],
   release_verification: ['branch', 'head_revision', 'deployment_target', 'target_url', 'test_profile_id',
     'test_profile_version', 'credential_reference', 'scenario_paths'],
 };
-const valueLimits: Record<string, number> = { connection_id: 255, region: 32, source_id: 128, integration_id: 32, integration_created_at: 128, source_bucket: 63, binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
+const valueLimits: Record<string, number> = { connection_id: 255, region: 32, source_id: 128, integration_id: 32, integration_created_at: 128, source_bucket: 63, binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, access_profile: 11, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
   deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
 export interface Evidence { id: string; kind: string; value: unknown }
 export interface Context { service_id?: string; selection?: { repository_binding_id?: string | null }; schema_version: string; context_id: string; capability: string; evidence: Evidence[]; current_values: Record<string, unknown>; discovery?: { version: number; max_reads?: number }; execution?: { mode: string; expires_at: string } }

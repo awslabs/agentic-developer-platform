@@ -213,9 +213,13 @@ async def plan(scope, document):
     evidence = context["evidence"]
     if not any(e["kind"] == "deployment" and e["value"].get("resource_arn") == target and e["value"].get("exists") is True for e in evidence):
         refuse("setup_live_deployment_evidence_required")
-    reader = await current_reader(scope, document, evidence)
     if context["selection"].get("repository_binding_id") and not any(definition_evidence(e) for e in evidence):
         refuse("setup_repository_definition_required")
+    if selected["mode"] == "configure_access":
+        from src.l5_setup_access_execution import plan_access
+
+        return await plan_access(scope, document)
+    reader = await current_reader(scope, document, evidence)
     from decimal import Decimal
 
     from src.budget.devops_budget import configuration as budget_configuration
@@ -432,6 +436,10 @@ async def authorize_execution(scope, backend, journal):
 
 
 async def advance(scope, backend, journal):
+    if scope.context["execution"]["mode"] == "configure_access":
+        from src.l5_setup_access_execution import advance_access
+
+        return await advance_access(scope, backend, journal)
     from src.l5_devops_alarm_operations import TestAlarm, operate
 
     phase = journal["phase"]
@@ -496,7 +504,7 @@ async def execute_setup(body: ExecutionBody, request: Request, db=Depends(get_db
             db, tenant=identity.tenant, principal=identity.canonical_principal, submit=deepcopy(authorized["task"]["input_payload"])
         )
         selected = scope.context.get("execution") or {}
-        if scope.context.get("discovery", {}).get("version") != 2 or selected.get("mode") != "configure_and_test":
+        if scope.context.get("discovery", {}).get("version") != 2 or selected.get("mode") not in {"configure_and_test", "configure_access"}:
             refuse("setup_execution_not_authorized", 403)
         if aware(selected["expires_at"]) <= datetime.now(UTC):
             refuse("setup_execution_expired", 403)
@@ -541,7 +549,8 @@ async def execute_setup(body: ExecutionBody, request: Request, db=Depends(get_db
                 journal.update(stopped=True, error={"code": "setup_instructions_changed_after_plan", "retryable": False})
             else:
                 journal = await plan(scope, body.payload.document) if body.payload.action == "plan" else await advance(scope, backend, journal)
-                journal.pop("error", None)
+                if journal["phase"] != "access_failed":
+                    journal.pop("error", None)
         except HTTPException as error:
             # A native unknown outcome keeps the original phase/operation. The
             # Task can reconcile it; never issue a replacement test.
