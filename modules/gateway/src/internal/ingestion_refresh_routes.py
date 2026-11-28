@@ -205,11 +205,6 @@ async def plan_periodic_refresh(db, gateway_db, row):
     revision, configuration = await load(db, row["tenant_id"], row["product_id"])
     if revision == 0:
         return False
-    if (row["product_source"] or {}).get("profile_managed"):
-        return not (
-            configuration.profile_sources.enabled
-            and (row["product_source"] or {}).get("binding_id") not in configuration.profile_sources.excluded_binding_ids
-        )
     source = next(
         (
             choice
@@ -219,6 +214,18 @@ async def plan_periodic_refresh(db, gateway_db, row):
         ),
         None,
     )
+    if (row["product_source"] or {}).get("profile_managed"):
+        if (
+            not configuration.profile_sources.enabled
+            or (row["product_source"] or {}).get("binding_id") in configuration.profile_sources.excluded_binding_ids
+        ):
+            return True
+        # Search-only profile sources keep their ordinary refresh behavior.
+        # A configured or previously indexed Context source must retain its
+        # native plan: a legacy embedding refresh would replace the attempt
+        # and make its current guides and structure unreadable.
+        if source is None and not (row["metadata"] or {}).get("context_plan"):
+            return False
     if source is None or not configuration.refresh.enabled:
         return True
     if row["updated_at"] > utcnow() - timedelta(minutes=configuration.refresh.interval_minutes):

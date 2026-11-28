@@ -1035,7 +1035,8 @@ async def test_overlapping_requests_schedule_each_source_once(product_index_pair
 
 
 @pytest.mark.parametrize("policy", ["enabled", "disabled", "unselected", "not_due"])
-async def test_periodic_refresh_freezes_current_capabilities_and_revision(product_index_pair, monkeypatch, policy):
+@pytest.mark.parametrize("profile_managed", [False, True])
+async def test_periodic_refresh_freezes_current_capabilities_and_revision(product_index_pair, monkeypatch, policy, profile_managed):
     fixture, first, second, app, request = product_index_pair
     monkeypatch.setattr(sources, "source_token", AsyncMock(return_value="fixture-token"))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
@@ -1045,6 +1046,9 @@ async def test_periodic_refresh_freezes_current_capabilities_and_revision(produc
     await finish(fixture, first)
     await finish(fixture, second)
     async with fixture.sessions() as db:
+        before = dict((await db.execute(text("SELECT id, ingestion_attempt_id FROM knowledge_assets"))).all())
+        if profile_managed:
+            await db.execute(text("UPDATE knowledge_assets SET product_source=product_source || jsonb_build_object('profile_managed',true)"))
         await db.execute(
             update(ProductSourceBinding).where(ProductSourceBinding.id.in_([BINDING, OTHER])).values(observed={"source_revision": "b" * 40})
         )
@@ -1058,6 +1062,7 @@ async def test_periodic_refresh_freezes_current_capabilities_and_revision(produc
                 "selection": json.dumps(
                     {
                         "capabilities": {"search": False, "structure": True, "documentation": True, "impact": False},
+                        "profile_sources": {"enabled": profile_managed},
                         "refresh": {"enabled": policy != "disabled", "interval_minutes": 10080 if policy == "not_due" else 1440},
                         **({"sources": []} if policy == "unselected" else {}),
                     }
@@ -1067,6 +1072,8 @@ async def test_periodic_refresh_freezes_current_capabilities_and_revision(produc
         await db.commit()
     assert (await tick(fixture))["queued"] == (2 if policy == "enabled" else 0)
     if policy != "enabled":
+        async with fixture.sessions() as db:
+            assert dict((await db.execute(text("SELECT id, ingestion_attempt_id FROM knowledge_assets"))).all()) == before
         return
     async with fixture.sessions() as db, fixture.sessions() as gateway:
         result = await control.ingestion_control(
