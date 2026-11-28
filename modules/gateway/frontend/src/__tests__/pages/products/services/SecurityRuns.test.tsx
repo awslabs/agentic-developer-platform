@@ -405,6 +405,26 @@ describe('Security assessment lifecycle', () => {
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
   });
 
+  it.each(['running', 'succeeded', 'partial'])('keeps raw AWS phase metadata available without contradicting a %s result', async state => {
+    const run: SecurityRun = { ...observed, state, monitoring: { ...observed.monitoring!, state: 'current', latest_observation: {
+      status: state === 'running' ? 'IN_PROGRESS' : 'COMPLETED', progress_coverage: 'complete',
+      phases: [{ name: 'STATIC_ANALYSIS', status: 'COMPLETED' }, { name: 'FINALIZING', status: 'NOT_STARTED' }],
+    } } };
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [run] });
+    vi.mocked(getSecurityRun).mockResolvedValue({ value: run, etag: '"phase-metadata"' });
+    mount();
+    await selectRecordedAssessment();
+    await screen.findByText(`Local run state: ${state}`);
+    if (state === 'running') expect(screen.getByRole('list', { name: 'Assessment stages' })).toBeVisible();
+    else expect(screen.queryByRole('list', { name: 'Assessment stages' })).not.toBeInTheDocument();
+    const reported = screen.getByText('Provider phases: STATIC_ANALYSIS: COMPLETED; FINALIZING: NOT_STARTED');
+    expect(reported).not.toBeVisible();
+    await userEvent.click(screen.getByText('Monitoring details'));
+    expect(reported).toBeVisible();
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+    expect(mutateSecurityRun).not.toHaveBeenCalled();
+  });
+
   async function followRunningAssessment(onAccessDenied?: () => void, selected?: SecurityRun) {
     vi.useFakeTimers();
     const running: SecurityRun = selected ?? { ...observed, state: 'running', provider_state: 'running' };

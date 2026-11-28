@@ -434,7 +434,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
           <div className="security-metric"><strong>{taskCounts.running}</strong><span>Tasks running</span></div>
           <div className="security-metric"><strong>{taskCounts.failed}</strong><span>Tasks failed</span></div>
         </div> : <p className="security-note">Task progress has not been reported yet.</p>}
-        {observation?.phases?.length ? <ol className="security-phases" aria-label="Assessment stages">{observation.phases.map(phase => <li key={phase.name}><span>{phase.name.replace(/_/g, ' ')}</span><SecurityBadge value={phase.status ?? phase.native_status ?? 'unknown'} /></li>)}</ol> : null}
+        {followingRun(detail.value) && observation?.phases?.length ? <ol className="security-phases" aria-label="Assessment stages">{observation.phases.map(phase => <li key={phase.name}><span>{phase.name.replace(/_/g, ' ')}</span><SecurityBadge value={phase.status ?? phase.native_status ?? 'unknown'} /></li>)}</ol> : null}
         <p className="product-muted">Last confirmed check: {securityDate(monitoring?.last_successful_poll_at)} · Deadline: {securityDate(detail.value.deadline_at)}</p>
         {monitoring?.state === 'recovery_pending' && <p className="security-note">Checking the existing AWS assessment and recovering its results. Progress updates automatically.</p>}
         {monitoring?.progress_state === 'suspected_stalled' && <p className="security-note">No recent progress has been observed. Review the monitoring details before deciding whether to intervene.</p>}
