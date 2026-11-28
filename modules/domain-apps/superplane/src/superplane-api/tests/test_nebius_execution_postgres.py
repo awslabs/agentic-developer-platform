@@ -643,6 +643,9 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
                 200, json=None, headers={"X-Skypilot-Request-ID": rid}
             )
         if path == prefix + "/hybrid-action":
+            if getattr(c, "reject_hybrid_submission", False):
+                c.rejected_hybrid_body = body
+                return httpx.Response(409, json={"detail": "script version differs"})
             handle = {k: v for k, v in body.items() if k != "input"}
             handle["action"] = body["input"]["action"]
             payload = body["input"]
@@ -710,7 +713,13 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
                 raise httpx.ReadError("lost response after accepted request")
             return httpx.Response(200, json=handle)
         if path == prefix + "/hybrid-action-status":
-            return httpx.Response(200, json=c.hybrid_requests[body["request_id"]])
+            return httpx.Response(
+                200,
+                json=c.hybrid_requests.get(
+                    body["request_id"],
+                    {"handle": body, "status": "NOT_FOUND", "result": None},
+                ),
+            )
         raise AssertionError(path)
 
     def sky(origin, token_file, client):
@@ -1018,6 +1027,50 @@ async def test_lost_hybrid_response_is_observed_not_submitted_twice(nebius_run):
     assert repeated["requests"][-1]["status"] == "SUCCEEDED"
     assert len(c.hybrid_requests) == 1
     assert c.provider_calls.count("/internal/nebius/hybrid-action") == 1
+
+
+@pytest.mark.parametrize("nebius_run", ["nebius", "aws-native"], indirect=True)
+async def test_refused_wireguard_submission_resumes_same_request(nebius_run):
+    c = nebius_run
+    await c.invoke("launch")
+    await c.invoke()
+    c.reject_hybrid_submission = True
+    with pytest.raises(OperationRefused, match="SkyPilot"):
+        await c.invoke("wireguard-node-0")
+    original = c.rejected_hybrid_body
+    assert not c.hybrid_requests
+    observed = await c.invoke()
+    assert observed["requests"][-1]["status"] == "NOT_FOUND"
+    assert not c.hybrid_requests
+    c.reject_hybrid_submission = False
+    resumed = await c.invoke("wireguard-node-0")
+    assert resumed["requests"][-1]["status"] == "SUCCEEDED"
+    assert list(c.hybrid_requests) == [original["request_id"]]
+    assert c.hybrid_requests[original["request_id"]]["handle"] == {
+        **{k: v for k, v in original.items() if k != "input"},
+        "action": original["input"]["action"],
+    }
+    await c.invoke("wireguard-node-0")
+    assert len(c.hybrid_requests) == 1
+    assert sum(p.endswith("/hybrid-action") for p in c.provider_calls) == 2
+
+
+async def test_missing_wireguard_does_not_extend_expired_deadline(monkeypatch):
+    async def missing(*_):
+        return "NOT_FOUND", None
+
+    monkeypatch.setattr(neo, "status_for", missing)
+    provider = SimpleNamespace(
+        context=None,
+        plan=None,
+        meta={"steps": {"wireguard-node-0": {"handle": {"deadline": 1}}}},
+    )
+    with pytest.raises(
+        OperationRefused, match="Original node request deadline expired"
+    ):
+        await neo.resume_missing_wireguard(
+            provider, {"operation_kind": "wireguard-node-0"}
+        )
 
 
 async def test_lost_join_reply_retains_one_activation_and_native_request(nebius_run):

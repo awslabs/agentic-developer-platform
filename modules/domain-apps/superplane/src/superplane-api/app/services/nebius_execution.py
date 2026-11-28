@@ -1420,7 +1420,10 @@ async def submit(provider, action):
     context, plan = provider.context, provider.plan
     kind = "delete_cluster" if action == "down" else action
     rows = await context.journal()
-    if any(r["operation_kind"] == kind for r in rows):
+    existing = next((r for r in rows if r["operation_kind"] == kind), None)
+    if existing is not None:
+        if kind.startswith("wireguard-node-"):
+            await resume_missing_wireguard(provider, existing)
         return
     steps = admitted_steps(context.record)
     selected = next((s for s in steps if s.operation_kind == kind), None)
@@ -1589,6 +1592,58 @@ async def submit(provider, action):
         deadline=min(
             context.operation.grant.lease.expires_at,
             plan.operation_deadline(context.operation),
+        ),
+    )
+
+
+async def resume_missing_wireguard(provider, row):
+    """Retry a refused submission using its original, still-valid request ID."""
+    status, _ = await status_for(provider, row)
+    if status != "NOT_FOUND":
+        return
+    context, plan = provider.context, provider.plan
+    kind = row["operation_kind"]
+    handle = provider.meta["steps"][kind]["handle"]
+    require(time.time() < handle["deadline"], "Original node request deadline expired")
+    async with context.owner.operation_connect() as connection:
+        call = await read_call(connection, idempotency_key=row["idempotency_key"])
+    require(call is not None and call.outcome is None, "Original node intent differs")
+    await context.verify()
+    inventory = await provider.inventory(fresh=True)
+    index = int(kind.rsplit("-", 1)[1])
+    require(
+        any(
+            i["id"] == provider.allocated(index) and i["state"] == "RUNNING"
+            for i in inventory["instances"]
+        ),
+        "Original allocated instance is not running",
+    )
+    provider.private_route_ips = await provider_private_routes(provider, inventory)
+    payload = await node_input(provider, call, index)
+    expected = provider.backend.hybrid_handle(
+        provider.scope,
+        provider.allocated(index),
+        "hybrid_wireguard",
+        payload["action"],
+        row["request_id"],
+        handle["deadline"],
+    )
+    require(expected == handle, "Original node request differs")
+    await context.verify()
+    # The backend atomically reconciles this exact ID; never create another intent.
+    await complete_submission(
+        lambda: provider.backend.submit_hybrid_action(
+            provider.scope,
+            provider.allocated(index),
+            "hybrid_wireguard",
+            payload,
+            request_id=row["request_id"],
+            deadline=handle["deadline"],
+        ),
+        deadline=min(
+            context.operation.grant.lease.expires_at,
+            plan.operation_deadline(context.operation),
+            datetime.fromtimestamp(handle["deadline"], UTC),
         ),
     )
 
