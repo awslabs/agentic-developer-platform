@@ -162,7 +162,8 @@ async def test_new_observation_defers_finalizer_until_next_get(
     context.journal = AsyncMock(return_value=[row])
     plan = SimpleNamespace(
         cluster_name="cluster",
-        data={"compute_connection": {}},
+        data={"compute_connection": {}, "node_count": 1},
+        hybrid={},
         operation_deadline=lambda _: deadline,
     )
     monkeypatch.setattr(neo.Plan, "read", lambda *_: plan)

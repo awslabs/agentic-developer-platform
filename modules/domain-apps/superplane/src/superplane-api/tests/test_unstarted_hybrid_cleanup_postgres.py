@@ -375,14 +375,14 @@ async def test_cleanup_preflight_still_stops_at_original_operation_deadline(
     await c.invoke("join-node-0")
     await c.invoke("down")
     commands = len(c.cloud.commands)
-    deadline = datetime.now(UTC) + timedelta(seconds=0.2)
+    deadline = datetime.now(UTC) + timedelta(seconds=2)
     entered = False
     original_managed = neo.IssueNebiusProvider.managed
 
     async def slow_preflight(self, index):
         nonlocal entered
         entered = True
-        await asyncio.sleep(1)
+        await asyncio.sleep(5)
         return await original_managed(self, index)
 
     monkeypatch.setattr(neo.Plan, "operation_deadline", lambda *_: deadline)

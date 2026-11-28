@@ -406,11 +406,12 @@ async def test_persistent_projection_lag_never_submits_capacity(
     c = management_run
     c.member_metadata.update(revision=2, service_account_uid="next-member-uid")
     elapsed = [0]
+    started = datetime.now(UTC)
 
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):
-            return datetime.now(tz) + timedelta(seconds=elapsed[0])
+            return started.astimezone(tz) + timedelta(seconds=elapsed[0])
 
     async def wait(seconds):
         elapsed[0] += seconds
