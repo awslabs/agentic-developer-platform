@@ -61,8 +61,8 @@ def _flags_enabled() -> bool:
     return os.getenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "").lower() == "true" and os.getenv("DEVLAKE_COLLECTION_ENABLED", "").lower() == "true"
 
 
-async def _lock_module(db: AsyncSession, tenant_id: str) -> ConnectorModuleAdmission | None:
-    if await db.scalar(select(Organization.id).where(Organization.id == tenant_id).with_for_update()) is None:
+async def _lock_module(db: AsyncSession, tenant_id: str, *, shared: bool = False) -> ConnectorModuleAdmission | None:
+    if await db.scalar(select(Organization.id).where(Organization.id == tenant_id).with_for_update(read=shared)) is None:
         raise HTTPException(404, detail={"code": "not_found"})
     return await db.get(ConnectorModuleAdmission, tenant_id, populate_existing=True)
 
@@ -198,8 +198,12 @@ async def _authorize(db: AsyncSession, actor, body: ResolveContextInput, work_au
     if delegation is None:
         raise HTTPException(404, detail={"code": "not_found"})
     await scoped_product(db, actor, body.product_id, body.project_id, body.delegation_id)
-    admission = await _lock_module(db, delegation.tenant_id)
-    if not _flags_enabled():
+    flags_enabled = _flags_enabled()
+    # Active readers may authorize independent records concurrently. Module
+    # transitions (including an observed flag disable) retain the exclusive
+    # organization lock, so they still serialize with every admitted reader.
+    admission = await _lock_module(db, delegation.tenant_id, shared=flags_enabled)
+    if not flags_enabled:
         await _set_module_enabled(db, delegation.tenant_id, admission, False)
         raise HTTPException(503, detail={"code": "feature_disabled"})
     if admission is not None and not admission.enabled:
