@@ -38,7 +38,7 @@ def product(name="product-a"):
 
 @pytest.mark.parametrize("entrypoint", ["repository", "document"])
 @pytest.mark.parametrize("fails", [False, True])
-def test_embedding_http_honors_configured_timeout_without_retry(
+def test_embedding_http_bounds_transport_recovery_with_configured_timeout(
     monkeypatch, tmp_path, entrypoint, fails
 ):
     import code_embedder
@@ -64,8 +64,10 @@ def test_embedding_http_honors_configured_timeout_without_retry(
             [{"source": "manual.md", "source_type": "doc", "text": "A source paragraph.", "s3_key": "manual.md"}],
             product(), "asset-a", ingestion_attempt_id="attempt-a",
         )
-    request.assert_called_once()
-    assert request.call_args.kwargs["timeout"] == 73
+    assert request.call_count == (3 if fails else 1)
+    assert all(call == request.call_args_list[0] for call in request.call_args_list)
+    assert sum(request.call_args.kwargs["timeout"]) == pytest.approx(73 / 3)
+    assert sum(sum(call.kwargs["timeout"]) for call in request.call_args_list) <= 73
     failure_status = "embed_failed" if entrypoint == "repository" else "failed"
     assert result["status"] == (failure_status if fails else "complete")
     assert bool(writer.rows) is not fails

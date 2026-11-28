@@ -1776,7 +1776,9 @@ def _ingest_registered_repo(
                     result["embed_vectors"] = embedded.get("status", "failed")
                     if embedded.get("status") == "complete":
                         ctx.set_artifact(f"s3vectors://{embedded['index']}/{asset_id}")
-                        ctx.set_metrics({"vectors": embedded.get("vectors", 0)})
+                        ctx.set_metrics({"vectors": embedded.get("vectors", 0),
+                                         "files": embedded.get("files", 0),
+                                         "coverage": embedded.get("coverage", {})})
                         ctx.verify(lambda: embedded.get("vectors", 0) > 0)
                         stages["embed_vectors"] = "verified"
                     else:
