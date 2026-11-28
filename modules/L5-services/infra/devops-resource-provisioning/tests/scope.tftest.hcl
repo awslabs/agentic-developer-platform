@@ -3,7 +3,7 @@ variables {
   aws_account_id       = "000000000000"
   aws_region           = "us-east-1"
   connection_role_name = "example-product-connection"
-  reader_scope        = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  reader_scope         = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   workload = {
     kind                = "lambda"
     resource_arn        = "arn:aws:lambda:us-east-1:000000000000:function:example"
@@ -41,7 +41,7 @@ run "reader_creation_requires_the_immutable_boundary" {
   }
   assert {
     condition = length(setintersection(toset(flatten([for s in jsondecode(aws_iam_policy.connection.policy).Statement : [s.Action] if s.Effect == "Allow"])),
-      toset(["iam:PutRolePolicy", "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:DeletePolicyVersion", "iam:DeletePolicy", "iam:UpdateAssumeRolePolicy"]))) == 0
+    toset(["iam:PutRolePolicy", "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:DeletePolicyVersion", "iam:DeletePolicy", "iam:UpdateAssumeRolePolicy"]))) == 0
     error_message = "The setup connection must not receive policy, trust or boundary editing authority."
   }
   assert {
