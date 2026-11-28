@@ -80,8 +80,11 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 		filters = append(filters, fmt.Sprintf("(item.item_key::jsonb->>'Tool' = $%d AND item.item_key::jsonb->>'ConnectionID' = $%d AND item.item_key::jsonb->>'Scope' = $%d)", first, first+1, first+2))
 		args = append(args, source.Tool, source.ConnectionID, source.Scope)
 	}
+	// A manifest contains every item digest and can be large. The reader below
+	// validates it once per batch; return it on that batch's first row only.
 	query := `SELECT manifest.batch_id::text, manifest.generation, manifest.item_count,
-		manifest.manifest_payload, manifest.content_digest, coalesce(item.item_key, ''), item.item_payload,
+		CASE WHEN row_number() OVER (PARTITION BY manifest.batch_id ORDER BY item.item_key) = 1
+		THEN manifest.manifest_payload END, manifest.content_digest, coalesce(item.item_key, ''), item.item_payload,
 		item.native_payload, item.normalized_payload, item.payload_digest
 		FROM devlake_meta.collection_batch_manifests AS manifest
 		LEFT JOIN devlake_meta.collection_batch_items AS item ON item.batch_id = manifest.batch_id
