@@ -8459,6 +8459,64 @@
               "shortDescription": {
                 "text": "Improper neutralization of special elements used in an SQL Command ('SQL Injection')"
               }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "fullDescription": {
+                "text": "subprocess call - check for execution of untrusted input\n"
+              },
+              "help": {
+                "markdown": "subprocess call - check for execution of untrusted input\n\n\n<b>References:</b>\n - [Semgrep Rule](https://semgrep.dev/r/gitlab.python_exec_rule-subprocess-call-array)\n",
+                "text": "subprocess call - check for execution of untrusted input\n"
+              },
+              "helpUri": "https://semgrep.dev/r/gitlab.python_exec_rule-subprocess-call-array",
+              "id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+              "name": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "High",
+                "tags": [
+                  "CWE-78",
+                  "OWASP-A03:2021-Injection",
+                  "OWASP-A05:2025-Injection",
+                  "OWASP-A1:2017-Injection",
+                  "security"
+                ]
+              },
+              "shortDescription": {
+                "text": "Improper neutralization of special elements used in an OS Command ('OS Command Injection')"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "fullDescription": {
+                "text": "Python possesses many mechanisms to invoke an external executable. However,\ndoing so may present a security issue if appropriate care is not taken to\nsanitize any user provided or variable input. This plugin test is part of a\nfamily of tests built to check for process spawning and warn appropriately.\nSpecifically, this test looks for the spawning of a subprocess without the\nuse of a command shell. This type of subprocess invocation is not\nvulnerable to shell injection attacks, but care should still be taken to\nensure validity of input.\n"
+              },
+              "help": {
+                "markdown": "Python possesses many mechanisms to invoke an external executable. However,\ndoing so may present a security issue if appropriate care is not taken to\nsanitize any user provided or variable input. This plugin test is part of a\nfamily of tests built to check for process spawning and warn appropriately.\nSpecifically, this test looks for the spawning of a subprocess without the\nuse of a command shell. This type of subprocess invocation is not\nvulnerable to shell injection attacks, but care should still be taken to\nensure validity of input.\n\n\n<b>References:</b>\n - [Semgrep Rule](https://semgrep.dev/r/gitlab.bandit.B603)\n",
+                "text": "Python possesses many mechanisms to invoke an external executable. However,\ndoing so may present a security issue if appropriate care is not taken to\nsanitize any user provided or variable input. This plugin test is part of a\nfamily of tests built to check for process spawning and warn appropriately.\nSpecifically, this test looks for the spawning of a subprocess without the\nuse of a command shell. This type of subprocess invocation is not\nvulnerable to shell injection attacks, but care should still be taken to\nensure validity of input.\n"
+              },
+              "helpUri": "https://semgrep.dev/r/gitlab.bandit.B603",
+              "id": "tmp.gitlab.bandit.B603",
+              "name": "tmp.gitlab.bandit.B603",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "High",
+                "tags": [
+                  "CWE-78",
+                  "OWASP-A03:2021-Injection",
+                  "OWASP-A05:2025-Injection",
+                  "OWASP-A1:2017-Injection",
+                  "security"
+                ]
+              },
+              "shortDescription": {
+                "text": "Improper neutralization of special elements used in an OS Command ('OS Command Injection')"
+              }
             }
           ],
           "semanticVersion": "1.80.0"
@@ -8503,7 +8561,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8546,7 +8604,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8589,7 +8647,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8631,7 +8689,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8673,7 +8731,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8691,12 +8749,12 @@
                 },
                 "region": {
                   "endColumn": 6,
-                  "endLine": 106,
+                  "endLine": 107,
                   "snippet": {
                     "text": "    rows = await context_db.execute(\n        text(\n            \"\"\"SELECT p.asset_id::text AS asset_id, p.source_revision,\n            r.record_id, r.kind, r.native_ref, r.payload, r.evidence_refs, r.coverage,\n            asset.product_source, p.binding_generation\n            FROM understanding_publications p\n            JOIN understanding_records r ON r.publication_id=p.id AND r.kind IN ('item','entity')\n            JOIN knowledge_assets asset ON asset.id=p.asset_id AND asset.tenant_id=p.tenant_id\n                AND asset.product_id=p.product_id AND asset.ingestion_attempt_id=p.attempt_id\n                AND asset.status IN ('complete','partial')\n                AND asset.metadata->'context_plan'->>'source_revision'=p.source_revision\n            WHERE p.tenant_id=:tenant AND p.product_id=:product AND p.state='current'\n                AND p.producer!='documentation' AND p.asset_id=ANY(CAST(:assets AS uuid[]))\n            ORDER BY p.asset_id, r.record_id LIMIT 1001\"\"\"\n            + (\" FOR SHARE OF p, asset\" if lock else \"\")\n        ),\n        {\"tenant\": actor.org_id, \"product\": product_id, \"assets\": asset_ids},\n    )"
                   },
                   "startColumn": 18,
-                  "startLine": 89
+                  "startLine": 90
                 }
               }
             }
@@ -8709,13 +8767,13 @@
               "disposition": "reviewed_no_vulnerability_at_this_sink",
               "justification": "The SELECT, joins, tenant/Product/current-publication/source-array predicates and limit are literal. lock selects only a fixed FOR SHARE OF p, asset suffix or empty text. Tenant, Product and asset UUID array are separately bound. The complete function AST is unchanged from the prior review; ranking/output/search-fallback changes elsewhere expire the full-file binding.",
               "sources": {
-                "modules/gateway/src/knowledge/product_explain.py": "2c9494b9b61d2251d9248b46080ce303a650cc32bd47a250769cec9d0718ae0c"
+                "modules/gateway/src/knowledge/product_explain.py": "cbf7cbceccd69e59a2af9803e5f771b842d84ee0e1ecbb443da870420bab9b06"
               },
-              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "reviewed_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8733,12 +8791,12 @@
                 },
                 "region": {
                   "endColumn": 6,
-                  "endLine": 221,
+                  "endLine": 222,
                   "snippet": {
                     "text": "    rows = await gateway_db.execute(\n        text(\n            \"\"\"SELECT publication_id FROM l5_service_publications\n            WHERE tenant_id=:tenant AND destination='product-context' AND state='published'\n                AND payload->'scope'->>'product_id'=:product\n            ORDER BY publication_id LIMIT 51\"\"\"\n            + (\" FOR SHARE\" if lock else \"\")\n        ),\n        {\"tenant\": actor.org_id, \"product\": product_id},\n    )"
                   },
                   "startColumn": 18,
-                  "startLine": 212
+                  "startLine": 213
                 }
               }
             }
@@ -8751,13 +8809,13 @@
               "disposition": "reviewed_no_vulnerability_at_this_sink",
               "justification": "The service-publication SELECT, destination/state/Product predicates and limit are literal. lock selects only a fixed FOR SHARE suffix or empty text. Tenant and Product are separately bound. The complete function AST is unchanged from the prior review; file-level review expiry does not establish a new injection path.",
               "sources": {
-                "modules/gateway/src/knowledge/product_explain.py": "2c9494b9b61d2251d9248b46080ce303a650cc32bd47a250769cec9d0718ae0c"
+                "modules/gateway/src/knowledge/product_explain.py": "cbf7cbceccd69e59a2af9803e5f771b842d84ee0e1ecbb443da870420bab9b06"
               },
-              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "reviewed_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8799,7 +8857,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8841,7 +8899,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8883,7 +8941,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8925,7 +8983,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.bandit.B608"
@@ -8967,7 +9025,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.gosec.G202-1"
@@ -9009,7 +9067,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.gosec.G202-1"
@@ -9051,7 +9109,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.gosec.G202-1"
@@ -9093,7 +9151,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.gosec.G202-1"
@@ -9135,7 +9193,7 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.gosec.G202-1"
@@ -9188,10 +9246,94 @@
               "evidence": [
                 "docs/security/reviews/2026-11-28-semgrep-source-review.json"
               ],
-              "evidence_sha256": "bfbf86dc977beac1ae85e23ff571a5c8c3d7c6d36222a8fc02f909666a01f6bc"
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
             }
           },
           "ruleId": "tmp.gitlab.gosec.G202-1"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "d3e2beb1011cfa24e35e8248e0d525ed4fa0100e0782b92749a65d328c77e94c12e96faa1a05b393bf7d9a68248ee6d6c76cb111621f2dfe8a4e38abd523aa21_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "platform/scripts/deploy-checkpoints.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 65,
+                  "endLine": 20,
+                  "snippet": {
+                    "text": "    diff = subprocess.check_output(['git', '-C', str(root), 'diff', 'HEAD', '--',\n                                    '.', ':!environments', ':!*.tfvars',\n                                    ':!.adp-deploy-state.json'])"
+                  },
+                  "startColumn": 12,
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "Python possesses many mechanisms to invoke an external executable. However,\ndoing so may present a security issue if appropriate care is not taken to\nsanitize any user provided or variable input. This plugin test is part of a\nfamily of tests built to check for process spawning and warn appropriately.\nSpecifically, this test looks for the spawning of a subprocess without the\nuse of a command shell. This type of subprocess invocation is not\nvulnerable to shell injection attacks, but care should still be taken to\nensure validity of input.\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "The CLI invokes fixed git -C <operator-selected root> diff HEAD -- with fixed pathspecs as an argv list, without shell evaluation. The only variable is the single -C path argument; environment/configuration file bytes are hashed afterward and never become executable command text. The complete fingerprint function and command argv are unchanged from the prior review; the sole file change adds worker-door to PHASES. This is a trusted local deployment-operator boundary, not a sandbox for hostile PATH, environment, Git configuration, external diff/textconv helpers or a hostile checkout.",
+              "sources": {
+                "platform/scripts/deploy-checkpoints.py": "1f2e9ae15fc20cb01e893a6ec2af5215d6399835b69bb6a589b7a4223dc4ebba"
+              },
+              "reviewed_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B603"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "158dd793be75f0c6db78a4c99859e68ea18473a93b259acea882b3ce3592d16370165a34703622c952d16bdbaa20556f6603c47fc85c9bca40c8c8121842ccb0_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "platform/scripts/deploy-checkpoints.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 65,
+                  "endLine": 20,
+                  "snippet": {
+                    "text": "    diff = subprocess.check_output(['git', '-C', str(root), 'diff', 'HEAD', '--',\n                                    '.', ':!environments', ':!*.tfvars',\n                                    ':!.adp-deploy-state.json'])"
+                  },
+                  "startColumn": 12,
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "subprocess call - check for execution of untrusted input\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "The CLI invokes fixed git -C <operator-selected root> diff HEAD -- with fixed pathspecs as an argv list, without shell evaluation. The only variable is the single -C path argument; environment/configuration file bytes are hashed afterward and never become executable command text. The complete fingerprint function and command argv are unchanged from the prior review; the sole file change adds worker-door to PHASES. This is a trusted local deployment-operator boundary, not a sandbox for hostile PATH, environment, Git configuration, external diff/textconv helpers or a hostile checkout.",
+              "sources": {
+                "platform/scripts/deploy-checkpoints.py": "1f2e9ae15fc20cb01e893a6ec2af5215d6399835b69bb6a589b7a4223dc4ebba"
+              },
+              "reviewed_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "3a2f271a868d4c522fc3c75c1aabc412107f50111f1ff0f059a773c298dbe5b2"
+            }
+          },
+          "ruleId": "tmp.gitlab.python_exec_rule-subprocess-call-array"
         }
       ]
     }
