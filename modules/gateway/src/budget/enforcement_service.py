@@ -578,6 +578,18 @@ class BudgetEnforcementService:
         row here would let an agent pin its spend on an arbitrary human, which is
         exactly the forgery surface #4187/AD-1 closed.
         """
+        if context.auth_source == "iam" and context.requires_host_identity:
+            binding = context._protected_run_binding
+            if (
+                binding is None
+                or context._dev_box_host_run_id != binding.run_id
+                or run_id != binding.run_id
+                or context.attributed_org_id != binding.tenant_id
+                or context.attributed_user_id != binding.root_human_id
+            ):
+                raise RunBindingError("unverified_host", "Verified host budget identity is unavailable or mismatched.")
+            return binding
+
         if context.auth_source == "iam" and (
             context.agent_registry_id == "authority-worker"
             or (context.agent_registry_id == "scaledjob-worker" and context._protected_run_binding is not None)

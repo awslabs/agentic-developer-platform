@@ -1,9 +1,10 @@
 """Resolve the person whose Bedrock routing governs a model request.
 
-Authentication and spend attribution stay unchanged. Hosted workers may use a
+Authentication stays unchanged. Hosted workers may use a
 person's destination only through a live, server-written run capability, using
 the same tenant verification as run binding. Budget shadow/degraded state is
-never credential authority.
+never credential authority. Registered EC2 hosts also publish that verified
+owner binding before budget admission, retaining their service actor identity.
 """
 
 import asyncio
@@ -171,6 +172,13 @@ async def resolve_routing_principal(db: AsyncSession, context: TokenContext, *, 
         context._crew_root_run_id = agent_run_id
         if row.get("target_kind") == "ec2-instance":
             context._dev_box_host_run_id = agent_run_id
+            # The host authenticates as a platform service. Its owner and tenant
+            # have now passed the live instance/generation and canonical human
+            # checks, so both admission and settlement can use this same binding.
+            # Keep user_id/org_id/account_type as the authenticated service actor.
+            context._protected_run_binding = binding
+            object.__setattr__(context, "attributed_org_id", binding.tenant_id)
+            object.__setattr__(context, "attributed_user_id", binding.root_human_id)
     # The person's own hierarchy also governs cloud calls made in another repo
-    # workspace. Do not modify the original authentication/attribution context.
+    # workspace. Keep the original authenticated actor's identity unchanged.
     return context.model_copy(update={"user_id": user.id, "org_id": user.org_id, "team_id": user.team_id}), user.id
