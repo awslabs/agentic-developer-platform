@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "account_id": "000000000000",
+  "region": "us-east-1",
+  "gateway_url": "https://adp.example.test/api",
+  "journal_bucket": "example-private-live-evidence",
+  "owner": {
+    "dedicated_test_identity": true,
+    "secret_arn": "arn:aws:secretsmanager:us-east-1:000000000000:secret:example/live-test-owner-000000",
+    "subject": "00000000-0000-0000-0000-000000000001",
+    "user_id": "00000000-0000-0000-0000-000000000002",
+    "org_id": "example-test-organization",
+    "cognito_client_id": "exampletestclient",
+    "cognito_pool_id": "us-east-1_Example"
+  },
+  "provenance": [
+    {
+      "module": "gateway",
+      "kind": "kubernetes",
+      "cluster": "example-cluster",
+      "namespace": "example",
+      "id": "example-gateway",
+      "container": "gateway",
+      "artifact": "000000000000.dkr.ecr.us-east-1.amazonaws.com/example-gateway@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "source_sha": "0000000000000000000000000000000000000000",
+      "inputs_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "compatibility_receipt": {
+        "bucket": "example-private-live-evidence",
+        "key": "installer/example/gateway.json",
+        "version_id": "EXAMPLE",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "module": "devbox-image",
+      "kind": "ami",
+      "id": "ami-00000000000000000",
+      "artifact": "ami-00000000000000000",
+      "source_sha": "0000000000000000000000000000000000000000",
+      "inputs_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "compatibility_receipt": {
+        "bucket": "example-private-live-evidence",
+        "key": "installer/example/devbox-image.json",
+        "version_id": "EXAMPLE",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "module": "tools-facade",
+      "kind": "kubernetes",
+      "cluster": "example-cluster",
+      "namespace": "example",
+      "id": "tools-facade",
+      "container": "tools-facade",
+      "artifact": "000000000000.dkr.ecr.us-east-1.amazonaws.com/tools-facade@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "source_sha": "0000000000000000000000000000000000000000",
+      "inputs_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "compatibility_receipt": {
+        "bucket": "example-private-live-evidence",
+        "key": "installer/example/tools-facade.json",
+        "version_id": "EXAMPLE",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "module": "tools-shared",
+      "kind": "lambda",
+      "id": "example-tools-shared",
+      "artifact": "000000000000.dkr.ecr.us-east-1.amazonaws.com/example-tools-shared@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "source_sha": "0000000000000000000000000000000000000000",
+      "inputs_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "compatibility_receipt": {
+        "bucket": "example-private-live-evidence",
+        "key": "installer/example/tools-shared.json",
+        "version_id": "EXAMPLE",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "module": "tools-browser",
+      "kind": "kubernetes",
+      "cluster": "example-cluster",
+      "namespace": "example",
+      "id": "example-tools-browser",
+      "container": "example-tools-browser",
+      "artifact": "000000000000.dkr.ecr.us-east-1.amazonaws.com/example-tools-browser@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "source_sha": "0000000000000000000000000000000000000000",
+      "inputs_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "compatibility_receipt": {
+        "bucket": "example-private-live-evidence",
+        "key": "installer/example/tools-browser.json",
+        "version_id": "EXAMPLE",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "module": "agent-worker",
+      "kind": "ecr",
+      "id": "example-agent-runtime",
+      "artifact": "000000000000.dkr.ecr.us-east-1.amazonaws.com/example-agent-runtime@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "source_sha": "0000000000000000000000000000000000000000",
+      "inputs_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "compatibility_receipt": {
+        "bucket": "example-private-live-evidence",
+        "key": "installer/example/agent-worker.json",
+        "version_id": "EXAMPLE",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  ],
+  "retained_health": [
+    {
+      "path": "/auth/me",
+      "equals": {
+        "/org_id": "example-test-organization",
+        "/user_id": "00000000-0000-0000-0000-000000000001"
+      }
+    },
+    {
+      "path": "/v1/products/00000000-0000-0000-0000-000000000003",
+      "equals": {
+        "/id": "00000000-0000-0000-0000-000000000003"
+      }
+    }
+  ],
+  "devbox": {
+    "timeout_seconds": 900,
+    "dedicated_test_box": true,
+    "box_id": "00000000-0000-0000-0000-000000000004",
+    "max_lease_minutes": 30,
+    "crew_origin": "https://crew.example.test"
+  },
+  "tools": {
+    "timeout_seconds": 600,
+    "search_query": "Python standard library json documentation",
+    "answer_arguments": {
+      "query": "What does Python json.loads return for an object? Cite the Python documentation."
+    },
+    "browser_url": "https://fixtures.example.test/start",
+    "browser_expected_text": "ADP browser qualification start",
+    "browser_link_url": "https://fixtures.example.test/destination",
+    "browser_destination_text": "ADP browser qualification destination",
+    "browser_operations_table": "example-browser-operations",
+    "team_id": "example-test-team",
+    "facade_execution_table": "example-tools-executions",
+    "agentcore_gateway_id": "example-tools-gateway",
+    "agentcore_targets": {
+      "websearch": "EXAMPLESEARCH",
+      "browser": "EXAMPLEBROWSER"
+    }
+  },
+  "gitlab": {
+    "timeout_seconds": 5400,
+    "dedicated_test_project": true,
+    "instance": "https://adp.example.test/gitlab",
+    "repository": "example-organization/example-product/qualification",
+    "gitlab_project_id": 1,
+    "gitlab_user_id": 1,
+    "product_id": "00000000-0000-0000-0000-000000000003",
+    "project_id": "00000000-0000-0000-0000-000000000005",
+    "max_spend_usd": "2.00",
+    "max_attempts_per_node": 3,
+    "eks": {
+      "cluster": "example-cluster",
+      "namespace": "example-agents",
+      "service_account": "agent-authority-worker-sa",
+      "scaled_job": "agent-scaledjob",
+      "authority_table": "example-agent-authority"
+    }
+  }
+}
