@@ -995,3 +995,80 @@ def test_nebius_full_binding_must_match_its_target(mixed_nebius_management):
     profile["binding"]["endpoint"] = "https://other.example.test"
     with pytest.raises(Refusal, match="provider identity"):
         paid_worker.validate(env, lock)
+
+
+@pytest.fixture
+def mixed_aws_management(mixed_nebius_management):
+    env, lock, profile, old = mixed_nebius_management
+    env["direct_execution"] = True
+    plan = profile["plan"]
+    plan.pop("compute_connection")
+    plan.pop("region")
+    plan.update(
+        provider="aws",
+        spot=True,
+        bootstrap_mode="skypilot-hybrid",
+        aws_native_placement={"version": 1, "instance_profile": "management-compute"},
+    )
+    return env, lock, profile, old
+
+
+@pytest.mark.parametrize("retain_worker", [False, True])
+def test_aws_hybrid_uses_product_identity_beside_existing_worker(
+    mixed_aws_management, retain_worker
+):
+    from installation.config import validate
+
+    env, lock, profile, old = mixed_aws_management
+    before = copy.deepcopy(env["paid_worker"])
+    assert profile["selector"]["role_arn"] != before["provider_role_arn"]
+    assert old["binding"]["role_arn"] == before["provider_role_arn"]
+    validate(
+        env,
+        lock,
+        control_plane_only=env.get("control_plane_only", False),
+        retain_worker=retain_worker,
+    )
+    assert env["paid_worker"] == before
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "aws-role",
+        "aws-account",
+        "aws-credential",
+        "hybrid-role",
+        "management-endpoint",
+        "management-cluster-id",
+        "purchase-mode",
+    ],
+)
+def test_aws_hybrid_retains_product_and_management_binding_checks(
+    mixed_aws_management, fault
+):
+    env, lock, profile, old = mixed_aws_management
+    plan = profile["plan"]
+    if fault == "aws-role":
+        old["binding"]["role_arn"] = "arn:aws:iam::000000000002:role/other"
+    elif fault == "aws-account":
+        plan["provider_account_id"] = "000000000003"
+    elif fault == "aws-credential":
+        plan["credential_reference"]["credential_id"] = "wrong"
+    elif fault == "hybrid-role":
+        plan["hybrid"]["role_arn"] = "arn:aws:iam::000000000003:role/foreign"
+    elif fault == "management-endpoint":
+        plan["endpoint"] = "https://other.example.test"
+    elif fault == "management-cluster-id":
+        plan["cluster_id"] = "00000000-0000-4000-8000-000000000099"
+    else:
+        plan["spot"] = False
+    with pytest.raises(Refusal, match="provider identity"):
+        paid_worker.validate(env, lock)
+
+
+def test_aws_hybrid_other_identity_requires_direct_execution(mixed_aws_management):
+    env, lock, _, _ = mixed_aws_management
+    env["direct_execution"] = False
+    with pytest.raises(Refusal, match="provider identity"):
+        paid_worker.validate(env, lock)
