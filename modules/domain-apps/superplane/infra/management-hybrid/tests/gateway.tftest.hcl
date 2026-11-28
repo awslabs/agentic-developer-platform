@@ -48,6 +48,10 @@ override_data {
 run "scoped_gateway_and_identity" {
   command = plan
   assert {
+    condition     = length(aws_iam_role.aws_native_node) == 0 && length(aws_iam_instance_profile.aws_native_node) == 0 && length(aws_iam_policy.native_placement) == 0
+    error_message = "AWS compute remains explicitly opt-in."
+  }
+  assert {
     condition     = aws_eks_access_entry.node.type == "HYBRID_LINUX" && aws_iam_role.node.name == "test-superplane-management-hybrid-node" && aws_iam_role.gateway.name == "test-superplane-management-hybrid-gateway"
     error_message = "Only new installation-specific identities may be created."
   }
@@ -135,4 +139,45 @@ run "public_only_endpoint_refused" {
     }
   }
   expect_failures = [aws_network_interface.gateway]
+}
+
+run "native_aws_preserves_hybrid_identity" {
+  command = plan
+  variables {
+    connection_name = "management-superplane"
+    hybrid_execution = {
+      product_role_name       = "ADP-Agent-example"
+      workspace_id            = "11111111-1111-4111-8111-111111111111"
+      hybrid_node_role_arn    = "arn:aws:iam::123456789012:role/test-superplane-management-hybrid-node"
+      hybrid_access_entry_arn = "arn:aws:eks:us-east-1:123456789012:access-entry/management/role/123456789012/test-superplane-management-hybrid-node/entry"
+      gateway_instance_id     = "i-11111111111111111"
+    }
+    aws_native_placement = {
+      product_role_name         = "ADP-Agent-example"
+      node_role_arn             = "arn:aws:iam::123456789012:role/test-superplane-management-aws-spot-node"
+      node_instance_profile_arn = "arn:aws:iam::123456789012:instance-profile/test-superplane-management-aws-spot-node"
+      image_owner_ids           = ["111122223333"]
+    }
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.aws_native_node[0].assume_role_policy).Statement[0].Principal.Service == "ec2.amazonaws.com" && jsondecode(aws_iam_role.node.assume_role_policy).Statement[0].Principal.Service == "ssm.amazonaws.com"
+    error_message = "EC2 placement must not modify the existing SSM node trust."
+  }
+  assert {
+    condition     = aws_iam_instance_profile.aws_native_node[0].name == "test-superplane-management-aws-spot-node" && aws_iam_role_policy_attachment.native_placement[0].role == "ADP-Agent-example" && length(aws_iam_policy.native_placement[0].policy) < 6144
+    error_message = "Reuse the bounded canonical native policy on the selected Product role."
+  }
+}
+run "native_cannot_borrow_another_node_role" {
+  command = plan
+  variables {
+    connection_name = "management-superplane"
+    aws_native_placement = {
+      product_role_name         = "ADP-Agent-example"
+      node_role_arn             = "arn:aws:iam::123456789012:role/platform-node"
+      node_instance_profile_arn = "arn:aws:iam::123456789012:instance-profile/platform-node"
+      image_owner_ids           = ["111122223333"]
+    }
+  }
+  expect_failures = [aws_iam_role.aws_native_node[0]]
 }
