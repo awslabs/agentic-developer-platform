@@ -526,6 +526,12 @@ else
   RUNTIME_ROLE_ARN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["controller_runtime_role_arn"]["value"])' "$OUTPUTS_JSON")
   [ -n "$RUNTIME_ROLE_ARN" ] || inputs_missing "controller_runtime_role_arn is empty: the tfvars supply controller_principal_arn, so run that principal's controller yourself or clear controller_principal_arn"
   kubectl get namespace "$CONTROLLER_NAMESPACE" >/dev/null 2>&1 || inputs_missing "namespace $CONTROLLER_NAMESPACE does not exist"
+  # envFrom is read only at pod creation. Capacity changes do not change the
+  # release manifest, so bind the pod template to these settings independently.
+  # Always compute it, including retries after the ConfigMap was already updated.
+  CONTROLLER_CONFIG_SHA=$(python3 -c 'import hashlib, json, sys
+value = json.dumps(json.loads(sys.argv[1]), sort_keys=True, separators=(",", ":"))
+print(hashlib.sha256(value.encode()).hexdigest())' "$DESIRED_CM")
   kubectl create configmap dev-box-controller-code -n "$CONTROLLER_NAMESPACE" --from-file="$MODULE_ROOT/controller" \
     --dry-run=client -o yaml | kubectl apply --server-side --field-manager=adp-dev-box-controller --force-conflicts -f - >/dev/null
   kubectl create configmap dev-box-release -n "$CONTROLLER_NAMESPACE" --from-file=release.json="$MANIFEST_JSON" --from-file=outputs.json="$OUTPUTS_JSON" \
@@ -536,6 +542,7 @@ else
       -e "s|__GATEWAY_IMAGE__|${GATEWAY_IMAGE}|g" \
       -e "s|__DEPLOYMENT_ID__|${DEPLOYMENT_ID}|g" \
       -e "s|__RELEASE_SHA256__|${RELEASE_SHA}|g" \
+      -e "s|__DEV_BOX_CONFIG_SHA256__|${CONTROLLER_CONFIG_SHA}|g" \
       -e "s|__SOURCE_REVISION__|${SOURCE_SHA}|g" \
       -e "s|__CODE_CONFIGMAP__|dev-box-controller-code|g" \
       -e "s|__RELEASE_CONFIGMAP__|dev-box-release|g" \
