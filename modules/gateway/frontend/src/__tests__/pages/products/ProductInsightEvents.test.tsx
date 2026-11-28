@@ -109,9 +109,12 @@ describe('Received Insights events', () => {
   });
 
   it('sends filters and resets pagination when the source changes', async () => {
-    vi.mocked(getInsightEvents).mockResolvedValue({ ...response, next_cursor: 'next' });
+    vi.mocked(getInsightEvents).mockResolvedValue({ ...response, next_cursor: 'next', total_items: 92, page_offset: 0, grouped_records: 60 });
     mount();
     await screen.findByRole('table');
+    expect(screen.getByText('Showing 1–7 of 92 activities · More available')).toBeVisible();
+    expect(screen.getByText(/60 repeated pipeline and deployment snapshots grouped/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Next events' }).compareDocumentPosition(screen.getByRole('table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Next events' }));
     await waitFor(() => expect(getInsightEvents).toHaveBeenLastCalledWith('product', 'project', expect.any(String), expect.any(String), undefined, undefined, 'next', expect.any(AbortSignal)));
     await userEvent.selectOptions(screen.getByLabelText('Source'), 'source-0');

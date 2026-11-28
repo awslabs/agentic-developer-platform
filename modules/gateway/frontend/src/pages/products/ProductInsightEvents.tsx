@@ -72,6 +72,12 @@ export default function ProductInsightEvents({ productId, projectId }: { product
       <button onClick={refresh}>Retry events</button>
     </div> : query.data && <>
       <p className="product-muted">Last checked: {date(query.data.generated_at)} · {cursor ? 'Viewing an earlier page' : query.isFetching ? 'Checking for new activity…' : 'Checks for updates every 30 seconds'}</p>
+      <div className="product-list-pagination" aria-label="Event pagination">
+        <span>{query.data.total_items !== undefined ? `Showing ${query.data.items.length ? (query.data.page_offset ?? 0) + 1 : 0}–${(query.data.page_offset ?? 0) + query.data.items.length} of ${query.data.total_items} activities` : `Showing ${query.data.items.length} activities`}{query.data.next_cursor ? ' · More available' : ''}</span>
+      <button disabled={!cursors.length || query.isFetching} onClick={() => setCursors(previous => previous.slice(0, -1))}>Previous events</button>
+        <button disabled={!query.data.next_cursor || query.isFetching} onClick={() => setCursors(previous => [...previous, query.data!.next_cursor!])}>Next events</button>
+      </div>
+      {!!query.data.grouped_records && <p className="product-muted">{query.data.grouped_records} repeated pipeline and deployment snapshots grouped. Source status changes and retries remain separate; original S3 evidence is retained.</p>}
       {query.data.items.length ? <div className="insights-events-scroll"><table className="insights-events-table">
         <caption className="sr-only">Events received by Insights</caption>
         <thead><tr><th scope="col">Activity</th><th scope="col">Result</th><th scope="col">Source</th><th scope="col">When</th></tr></thead>
@@ -95,8 +101,7 @@ export default function ProductInsightEvents({ productId, projectId }: { product
           </tr>;
         })}</tbody>
       </table></div> : <p>No received events match this selection. Try another source or time window. Check collection details below if expected activity is missing.</p>}
-      <div className="product-header-links"><button disabled={!cursors.length || query.isFetching} onClick={() => setCursors(previous => previous.slice(0, -1))}>Previous events</button>
-        <button disabled={!query.data.next_cursor || query.isFetching} onClick={() => setCursors(previous => [...previous, query.data!.next_cursor!])}>Next events</button></div>
+
     </>}
     <details className="insights-feed-details">
       <summary>Collection details</summary>

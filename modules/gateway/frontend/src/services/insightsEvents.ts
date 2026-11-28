@@ -25,6 +25,7 @@ export interface InsightEvent {
 export interface InsightEvents {
   schema_version: 'insights-events/1.0'; product_id: string; project_id: string;
   snapshot_id: string; generated_at: string; window: { start: string; end: string };
+  total_items?: number; page_offset?: number; grouped_records?: number;
   items: InsightEvent[]; sources: string[]; event_types: string[]; next_cursor: string | null;
 }
 
@@ -63,6 +64,7 @@ export async function getInsightEvents(productId: string, projectId: string, sta
   const result = await apiClient.get<InsightEvents>(`/engineering-insights/v2/projects/${encodeURIComponent(projectId)}/events${buildQueryString({ product_id: productId, start, end, source, event_type: eventType, limit: 50, cursor })}`, signal);
   if (result?.schema_version !== 'insights-events/1.0' || result.product_id !== productId || result.project_id !== projectId ||
     result.window?.start !== start || result.window?.end !== end || typeof result.snapshot_id !== 'string' || typeof result.generated_at !== 'string' ||
+    ['total_items', 'page_offset', 'grouped_records'].some(key => { const value = result[key as keyof InsightEvents]; return value !== undefined && (!Number.isSafeInteger(value) || Number(value) < 0); }) ||
     !Array.isArray(result.items) || result.items.length > 50 || !Array.isArray(result.sources) || !result.sources.every(value => typeof value === 'string') ||
     !Array.isArray(result.event_types) || !result.event_types.every(value => typeof value === 'string') ||
     !result.items.every(row => row.product_id === productId && row.project_id === projectId &&

@@ -104,6 +104,65 @@ class EventTests(unittest.TestCase):
         second = self.read(limit=2, cursor=first["next_cursor"])
         self.assertEqual([row["record_id"] for row in second["items"]], ["older"])
 
+    def test_pipeline_snapshots_collapse_before_pagination_and_keep_retries(self):
+        records = []
+        for collector in range(60):
+            records.append(self.record("connection", "pipeline_run", f"gitlab:8:pipeline:gitlab:GitlabPipeline:{collector}:125") | {
+                "source_system": "gitlab", "source_scope": "8", "native_id": "125", "outcome": "success"})
+        for number in (124, 123):
+            records.append(self.record("connection", "pipeline_run", f"gitlab:8:pipeline:{number}") | {
+                "source_system": "gitlab", "source_scope": "8", "native_id": str(number), "outcome": "success"})
+        # The same source ID in a different repository is independent.
+        records.append(self.record("connection", "pipeline_run", "gitlab:9:pipeline:125") | {
+            "source_system": "gitlab", "source_scope": "9", "native_id": "125", "outcome": "success"})
+        for attempt in (1, 2):
+            records.append(self.record("connection", "pipeline_run", f"github:10:pipeline:125:{attempt}") | {
+                "source_system": "github", "source_scope": "10", "native_id": "125", "outcome": "success"})
+        self.admit(records)
+        first = self.read(limit=3)
+        second = self.read(limit=3, cursor=first["next_cursor"])
+        self.assertEqual(first["total_items"], 6)
+        self.assertEqual(first["grouped_records"], 59)
+        self.assertEqual(second["page_offset"], 3)
+        self.assertEqual(len(first["items"]) + len(second["items"]), 6)
+        self.assertFalse({row["id"] for row in first["items"]} & {row["id"] for row in second["items"]})
+        self.authority.denied.add("connection")
+        self.assertEqual(self.read()["total_items"], 0)
+
+    def test_pipeline_history_and_native_evidence_are_one_activity_with_filter_support(self):
+        native = self.record("connection", "pipeline_run", "gitlab:8:pipeline:125") | {
+            "source_system": "gitlab", "source_scope": "8", "native_id": "125", "outcome": "success",
+            "record_revision": "2026-11-23T10:00:00Z", "source_commit": "a" * 40}
+        legacy = self.record("connection", "cicd_pipelines", "gitlab:GitlabPipeline:99:125") | {
+            "source_system": "gitlab", "source_scope": "8", "native_number": "125", "status": "SUCCESS",
+            "record_revision": "2026-11-23T10:00:00.000Z"}
+        self.admit([native, legacy])
+        combined = self.read()
+        self.assertEqual(combined["total_items"], 1)
+        self.assertEqual(combined["items"][0]["source_commit"], "a" * 40)
+        self.assertEqual(set(combined["event_types"]), {"pipeline_run", "cicd_pipelines"})
+        self.assertEqual(self.read(event_type="cicd_pipelines")["total_items"], 1)
+
+    def test_deployment_snapshots_preserve_different_jobs_and_status_transitions(self):
+        from insights.adapters import deployment_evidence, repository_deployments
+        deployment = {"id": 24, "environment": {"name": "development"},
+                      "created_at": "2026-11-23T09:00:00Z", "sha": "b" * 40}
+        records = []
+        for job, status, collector_field in [(514, "success", "a"), (514, "success", "b"),
+                                              (515, "success", "c"), (514, "failed", "d")]:
+            detail = {**deployment, "status": status, "updated_at": "2026-11-23T10:00:00Z",
+                      "deployable": {"id": job, "status": status}, "collector_metadata": collector_field}
+            document, = repository_deployments.repository_documents(deployment, detail, provider="gitlab",
+                source_native_id="8", tenant_id="tenant", project_id="project", product_id="product",
+                source_connection_id="connection", policy_revision="policy-1", observed_at="2026-11-23T12:00:00Z")
+            records.extend(deployment_evidence.normalize(document, tenant_id="tenant", project_id="project",
+                                                         source_connection_id="connection"))
+        self.admit(records)
+        result = self.read()
+        self.assertEqual(result["total_items"], 3)
+        self.assertEqual(result["grouped_records"], 1)
+        self.assertEqual({row["status"] for row in result["items"]}, {"succeeded", "failed"})
+
     def test_all_source_types_and_original_event_time_without_story_link(self):
         kinds = [("github", "story_issue"), ("gitlab", "commit"), ("jenkins", "cicd_tasks"),
                  ("sonarqube", "quality_gate"), ("argocd", "deployment"), ("adp.delivery", "native_run_report"),

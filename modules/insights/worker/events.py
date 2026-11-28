@@ -36,6 +36,50 @@ def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
+def activity_identity(record, row):
+    """Group equivalent provider observations, never unrelated runs or retries."""
+    scope = row["source_scope"]
+    kind, provider = row["event_type"], row["source_system"]
+    if not scope:
+        return (row["id"],), 0
+    identity = None
+    preference = 0
+    if kind in ("pipeline_run", "cicd_pipelines") and provider in ("gitlab", "github"):
+        number = record.get("native_id") or record.get("native_number")
+        if isinstance(number, str) and re.fullmatch(r"[1-9][0-9]*", number):
+            attempt = ""
+            if provider == "github":
+                match = re.search(r":" + re.escape(number) + r":([1-9][0-9]*)$", row["record_id"])
+                if not match:
+                    return (row["id"],), 0
+                attempt = match[1]
+            revision = row["record_revision"]
+            try:
+                revision = instant(revision).isoformat()
+            except (ValueError, AttributeError):
+                pass
+            status = (row["status"] or "").lower()
+            status = {"succeeded": "success", "passed": "success", "failure": "failed", "canceled": "cancelled"}.get(status, status)
+            identity = ("pipeline", provider, number, attempt, revision, status)
+            canonical = f"{provider}:{scope}:pipeline:{number}" + (":" + attempt if attempt else "")
+            preference = 2 if row["record_id"] == canonical else 1 if kind == "pipeline_run" else 0
+    elif kind == "deployment_attempt":
+        # Provider status/job IDs identify real observations. The adapter's
+        # attempt_id also contains a snapshot hash and changes on recollection.
+        native = record.get("native_status_id") or record.get("native_job_id")
+        deployment = record.get("deployment_id")
+        observed = record.get("observed_at")
+        if native and deployment and observed:
+            identity = ("deployment", str(deployment),
+                        "status" if record.get("native_status_id") else "job", str(native),
+                        encoded({key: record.get(key) for key in (
+                            "outcome", "observed_at", "original_status", "source_commit", "environment",
+                            "actual_revision", "artifact_digest", "predecessor_revision", "gaps")}).decode())
+    if identity is None:
+        return (row["id"],), 0
+    return (row["source_connection_id"], scope, tuple(row["dependencies"]), *identity), preference
+
+
 class EventReader:
     def __init__(self, sink, authorize, secret, *, clock=time.monotonic):
         self.sink, self.authorize, self.secret = sink, authorize, secret
@@ -44,6 +88,7 @@ class EventReader:
         self.objects = 0
         self.rows = []
         self.received = {}
+        self.activity_keys = {}
         self.allowed = {}
         self.io_lock = Lock()
 
@@ -142,6 +187,7 @@ class EventReader:
             row["story_ref"] = {"source_connection_id": source,
                                 "source_system": record["source_system"],
                                 "source_scope": scope, "native_number": number}
+        self.activity_keys[row["id"]] = activity_identity(record, row)
         previous = self.received.get(row["id"])
         if previous is None:
             self.received[row["id"]] = row
@@ -348,11 +394,18 @@ class EventReader:
         # history when a caller explicitly asks for another event type.
         if event_type in (None, "cicd_pipelines"):
             self.pipelines()
-        # A retry of the same source revision remains one event; retain its
-        # earliest durable receipt rather than making retries look like activity.
+        sources = sorted({row["source_connection_id"] for row in self.rows})
+        kinds = sorted({row["event_type"] for row in self.rows})
+        matching = [row for row in self.rows if (source is None or row["source_connection_id"] == source)
+                    and (event_type is None or row["event_type"] == event_type)]
+        # Group before paging, otherwise collector-local IDs and changing raw
+        # snapshot hashes can fill a page with copies of one provider activity.
         unique = {}
-        for row in sorted(self.rows, key=lambda row: (row["received_at"], row["id"])):
-            unique.setdefault(row["id"], row)
+        for row in sorted(matching, key=lambda row: (row["received_at"], row["id"])):
+            identity, preference = self.activity_keys[row["id"]]
+            previous = unique.get(identity)
+            if previous is None or preference > self.activity_keys[previous["id"]][1]:
+                unique[identity] = row
         rows = sorted(unique.values(), key=lambda row: (
             instant(row["event_time"] or row["received_at"]), row["received_at"], row["id"]), reverse=True)
         snapshot = hashlib.sha256(encoded(rows)).hexdigest()
@@ -368,9 +421,7 @@ class EventReader:
                     raise ValueError
             except (ValueError, TypeError):
                 raise HTTPException(409, detail="stale_cursor") from None
-        sources = sorted({row["source_connection_id"] for row in rows})
-        kinds = sorted({row["event_type"] for row in rows})
-        selected = [row for row in rows if (source is None or row["source_connection_id"] == source) and (event_type is None or row["event_type"] == event_type)]
+        selected = rows
         page = selected[position:position + limit]
         # Recheck authority immediately before exposing either rows or facets.
         if not self.check_access([key for key, allowed in self.allowed.items() if allowed], fresh=True):
@@ -381,7 +432,8 @@ class EventReader:
             next_cursor = value + "." + hmac.new(self.secret.encode(), encoded([scope, value]), hashlib.sha256).hexdigest()
         return {"schema_version": "insights-events/1.0", "product_id": product_id, "project_id": project_id,
                 "snapshot_id": snapshot, "generated_at": datetime.now(UTC).isoformat(), "window": {"start": start, "end": end},
-                "items": page, "sources": sources, "event_types": kinds, "next_cursor": next_cursor}
+                "items": page, "sources": sources, "event_types": kinds, "next_cursor": next_cursor,
+                "total_items": len(selected), "page_offset": position, "grouped_records": len(matching) - len(selected)}
 
 
 def events_router(authority, sink, *, enabled):
