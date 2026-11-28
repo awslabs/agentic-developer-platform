@@ -296,7 +296,14 @@ def join(value):
                     "activationCode": value["activation_code"],
                 }
             },
-            "kubelet": {"flags": ["--node-ip=" + value["gateway_node_ip"]]},
+            "kubelet": {
+                "flags": [
+                    "--node-ip=" + value["gateway_node_ip"],
+                    # Serving/batch pods already tolerate this taint. Register
+                    # with it so platform services never land on temporary GPUs.
+                    "--register-with-taints=eks.amazonaws.com/compute-type=hybrid:NoSchedule",
+                ]
+            },
         },
     }
     descriptor = os.memfd_create("hybrid-node-config", os.MFD_CLOEXEC)

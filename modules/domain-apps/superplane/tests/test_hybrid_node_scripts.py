@@ -563,6 +563,7 @@ config=json.loads(Path(sys.argv[3].removeprefix('file://')).read_text())
 assert config['spec']['hybrid']['ssm']['activationCode']=="""
         + repr(secret)
         + """
+assert '--register-with-taints=eks.amazonaws.com/compute-type=hybrid:NoSchedule' in config['spec']['kubelet']['flags']
 assert sys.argv[4:]==['--skip','node-ip-validation','--skip','cni-validation']
 print(config['spec']['hybrid']['ssm']['activationCode'])
 print(config['spec']['hybrid']['ssm']['activationCode'],file=sys.stderr)
