@@ -59,7 +59,7 @@ export const cancelSetupTask = (id: string, commandId: string) => apiClient.post
 });
 export const terminalSetupTask = (status: string) => ['completed', 'failed', 'cancelled'].includes(status);
 
-const setupValueLimits: Record<string, number> = { connection_id: 255, region: 32, source_id: 128, integration_id: 32, integration_created_at: 128, source_bucket: 63, binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
+const setupValueLimits: Record<string, number> = { connection_id: 255, region: 32, source_id: 128, integration_id: 32, integration_created_at: 128, source_bucket: 63, binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, access_profile: 11, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
   deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
 
 function canonicalEvidence(value: unknown): string {

@@ -75,8 +75,55 @@ backend. An AWS administrator reviews this connection permission prerequisite;
 it attaches one dedicated managed policy and does not create the workload reader,
 space, association, or run. Those remain ADP API/worker operations. No connection
 trust or other connection policy is changed. The created reader is retained for
-the workspace; removing the prerequisite does not delete it. A complete AWS
-connection still needs ordinary workload reads and native DevOps permissions.
+the workspace; removing the prerequisite does not delete it. The optional
+`workload` object returned in `installation_inputs` also installs the exact
+workload reads and native DevOps association permissions. Omit it to preserve
+an existing IAM-only installation.
+
+### Diagnostic access and setup Tasks
+
+Select **Include diagnostic access** in the Investigation workload card, or
+pass `diagnostic_access: true` to the resource-selection API. This adds
+`lambda:GetFunctionEventInvokeConfig` on the selected Lambda (when applicable)
+and `cloudtrail:LookupEvents` in the selected region. CloudTrail requires
+`Resource: "*"`: its permission covers that account's regional event history.
+Workload/time lookup filters do not narrow IAM authority. Other workload reads
+retain their exact resource ARNs. Existing selections keep their original
+permissions and fingerprints unless this option is selected.
+
+For a disabled draft, **Set up with ADP Agent → Apply and verify workload access**
+prepares `execution.mode=configure_access`, with `resource_access` containing
+the selected workload/log ARNs, `manage_role: true`, diagnostic choice and an
+expiry. The Codex L5 setup Task inspects code and deployment evidence, returns
+typed `access_profile` (`workload` or `diagnostics`), and executes the frozen
+selection through ADP's ordinary owner-consent and binding-operation APIs.
+The model cannot supply arbitrary policies or expand the prepared scope.
+
+ADP creates a new deterministic reader when permissions change. Updating an
+existing association requires its exact prior association ID and role from the
+retained binding; AWS drift stops the update. The original update is journaled
+before submission and recovered by readback. The previous reader is retained.
+ADP verifies actual function/retry configuration and bounded CloudTrail reads,
+then closes that Task's setup consent. Missing asynchronous configuration is
+reported as absent; access denied remains a failure. Task stages and progress
+appear in the setup card. This mode starts no investigation and does not change
+alarms or budgets; normal activation and run consent remain in force.
+
+Install missing privileges from the returned `installation_inputs` using the
+independent provisioning root before retrying a failed setup. A policy plan or
+simulation alone is not a successful resource verification.
+
+A completed Task whose access check failed before association submission can
+be prepared again after its consent and worker operation are closed. ADP retains
+the previous Task and operation, rechecks sources and issues fresh bounded
+authority. Failed/refused Tasks, unfinished work and uncertain association
+submissions retain their recovery gates. Blocked observations retain the selected
+workload as a candidate, never as proof of verified access.
+
+AWS contracts: [Lambda asynchronous configuration](https://docs.aws.amazon.com/lambda/latest/api/API_GetFunctionEventInvokeConfig.html),
+[CloudTrail event history](https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_LookupEvents.html),
+[CloudTrail IAM scope](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awscloudtrail.html),
+and [association updates](https://docs.aws.amazon.com/devopsagent/latest/APIReference/API_UpdateAssociation.html).
 
 ## Supported API sequence
 

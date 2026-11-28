@@ -207,7 +207,10 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
         [
             {
                 "Effect": "Allow",
-                "Action": "aidevops:AssociateService",
+                "Action": "aidevops:UpdateAssociation" if selection.replace_association else "aidevops:AssociateService",
+                # AWS authorizes UpdateAssociation on the parent agentspace.
+                # The exact association ID and prior role are separately pinned
+                # in the owner selection and checked before the native update.
                 "Resource": space_arn(binding),
                 "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region, "aidevops:ServiceType": "aws"}},
             },
@@ -227,10 +230,30 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
                 "Effect": "Allow",
                 # These actions each support only their own service's resource
                 # ARN. Shared conditions keep this policy within STS's limit.
-                "Action": list(selection.allowed_actions()),
-                "Resource": sorted({arn for arns in selection.allowed_actions().values() for arn in arns}),
+                "Action": [action for action, arns in selection.allowed_actions().items() if "*" not in arns],
+                "Resource": sorted({arn for arns in selection.allowed_actions().values() for arn in arns if arn != "*"}),
                 "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
             },
         ]
     )
+    if selection.diagnostic_access:
+        # Never put Resource:* beside the function/log actions above.
+        policy["Statement"].append(
+            {
+                "Effect": "Allow",
+                "Action": "cloudtrail:LookupEvents",
+                "Resource": "*",
+                "Condition": {**condition, **selection.conditions()["cloudtrail:LookupEvents"]},
+            }
+        )
+        # One common expiry deny is equivalent to repeating the same strict
+        # expiry on every allow and keeps the inline STS policy below 2,048
+        # characters. No allow's action/resource/other conditions are widened.
+        for statement in policy["Statement"]:
+            statement["Condition"].pop("DateLessThan")
+            if not statement["Condition"]:
+                statement.pop("Condition")
+        policy["Statement"].append(
+            {"Effect": "Deny", "Action": "*", "Resource": "*", "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": expires_at.isoformat()}}}
+        )
     return json.dumps(policy, separators=(",", ":"))

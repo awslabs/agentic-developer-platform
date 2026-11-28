@@ -30,7 +30,7 @@ export default function DevOpsReleaseSetup(props: Props) {
 
 export function ReleaseForm({ productId, projectId, capability, incident, security, children, compact = false }: Props & { capability: SetupCapability; compact?: boolean; children?: ReactNode;
   security?: { values: SetupValues; selection: (options: SetupOption[]) => SetupSelection; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> };
-  incident?: { values: SetupValues; environment?: { connectionId: string; accountId: string; region: string }; canExecute?: boolean; onSetupComplete?: () => Promise<void>; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
+  incident?: { values: SetupValues; environment?: { connectionId: string; accountId: string; region: string }; canExecute?: boolean; accessSelection?: { workload_kind: string; resource_arn: string; telemetry_arn: string; manage_role: true; diagnostic_access: boolean }; onSetupComplete?: (task: SetupTask) => Promise<void>; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
   const isIncident = capability === 'investigation';
   const isSecurity = isSecuritySetup(capability);
   const optionalRepository = isIncident || capability === 'threat_model';
@@ -141,9 +141,11 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
               : 'ADP Agent finished without additional confirmed values. See the missing evidence below.');
           }
           if (resultTask.execution) {
-            setMessage(resultTask.execution.phase === 'ready' ? 'Automatic investigation setup verified. Open the linked run to see its report and findings.'
+            setMessage(resultTask.execution.phase === 'ready' ? (resultTask.request.inputs.l5_setup.execution?.mode === 'configure_access'
+              ? 'Workload reader and selected diagnostic access verified. No investigation was started.'
+              : 'Automatic investigation setup verified. Open the linked run to see its report and findings.')
               : `Setup needs attention: ${resultTask.execution.error?.code || resultTask.execution.phase}. Completed steps are retained.`);
-            await incidentRef.current?.onSetupComplete?.();
+            await incidentRef.current?.onSetupComplete?.(resultTask);
           }
           applied.current = taskId!;
           setAppliedTaskId(taskId!);
@@ -201,7 +203,7 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
           } };
         }
         prepared.current ??= { key: crypto.randomUUID(), body: { expected_revision: draft.revision, selection, values: securityRef.current?.values ?? incidentRef.current?.values ?? values, instructions,
-            ...(execute && incidentRef.current?.canExecute ? { execution: { mode: 'configure_and_test', expires_at: new Date(Date.now() + hours * 3600000).toISOString(),
+            ...(execute && incidentRef.current?.accessSelection ? { execution: { mode: 'configure_access', resource_access: incidentRef.current.accessSelection, expires_at: new Date(Date.now() + hours * 3600000).toISOString() } } : execute && incidentRef.current?.canExecute ? { execution: { mode: 'configure_and_test', expires_at: new Date(Date.now() + hours * 3600000).toISOString(),
               ...(createAlarm ? { alarm_definition: { metric: alarmMetric, threshold: Number(alarmThreshold), period_seconds: alarmPeriod, evaluation_periods: alarmPeriods } } : {}) } } : {}) } };
         current = prepared.current.continuation
           ? await continueSetupTask(productId, projectId, prepared.current.body, prepared.current.key)
@@ -300,14 +302,14 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
           </>}
           <label>Instructions for ADP Agent (optional)<textarea value={instructions} onChange={e => setInstructions(e.target.value)} maxLength={4000}
             placeholder={isSecurity ? "For example: use the architecture document for the API service and check the scan prerequisites." : isIncident ? "For example: investigate the API service in the staging environment." : "For example: use the staging deployment and its release pipeline."} disabled={running || busy || continuing} /></label>
-          {isIncident && incident?.canExecute && !reportOnly && <>
-            <label><input type="checkbox" checked={execute || continuing} disabled={running || busy || continuing} onChange={e => setExecute(e.target.checked)} /> Configure and test automatically</label>
+          {isIncident && (incident?.canExecute || incident?.accessSelection) && !reportOnly && <>
+            <label><input type="checkbox" checked={execute || continuing} disabled={running || busy || continuing} onChange={e => setExecute(e.target.checked)} /> {incident?.accessSelection ? 'Apply and verify workload access' : 'Configure and test automatically'}</label>
             {(execute || continuing) && <>
-              <p>Apply routing for this workload and verify one controlled alarm investigation. Existing pause and budget settings apply.</p>
-              <label>Authorize investigations for <select value={hours} disabled={running || busy} onChange={e => setHours(Number(e.target.value))}>
+              <p>{incident?.accessSelection ? 'Create the scoped reader and verify the selected diagnostic access. This authorizes only the fields above and starts no investigation.' : 'Apply routing for this workload and verify one controlled alarm investigation. Existing pause and budget settings apply.'}</p>
+              <label>{incident?.accessSelection ? 'Authorize setup for' : 'Authorize investigations for'} <select value={hours} disabled={running || busy} onChange={e => setHours(Number(e.target.value))}>
                 <option value={2}>2 hours</option><option value={8}>8 hours</option><option value={24}>24 hours</option>
               </select></label>
-              {!continuing && <details><summary>New alarm settings, if needed</summary>
+              {!continuing && !incident?.accessSelection && <details><summary>New alarm settings, if needed</summary>
                 <label><input type="checkbox" checked={createAlarm} disabled={running || busy} onChange={e => setCreateAlarm(e.target.checked)} /> Create an alarm with these settings if none is selected</label>
                 {createAlarm && <fieldset disabled={running || busy}>
                   <label>Metric <select value={alarmMetric} onChange={e => setAlarmMetric(e.target.value)}>{['Errors', 'Throttles', 'CPUUtilization', 'MemoryUtilization'].map(metric => <option key={metric}>{metric}</option>)}</select></label>
@@ -322,7 +324,7 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
             : refreshReader ? <p>Reader verification expired before configuration. Continue with the saved discovery; ADP verifies current access before configuring and testing.</p>
               : continuing && <p>Continue the saved plan from configuration using its original repository, AWS workload and instructions, then verify its alarm investigation. ADP checks the failed operation before proceeding.</p>}
           <button type="button" onClick={() => void start()} disabled={busy || running || !continuing && execute && createAlarm && !alarmThreshold.trim() || status === 'unavailable' || (!optionalRepository && !selection.repository_binding_id) || !selection.environment_binding_id}>
-            {task && !taskId && status === 'prepared' ? 'Retry Task submission' : reportOnly ? 'Finish report' : continuing ? 'Continue setup' : execute ? 'Set up and test' : 'Populate setup'}</button>
+            {task && !taskId && status === 'prepared' ? 'Retry Task submission' : reportOnly ? 'Finish report' : continuing ? 'Continue setup' : execute ? (incident?.accessSelection ? 'Apply and verify access' : 'Set up and test') : 'Populate setup'}</button>
           {running && <>
             {snapshot?.input_request && <p>{snapshot.input_request.prompt}</p>}
             <label>Send an update<textarea value={updateText} onChange={e => setUpdateText(e.target.value)} maxLength={4000} /></label>
@@ -336,12 +338,14 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
             </li>)}
           </ol>}
           {task?.execution && <div aria-label="Setup stages" role="status">
-            <ol>{['discovering', 'validating', 'configuring', 'authorizing', 'testing', 'verifying', 'ready'].map((stage, index, stages) => {
-              const active = stages.indexOf(task.execution!.phase);
+            <ol>{(task.request.inputs.l5_setup.execution?.mode === 'configure_access'
+              ? ['discovering', 'authorizing', 'configuring', 'verifying', 'cleaning_access', 'ready']
+              : ['discovering', 'validating', 'configuring', 'authorizing', 'testing', 'verifying', 'ready']).map((stage, index, stages) => {
+              const active = stages.indexOf(task.execution!.phase === 'access_failed' ? 'verifying' : task.execution!.phase);
               const ended = terminalSetupTask(status);
               const activeLabel = status === 'cancelled' ? 'Stopped' : ended || task.execution!.error ? 'Needs attention' : 'In progress';
               return <li key={stage} aria-current={active === index ? 'step' : undefined}>
-                {stage[0].toUpperCase() + stage.slice(1)} · {index < active || stage === 'ready' && active === index ? 'Completed' : index === active ? activeLabel : ended ? 'Not run' : 'Pending'}
+                {stage === 'cleaning_access' ? 'Closing setup permission' : stage[0].toUpperCase() + stage.slice(1)} · {index < active || stage === 'ready' && active === index ? 'Completed' : index === active ? activeLabel : ended ? 'Not run' : 'Pending'}
               </li>;
             })}</ol>
             {task.execution.error && <p>Needs attention: {task.execution.error.code}</p>}

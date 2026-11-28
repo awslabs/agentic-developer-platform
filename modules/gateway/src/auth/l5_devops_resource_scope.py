@@ -4,6 +4,15 @@ from l5_services.api.configuration import view
 from l5_services.devops.resource_scope import ResourceSelection, managed_role_spec
 
 
+def previous_resource_association(binding):
+    observed = next((item.get("observation", {}) for item in binding.readiness or [] if item.get("kind") == "resource_access"), {})
+    if observed.get("association_id") and observed.get("role_arn"):
+        return {"association_id": observed["association_id"], "role_arn": observed["role_arn"]}
+    # A failed/uncertain check retains its original replacement scope. This
+    # recovers selection only; the native submission journal still bars replay.
+    return (observed.get("association_journal") or {}).get("previous_association")
+
+
 def resource_selection_valid(raw, binding, configuration, version, credential, *, generation, admitted=None):
     if not isinstance(raw, dict):
         raise ValueError("resource_selection_required")
@@ -55,6 +64,12 @@ def resource_selection_valid(raw, binding, configuration, version, credential, *
 
         if selection.role_arn != managed_role_spec(selection, space_arn(binding))["role_arn"]:
             raise ValueError("managed_resource_role_outside_binding")
+    if selection.replace_association:
+        prior = selection.replace_association
+        # After admission the same operation may have recorded its new reader.
+        # The owner grant already pins the exact prior scope in that phase.
+        if admitted is not True and previous_resource_association(binding) != prior:
+            raise ValueError("previous_resource_association_changed")
     return selection.document()
 
 

@@ -325,3 +325,21 @@ it('keeps manual capability fields visible when agent setup cannot be loaded', a
   expect(screen.getByLabelText('Investigation guidance')).toBeVisible();
   expect(api.submitSetupTask).not.toHaveBeenCalled();
 });
+
+it('prepares only selected diagnostic access and does not include an alarm test', async () => {
+  const accessSelection = { workload_kind: 'lambda', resource_arn: 'arn:aws:lambda:us-east-1:123456789012:function:api',
+    telemetry_arn: 'arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/api:*', manage_role: true as const, diagnostic_access: true };
+  const values = { binding_id: 'binding', workload_kind: 'lambda', resource_arn: accessSelection.resource_arn,
+    telemetry_arn: accessSelection.telemetry_arn, reader_mode: 'managed', access_profile: 'diagnostics' };
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, capability: 'investigation', fields: Object.keys(values), selection });
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation"
+    incident={{ values, accessSelection, onAutofill: vi.fn() }} />);
+  await userEvent.click(await screen.findByRole('checkbox', { name: 'Apply and verify workload access' }));
+  expect(screen.queryByText('New alarm settings, if needed')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Apply and verify access' }));
+  await waitFor(() => expect(api.prepareSetupTask).toHaveBeenCalled());
+  expect(api.prepareSetupTask).toHaveBeenCalledWith('product', 'project', 'investigation', expect.objectContaining({
+    values, execution: { mode: 'configure_access', resource_access: accessSelection, expires_at: expect.any(String) },
+  }), expect.any(String));
+  expect(api.saveSetupDraft).not.toHaveBeenCalled();
+});

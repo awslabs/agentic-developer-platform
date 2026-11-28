@@ -12,7 +12,7 @@ from l5_services.devops.resource_scope import ResourceSelection, managed_role_sp
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
-from src.auth.l5_devops_resource_scope import current_resource_environment, resource_selection_valid
+from src.auth.l5_devops_resource_scope import current_resource_environment, previous_resource_association, resource_selection_valid
 from src.internal.l5_devops_policy import space_arn
 from src.l5_backend_devops import DevopsService
 from src.shared.models.vault import UserCredential
@@ -117,6 +117,7 @@ async def prepare(backend, product_id, project_id, binding_id, body, if_match):
             telemetry_arn=body["telemetry_arn"],
             cluster_name=resource.split("/")[1] if body["workload_kind"] == "ecs" else None,
             manage_role=body["manage_role"],
+            diagnostic_access=body.get("diagnostic_access", False),
         )
         selection = replace(selection, role_arn=body.get("role_arn") or f"arn:aws:iam::{identity['account_id']}:role/placeholder-reader")
         selection.fingerprint()
@@ -125,6 +126,10 @@ async def prepare(backend, product_id, project_id, binding_id, body, if_match):
             if body.get("role_arn"):
                 raise ValueError("managed role name is derived from the selection")
             selection = replace(selection, role_arn=spec["role_arn"])
+            prior = previous_resource_association(binding)
+            if prior and prior["role_arn"] != selection.role_arn:
+                selection = replace(selection, replace_association=prior)
+                selection.fingerprint()
         credential = await backend.db.get(UserCredential, binding.connection_ref["record_id"])
         canonical = resource_selection_valid(selection.document(), binding, configuration, version, credential, generation=binding.generation + 1)
     except (ValueError, TypeError, IndexError):
@@ -138,6 +143,14 @@ async def prepare(backend, product_id, project_id, binding_id, body, if_match):
                 "aws_region": selection.region,
                 "connection_role_name": selection.setup_role_arn.rsplit("/", 1)[-1],
                 "reader_scope": spec["tags"][0]["Value"],
+                "workload": {
+                    "kind": selection.workload_kind,
+                    "resource_arn": selection.resource_arn,
+                    "telemetry_arn": selection.telemetry_arn,
+                    "native_space_id": binding.native_resource_ref["record_id"],
+                    "diagnostic_access": selection.diagnostic_access,
+                    "replace_association": selection.replace_association is not None,
+                },
             }
             if spec
             else None
