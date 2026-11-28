@@ -278,6 +278,18 @@ async def _collect_claims(body, context_db, gateway_db, actor, product_id, resul
         if body.source_filters and guide["source_id"] not in body.source_filters:
             continue
         source_coverage.append({"source_id": guide["source_id"], "kind": "guide", "coverage": guide.get("coverage", {})})
+        # Keep document-level applicability with extracted sections. A target
+        # architecture must not become a claim about installed behavior merely
+        # because its qualification was published in a separate section.
+        contexts = [
+            section
+            for section in guide["sections"]
+            if re.search(
+                r"\b(?:current|today|implemented)\b.*\btarget\b|\btarget\b.*\b(?:current|today|implemented)\b",
+                section.get("title", ""),
+                re.I,
+            )
+        ]
         for section in guide["sections"]:
             content = section.get("body")
             if isinstance(content, str):
@@ -297,6 +309,10 @@ async def _collect_claims(body, context_db, gateway_db, actor, product_id, resul
                 claim["_retrieval_title"] = section.get("title", "")
                 paths = section.get("source_paths", [])
                 claim["_retrieval_is_test"] = bool(paths) and all("/tests/" in "/" + path for path in paths)
+                for context in contexts:
+                    if context is not section and set(paths).intersection(context.get("source_paths", [])):
+                        claim["_retrieval_context"] = context["body"].split("\n\nCurrent cited source (", 1)[0].strip()
+                        break
                 if guide_count < 50 and section.get("record_id"):
                     annotation = await understanding_corrections.read(context_db, actor.org_id, product_id, section["record_id"])
                     if annotation["corrections"]:
@@ -345,6 +361,19 @@ def _retrieval_terms(value):
     # Small inflection normalization keeps the fallback dependency-free. These
     # are retrieval terms only: returned claims and evidence remain unchanged.
     forms = {
+        "locally": "local",
+        "verification": "verify",
+        "diagnostic": "diagnose",
+        "diagnostics": "diagnose",
+        "troubleshooting": "diagnose",
+        "stuck": "diagnose",
+        "checking": "verify",
+        "check": "verify",
+        "parts": "component",
+        "configuration": "configure",
+        "configured": "configure",
+        "failure": "fail",
+        "failed": "fail",
         "repo": "repository",
         "repositories": "repository",
         "retrieval": "retrieve",
@@ -400,15 +429,35 @@ def _rank_claims(claims, question="", *, covered=(), relevant_only=False):
         "with",
         "would",
         "become",
+        "my",
+        "its",
+        "should",
+        "want",
+        "tell",
+        "whether",
+        "need",
+        "please",
+        "get",
+        "see",
+        "seems",
+        "don",
+        "t",
+        "m",
+        "s",
+        "ve",
+        "just",
+        "using",
     }
+    if re.search(r"what does .*?\bdo\b|main (?:parts|components)|start reading", question, re.I):
+        words.update({"purpose", "architecture", "overview"})
     # These words describe the requested activity, rather than its subject.
     # "Guide generation tests" must not rank every unrelated test above guides.
-    intent = {"change", "test", "cover", "behavior", "work"}
+    intent = {"change", "test", "cover", "behavior", "work", "run", "verify"}
     topics = words - intent
 
     # Distinctive terms beat ubiquitous Product vocabulary; length normalization
     # prevents a long overview winning simply by mentioning more query words.
-    documents = [_retrieval_terms(claim["text"]) for claim in claims]
+    documents = [_retrieval_terms(re.sub(r"\[[^\]]*\]\([^)]*\)", "", claim["text"])) for claim in claims]
     titles = [set(_retrieval_terms(claim.get("_retrieval_title", ""))) for claim in claims]
     # Thousands of terse symbol/file records must not change which guide
     # passages answer the question. Normalize within each evidence kind.
@@ -436,9 +485,33 @@ def _rank_claims(claims, question="", *, covered=(), relevant_only=False):
         )
         if topics and not topics.intersection(counts.keys() | title):
             score = 0
-        if ("test" in title or claim.get("_retrieval_is_test")) and "test" not in words:
+        leaf_title = set(_retrieval_terms(claim.get("_retrieval_title", "").rsplit(" / ", 1)[-1]))
+        if ("test" in leaf_title or claim.get("_retrieval_is_test")) and not {"test", "verify"}.intersection(words):
             score *= 0.25
+        if "legacy" in title and "legacy" not in words and "product" in words:
+            score *= 0.1
         scores[id(claim)] = score
+
+    # A generated topic supplies context shared by its child passages. Rank the
+    # coherent topic before its excerpts so incidental words in an unrelated
+    # fragment cannot displace the rest of a setup or diagnostic procedure.
+    topic_scores = {}
+    for claim in claims:
+        title = claim.get("_retrieval_title", "")
+        if claim["kind"] == "guide" and " / " in title:
+            key = (claim["source_id"], title.split(" / ", 1)[0])
+            topic_scores.setdefault(key, []).append(scores[id(claim)])
+    topic_scores = {key: sum(sorted(values, reverse=True)[:3]) / min(3, len(values)) for key, values in topic_scores.items()}
+    for key in topic_scores:
+        subject_words = set(_retrieval_terms(key[1]))
+        topic_scores[key] += 10 * sum(0.1 if term in intent else 1 for term in words.intersection(subject_words))
+    procedural = bool(re.search(r"\b(?:how|run|configure|setup|diagnose|steps)\b", question, re.I))
+    for claim in claims:
+        key = (claim["source_id"], claim.get("_retrieval_title", "").split(" / ", 1)[0])
+        if key in topic_scores:
+            if procedural and ("```" in claim["text"] or re.search(r"(?m)^\s*1[.)] ", claim["text"])):
+                scores[id(claim)] *= 1.5
+            scores[id(claim)] += 10 * topic_scores[key]
 
     def relevance(claim):
         return scores[id(claim)]
@@ -464,6 +537,28 @@ def _claim_bytes(claim):
     return len(json.dumps(_public_claim(claim), ensure_ascii=False, sort_keys=True).encode("utf-8"))
 
 
+def _with_context(picked, claims):
+    result = []
+    for claim in picked:
+        context = claim.get("_retrieval_context")
+        if context:
+            match = next(
+                (
+                    item
+                    for item in claims
+                    if item["source_id"] == claim["source_id"] and item["analyzed_revision"] == claim["analyzed_revision"] and item["text"] == context
+                ),
+                None,
+            )
+            if match is None:
+                continue  # Never release a section after losing its qualifier.
+            if match not in result:
+                result.append(match)
+        if claim not in result:
+            result.append(claim)
+    return result
+
+
 def _compound_claims(claims, body, maximum):
     """Fit complete cited guide passages for an explicitly enumerated question.
 
@@ -475,7 +570,7 @@ def _compound_claims(claims, body, maximum):
     if len({claim["source_id"] for claim in claims}) != 1 or not re.search(r"\s+and\s+", body.question, re.I):
         return []
     clauses = [clause for clause in re.split(r",\s*|\s+and\s+", body.question, flags=re.I) if clause.strip()]
-    if not 3 <= len(clauses) <= min(4, body.max_items):
+    if not 3 <= len(clauses) <= min(4, body.max_items) or any(len(clause.split()) > 8 or "?" in clause for clause in clauses):
         return []
     guides = [claim for claim in claims if claim["kind"] == "guide"]
     choices = [_rank_claims(guides, clause, relevant_only=True)[:8] for clause in clauses]
@@ -486,10 +581,10 @@ def _compound_claims(claims, body, maximum):
     best, best_order = [], None
     for ranks in product(*(range(len(options)) for options in choices[1:])):
         picked = [choices[0][0], *(options[rank] for options, rank in zip(choices[1:], ranks))]
-        picked = list({id(claim): claim for claim in picked}.values())
-        size = sum(costs[id(claim)] for claim in picked)
+        picked = _with_context(list({id(claim): claim for claim in picked}.values()), claims)
+        size = sum(costs.get(id(claim), _claim_bytes(claim)) for claim in picked)
         order = (sum(ranks), max(ranks), -size)
-        if size <= maximum and (best_order is None or order < best_order):
+        if len(picked) <= body.max_items and size <= maximum and (best_order is None or order < best_order):
             best, best_order = picked, order
     return best
 
@@ -500,14 +595,29 @@ def _bound_claims(claims, body, model_token_limit):
     used_bytes = 0
     omissions = {"items": 0, "tokens": 0}
     remaining = list(claims)
-    source_order = {id(claim): index for index, claim in enumerate(claims)}
+    contexts = {(claim["source_id"], claim["analyzed_revision"], claim.get("_retrieval_context")) for claim in claims}
+    source_order = {
+        id(claim): -1 if (claim["source_id"], claim["analyzed_revision"], claim["text"]) in contexts else index for index, claim in enumerate(claims)
+    }
     selected_order = {}
     covered = set()
     source_counts = Counter()
+    topic_order = {}
+    for candidate in _rank_claims(claims, body.question):
+        title = candidate.get("_retrieval_title", "")
+        if candidate["kind"] == "guide" and " / " in title:
+            key = (candidate["source_id"], title.split(" / ", 1)[0])
+            topic_order.setdefault(key, len(topic_order))
+
+    def display_order(candidate):
+        native_order = source_order[id(candidate)]
+        key = (candidate["source_id"], candidate.get("_retrieval_title", "").split(" / ", 1)[0])
+        return (-1 if native_order == -1 else topic_order.get(key, 0), native_order)
+
     for candidate in _compound_claims(claims, body, maximum):
         claim = _public_claim(candidate)
         selected.append(claim)
-        selected_order[id(claim)] = source_order[id(candidate)]
+        selected_order[id(claim)] = display_order(candidate)
         used_bytes += _claim_bytes(candidate)
         remaining.remove(candidate)
         source_counts[claim["source_id"]] += 1
@@ -520,19 +630,33 @@ def _bound_claims(claims, body, model_token_limit):
         # Retain fair source rounds while giving uncovered parts of a compound
         # question room. Only selected claims affect coverage, never a claim
         # that was skipped because its immutable citation envelope did not fit.
-        ranked.sort(key=lambda claim: source_counts[claim["source_id"]])
+        ranked.sort(
+            key=lambda claim: (
+                source_counts[claim["source_id"]],
+                topic_order.get((claim["source_id"], claim.get("_retrieval_title", "").split(" / ", 1)[0]), 0),
+            )
+        )
         for candidate in ranked:
-            claim = _public_claim(candidate)
-            size = _claim_bytes(candidate)
             remaining.remove(candidate)
+            additions = [item for item in _with_context([candidate], claims) if _public_claim(item) not in selected]
+            size = sum(_claim_bytes(item) for item in additions)
+            if not additions:
+                continue
+            if len(selected) + len(additions) > body.max_items:
+                omissions["items"] += len(additions)
+                continue
             if used_bytes + size > maximum:
                 omissions["tokens"] += 1
                 continue
-            selected.append(claim)
-            selected_order[id(claim)] = source_order[id(candidate)]
+            for item in additions:
+                claim = _public_claim(item)
+                selected.append(claim)
+                selected_order[id(claim)] = display_order(item)
+                if item in remaining:
+                    remaining.remove(item)
+                source_counts[claim["source_id"]] += 1
+                covered.update(_retrieval_terms(item["text"] + " " + item.get("_retrieval_title", "")))
             used_bytes += size
-            source_counts[claim["source_id"]] += 1
-            covered.update(_retrieval_terms(candidate["text"] + " " + candidate.get("_retrieval_title", "")))
             break
     # Read the chosen guide passages in their documented workflow order while
     # retaining the selection's slots for other sources and evidence kinds.
@@ -673,6 +797,26 @@ async def assemble_answer(body, context_db, gateway_db, actor, product_id, reque
             partial_sources.append(source)
     return {
         "sections": [{"title": "Evidence", "claims": claims}],
+        "retrieval": {
+            "status": "saved_evidence_only" if search_failure is not None else "searched",
+            "reason": "context_search_budget_unavailable" if search_failure is not None else None,
+            "message": (
+                "Repository search is unavailable. These saved guide excerpts may not answer all parts of your question."
+                if search_failure is not None
+                else "Retrieved evidence is bounded to the indexed source revisions."
+            ),
+        },
+        "freshness": {
+            "basis": "indexed_revision_not_branch_head",
+            "message": (
+                "Compare analyzed_revision with the commit you want to check. Current evidence is current for the indexed snapshot, "
+                "not proof that the latest repository branch was analyzed. If revisions differ, refresh the source and verify its completed revision."
+            ),
+            "sources": [
+                {"source_id": source_id, "analyzed_revision": revision}
+                for source_id, revision in sorted({(claim["source_id"], claim["analyzed_revision"]) for claim in claims if claim["kind"] == "guide"})
+            ],
+        },
         "mixed_revisions": mixed,
         "corrections": [{"source_id": claim["source_id"], "entries": claim["corrections"]} for claim in claims if claim.get("corrections")],
         "coverage": {

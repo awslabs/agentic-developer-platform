@@ -67,6 +67,34 @@ async def test_guide_gains_structure_at_same_source_and_configuration(paged_db, 
     with pytest.raises(HTTPException) as collision:
         await admission.admit(db, authority, changed)
     assert collision.value.status_code == 409
+    regenerated = deepcopy(updated)
+    regenerated["records"][0]["payload"].update(implementation_sha256="e" * 64, body="Updated source-backed workflow")
+    third = await admission.admit(db, authority, regenerated)
+    assert third["publication_id"] != second["publication_id"]
+    assert await admission.admit(db, authority, regenerated) == third
+    assert connection.scalar(text("SELECT id::text FROM understanding_publications WHERE producer='structure' AND state='current'")) == structure
+    assert connection.scalar(text("SELECT dependencies FROM understanding_publications WHERE producer='documentation' AND state='current'")) == {
+        "structure": structure, "documentation_implementation": "e" * 64,
+    }
+    changed_implementation = deepcopy(regenerated)
+    changed_implementation["records"][0]["payload"]["body"] = "Conflicting text at the same generator identity"
+    with pytest.raises(HTTPException) as same_generator_collision:
+        await admission.admit(db, authority, changed_implementation)
+    assert same_generator_collision.value.status_code == 409
+    for fingerprint in ("invalid", {}, 1):
+        invalid_generator = deepcopy(regenerated)
+        invalid_generator["records"][0]["payload"]["implementation_sha256"] = fingerprint
+        with pytest.raises(HTTPException) as invalid:
+            await admission.admit(db, authority, invalid_generator)
+        assert invalid.value.status_code == 422
+    inconsistent = deepcopy(regenerated)
+    another = deepcopy(inconsistent["records"][0])
+    another["record_id"] = "guide-2"
+    another["payload"]["implementation_sha256"] = "f" * 64
+    inconsistent["records"].append(another)
+    with pytest.raises(HTTPException) as inconsistent_generator:
+        await admission.admit(db, authority, inconsistent)
+    assert inconsistent_generator.value.status_code == 422
     for dependencies in ({"structure": str(uuid.uuid4())}, {"other": structure}, {"structure": structure, "other": "x"}):
         changed = deepcopy(updated)
         changed["records"][0]["payload"]["dependencies"] = dependencies

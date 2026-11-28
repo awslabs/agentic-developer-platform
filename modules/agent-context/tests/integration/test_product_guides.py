@@ -441,7 +441,7 @@ def test_qualified_guide_publication_uses_versioned_source_artifact(monkeypatch,
 
 def test_incremental_resume_without_repo_write(monkeypatch, tmp_path):
     import job_client
-    from capability_plan import hash_source, run_selected
+    from capability_plan import documentation_fingerprint, hash_source, run_selected
     from guide_adapters import publish_guide
 
     snapshot = tmp_path / "repo"
@@ -524,7 +524,8 @@ def test_incremental_resume_without_repo_write(monkeypatch, tmp_path):
     assert tracker.stages == ["deepwiki"]
     identity = {"stage": "deepwiki", "producer": "documentation", "producer_version": "markdown-v1",
                 "source_revision": plan["source_revision"], "source_hash": hash_source(str(snapshot)),
-                "configuration_revision": 1, "binding_generation": 1, "dependencies": {}}
+                "configuration_revision": 1, "binding_generation": 1, "dependencies": {},
+                "implementation_sha256": documentation_fingerprint()}
     checkpoints[tuple(sorted((key, str(value)) for key, value in identity.items()))] = {
         "publication_id": "publication-a", "artifacts": admissions[0]["artifacts"]}
     replay = Tracker()

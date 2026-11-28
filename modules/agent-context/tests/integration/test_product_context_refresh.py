@@ -221,6 +221,8 @@ def test_worker_loss_and_late_attempt(monkeypatch, tmp_path):
             "binding_generation": plan["binding_generation"],
             "dependencies": dependencies,
         }
+        if identity["producer"] == "documentation":
+            identity["implementation_sha256"] = capability_plan.documentation_fingerprint()
         publications[identity_key(identity)] = {"publication_id": publication_id, "artifacts": ["verified"]}
         return capability_plan.ProducerReceipt(
             artifact_ref="fixture://" + producer_version, publication_id=publication_id,
@@ -294,6 +296,8 @@ def test_body_only_and_configuration_invalidation(monkeypatch, tmp_path):
             "source_hash": source_hash, "configuration_revision": plan["configuration_revision"],
             "binding_generation": plan["binding_generation"], "dependencies": dependencies,
         }
+        if identity["producer"] == "documentation":
+            identity["implementation_sha256"] = capability_plan.documentation_fingerprint()
         publications[identity_key(identity)] = {"publication_id": publication_id, "artifacts": ["verified"]}
         return capability_plan.ProducerReceipt(
             artifact_ref="fixture://" + producer_version, publication_id=publication_id,
@@ -333,8 +337,18 @@ def test_body_only_and_configuration_invalidation(monkeypatch, tmp_path):
     execute()
     assert len(calls) == 7 and calls[-1][0] == "markdown-v2"
     assert metrics[-1]["producer_version"] == "markdown-v2"
+
+    before = len(calls)
+    monkeypatch.setattr(capability_plan, "documentation_fingerprint", lambda: "f" * 64)
     execute()
-    assert len(calls) == 7
+    assert len(calls) == before + 1 and calls[-1][0] == "markdown-v2"
+    assert calls[-1][2] == calls[-2][2]  # Unchanged structure is still reused.
+    assert metrics[-1]["implementation_sha256"] == "f" * 64
+    execute()
+    assert len(calls) == before + 1
+
+    execute()
+    assert len(calls) == 8
 
     source.write_text("def service(): return 3\n")
     plan["source_revision"] = "c" * 40
@@ -347,7 +361,7 @@ def test_body_only_and_configuration_invalidation(monkeypatch, tmp_path):
         "structure": mismatched, "documentation": mismatched,
     }, checkpoint_for)
     assert [item.status for item in incompatible.results] == ["failed", "failed"]
-    assert len(metrics) == 7
+    assert len(metrics) == 8
 
 
 @pytest.mark.parametrize("failure", ["checkpoint", "producer"])

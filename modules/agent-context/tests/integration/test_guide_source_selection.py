@@ -236,3 +236,37 @@ def test_passage_keeps_cited_introduction_with_its_following_steps():
     introduction = "Generation [source](runtime.py#L1). Steps:"
     steps = "\n".join(f"{n}. Step [source](runtime.py#L{n + 1})." for n in range(1, 7))
     assert _guide_passages(introduction + "\n\n" + steps) == [introduction + "\n\n" + steps]
+
+
+@pytest.mark.parametrize("second_finish", ["stop", "length"])
+def test_generation_retries_truncated_output_once_without_publishing_it(tmp_path, monkeypatch, second_finish):
+    import requests
+    from capability_plan import hash_source
+    from guide_adapters import generate_snapshot_guide
+
+    (tmp_path / "app.py").write_text("def main(): pass\n")
+    calls = []
+    def post(_url, **kwargs):
+        calls.append(kwargs)
+        finish = "length" if len(calls) == 1 else second_finish
+        body = "TRUNCATED draft" if finish == "length" else "## Entry\nRun main. [source](app.py#L1)"
+        return Mock(status_code=200, json=lambda: {"choices": [{"finish_reason": finish, "message": {"content": body}}]})
+    monkeypatch.setattr(requests, "post", post)
+    kwargs = dict(snapshot=str(tmp_path), source_revision="r", source_hash=hash_source(str(tmp_path)),
+                  budget_seconds=30, base_url="http://model/v1", model="model")
+    if second_finish == "length":
+        with pytest.raises(RuntimeError, match="incomplete output"):
+            generate_snapshot_guide(**kwargs)
+    else:
+        assert "TRUNCATED" not in generate_snapshot_guide(**kwargs).markdown
+    assert len(calls) == 2
+    assert calls[1]["json"]["messages"][1] == calls[0]["json"]["messages"][1]
+    assert calls[1]["timeout"] <= calls[0]["timeout"]
+
+
+def test_guide_sections_retain_parent_topic_without_changing_default_wiki_titles():
+    from wiki_store import split_guide_sections
+    from guide_adapters import _guide_section_passages
+    markdown = "## Local development\n### Setup\nInstall dependencies. [source](setup.py#L1)\n### Verify\nRun tests. [source](tests.py#L1)"
+    assert [title for title, _ in split_guide_sections(markdown)] == ["Setup", "Verify"]
+    assert [title for title, _ in _guide_section_passages(markdown)] == ["Local development / Setup", "Local development / Verify"]

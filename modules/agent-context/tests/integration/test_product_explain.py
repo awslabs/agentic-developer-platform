@@ -593,6 +593,10 @@ async def test_search_guard_preserved_while_current_stored_evidence_remains_read
         assert response["sections"][0]["claims"][0]["text"] == claim["text"]
         assert response["coverage"]["status"] == "partial"
         assert "indexed_search" in response["coverage"]["missing_sources"]
+        assert response["retrieval"]["status"] == "saved_evidence_only"
+        assert "may not answer" in response["retrieval"]["message"]
+        assert response["freshness"]["basis"] == "indexed_revision_not_branch_head"
+        assert response["freshness"]["sources"] == [{"source_id": "one", "analyzed_revision": "r"}]
         assert collect.await_args.kwargs == {"lock": True}
         assert access.await_count == 2
     assert search.await_count == 1
@@ -712,3 +716,70 @@ def test_test_evidence_without_test_heading_does_not_replace_runtime_explanation
     selected, _ = product_explain._bound_claims([test, runtime], body, 8192)
     assert selected[0]["text"] == runtime["text"]
     assert not any(key.startswith("_retrieval_") for key in selected[0])
+
+
+@pytest.mark.parametrize("maximum", [8192, 450])
+def test_target_statement_cannot_outlive_its_document_qualification(maximum):
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v"}], "coverage": {}}
+    qualifier = {**base, "text": "This document describes a target. Declarative agents are not implemented."}
+    target = {**base, "text": "Agents declare permissions in agent.yaml.", "_retrieval_context": qualifier["text"]}
+    body = product_explain.ExplainRequest(question="Where are agent permissions declared?", max_tokens=maximum)
+    selected, _ = product_explain._bound_claims([target, qualifier], body, maximum)
+    texts = [claim["text"] for claim in selected]
+    if target["text"] in texts:
+        assert texts.index(qualifier["text"]) < texts.index(target["text"])
+    assert sum(product_explain._claim_bytes(claim) for claim in selected) <= maximum
+    assert all(not any(key.startswith("_retrieval_") for key in claim) for claim in selected)
+    selected, _ = product_explain._bound_claims([target], body, maximum)
+    assert selected == []
+
+
+def test_product_question_prefers_current_path_over_legacy_global_path():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v"}], "coverage": {}}
+    legacy = {**base, "_retrieval_title": "Legacy/global ingestion", "text": "Product knowledge repository ingestion uses global indexes."}
+    current = {**base, "_retrieval_title": "Product ingestion", "text": "Product knowledge publishes the registered repository snapshot."}
+    body = product_explain.ExplainRequest(question="Where does Product knowledge come from?", max_items=1)
+    selected, _ = product_explain._bound_claims([legacy, current], body, 8192)
+    assert selected[0]["text"] == current["text"]
+
+
+@pytest.mark.asyncio
+async def test_collector_keeps_qualifier_only_with_its_own_source(monkeypatch):
+    base = {"citations": [{"version_id": "v"}], "coverage": {}}
+    qualifier = {**base, "title": "Current versus target", "body": "This is a proposed layout.", "source_paths": ["design.md"]}
+    target = {**base, "title": "Permissions", "body": "Agents declare permissions.", "source_paths": ["design.md"]}
+    runtime = {**base, "title": "Current grants", "body": "Grants are checked in the API.", "source_paths": ["api.py"]}
+    monkeypatch.setattr(product_explain.indexed_passages, "collect", AsyncMock(return_value=[]))
+    monkeypatch.setattr(product_explain, "_source_records", AsyncMock(return_value=[]))
+    monkeypatch.setattr(product_explain, "_service_claims", AsyncMock(return_value=[]))
+    monkeypatch.setattr(product_explain, "read_guides", AsyncMock(return_value=[{
+        "source_id": "one", "analyzed_revision": "r", "sections": [qualifier, target, runtime],
+    }]))
+    claims, _ = await product_explain._collect_claims(SimpleNamespace(source_filters=[]), object(), object(),
+        SimpleNamespace(org_id="tenant"), PRODUCT, SimpleNamespace(items=[]))
+    assert claims[1]["_retrieval_context"] == qualifier["body"]
+    assert "_retrieval_context" not in claims[2]
+    picked, _ = product_explain._bound_claims(product_explain._cite(claims),
+        product_explain.ExplainRequest(question="Explain agent permissions"), 8192)
+    assert picked[0]["text"] == qualifier["body"]
+
+
+def test_local_setup_keeps_its_procedure_ahead_of_incidental_task_vocabulary():
+    base = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v"}], "coverage": {}}
+    unrelated = [{**base, "_retrieval_title": "Task lifecycle / Submit", "text": "Submit a task request and verify the local deadline."},
+                 {**base, "_retrieval_title": "Task lifecycle / Abort", "text": "Abort the task before completion and verify the result."}]
+    local = [{**base, "_retrieval_title": "Local contributor setup / Dependencies", "text": "Install the local development dependencies."},
+             {**base, "_retrieval_title": "Local contributor setup / Verify", "text": "Run locally and verify the change.\n```sh\npytest tests/\n```"}]
+    body = product_explain.ExplainRequest(question="How do I run locally and verify a change?", max_items=2)
+    selected, _ = product_explain._bound_claims(product_explain._cite(unrelated + local), body, 8192)
+    assert [claim["text"] for claim in selected] == [claim["text"] for claim in local]
+
+
+def test_conversational_questions_do_not_force_a_passage_for_each_comma():
+    body = product_explain.ExplainRequest(question="I have joined a team. What is the purpose, what are the main parts, and where should I read code?")
+    claim = {"source_id": "one", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+             "evidence": [{"version_id": "v"}], "coverage": {}, "text": "The purpose, main parts and code reading path for a new team."}
+    assert product_explain._compound_claims([claim], body, 8192) == []

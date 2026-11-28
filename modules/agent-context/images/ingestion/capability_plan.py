@@ -4,6 +4,7 @@ import hashlib
 import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 
@@ -19,6 +20,14 @@ class ProducerReceipt:
 
 
 STAGES = {"structure": "scip_structural", "documentation": "deepwiki"}
+
+
+def documentation_fingerprint():
+    """Invalidate only guide reuse when the installed generator implementation changes."""
+    digest = hashlib.sha256()
+    for name in ("guide_sources.py", "guide_adapters.py", "wiki_store.py"):
+        digest.update(name.encode() + b"\0" + Path(__file__).with_name(name).read_bytes())
+    return digest.hexdigest()
 
 
 def hash_source(snapshot: str) -> str:
@@ -58,6 +67,7 @@ def run_selected(snapshot: str, plan: dict, tracker, producers: dict | None = No
         if not (selected[capability] or capability == "structure" and selected["impact"]):
             continue
         version = configuration["engines"][capability]
+        implementation = {"implementation_sha256": documentation_fingerprint()} if capability == "documentation" else {}
         dependencies = {"structure": structure_publication} if capability == "documentation" and structure_publication else {}
         try:
             checkpoint = checkpoint_for(
@@ -65,7 +75,7 @@ def run_selected(snapshot: str, plan: dict, tracker, producers: dict | None = No
                 source_revision=plan["source_revision"], source_hash=source_hash,
                 configuration_revision=plan["configuration_revision"],
                 binding_generation=plan["binding_generation"],
-                dependencies=dependencies,
+                dependencies=dependencies, **implementation,
             )
         except Exception:
             with tracker.stage(stage) as current:
@@ -115,6 +125,7 @@ def run_selected(snapshot: str, plan: dict, tracker, producers: dict | None = No
                 "publication_id": receipt.publication_id,
                 "binding_generation": plan["binding_generation"],
                 "source_hash": source_hash,
+                **implementation,
                 **({"structure_publication_id": dependencies["structure"]} if dependencies else {}),
             })
             if current.verify(receipt.verify) and capability == "structure":

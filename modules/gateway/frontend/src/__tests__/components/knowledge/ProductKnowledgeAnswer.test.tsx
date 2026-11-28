@@ -22,6 +22,10 @@ it('answers in the selected Product with readable, revision-pinned guide evidenc
   expect(await screen.findByRole('article', { name: 'Knowledge answer' })).toHaveTextContent('two distinct days');
   expect(screen.getByRole('link', { name: 'source' })).toHaveAttribute('href', 'https://github.com/aws-e/coach/blob/abc123/app/app.js#L148');
   expect(screen.getByText(/covers part/)).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('Repository search is unavailable');
+  expect(screen.getByRole('heading', { name: 'Related saved knowledge' })).toBeVisible();
+  expect(screen.getByLabelText('Source freshness')).toHaveTextContent('abc123');
+  expect(screen.getByLabelText('Source freshness')).toHaveTextContent('does not mean the latest repository branch');
   expect(askProductKnowledge).toHaveBeenCalledWith('coach', 'How is mastery calculated?', expect.any(AbortSignal), []);
 });
 

@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import re
 import uuid
 
 from adp_platform_common.understanding import UnderstandingAdmission
@@ -101,6 +102,18 @@ async def admit(db, authority, arguments):
         )
         if dependencies != ({"structure": structure} if structure else {}):
             raise HTTPException(409, "Guide dependency is not the current source structure publication")
+        implementations = [record.payload.get("implementation_sha256") for record in body.records]
+        if any(value is not None and (not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)) for value in implementations) or any(
+            value != implementations[0] for value in implementations
+        ):
+            raise HTTPException(422, "Guide records must agree on their generator implementation")
+        if implementations[0] is not None:
+            # The generator is also a publication dependency. Keep this
+            # server-derived identity separate from the structure references
+            # in record payloads; identical source/configuration can then gain
+            # a new guide without mutating the prior immutable admission.
+            dependencies = {**dependencies, "documentation_implementation": implementations[0]}
+
     source = (
         (
             await db.execute(

@@ -212,7 +212,8 @@ async def test_superseded_or_stale_sections_cannot_appear_current(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dependencies", [{}, {"structure": "00000000-0000-0000-0000-000000000009"}])
-async def test_same_attempt_admission_recovers_before_stage_receipt(monkeypatch, dependencies):
+@pytest.mark.parametrize("implementation", [None, "e" * 64])
+async def test_same_attempt_admission_recovers_before_stage_receipt(monkeypatch, dependencies, implementation):
     from src.knowledge import product_storage, understanding_admission
 
     asset_id, attempt_id, publication_id = (str(uuid.uuid4()) for _ in range(3))
@@ -251,22 +252,27 @@ async def test_same_attempt_admission_recovers_before_stage_receipt(monkeypatch,
         "configuration_revision": 2,
         "binding_generation": 1,
         "dependencies": dependencies,
+        **({"implementation_sha256": implementation} if implementation else {}),
     }
     row = {"id": publication_id, "attempt_id": attempt_id, "artifact_manifest": [artifact]}
     statements = []
 
     class Database:
         recorded_dependencies = dependencies
+        previous_metrics = None
+        recorded_implementation = implementation
 
         async def scalar(self, statement, params):
             if "context_plan" in str(statement):
                 return plan
             if "producer='structure'" in str(statement):
                 return dependencies["structure"]
+            if "SELECT metrics" in str(statement):
+                return self.previous_metrics
             if "BOOL_AND" in str(statement):
                 import json
 
-                return self.recorded_dependencies == json.loads(params["dependencies"])
+                return self.recorded_dependencies == json.loads(params["dependencies"]) and self.recorded_implementation == params["implementation"]
             return None
 
         async def execute(self, statement, params):
@@ -282,6 +288,16 @@ async def test_same_attempt_admission_recovers_before_stage_receipt(monkeypatch,
     assert resumed == {"publication_id": publication_id, "artifacts": [artifact]}
     assert len(verified) == 1 and verified[0].version_id == "v1"
     assert any("INSERT INTO index_run_stages" in statement for statement, _ in statements)
+    db.recorded_implementation = "f" * 64
+    assert await catalog_command(db, authority, "checkpoint_stage", identity) is None
+    db.recorded_implementation = implementation
+    db.previous_metrics = {"publication_id": publication_id, **({"structure_publication_id": dependencies["structure"]} if dependencies else {})}
+    fingerprinted = {**identity, "implementation_sha256": "e" * 64}
+    assert await catalog_command(db, authority, "checkpoint_stage", fingerprinted) is None
+    db.previous_metrics["implementation_sha256"] = "e" * 64
+    assert await catalog_command(db, authority, "checkpoint_stage", fingerprinted) == resumed
+    assert await catalog_command(db, authority, "checkpoint_stage", {**fingerprinted, "implementation_sha256": "f" * 64}) is None
+    db.previous_metrics = None
     assert await catalog_command(db, authority, "checkpoint_stage", {**identity, "source_hash": "d" * 64}) is None
     previous = IngestionAuthority(**{**vars(authority), "attempt_id": str(uuid.uuid4())})
     assert await catalog_command(db, previous, "checkpoint_stage", identity) is None

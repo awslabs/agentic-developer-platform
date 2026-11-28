@@ -87,15 +87,20 @@ class CatalogClient(Protocol):
 _HEADING_RE = re.compile(r"^(#{2,4})\s+(.+)$", re.MULTILINE)
 
 
-def split_guide_sections(wiki_text: str) -> list[tuple[str, str]]:
+def split_guide_sections(wiki_text: str, *, include_ancestors: bool = False) -> list[tuple[str, str]]:
     """Preserve guide heading boundaries and order (unlike embedding chunks)."""
     headings = list(_HEADING_RE.finditer(wiki_text))
-    return [
-        (heading.group(2).strip(), wiki_text[heading.end():end].strip())
-        for index, heading in enumerate(headings)
-        for end in [headings[index + 1].start() if index + 1 < len(headings) else len(wiki_text)]
-        if wiki_text[heading.end():end].strip()
-    ]
+    sections, ancestors = [], []
+    for index, heading in enumerate(headings):
+        level, title = len(heading.group(1)), heading.group(2).strip()
+        ancestors = [(depth, parent) for depth, parent in ancestors if depth < level]
+        ancestors.append((level, title))
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(wiki_text)
+        prose = wiki_text[heading.end():end].strip()
+        if prose:
+            sections.append((" / ".join(parent for _, parent in ancestors) if include_ancestors else title, prose))
+    return sections
+
 
 
 def chunk_wiki_by_sections(

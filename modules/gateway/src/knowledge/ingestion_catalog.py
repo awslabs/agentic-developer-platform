@@ -135,6 +135,9 @@ async def catalog_command(db, authority: IngestionAuthority, command: str, args:
             or plan.get("configuration", {}).get("engines", {}).get(args["producer"]) != args.get("producer_version")
         ):
             raise deny()
+        implementation = args.get("implementation_sha256")
+        if implementation is not None and (stage != "deepwiki" or not re.fullmatch(r"[a-f0-9]{64}", str(implementation))):
+            raise deny()
         dependencies = args.get("dependencies", {})
         if stage == "scip_structural" and dependencies != {}:
             raise deny()
@@ -205,14 +208,16 @@ async def catalog_command(db, authority: IngestionAuthority, command: str, args:
                     return None
                 recorded = await db.scalar(
                     text("""SELECT COUNT(*) > 0 AND BOOL_AND(
-                        payload ? 'dependencies' AND payload->'dependencies'=CAST(:dependencies AS jsonb))
+                        payload ? 'dependencies' AND payload->'dependencies'=CAST(:dependencies AS jsonb)
+                        AND payload->>'implementation_sha256' IS NOT DISTINCT FROM CAST(:implementation AS text))
                     FROM understanding_records WHERE publication_id=CAST(:publication AS uuid) AND kind='item'"""),
-                    {"publication": str(row["id"]), "dependencies": json.dumps(dependencies)},
+                    {"publication": str(row["id"]), "dependencies": json.dumps(dependencies), "implementation": implementation},
                 )
                 if not recorded:
                     return None
             elif (
-                previous.get("publication_id") != str(row["id"])
+                previous.get("implementation_sha256") != implementation
+                or previous.get("publication_id") != str(row["id"])
                 or ({"structure": previous["structure_publication_id"]} if previous.get("structure_publication_id") else {}) != dependencies
             ):
                 return None
@@ -254,6 +259,7 @@ async def catalog_command(db, authority: IngestionAuthority, command: str, args:
                         "configuration_revision": args["configuration_revision"],
                         "binding_generation": args["binding_generation"],
                         "publication_id": str(row["id"]),
+                        **({"implementation_sha256": implementation} if implementation is not None else {}),
                         **({"structure_publication_id": dependencies["structure"]} if dependencies else {}),
                     }
                 ),

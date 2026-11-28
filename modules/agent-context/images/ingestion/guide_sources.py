@@ -46,7 +46,7 @@ def discover(snapshot):
                 continue
             total += 1
             relative = p.relative_to(snapshot).as_posix()
-            if p.suffix.lower() in CODE | {".md", ".rst"} and not any(part in EXCLUDED for part in Path(relative).parts):
+            if p.suffix.lower() in CODE | {".md", ".rst", ".toml", ".yaml", ".yml", ".json", ".sh"} and not any(part in EXCLUDED for part in Path(relative).parts):
                 if 0 < p.stat().st_size <= 4 * 1024 * 1024:
                     paths.append(relative)
     # Round-robin modules and then their directories, so a large early module
@@ -129,16 +129,25 @@ def plan_topics(snapshot, inventory, complete, request):
         "When directories are supplied, combine each directory with its listed filenames to obtain the exact paths. "
         "Choose at most 8 topics, each with 1 to 4 files, and at most 32 DISTINCT files overall. "
         "Only use exact paths in the inventory. Never invent a filename. "
-        "Cover what the product does, its main runtime modules, end-to-end workflows, state/data, and where to change behavior. "
-        "Use at most one overview/README file per topic, alongside concrete runtime implementation. "
-        "For a platform cover its Product Knowledge workflow from source connection/admission to producer scheduling, "
-        "guide generation and Product retrieval/reader APIs, as well as delivery and user entry points. "
-        "If legacy/global and Product-scoped paths coexist, select the Product-specific runtime implementation. "
-        "Split this workflow across two topics if needed to include the actual guide generator and Product read routes. "
-        "Do not substitute a legacy design document or generic MCP server for these concrete implementation files. "
-        "Include focused tests alongside the implementation of principal workflows, and explain what behavior they verify. "
-        "For Product Knowledge, include guide generation and retrieval tests with their implementation. "
-        "Do not spend the guide on package initializers, maintenance tools or build images. "
+        "Balance the guide for a developer new to THIS repository: purpose and code reading path; "
+        "getting started and the principal user journey; runtime architecture and data flow; "
+        "local setup and verifying changes; configuration and effective settings; troubleshooting and failure handling; "
+        "permissions and access lifecycle. Combine related areas to fit the topic limit. "
+        "Do not confuse contributor local development (dependencies, run commands, tests) with installing cloud infrastructure. "
+        "For settings cover the actual user-facing settings and configuration reader, not only budget policy. "
+        "For access cover the connected resource's grant/revoke lifecycle, not only login. "
+        "For troubleshooting trace the application's work/status/error path to the user interface and focused tests. "
+        "Include the application's knowledge/help source lifecycle when present, alongside other user workflows. "
+        "If a web frontend exists, select its screens and corresponding backend handlers for the principal journey; "
+        "do not use optional CLI wrappers as a substitute. "
+        "For local development select contributor instructions and the actual dependency/test manifests; exclude cloud deploy scripts. "
+        "For the architecture/code reading topic select actual runtime entry points; target architecture documents are not runtime evidence. "
+        "Choose areas actually supported by the inventory; do not assume every repository is a platform. "
+        "Use operational documentation and executable setup/test configuration for procedural topics, "
+        "alongside relevant implementation. Do not allocate most topics to one subsystem. "
+        "Prefer current implementation and maintained instructions over proposals, historical handovers and legacy paths. "
+        "Include focused tests alongside a principal workflow and explain what behavior they verify. "
+        "For architecture, connect user entry points to execution and persistence instead of listing modules. "
         "Use titles that explain behavior. Select connected files, not merely similarly named files."
     )
     directories = defaultdict(list)

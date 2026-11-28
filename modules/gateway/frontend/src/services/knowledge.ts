@@ -103,6 +103,7 @@ export interface ProductAnswer {
   sections: Array<{ title: string; claims: Array<{ text: string; source_id: string; kind: string;
     analyzed_revision: string; citation_id: string; evidence: Array<Record<string, unknown>> }> }>;
   coverage: { status: string; missing_sources: string[] };
+  retrieval?: { status: 'saved_evidence_only' | 'searched'; reason: string | null; message: string };
 }
 
 export async function askProductKnowledge(productId: string, question: string, signal?: AbortSignal, sourceFilters: string[] = []): Promise<ProductAnswer> {
