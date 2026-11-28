@@ -8,7 +8,7 @@ unfinished hybrid or workload effects requiring execution authority.
 
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -598,7 +598,13 @@ async def observe_cancelled(request, owner, intent, original, operation_id, *, d
     )
     # The engine validates the exact expired paid operation before taking a claim.
     recovery = ScopedRecovery(
-        pools, principal=principal, operation_id=operation_id, ledger=owner.ledger
+        pools,
+        principal=principal,
+        operation_id=operation_id,
+        ledger=owner.ledger,
+        # A complete AWS inventory includes repeated current-authority reads.
+        # Keep its observation claim finite without changing launch authority.
+        claim_duration=timedelta(minutes=5),
     )
     original_operation = await recovery._paid_operation()
     if original_operation is None:

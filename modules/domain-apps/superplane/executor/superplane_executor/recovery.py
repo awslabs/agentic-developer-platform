@@ -56,6 +56,7 @@ class ScopedRecovery:
         finalize=None,
         ledger=None,
         operation_id=None,
+        claim_duration=None,
     ):
         if (
             not isinstance(principal, ResolvedPrincipal)
@@ -71,6 +72,7 @@ class ScopedRecovery:
         ):
             raise OperationRefused("invalid paid recovery operation selector")
         self.operation_id = operation_id
+        self.claim_duration = claim_duration
 
     async def _paid_operation(self):
         """Read only the exact historical paid operation selected by this task."""
@@ -340,6 +342,7 @@ class ScopedRecovery:
                 prepare_settlement=self._prepare,
                 on_settled=self._settled,
                 max_operations=limit,
+                claim_duration=self.claim_duration,
             )
         await self.deliver_pending()
         return report.results

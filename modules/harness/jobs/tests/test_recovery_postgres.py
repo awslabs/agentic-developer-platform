@@ -577,8 +577,10 @@ async def test_fence_expired_lease_returns_none_when_lease_is_live(connection):
     )
 
 
+@pytest.mark.parametrize("duration", [timedelta(seconds=60), timedelta(minutes=5)])
 async def test_fence_expired_lease_advances_token_and_does_not_increment_attempts(
     connection,
+    duration,
 ):
     """Takeover advances the fence token but does NOT consume another attempt.
 
@@ -600,14 +602,40 @@ async def test_fence_expired_lease_advances_token_and_does_not_increment_attempt
         record.operation_id,
     )
 
-    takeover = await fence_expired_lease(connection, operation_id=record.operation_id)
+    takeover = await fence_expired_lease(
+        connection, operation_id=record.operation_id, duration=duration
+    )
     assert takeover is not None
+    assert (
+        abs(
+            (
+                takeover.lease.expires_at - takeover.lease.acquired_at - duration
+            ).total_seconds()
+        )
+        < 0.1
+    )
+    assert (
+        abs(
+            (
+                takeover.lease.runtime_deadline - takeover.lease.acquired_at - duration
+            ).total_seconds()
+        )
+        < 0.1
+    )
     assert takeover.fence_token == lease.fence_token + 1, (
         "fence token must advance so the stale holder's writes match zero rows"
     )
     assert takeover.attempts == lease.attempts, (
         "attempts must NOT be incremented; only explicit retries consume attempt slots"
     )
+
+
+@pytest.mark.parametrize("duration", [timedelta(0), timedelta(minutes=16)])
+async def test_recovery_claim_duration_remains_bounded(connection, duration):
+    from harness_jobs.identity import ContractViolation
+
+    with pytest.raises(ContractViolation):
+        await fence_expired_lease(connection, operation_id="unused", duration=duration)
 
 
 async def test_fence_expired_lease_returns_none_when_already_closed(connection):

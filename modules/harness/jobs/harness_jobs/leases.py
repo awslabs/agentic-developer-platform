@@ -861,8 +861,9 @@ async def fence_expired_lease(
     *,
     operation_id: str,
     recovery_principal=None,
+    duration: timedelta = DEFAULT_LEASE_DURATION,
 ) -> ExpiredLeaseTakeover | None:
-    """Claim recovery for 60 seconds without consuming an execution attempt.
+    """Claim recovery for a bounded duration without consuming an execution attempt.
 
     The holder stays occupied while provider observations are in flight. If recovery
     crashes, its finite lease can itself be recovered. Every later write must still
@@ -870,6 +871,7 @@ async def fence_expired_lease(
     """
     from .identity import OperationRefused, ResolvedPrincipal
 
+    seconds = _duration_seconds(duration, what="recovery claim duration")
     if recovery_principal is not None and (
         not isinstance(recovery_principal, ResolvedPrincipal)
         or "workspace:recover" not in recovery_principal.permissions
@@ -902,8 +904,8 @@ async def fence_expired_lease(
             UPDATE harness_operation_leases
                SET fence_token = fence_token + 1, holder = $2, attempt_id = $2,
                    acquired_at = clock_timestamp(),
-                   expires_at = clock_timestamp() + interval '60 seconds',
-                   runtime_deadline = clock_timestamp() + interval '60 seconds',
+                   expires_at = clock_timestamp() + ($3 || ' seconds')::interval,
+                   runtime_deadline = clock_timestamp() + ($3 || ' seconds')::interval,
                    updated_at = now()
              WHERE operation_id = $1 AND holder IS NOT NULL AND closed_at IS NULL
                AND (expires_at <= clock_timestamp()
@@ -912,6 +914,7 @@ async def fence_expired_lease(
             """,
             operation_id,
             holder,
+            str(seconds),
         )
         if row is None:
             return None

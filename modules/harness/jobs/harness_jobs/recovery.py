@@ -503,6 +503,7 @@ async def sweep_scoped_expired_leases(
     max_operations: int = 25,
     max_reconcile_attempts: int = 3,
     observation_timeout_seconds: float = 30,
+    claim_duration=None,
 ) -> RecoveryReport:
     """`sweep_expired_leases` restricted to one tenant, for a domain that holds one.
 
@@ -592,6 +593,7 @@ async def sweep_scoped_expired_leases(
             observe_claim=observe_claim,
             prepare_settlement=prepare_settlement,
             recovery_principal=principal,
+            claim_duration=claim_duration,
             max_attempts=DEFAULT_MAX_EXECUTION_ATTEMPTS,
             max_reconcile_attempts=max_reconcile_attempts,
             observation_timeout_seconds=observation_timeout_seconds,
@@ -699,10 +701,14 @@ async def _recover_one(
     observe_claim=None,
     prepare_settlement=None,
     recovery_principal=None,
+    claim_duration=None,
 ) -> SweepResult:
     """Hold a finite recovery claim and persist bounded provider observation retries."""
     takeover = await fence_expired_lease(
-        connection, operation_id=operation_id, recovery_principal=recovery_principal
+        connection,
+        operation_id=operation_id,
+        recovery_principal=recovery_principal,
+        **({"duration": claim_duration} if claim_duration is not None else {}),
     )
     skipped = SweepResult(operation_id, "skipped", "recovery claim absent or lost")
     if takeover is None:

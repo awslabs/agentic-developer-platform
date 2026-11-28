@@ -206,6 +206,12 @@ async def test_owner_resolves_interrupted_failed_prejoin_step(
     )
     async with c.connections.connect() as connection:
         if missing_status is True:
+            claim_seconds = await connection.fetchval(
+                "SELECT EXTRACT(EPOCH FROM runtime_deadline-acquired_at) "
+                "FROM harness_operation_leases WHERE operation_id=$1",
+                c.operation_id,
+            )
+            assert abs(float(claim_seconds) - 300) < 0.1
             assert (
                 await connection.fetchval(
                     "SELECT state FROM harness_operations WHERE operation_id=$1",
