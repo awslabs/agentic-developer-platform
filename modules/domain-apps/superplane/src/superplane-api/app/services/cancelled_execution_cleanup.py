@@ -568,10 +568,10 @@ class OwnerContext:
             "Original provider request "
             + statuses[kind]
             + "; fresh owned compute inventory absent",
-            # Finalize configures an existing node. Its request ID is not a
-            # created resource, matching the original execution observer.
+            # Finalize and deletion request IDs do not name created resources,
+            # matching the original execution observer.
             None
-            if absent or kind.startswith("finalize-node-")
+            if absent or kind == "delete_cluster" or kind.startswith("finalize-node-")
             else selected["request_id"],
         )
 

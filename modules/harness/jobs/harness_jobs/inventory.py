@@ -2124,7 +2124,7 @@ class InventoryAuthority:
         ):
             return False
         calls = await connection.fetch(
-            "SELECT stage, outcome, provider, provider_ref FROM "
+            "SELECT operation_kind, stage, outcome, provider, provider_ref FROM "
             "harness_provider_call_intent WHERE operation_id=$1",
             lease.operation_id,
         )
@@ -2148,6 +2148,7 @@ class InventoryAuthority:
             if (
                 outcome == "succeeded"
                 and reference
+                and may_create(call["operation_kind"], provider=call["provider"])
                 and (str(call["provider"]), str(reference)) not in known
             ):
                 return False

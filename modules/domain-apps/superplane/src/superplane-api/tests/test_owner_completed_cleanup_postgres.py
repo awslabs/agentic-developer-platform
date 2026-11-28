@@ -296,6 +296,12 @@ async def test_joined_history_uses_real_operator_gateway_receipt(
                 if cancelled_prefix == "partial-teardown"
                 else "finalize-node-1",
             )
+            if cancelled_prefix == "partial-teardown":
+                await connection.execute(
+                    "UPDATE harness_provider_call_intent SET stage='intended',outcome=NULL "
+                    "WHERE operation_id=$1 AND operation_kind='delete_cluster'",
+                    c.operation_id,
+                )
     c.kube.nodes.clear()
     c.cloud.activations.clear()
     c.cloud.managed.clear()
