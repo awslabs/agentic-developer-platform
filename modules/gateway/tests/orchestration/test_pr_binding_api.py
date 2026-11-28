@@ -59,6 +59,7 @@ def test_recovery_request_accepts_provider_repository_paths(repository):
 @pytest.mark.parametrize("repository", ["repo", "/tenant/repo", "tenant//repo", "tenant/repo/", "https://gitlab.example/tenant/repo"])
 def test_recovery_request_rejects_malformed_repository_paths(repository):
     from pydantic import ValidationError
+
     from src.orchestration.routes import RecoverBindingRequest
 
     with pytest.raises(ValidationError):
