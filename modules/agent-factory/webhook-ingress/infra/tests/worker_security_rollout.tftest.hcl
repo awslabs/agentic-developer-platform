@@ -308,6 +308,119 @@ run "activation_refuses_missing_release_acceptance" {
   expect_failures = [terraform_data.worker_security_rollout]
 }
 
+run "github_report_personas_keep_control_opt_in_explicit" {
+  command = plan
+  assert {
+    condition     = length(var.codex_github_personas) == 0 && !var.agent_control_enabled
+    error_message = "GitHub report personas and worker controls must remain off by default."
+  }
+}
+
+run "native_architect_legacy_selection_does_not_require_shared_runtime" {
+  command = plan
+  variables {
+    codex_github_personas = ["agent-codex-architect"]
+  }
+  assert {
+    condition     = !var.agent_authority_enabled && !var.agent_control_enabled
+    error_message = "The legacy Architect selector must not require activation of the shared report runtime."
+  }
+}
+
+run "architect_with_shared_product_still_requires_control_runtime" {
+  command = plan
+  variables {
+    codex_github_personas                  = ["agent-codex-architect", "agent-codex-product"]
+    agent_authority_enabled                = true
+    agent_authority_legacy_workers_drained = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_pm_requires_control_runtime" {
+  command = plan
+  variables {
+    codex_github_personas                  = ["agent-codex-pm"]
+    agent_authority_enabled                = true
+    agent_authority_legacy_workers_drained = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_pm_requires_protected_authority" {
+  command = plan
+  variables {
+    codex_github_personas = ["agent-codex-pm"]
+    agent_control_enabled = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_intent_refinement_requires_control_runtime" {
+  command = plan
+  variables {
+    codex_github_personas                  = ["agent-codex-intent-refinement"]
+    agent_authority_enabled                = true
+    agent_authority_legacy_workers_drained = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_intent_refinement_requires_protected_authority" {
+  command = plan
+  variables {
+    codex_github_personas = ["agent-codex-intent-refinement"]
+    agent_control_enabled = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_report_personas_require_control_runtime" {
+  command = plan
+  variables {
+    codex_github_personas                  = ["agent-codex-product"]
+    agent_authority_enabled                = true
+    agent_authority_legacy_workers_drained = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_report_personas_require_protected_authority" {
+  command = plan
+  variables {
+    codex_github_personas = ["agent-codex-product"]
+    agent_control_enabled = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_report_personas_cannot_skip_preparation" {
+  command = plan
+  variables {
+    codex_github_personas    = ["agent-codex-product"]
+    agent_authority_prepared = false
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_report_personas_accept_complete_prerequisites" {
+  command = plan
+  variables {
+    codex_github_personas                  = ["agent-codex-product"]
+    agent_authority_enabled                = true
+    agent_authority_legacy_workers_drained = true
+    agent_control_enabled                  = true
+  }
+  assert {
+    condition = (
+      local.worker_gateway_config.ADP_CODEX_GITHUB_PERSONAS == "agent-codex-product" &&
+      can(regex("FEATURE_AGENT_CONTROL_ENABLED\\s+value: \"true\"", local.agent_control_env_block)) &&
+      !var.agent_explanations_enabled
+    )
+    error_message = "An explicit Product selection needs worker control wiring without enabling explanations."
+  }
+}
+
 run "activation_refuses_non_digest_worker_image" {
   command = plan
   variables {

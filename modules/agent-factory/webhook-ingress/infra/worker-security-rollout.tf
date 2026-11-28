@@ -72,6 +72,14 @@ resource "terraform_data" "worker_security_rollout" {
 
   lifecycle {
     precondition {
+      # Architect uses the native adapter; its accepted legacy selector does not
+      # opt into the shared report runtime used by these three personas.
+      condition = length(setintersection(var.codex_github_personas, [
+        "agent-codex-product", "agent-codex-pm", "agent-codex-intent-refinement"
+      ])) == 0 || (var.agent_authority_enabled && var.agent_control_enabled)
+      error_message = "Shared GitHub Codex personas (Product, PM and Intent Refinement) require agent_authority_enabled=true and agent_control_enabled=true for signed session admission and the worker control runtime."
+    }
+    precondition {
       condition = var.agent_worker_admission_paused || local.agent_preserve_legacy_upgrade || (
         var.agent_authority_enabled && var.agent_legacy_worker_admin_retired && var.agent_authority_runtime_ready
       )

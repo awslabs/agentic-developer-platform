@@ -146,13 +146,13 @@ variable "shared_worker_continuation_enabled" {
 }
 
 variable "codex_github_personas" {
-  description = "Opt in to qualified GitHub Codex report personas after matching worker, gateway and model evidence are deployed. Native developer/reviewer selection is independent."
+  description = "Opt in to shared GitHub Codex Product, PM and Intent Refinement after matching worker, gateway and model evidence are deployed. These require agent_authority_enabled=true and agent_control_enabled=true. Architect is accepted for legacy configuration compatibility; native developer/reviewer/architect selection is independent."
   type        = set(string)
   default     = []
   validation {
     condition = alltrue([for persona in var.codex_github_personas : contains([
       "agent-codex-architect", "agent-codex-product", "agent-codex-pm", "agent-codex-intent-refinement"
     ], persona)])
-    error_message = "Only implemented GitHub report personas may be enabled."
+    error_message = "Only shared GitHub report personas or the legacy native Architect selector may be enabled."
   }
 }
