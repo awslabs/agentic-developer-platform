@@ -5,13 +5,38 @@ variables {
   connection_role_name = "example-product-connection"
   reader_scope         = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   workload = {
-    kind                = "lambda"
-    resource_arn        = "arn:aws:lambda:us-east-1:000000000000:function:example"
-    telemetry_arn       = "arn:aws:logs:us-east-1:000000000000:log-group:/aws/lambda/example:*"
-    native_space_id     = "space-one"
-    diagnostic_access   = true
-    replace_association = true
+    kind                       = "lambda"
+    resource_arn               = "arn:aws:lambda:us-east-1:000000000000:function:example"
+    telemetry_arn              = "arn:aws:logs:us-east-1:000000000000:log-group:/aws/lambda/example:*"
+    native_space_id            = "space-one"
+    diagnostic_access          = true
+    replace_association        = true
+    replacement_association_id = "association-one"
   }
+}
+run "update_authorizes_both_required_resources_only" {
+  command = plan
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.connection.policy).Statement : s.Resource if s.Action == "aidevops:UpdateAssociation"] == [
+      ["arn:aws:aidevops:us-east-1:000000000000:agentspace/space-one", "arn:aws:aidevops:us-east-1:000000000000:agentspace/space-one/association/association-one"]
+    ]
+    error_message = "Updates must authorize the parent space AND only the exact selected association."
+  }
+}
+run "replacement_requires_an_exact_association" {
+  command = plan
+  variables {
+    workload = {
+      kind                       = "lambda"
+      resource_arn               = "arn:aws:lambda:us-east-1:000000000000:function:example"
+      telemetry_arn              = "arn:aws:logs:us-east-1:000000000000:log-group:/aws/lambda/example:*"
+      native_space_id            = "space-one"
+      diagnostic_access          = true
+      replace_association        = true
+      replacement_association_id = "*"
+    }
+  }
+  expect_failures = [var.workload]
 }
 run "reader_creation_requires_the_immutable_boundary" {
   command = plan

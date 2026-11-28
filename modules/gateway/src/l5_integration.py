@@ -833,6 +833,16 @@ class GatewayConfigurationBackend:
 
     async def reconcile_binding(self, product_id, project_id, service_id, operation_id, reason, key):
         intent = await self.db.get(SetupIntent, (self.store.tenant_id, operation_id), populate_existing=True)
+        if (
+            intent is not None
+            and intent.service_id == service_id == "devops"
+            and intent.request.get("action") == "check"
+            and intent.authorization.get("purpose") == "devops_resource_verification"
+            and (intent.request.get("resource_selection") or {}).get("replace_association")
+        ):
+            from src.l5_devops_association_recovery import reconcile
+
+            return await reconcile(self, intent, product_id, project_id, reason, key)
         if intent is not None and intent.request.get("action") == "sync_knowledge":
             from src.l5_knowledge_resume import resume
 

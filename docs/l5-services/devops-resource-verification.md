@@ -222,3 +222,27 @@ readback. No fixture deployment or native task is implied by registration.
 
 AWS documents the native ARN and association permissions in the
 [DevOps Agent authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_devops-agent.html).
+
+
+### Exact association updates and rejected-attempt evidence
+
+AWS authorizes `UpdateAssociation` against both the parent Agent Space and its
+association ARN. For a managed reader replacement, the generated session and
+installer inputs include only the owner-selected association ID. The setup
+policy retains the Region and AWS service-type conditions. Session policies
+share equivalent Region and expiry denies to stay within STS's 2,048-character
+limit; IAM reads remain global and every allow retains its exact resources.
+
+After a denied replacement, the owner can call the existing
+`POST /binding-operations/{operation_id}/reconcile` endpoint with a reason and
+idempotency key. This read-only path requires the same disabled configuration,
+owner, connection, binding generation and resource selection, closed verification
+consent, one completed worker attempt, and an expired worker lease. It checks a
+bounded CloudTrail window for exactly one matching `UpdateAssociation` rejection
+and reads the exact association to confirm the prior reader remains installed.
+Missing, incomplete, conflicting or successful update evidence cannot qualify.
+
+The operation's readback gains an `association_rejection` receipt containing the
+native request/event identifiers and evidence digest. Its blocked state and
+original submission journal remain intact. This reconciliation does not renew
+consent, dispatch setup work, or authorize another update or investigation.

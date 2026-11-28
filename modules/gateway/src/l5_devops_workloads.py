@@ -150,6 +150,7 @@ async def prepare(backend, product_id, project_id, binding_id, body, if_match):
                     "native_space_id": binding.native_resource_ref["record_id"],
                     "diagnostic_access": selection.diagnostic_access,
                     "replace_association": selection.replace_association is not None,
+                    "replacement_association_id": (selection.replace_association or {}).get("association_id"),
                 },
             }
             if spec

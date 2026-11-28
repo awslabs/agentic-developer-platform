@@ -222,10 +222,13 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
             {
                 "Effect": "Allow",
                 "Action": "aidevops:UpdateAssociation" if selection.replace_association else "aidevops:AssociateService",
-                # AWS authorizes UpdateAssociation on the parent agentspace.
-                # The exact association ID and prior role are separately pinned
-                # in the owner selection and checked before the native update.
-                "Resource": space_arn(binding),
+                # UpdateAssociation requires BOTH resource types. Keep the
+                # child ARN pinned to the owner-reviewed prior association.
+                "Resource": (
+                    [space_arn(binding), space_arn(binding) + "/association/" + selection.replace_association["association_id"]]
+                    if selection.replace_association
+                    else space_arn(binding)
+                ),
                 "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region, "aidevops:ServiceType": "aws"}},
             },
             {
@@ -251,9 +254,11 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
         ]
     )
     if spec:
-        policy["Statement"].append(
-            {"Effect": "Allow", "Action": ["iam:GetPolicy", "iam:GetPolicyVersion"], "Resource": spec["policy_arn"], "Condition": condition}
-        )
+        # IAM role reads and managed-policy reads use disjoint resource types.
+        # Combining their identical conditions preserves each exact target.
+        reads = policy["Statement"][3]
+        reads["Action"].extend(["iam:GetPolicy", "iam:GetPolicyVersion"])
+        reads["Resource"] = [selection.role_arn, spec["policy_arn"]]
     if selection.diagnostic_access:
         # Never put Resource:* beside the function/log actions above.
         policy["Statement"].append(
@@ -275,7 +280,30 @@ def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
             statement["Condition"].pop("DateLessThan")
             if not statement["Condition"]:
                 statement.pop("Condition")
-        policy["Statement"].append(
-            {"Effect": "Deny", "Action": "*", "Resource": "*", "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": expires_at.isoformat()}}}
+        # All non-IAM allows already require this region. One equivalent deny
+        # avoids repeating it on native, workload and diagnostic statements.
+        # IAM remains global; NotAction here is a deny, never an IAM grant.
+        for statement in policy["Statement"]:
+            equals = statement.get("Condition", {}).get("StringEquals", {})
+            equals.pop("aws:RequestedRegion", None)
+            if statement.get("Condition", {}).get("StringEquals") == {}:
+                del statement["Condition"]["StringEquals"]
+            if statement.get("Condition") == {}:
+                del statement["Condition"]
+        policy["Statement"].extend(
+            [
+                {
+                    "Effect": "Deny",
+                    "NotAction": "iam:*",
+                    "Resource": "*",
+                    "Condition": {"StringNotEquals": {"aws:RequestedRegion": selection.region}},
+                },
+                {
+                    "Effect": "Deny",
+                    "Action": "*",
+                    "Resource": "*",
+                    "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": expires_at.isoformat()}},
+                },
+            ]
         )
     return json.dumps(policy, separators=(",", ":"))

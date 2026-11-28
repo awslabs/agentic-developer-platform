@@ -421,13 +421,17 @@ async def test_ecs_managed_reader_uses_api_consent_and_installed_worker(test_cli
     assert references.status_code == 200, references.text
     assert references.json()["resource_refs"][0]["record_id"] == body["resource_arn"]
     policies = [json.loads(call.kwargs["session_policy"]) for call in setup.assumed.call_args_list]
-    creation = [s for p in policies for s in p["Statement"] if s["Action"] == "iam:CreateRole"]
+    creation = [s for p in policies for s in p["Statement"] if s.get("Action") == "iam:CreateRole"]
     # The broker rechecks authority before each provider call; every renewed
     # setup session must require the boundary, while CreateRole executes once.
     assert creation and all(s["Condition"]["StringEquals"]["iam:PermissionsBoundary"] == spec["policy_arn"] for s in creation)
-    attachment = [s for p in policies for s in p["Statement"] if s["Action"] == "iam:AttachRolePolicy"]
+    attachment = [s for p in policies for s in p["Statement"] if s.get("Action") == "iam:AttachRolePolicy"]
     assert attachment and all(s["Condition"]["StringEquals"]["iam:PolicyARN"] == spec["policy_arn"] for s in attachment)
-    assert all("iam:PutRolePolicy" not in s["Action"] and "iam:CreatePolicyVersion" not in s["Action"] for p in policies for s in p["Statement"])
+    assert all(
+        "iam:PutRolePolicy" not in s.get("Action", []) and "iam:CreatePolicyVersion" not in s.get("Action", [])
+        for p in policies
+        for s in p["Statement"]
+    )
     assert all(len(json.dumps(policy, separators=(",", ":"))) <= 2048 for policy in policies)
     setup.native.create_backlog_task.assert_not_called()
 
@@ -940,7 +944,7 @@ async def test_resource_stale_lease_denied_before_provider_call(test_client, db_
     assert setup.native.mock_calls == [] and item.iam.mock_calls == []
 
 
-@pytest.mark.parametrize("denied_read", [False, True])
+@pytest.mark.parametrize("denied_read", [False, True, "update"])
 async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_client, db_session, resource_setup, l5_owner, monkeypatch, denied_read):
     from unittest.mock import AsyncMock
     from uuid import uuid4
@@ -1003,7 +1007,7 @@ async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_cli
     item.function.get_function_event_invoke_config.return_value = {"FunctionArn": resource.resource_arn}
     trail = Mock()
     trail.lookup_events.return_value = {"Events": []}
-    if denied_read:
+    if denied_read is True:
         from botocore.exceptions import ClientError
 
         trail.lookup_events.side_effect = ClientError({"Error": {"Code": "AccessDeniedException"}}, "LookupEvents")
@@ -1012,6 +1016,10 @@ async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_cli
 
     def update_association(**kwargs):
         assert kwargs["associationId"] == "association-one"
+        if denied_read == "update":
+            from botocore.exceptions import ClientError
+
+            raise ClientError({"Error": {"Code": "AccessDeniedException"}, "ResponseMetadata": {"RequestId": "request-one"}}, "UpdateAssociation")
         item.association["configuration"] = kwargs["configuration"]
         setup.native.list_associations.side_effect = lambda **kwargs: {"associations": [deepcopy(item.association)]}
         return {"association": item.association}
@@ -1069,7 +1077,11 @@ async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_cli
     grant = await db_session.get(CredentialServiceDelegation, journal["effects"]["delegation"]["delegation_id"], populate_existing=True)
     assert grant.revoked_at is not None
     trail.lookup_events.assert_called_once()
-    if denied_read:
+    if denied_read == "update":
+        from tests.products.test_l5_association_reconciliation import assert_reconciliation
+
+        await assert_reconciliation(test_client, db_session, setup, journal, resource, clients, monkeypatch)
+    elif denied_read:
         from sqlalchemy import select
 
         from src.l5_setup_access_execution import repeatable_access_failure

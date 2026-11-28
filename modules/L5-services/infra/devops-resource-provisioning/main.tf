@@ -28,18 +28,20 @@ variable "reader_scope" {
 variable "workload" {
   description = "Exact selection returned by ADP; required to install the immutable reader boundary."
   type = object({
-    kind                = string
-    resource_arn        = string
-    telemetry_arn       = string
-    native_space_id     = string
-    diagnostic_access   = bool
-    replace_association = bool
+    kind                       = string
+    resource_arn               = string
+    telemetry_arn              = string
+    native_space_id            = string
+    diagnostic_access          = bool
+    replace_association        = bool
+    replacement_association_id = optional(string)
   })
   nullable = false
   validation {
     condition = (
       contains(["lambda", "ecs"], var.workload.kind) &&
       can(regex("^[A-Za-z0-9-]{1,64}$", var.workload.native_space_id)) &&
+      (var.workload.replace_association ? can(regex("^[A-Za-z0-9-]{1,255}$", var.workload.replacement_association_id)) : var.workload.replacement_association_id == null) &&
       can(regex("^arn:aws:${var.workload.kind}:${var.aws_region}:${var.aws_account_id}:${var.workload.kind == "lambda" ? "function:[A-Za-z0-9_-]+" : "service/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+"}$", var.workload.resource_arn)) &&
       can(regex("^arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:[^*]+:\\*$", var.workload.telemetry_arn))
     )
@@ -69,7 +71,8 @@ locals {
   )]
   workload_statements = concat([
     { Effect = "Allow", Action = ["aidevops:GetAgentSpace", "aidevops:ListGoals", "aidevops:ListAssociations", "aidevops:GetAssociation"], Resource = [local.space_arn, "${local.space_arn}/association/*"], Condition = local.region },
-    { Effect = "Allow", Action = var.workload.replace_association ? "aidevops:UpdateAssociation" : "aidevops:AssociateService", Resource = local.space_arn,
+    { Effect   = "Allow", Action = var.workload.replace_association ? "aidevops:UpdateAssociation" : "aidevops:AssociateService",
+      Resource = var.workload.replace_association ? [local.space_arn, "${local.space_arn}/association/${var.workload.replacement_association_id}"] : [local.space_arn],
     Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region, "aidevops:ServiceType" = "aws" } } },
     { Effect = "Allow", Action = var.workload.kind == "lambda" ? "lambda:GetFunction" : "ecs:DescribeServices", Resource = var.workload.resource_arn, Condition = local.region },
     { Effect = "Allow", Action = "logs:FilterLogEvents", Resource = var.workload.telemetry_arn, Condition = local.region }
