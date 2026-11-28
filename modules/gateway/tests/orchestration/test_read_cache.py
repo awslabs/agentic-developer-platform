@@ -35,9 +35,15 @@ def protocol_clock(monkeypatch):
     clock = SimpleNamespace(time=lambda: position.now, monotonic=lambda: position.now)
     monkeypatch.setattr(read_cache, "time", clock)
     monkeypatch.setattr(fakeredis._basefakesocket, "time", clock)
-    monkeypatch.setattr(read_cache, "asyncio", SimpleNamespace(
-        timeout=lambda _: asyncio.timeout(None), sleep=asyncio.sleep, Semaphore=asyncio.Semaphore,
-    ))
+    monkeypatch.setattr(
+        read_cache,
+        "asyncio",
+        SimpleNamespace(
+            timeout=lambda _: asyncio.timeout(None),
+            sleep=asyncio.sleep,
+            Semaphore=asyncio.Semaphore,
+        ),
+    )
     return position
 
 
