@@ -9,6 +9,7 @@ object without its saved receipt. Keep the private receipt with the original run
 import argparse
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 from pathlib import Path
@@ -123,19 +124,103 @@ def owned(actual, receipt, entry):
     )
 
 
-def matches(actual, expected):
+def quantity(value):
+    """Compare API-normalized resource quantities without float rounding."""
+    if type(value) not in (str, int):
+        return None
+    match = re.fullmatch(
+        r"([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))"
+        r"([eE][+-]?[0-9]+|[numkMGTPE]|[KMGTPE]i)?",
+        str(value),
+    )
+    if not match:
+        return None
+    number, suffix = match.groups()
+    suffix = suffix or ""
+    try:
+        result = Decimal(number)
+        if suffix.endswith("i"):
+            return result * (1024 ** ("KMGTPE".index(suffix[0]) + 1))
+        if len(suffix) > 1 and suffix[0] in "eE":
+            return Decimal(number + suffix)
+        exponent = {
+            "n": -9,
+            "u": -6,
+            "m": -3,
+            "": 0,
+            "k": 3,
+            "M": 6,
+            "G": 9,
+            "T": 12,
+            "P": 15,
+            "E": 18,
+        }[suffix]
+        return result * (Decimal(10) ** exponent)
+    except (InvalidOperation, OverflowError, ValueError):
+        return None
+
+
+def matches(actual, expected, path=()):
     """Allow API defaulted fields, never changed approved fields or extra items."""
     if isinstance(expected, dict):
         return isinstance(actual, dict) and all(
-            k in actual and matches(actual[k], v) for k, v in expected.items()
+            k in actual and matches(actual[k], v, path + (k,))
+            for k, v in expected.items()
         )
     if isinstance(expected, list):
         return (
             isinstance(actual, list)
             and len(actual) == len(expected)
-            and all(matches(a, b) for a, b in zip(actual, expected))
+            and all(
+                matches(a, b, path + (i,))
+                for i, (a, b) in enumerate(zip(actual, expected))
+            )
         )
+    if (
+        len(path) >= 3
+        and path[-3] == "resources"
+        and path[-2] in {"requests", "limits"}
+    ):
+        left, right = quantity(actual), quantity(expected)
+        return left is not None and right is not None and left == right
     return actual == expected
+
+
+def pod_matches(actual, expected):
+    """Accept standard admission tolerations only on concrete Pods."""
+    remaining = list(actual.get("tolerations", []))
+    for approved in expected.get("tolerations", []):
+        found = next(
+            (i for i, item in enumerate(remaining) if matches(item, approved)), None
+        )
+        if found is None:
+            return False
+        remaining.pop(found)
+    defaults = [
+        {
+            "key": "node.kubernetes.io/" + key,
+            "operator": "Exists",
+            "effect": "NoExecute",
+            "tolerationSeconds": 300,
+        }
+        for key in ("not-ready", "unreachable")
+    ]
+    # ExtendedResourceToleration admission adds this for GPU Pods.
+    if any(
+        "nvidia.com/gpu" in c.get("resources", {}).get("limits", {})
+        for c in expected.get("containers", [])
+    ):
+        defaults.append(
+            {"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"}
+        )
+    for item in remaining:
+        if item not in defaults:
+            return False
+        defaults.remove(item)
+    normalized = dict(actual)
+    if "tolerations" in expected:
+        normalized["tolerations"] = expected["tolerations"]
+    return matches(normalized, expected)
 
 
 def apply(value, receipt, request, persist):
@@ -349,7 +434,7 @@ def observe(receipt, nodes, request, workload):
             "Pod Deployment identity differs",
         )
         require(
-            matches(pod["spec"], deployment["spec"]["template"]["spec"]),
+            pod_matches(pod["spec"], deployment["spec"]["template"]["spec"]),
             "Pod no longer runs the approved child workload",
         )
         node_name = pod["spec"].get("nodeName")

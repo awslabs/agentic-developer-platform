@@ -17,6 +17,42 @@ helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
 
 
+@pytest.mark.parametrize(
+    "expected,actual",
+    [
+        ("4000m", "4"),
+        ("1000m", "1"),
+        ("500m", "0.5"),
+        ("1Gi", "1024Mi"),
+        ("1G", "1000000000"),
+        ("1e3", "1k"),
+    ],
+)
+def test_resource_quantities_allow_api_canonicalization(expected, actual):
+    def pod(value):
+        return {
+            "containers": [
+                {"resources": {"requests": {"cpu": value}, "limits": {"cpu": value}}}
+            ]
+        }
+
+    assert helper.matches(pod(actual), pod(expected))
+
+
+@pytest.mark.parametrize("actual", ["5", "4001m", "4Gi", "NaN", "Infinity", True, None])
+def test_changed_or_invalid_resources_still_refused(actual):
+    expected = {"resources": {"requests": {"cpu": "4000m"}}}
+    assert not helper.matches({"resources": {"requests": {"cpu": actual}}}, expected)
+
+
+def test_quantity_equivalence_does_not_relax_model_arguments():
+    assert not helper.matches({"args": ["4"]}, {"args": ["4000m"]})
+    assert not helper.matches(
+        {"env": [{"name": "MODEL", "value": "4"}]},
+        {"env": [{"name": "MODEL", "value": "4000m"}]},
+    )
+
+
 def compose(children):
     return {
         **rendered(children),
@@ -197,6 +233,46 @@ def test_status_counts_original_ready_nodes_and_rejects_changed_workloads():
     pod["spec"]["containers"][0]["args"] = ["--model", "foreign/model"]
     with pytest.raises(ValueError, match="approved child workload"):
         helper.observe(receipt, nodes, request, value)
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "wildcard", "duration", "duplicate", "missing", "args"]
+)
+def test_status_handles_admission_tolerations_without_relaxing_workload(fault):
+    value, receipt, request, pod, node, rs = status_fixture()
+    nodes = [{"name": "node", "uid": "node-uid", "provider_id": "original-provider-id"}]
+    pod["spec"].setdefault("tolerations", []).extend(
+        [
+            {
+                "key": "node.kubernetes.io/not-ready",
+                "operator": "Exists",
+                "effect": "NoExecute",
+                "tolerationSeconds": 300,
+            },
+            {
+                "key": "node.kubernetes.io/unreachable",
+                "operator": "Exists",
+                "effect": "NoExecute",
+                "tolerationSeconds": 300,
+            },
+            {"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"},
+        ]
+    )
+    if fault == "wildcard":
+        pod["spec"]["tolerations"].append({"operator": "Exists"})
+    elif fault == "duration":
+        pod["spec"]["tolerations"][-3]["tolerationSeconds"] = 9999
+    elif fault == "duplicate":
+        pod["spec"]["tolerations"].append(deepcopy(pod["spec"]["tolerations"][-1]))
+    elif fault == "missing":
+        pod["spec"]["tolerations"].pop(0)
+    elif fault == "args":
+        pod["spec"]["containers"][0]["args"] = ["--model", "foreign/model"]
+    if fault:
+        with pytest.raises(ValueError, match="approved child workload"):
+            helper.observe(receipt, nodes, request, value)
+    else:
+        assert helper.observe(receipt, nodes, request, value)["ready_replicas"] == 1
 
 
 def test_status_accepts_multiple_approved_replicas_on_one_original_node():
