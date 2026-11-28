@@ -19,7 +19,7 @@ from fastapi import HTTPException
 
 from src.gitlab.managed_source import ManagedGitlabConnection, native_oauth, response_json, validate_repository
 from src.products.github_documents import document_location
-from src.products.source_capture_metadata import excluded_path, validate_exclusions
+from src.products.source_capture_metadata import MAX_TREE_ENTRIES, excluded_path, selected_capture_preflight, validate_exclusions
 from src.shared.models.base import utcnow
 
 MAX_BYTES = 64 * 1024 * 1024
@@ -168,54 +168,10 @@ async def repository_files(binding, connection, request):
     limit = min(request.max_bytes, MAX_BYTES)
     file_limit = min(request.max_files, MAX_FILES)
     validate_exclusions(request.exclusions)
-    files, seen, total = [], set(), 0
+    files, total = [], 0
     async with asyncio.timeout(240), native_oauth(connection) as (client, headers):
         base = await metadata(client, connection, headers, repository, request.source_ref.record_revision)
-        selected = []
-        for page in range(1, 1002):
-            tree, paging = await response_json(
-                client,
-                "GET",
-                base + "/repository/tree",
-                headers=headers,
-                params={
-                    "ref": request.source_ref.record_revision,
-                    "recursive": "true",
-                    "page": page,
-                    "per_page": 100,
-                },
-            )
-            if not isinstance(tree, list) or len(tree) > 100 or "X-Next-Page" not in paging:
-                raise denied("source_metadata_incomplete")
-            for item in tree:
-                path = item.get("path") if isinstance(item, dict) else None
-                if (
-                    not isinstance(path, str)
-                    or not path
-                    or len(path) > 1024
-                    or "\\" in path
-                    or any(ord(c) < 32 for c in path)
-                    or ":" in path.split("/", 1)[0]
-                    or any(p in {"", ".", ".."} for p in path.split("/"))
-                    or path in seen
-                ):
-                    raise denied("source_metadata_invalid")
-                seen.add(path)
-                if item.get("type") == "tree" or excluded_path(path, request.exclusions):
-                    continue
-                if (
-                    item.get("type") != "blob"
-                    or item.get("mode") not in {"100644", "100755"}
-                    or not SHA.fullmatch(item.get("id", ""))
-                    or len(selected) >= file_limit
-                ):
-                    raise denied("unsupported_source_snapshot", 422)
-                selected.append(item)
-            next_page = paging["X-Next-Page"]
-            if next_page == [""]:
-                break
-            if next_page != [str(page + 1)] or page == 1001:
-                raise denied("source_metadata_incomplete")
+        selected, _ = await repository_tree(client, headers, base, request.source_ref.record_revision, request.exclusions, file_limit=file_limit)
         for item in selected:
             value, _ = await response_json(
                 client,
@@ -232,6 +188,98 @@ async def repository_files(binding, connection, request):
     if not files:
         raise denied("empty_source_selection", 422)
     return files
+
+
+async def repository_tree(client, headers, base, revision, exclusions, *, file_limit=MAX_TREE_ENTRIES):
+    """One complete pinned tree, shared by capture and metadata-only preflight."""
+    selected, seen, excluded_count = [], set(), 0
+    for page in range(1, 1002):
+        tree, paging = await response_json(
+            client,
+            "GET",
+            base + "/repository/tree",
+            headers=headers,
+            params={"ref": revision, "recursive": "true", "page": page, "per_page": 100},
+        )
+        if not isinstance(tree, list) or len(tree) > 100 or "X-Next-Page" not in paging:
+            raise denied("source_metadata_incomplete")
+        for item in tree:
+            path = item.get("path") if isinstance(item, dict) else None
+            if (
+                not isinstance(path, str)
+                or not path
+                or len(path) > 1024
+                or "\\" in path
+                or any(ord(c) < 32 for c in path)
+                or ":" in path.split("/", 1)[0]
+                or any(p in {"", ".", ".."} for p in path.split("/"))
+                or path in seen
+            ):
+                raise denied("source_metadata_invalid")
+            seen.add(path)
+            if len(seen) > MAX_TREE_ENTRIES:
+                raise denied("source_metadata_incomplete")
+            if item.get("type") == "tree":
+                continue
+            if excluded_path(path, exclusions):
+                excluded_count += 1
+                continue
+            if (
+                item.get("type") != "blob"
+                or item.get("mode") not in {"100644", "100755"}
+                or not isinstance(item.get("id"), str)
+                or not SHA.fullmatch(item["id"])
+            ):
+                raise denied("unsupported_source_snapshot", 422)
+            if len(selected) >= file_limit:
+                raise denied("unsupported_source_snapshot", 422)
+            selected.append(item)
+        next_page = paging["X-Next-Page"]
+        if next_page == [""]:
+            return selected, excluded_count
+        if next_page != [str(page + 1)]:
+            raise denied("source_metadata_incomplete")
+    raise denied("source_metadata_incomplete")
+
+
+async def repository_preflight(binding, connection, reference, exclusions):
+    """Read tree entries and HEAD file metadata; never download source contents."""
+    repository, _ = location(binding, connection)
+    validate_exclusions(exclusions)
+    revision = reference["record_revision"]
+    async with asyncio.timeout(25), native_oauth(connection) as (client, headers):
+        base = await metadata(client, connection, headers, repository, revision)
+        selected, excluded_count = await repository_tree(client, headers, base, revision, exclusions)
+        # GitLab tree entries omit sizes. Its repository-files HEAD API exposes
+        # size plus immutable commit/blob identities without returning content.
+        for offset in range(0, len(selected), 8):
+
+            async def inspect(item):
+                async with client.stream(
+                    "HEAD",
+                    base + "/repository/files/" + quote(item["path"], safe=""),
+                    headers=headers,
+                    params={"ref": revision},
+                ) as response:
+                    if response.status_code != 200:
+                        raise denied("source_metadata_unavailable")
+                    size = response.headers.get("X-Gitlab-Size", "")
+                    if (
+                        not re.fullmatch(r"0|[1-9][0-9]{0,19}", size)
+                        or response.headers.get("X-Gitlab-Blob-Id") != item["id"]
+                        or response.headers.get("X-Gitlab-Commit-Id") != revision
+                        or response.headers.get("X-Gitlab-File-Path") != item["path"]
+                    ):
+                        raise denied("source_metadata_invalid")
+                    return {**item, "size": int(size)}
+
+            # Await every reader before closing/revoking its native OAuth token.
+            results = await asyncio.gather(*(inspect(item) for item in selected[offset : offset + 8]), return_exceptions=True)
+            for index, result in enumerate(results):
+                if isinstance(result, BaseException):
+                    raise result
+                selected[offset + index] = result
+    return selected_capture_preflight(selected, excluded_count, exclusions, max_bytes=MAX_BYTES, max_files=MAX_FILES)
 
 
 async def capture(binding, connection, request):

@@ -26,6 +26,16 @@ threat model. It verifies the original creation receipt and refuses to replace a
 existing source selection. No manual AWS workspace update is required. An absent
 source role or missing connection permission remains a setup prerequisite.
 
+The Security setup's **Check source size** action supports pinned GitHub and
+managed Product GitLab repositories. It reads repository metadata only, using
+GitLab's [file metadata HEAD API](https://docs.gitlab.com/api/repository_files/#get-file-metadata-only)
+to obtain sizes without downloading source contents. Product access and the
+saved revision are checked again before returning the result. Each repository
+shows its provider's capture limits: managed GitLab currently allows 10,000 files
+and a 64 MiB archive. An incomplete tree or mismatched metadata reports an unknown
+size, never a successful partial check. This diagnostic does not start a scan or
+grant run access.
+
 The Product snapshot root publishes the bucket name to
 `/adp/<environment>/gateway/product-source-snapshot-bucket`. Gateway Deploy reads
 that setting into `PRODUCT_SOURCE_SNAPSHOT_BUCKET`. Provision storage before

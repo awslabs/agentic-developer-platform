@@ -28,7 +28,7 @@ const reasons: Record<string, string> = {
   unsupported_source_entry: 'The selection includes an unsupported entry, such as a symbolic link or submodule.',
   invalid_exclusions: 'Review the saved exclusions. Use exact file paths or directory prefixes, without wildcards.',
   immutable_source_required: 'Verify the saved repository selection at its exact commit.',
-  source_metadata_unavailable: 'Verify access to the selected GitHub repository, then check again.',
+  source_metadata_unavailable: 'Verify access to the selected repository, then check again.',
 };
 
 /** A saved-source diagnostic; never used as run admission or setup readiness. */
@@ -68,7 +68,7 @@ export default function SourceCapturePreflight({ productId, projectId, configura
     {error && <p role="alert">{error}</p>}
     {result && <div>
       <p role="status">{statusText[result.status]}</p>
-      <p>Checked configuration revision {result.configuration_revision}. Current capture limits: {number(result.limits.max_files)} files and {number(result.limits.max_bytes)} bytes per source archive.</p>
+      <p>Checked configuration revision {result.configuration_revision}. Shared run limits: {number(result.limits.max_files)} files and {number(result.limits.max_bytes)} content bytes. Each source also has its own capture limits below.</p>
       {result.sources.length > 1 && <div>
         <h4>Combined saved repositories, if included in one run</h4>
         {result.combined_repositories.metadata_coverage === 'complete'
@@ -80,6 +80,7 @@ export default function SourceCapturePreflight({ productId, projectId, configura
       {result.sources.map((source, index) => <section key={index} aria-label={`Source ${source.source_ref.record_id}`}>
         <h4 style={{ overflowWrap: 'anywhere' }}>{source.source_ref.record_id} · {source.source_ref.record_revision}</h4>
         <p>{statusText[source.status]}</p>
+        {source.limits && <p>Source capture limits: {number(source.limits.max_files)} files and {number(source.limits.max_bytes)} archive bytes.</p>}
         {source.metadata_coverage === 'complete' && <>
           <p>{number(source.selected_files ?? 0)} selected files · {number(source.selected_bytes ?? 0)} content bytes · {number(source.archive_bytes ?? 0)} archive bytes.</p>
           <p>{source.coverage_scope === 'selected_paths'
