@@ -15,6 +15,17 @@ const trace = (nodes: StoryTrace['nodes'], extra: Partial<StoryTrace> = {}): Sto
 });
 
 describe('Delivery timeline', () => {
+  it('shows the recorded MR number, agent role and bound commit', () => {
+    render(<DeliveryTimeline trace={trace([
+      { ...node('native_pr_binding', 'binding'), payload: { provider: 'gitlab', pr_number: 15, head_sha: 'a'.repeat(40) } },
+      { ...node('native_run_report', 'run'), payload: { persona: 'reviewer' } },
+      node('pipeline_run', 'pipeline', 'failed'),
+    ])} />);
+    expect(screen.getByText('Merge request !15')).toBeVisible();
+    expect(screen.getByText('Agent run · reviewer')).toBeVisible();
+    expect(screen.getByText('aaaaaaaaaaaa')).toHaveAttribute('title', 'a'.repeat(40));
+    expect(within(screen.getByRole('list', { name: 'Delivery stages' })).getByText('Includes failed attempts')).toBeVisible();
+  });
   it('keeps failed attempts visible after a successful deployment', () => {
     render(<DeliveryTimeline trace={trace([node('deployment_attempt', 'attempt-1', 'failed'), node('deployment_attempt', 'attempt-2', 'succeeded')])} />);
     const stages = screen.getByRole('list', { name: 'Delivery stages' });

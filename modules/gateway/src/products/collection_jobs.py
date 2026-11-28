@@ -276,6 +276,12 @@ async def insights_selections(
                         and await service_product_scope(db, service, grant.id, product.id, cell.project_id, "product:read") is not None
                     ):
                         native_delegations[source] = grant.id
+        from src.products.insights_native_policy import native_sources, policy_reference
+
+        # Explicit owner opt-in authorizes Product-native history without
+        # manufacturing a repository credential delegation.
+        for source in native_sources(policy):
+            native_delegations[source] = policy_reference(policy, cell)
         if feeds or native_delegations or renewals:
             items.append(
                 {

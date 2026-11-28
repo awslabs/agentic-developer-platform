@@ -29,7 +29,7 @@ describe('Engineering Insights reader', () => {
     const [path, digest] = vi.mocked(apiClient.requestVerifiedBlob).mock.calls[0];
     const url = new URL(path, 'http://localhost');
     expect(url.pathname).toMatch(/^\/engineering-insights\/v2\/projects\/project-a\/stories\/[A-Za-z0-9_-]+\/evidence\/admitted-token$/);
-    expect(Object.fromEntries(url.searchParams)).toEqual({ product_id: 'product-a', start: asOf, end: asOf, limit: '25', cursor: 'page-one' });
+    expect(Object.fromEntries(url.searchParams)).toEqual({ product_id: 'product-a', start: asOf, end: asOf, limit: '100', cursor: 'page-one' });
     expect(digest).toBe(node.report.sha256);
     await expect(getStoryEvidence('product-a', 'project-a', source, asOf, asOf, undefined,
       { ...node, evidence_token: undefined })).rejects.toThrow('No admitted report');

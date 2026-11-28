@@ -532,7 +532,7 @@ class CommittedIndexTest(unittest.TestCase):
         self.assertEqual(self.pointer(), initial)
         with patch.object(self.sink, "repair_committed_index", return_value=None), \
                 patch.object(catalog, "MAX_ADMISSIONS", 1):
-            self.assertEqual(self.wake().status_code, 422)
+            self.assertEqual(self.wake().status_code, 503)
         self.assertEqual(self.pointer(), initial)
         with self.assertRaisesRegex(ValueError, "page limit"):
             self.sink.list_committed_admissions(TENANT, PROJECT, PRODUCT, limit=101)

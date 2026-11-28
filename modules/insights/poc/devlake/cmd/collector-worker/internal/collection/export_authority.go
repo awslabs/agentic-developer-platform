@@ -2,7 +2,6 @@ package collection
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -38,6 +37,8 @@ type ExportPolicyEnvelope struct {
 
 type ExportAuthority interface {
 	Authority
+	// Called concurrently for independent records; implementations must be safe
+	// for concurrent reads and must honor cancellation.
 	DeriveEvidence(context.Context, Source, QualifiedRef) (ExportPolicyEnvelope, error)
 }
 
@@ -145,38 +146,17 @@ func ExportAuthorizedPage(ctx context.Context, reader *sql.DB, cellID, batchID s
 	if err != nil {
 		return AuthorizedExportPage{}, err
 	}
+	descriptors, err := deriveExportDescriptors(ctx, page, bySource, authority)
+	if err != nil {
+		return AuthorizedExportPage{}, err
+	}
 	result := AuthorizedExportPage{Page: page, Policies: make([]ExportPolicyDescriptor, 0, len(page.Items))}
 	result.Page.Items = make([]ExportItem, 0, len(page.Items))
 	for index, item := range page.Items {
 		previousPage := result.Page
 		previousPolicies := len(result.Policies)
-		if item.Observation != nil {
-			observation := item.Observation
-			native := observation.SourceNativeKey
-			source, exists := bySource[SourceCheckpointKey(Source{CellID: native.CellID, TenantID: native.TenantID,
-				ProjectID: native.ProjectID, Tool: native.Tool, ConnectionID: native.ConnectionID, Scope: native.Scope})]
-			if !exists || observation.SourceRef != qualify(native, observation.SourceRevision) || observation.SubjectRef != observation.SourceRef ||
-				observation.SourceSnapshot.ManifestSHA256 != page.ManifestSHA256 {
-				return AuthorizedExportPage{}, ErrUnauthorized
-			}
-			envelope, err := authority.DeriveEvidence(ctx, source, observation.SubjectRef)
-			if err != nil || checkExportEnvelope(*observation, envelope) != nil {
-				return AuthorizedExportPage{}, ErrPolicy
-			}
-			observationBytes, err := json.Marshal(observation)
-			if err != nil {
-				return AuthorizedExportPage{}, ErrPolicy
-			}
-			observationHash := sha256.Sum256(observationBytes)
-			descriptor := ExportPolicyDescriptor{SchemaVersion: EvidencePolicyVersion,
-				ObservationSHA256: hex.EncodeToString(observationHash[:]), ItemSHA256: item.ItemSHA256, Envelope: envelope}
-			descriptorBytes, err := json.Marshal(descriptor)
-			if err != nil {
-				return AuthorizedExportPage{}, ErrPolicy
-			}
-			descriptorHash := sha256.Sum256(descriptorBytes)
-			descriptor.DescriptorSHA256 = hex.EncodeToString(descriptorHash[:])
-			result.Policies = append(result.Policies, descriptor)
+		if descriptors[index] != nil {
+			result.Policies = append(result.Policies, *descriptors[index])
 		}
 		result.Page.Items = append(result.Page.Items, item)
 		result.Page.Complete = page.Complete && index == len(page.Items)-1

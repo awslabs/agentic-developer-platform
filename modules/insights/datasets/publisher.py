@@ -2,6 +2,7 @@
 
 import json
 import io
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -97,7 +98,7 @@ def verified_manifest(storage, bucket, sink, tenant_id, project_id, product_id, 
             raise ValueError("pinned dataset object digest mismatch")
         if parquet.read_metadata(io.BytesIO(content)).num_rows != item["row_count"]:
             raise ValueError("pinned dataset row count mismatch")
-    for admitted in manifest["inputs"]:
+    def verify_admitted(admitted):
         admission_id = admitted["admission_id"]
         if (not isinstance(admission_id, str) or len(admission_id) != 64
                 or any(character not in "0123456789abcdef" for character in admission_id)):
@@ -110,6 +111,8 @@ def verified_manifest(storage, bucket, sink, tenant_id, project_id, product_id, 
             body = storage.get_object(Bucket=bucket, Key=expected)["Body"].read(size + 1)
             if len(body) != size or digest(body) != source["sha256"]:
                 raise ValueError("pinned input digest mismatch")
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(manifest["inputs"])))) as executor:
+        list(executor.map(verify_admitted, manifest["inputs"]))
     return manifest
 
 

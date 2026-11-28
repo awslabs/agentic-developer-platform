@@ -107,6 +107,13 @@ class EventTests(unittest.TestCase):
         self.assertTrue(all(row["event_time"] == "2026-10-01T10:00:00Z" for row in result["items"]))
         self.assertNotIn("must not be exposed", json.dumps(result))
 
+    def test_repeated_publications_do_not_consume_unique_event_budget(self):
+        record = self.record("github", "issue", "42")
+        for index in range(4):
+            self.admit([record], key=f"publication-{index}")
+        with patch("insights.worker.events.MAX_ROWS", 1):
+            self.assertEqual(len(self.read()["items"]), 1)
+
     def test_pagination_filter_and_replay_deduplicate_source_revisions(self):
         rows = [self.record("github", "issue", str(n)) for n in range(3)]
         self.admit(rows)
@@ -198,6 +205,30 @@ class EventTests(unittest.TestCase):
         self.assertEqual(len(result["items"]), 1)
         self.assertEqual(result["items"][0]["event_type"], "cicd_pipelines")
         self.assertEqual(result["items"][0]["stage"], "stored")
+
+    def test_issue_filter_does_not_scan_unrelated_pipeline_history(self):
+        from test_pipeline_publication import source_page, publisher, SOURCE_KEY, WINDOW
+        exported, _, _ = source_page()
+        for generation in (2, 3):
+            exported, _, _ = source_page(generation=generation, revision=f"revision-{generation}")
+            content, manifest = publisher.project_batch([exported], tenant_id="example-tenant", project_id="example-project",
+                cell_id="example-cell", generation=generation, window=WINDOW, observed_at=WINDOW["end"], source_keys=[SOURCE_KEY])
+            publisher.store_projected_batch(self.storage, "bucket", parquet_bytes=content, manifest=manifest)
+        # A historical pipeline snapshot exceeds the allowed scan. The selected
+        # issue feed must remain readable, while broad/pipeline reads fail closed.
+        with patch("insights.worker.events.MAX_ROWS", 1):
+            result = self.read(tenant_id="example-tenant", project_id="example-project", event_type="story_issue")
+            self.assertEqual(result["items"], [])
+            for event_type in (None, "cicd_pipelines"):
+                with self.assertRaises(HTTPException) as error:
+                    self.read(tenant_id="example-tenant", project_id="example-project", event_type=event_type)
+                self.assertEqual(error.exception.status_code, 429)
+        self.admit([self.record("connection", "story_issue", "issue") | {
+            "source_system": "gitlab", "source_scope": "8", "native_number": "4",
+        }])
+        self.assertEqual(self.read(event_type="story_issue")["items"][0]["story_ref"]["native_number"], "4")
+        self.authority.denied.add("connection")
+        self.assertEqual(self.read(event_type="story_issue")["items"], [])
 
     def test_route_checks_tenant_product_and_disabled_feature(self):
         app = FastAPI()

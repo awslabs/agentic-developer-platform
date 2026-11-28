@@ -11,6 +11,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request as URLRequest, urlopen
 
+from starlette.concurrency import run_in_threadpool
+
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 
 from insights.pipelines import publisher, reader
@@ -63,7 +65,7 @@ def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener
         raise reader.ReadError(503, "reader_deadline") from None
 
 
-def pipeline_router(gateway_url, storage, bucket, opener=urlopen, *, read_gateway_url=None):
+def pipeline_router(gateway_url, storage, bucket, opener=urlopen, *, read_gateway_url=None, sink=None, enabled=lambda: False):
     reader.query_limits()
     origin = urlsplit(gateway_url)
     if (
@@ -161,7 +163,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen, *, read_gatewa
                 raise PermissionError("publication authority unavailable") from error
 
         try:
-            scope = current()
+            scope = await run_in_threadpool(current)
             if (
                 scope["tenant_id"] != tenant_id
                 or not scope["receipt"]["batch_id"]
@@ -173,74 +175,82 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen, *, read_gatewa
                 payload.extend(chunk)
                 if len(payload) > publisher.MAX_BATCH_BYTES + 8192:
                     raise ValueError("sealed export exceeds batch limit")
-            body = json.loads(payload)
-            pages = body["pages"]
-            generation = body["generation"]
-            if (
-                not isinstance(pages, list)
-                or not pages
-                or type(generation) is not int
-                or generation < 1
-                or any(
-                    page["page"].get("complete") is not (index == len(pages) - 1)
-                    for index, page in enumerate(pages)
-                )
-            ):
-                raise ValueError("complete sealed export and generation required")
-            if any(
-                item.get("observation", {}).get("source_snapshot", {}).get("generation")
-                != generation
-                for page in pages
-                for item in page["page"]["items"]
-                if "observation" in item
-            ):
-                raise ValueError("sealed source generation changed")
+            def publish_sync():
+                body = json.loads(payload)
+                pages = body["pages"]
+                generation = body["generation"]
+                if (
+                    not isinstance(pages, list)
+                    or not pages
+                    or type(generation) is not int
+                    or generation < 1
+                    or any(
+                        page["page"].get("complete") is not (index == len(pages) - 1)
+                        for index, page in enumerate(pages)
+                    )
+                ):
+                    raise ValueError("complete sealed export and generation required")
+                if any(
+                    item.get("observation", {}).get("source_snapshot", {}).get("generation")
+                    != generation
+                    for page in pages
+                    for item in page["page"]["items"]
+                    if "observation" in item
+                ):
+                    raise ValueError("sealed source generation changed")
 
-            def authorized():
-                return current() == scope
+                def authorized():
+                    return current() == scope
 
-            iterator = iter(pages)
-            version = publisher.stage_completed_export(
-                fetch_page=lambda cursor, rows, size: next(iterator),
-                confirmed_receipt=lambda: scope["receipt"],
-                current_authority=authorized,
-                storage=storage,
-                bucket=bucket,
-                tenant_id=tenant_id,
-                project_id=scope["project_id"],
-                cell_id=scope["cell_id"],
-                generation=generation,
-                window=scope["window"],
-                observed_at=scope["window"]["end"],
-                source_keys=scope["source_keys"],
-                source_bindings=scope["source_bindings"],
-            )
-            pending, _ = publisher._document(
-                storage,
-                bucket,
-                publisher.publication_prefix(storage, bucket, tenant_id, scope["project_id"], scope["source_keys"]) + "pending.json",
-            )
-            if (
-                pending is not None
-                and pending.get("state") == "pending"
-                and pending.get("pointer", {}).get("dataset_version") == version
-            ):
-                publisher.reconcile_pending(
-                    storage,
-                    bucket,
+                iterator = iter(pages)
+                version = publisher.stage_completed_export(
+                    fetch_page=lambda cursor, rows, size: next(iterator),
+                    confirmed_receipt=lambda: scope["receipt"],
+                    current_authority=authorized,
+                    storage=storage,
+                    bucket=bucket,
                     tenant_id=tenant_id,
                     project_id=scope["project_id"],
-                    authorize=authorized,
-                    sources=scope["source_keys"],
+                    cell_id=scope["cell_id"],
+                    generation=generation,
+                    window=scope["window"],
+                    observed_at=scope["window"]["end"],
+                    source_keys=scope["source_keys"],
+                    source_bindings=scope["source_bindings"],
                 )
-            prefix = f"pipelines/v1/{tenant_id}/{scope['project_id']}/datasets/{version}/manifest.json"
-            manifest = json.loads(
-                storage.get_object(Bucket=bucket, Key=prefix)["Body"].read()
-            )
-            pointer = publisher.publish_version(
-                storage, bucket, manifest=manifest, authorize=authorized
-            )
-            return {"dataset_version": pointer["dataset_version"]}
+                pending, _ = publisher._document(
+                    storage,
+                    bucket,
+                    publisher.publication_prefix(storage, bucket, tenant_id, scope["project_id"], scope["source_keys"]) + "pending.json",
+                )
+                if (
+                    pending is not None
+                    and pending.get("state") == "pending"
+                    and pending.get("pointer", {}).get("dataset_version") == version
+                ):
+                    publisher.reconcile_pending(
+                        storage,
+                        bucket,
+                        tenant_id=tenant_id,
+                        project_id=scope["project_id"],
+                        authorize=authorized,
+                        sources=scope["source_keys"],
+                    )
+                prefix = f"pipelines/v1/{tenant_id}/{scope['project_id']}/datasets/{version}/manifest.json"
+                manifest = json.loads(
+                    storage.get_object(Bucket=bucket, Key=prefix)["Body"].read()
+                )
+                if sink is not None:
+                    from pipeline_admission import admit_pipelines
+
+                    admit_pipelines(pages, scope, sink=sink, token=authorization,
+                                    authorized=authorized, enabled=enabled)
+                pointer = publisher.publish_version(
+                    storage, bucket, manifest=manifest, authorize=authorized
+                )
+                return {"dataset_version": pointer["dataset_version"]}
+
+            return await run_in_threadpool(publish_sync)
         except PermissionError as error:
             raise HTTPException(403, detail="publication_unauthorized") from error
         except (ValueError, KeyError, TypeError, StopIteration) as error:

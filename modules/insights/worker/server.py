@@ -52,7 +52,8 @@ publication_gateway = os.environ.get("INSIGHTS_PUBLICATION_GATEWAY_URL", os.envi
 app.include_router(pipeline_router(publication_gateway,
                                    boto3.client("s3", region_name=os.environ["AWS_REGION"]),
                                    os.environ["L5_INSIGHTS_EVIDENCE_BUCKET"],
-                                   read_gateway_url=os.environ["INSIGHTS_GATEWAY_URL"]))
+                                   read_gateway_url=os.environ["INSIGHTS_GATEWAY_URL"], sink=store(),
+                                   enabled=lambda: os.environ.get("INSIGHTS_ADMISSION_ENABLED") == "true"))
 app.include_router(story_router(publication_gateway, store(),
                                 enabled=lambda: os.environ.get("INSIGHTS_ADMISSION_ENABLED") == "true"))
 app.include_router(deployment_router(publication_gateway, store(),

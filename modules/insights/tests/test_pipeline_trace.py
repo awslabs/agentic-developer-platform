@@ -1,0 +1,87 @@
+"""A sealed provider run is admitted once and joins only the correct story."""
+import base64
+import io
+import json
+import tempfile
+from pathlib import Path
+import unittest
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
+
+from test_pipeline_publication import source_page, MemoryStorage, SOURCE_KEY, WINDOW
+from test_admission_contract import AdmissionS3
+from s3_admission import S3Admission
+from pipeline_admission import admit_pipelines, pipeline_records
+from insights.pipelines import publisher
+from story_trace import selected_story, story_edges
+
+
+class PipelineTraceTest(unittest.TestCase):
+    def test_sealed_run_retains_sha_and_is_admitted_idempotently(self):
+        page, _, _ = source_page()
+        observation = page['page']['items'][0]['observation']
+        raw = json.dumps({'id': 7, 'status': 'failed', 'sha': 'a' * 40, 'web_url': 'https://gitlab.example/pipelines/7'}).encode()
+        observation.update(native_bytes=base64.b64encode(raw).decode(), native_sha256=publisher._digest(raw))
+        descriptor = page['policies'][0]
+        descriptor['observation_sha256'] = publisher._digest(publisher._go_json(observation))
+        descriptor['descriptor_sha256'] = ''
+        descriptor['descriptor_sha256'] = publisher._digest(publisher._go_json(descriptor))
+        scope = {'tenant_id': 'example-tenant', 'project_id': 'example-project', 'product_id': 'example-product',
+                 'consumer': 'worker', 'cell_id': 'example-cell', 'source_keys': [SOURCE_KEY], 'window': WINDOW,
+                 'receipt': {'content_digest': 'b' * 64}}
+        data, _ = publisher.project_batch([page], tenant_id=scope['tenant_id'], project_id=scope['project_id'],
+            cell_id=scope['cell_id'], generation=2, window=WINDOW, observed_at=WINDOW['end'], source_keys=[SOURCE_KEY])
+        import pyarrow.parquet as parquet
+        self.assertEqual(parquet.read_table(io.BytesIO(data)).to_pylist()[0]['commit_sha'], 'a' * 40)
+        with tempfile.TemporaryDirectory() as directory:
+            sink = S3Admission(AdmissionS3(directory), 'bucket', 'key')
+            for _ in range(2):
+                admit_pipelines([page], scope, sink=sink, token='token', authorized=lambda: True, enabled=lambda: True)
+            manifests = list(Path(directory).rglob('uploads/manifests/*.json'))
+            self.assertEqual(len(manifests), 1)
+            record, = pipeline_records([page], scope)
+            self.assertEqual((record['source_commit'], record['outcome'], record['record_type']), ('a' * 40, 'failed', 'pipeline_run'))
+            with self.assertRaises(PermissionError):
+                admit_pipelines([page], scope, sink=sink, token='token', authorized=lambda: False, enabled=lambda: True)
+
+    def test_multiple_revisions_of_one_run_have_valid_separate_admissions(self):
+        from copy import deepcopy
+        from insights.datasets import story_trace as history
+        page, _, _ = source_page()
+        later = deepcopy(page)
+        later['page']['items'][0]['observation']['source_revision'] = 'later'
+        scope = {'tenant_id': 'example-tenant', 'project_id': 'example-project', 'product_id': 'example-product',
+                 'consumer': 'worker', 'source_keys': [SOURCE_KEY], 'window': WINDOW, 'receipt': {'content_digest': 'b' * 64}}
+        with tempfile.TemporaryDirectory() as directory:
+            storage = AdmissionS3(directory)
+            sink = S3Admission(storage, 'bucket', 'key')
+            admit_pipelines([page, later], scope, sink=sink, token='token', authorized=lambda: True, enabled=lambda: True)
+            ids = [path.stem for path in Path(directory).rglob('uploads/manifests/*.json')]
+            self.assertEqual(len(ids), 2)
+            _, manifest = history.build(storage, 'bucket', sink, tenant_id=scope['tenant_id'], project_id=scope['project_id'],
+                                         product_id=scope['product_id'], admission_ids=ids, generation=1)
+            self.assertEqual(manifest['history']['row_count'], 2)
+
+    def test_story_joins_head_and_merge_runs_without_cross_repository_matches(self):
+        common = {'tenant_id': 'tenant', 'project_id': 'project', 'product_id': 'product',
+                  'source_connection_id': 'connection', 'source_system': 'gitlab', 'source_scope': '8',
+                  'record_revision': '1', 'event_time': '2026-11-28T09:00:00Z'}
+        issue = {**common, 'record_type': 'story_issue', 'record_id': 'issue', 'native_id': '101', 'native_number': '6'}
+        task = {**common, 'source_connection_id': 'adp.delivery', 'record_type': 'native_node', 'record_id': 'task',
+                'flow_id': 'flow', 'node_id': 'task', 'payload': {'repository_connection': {'provider': 'gitlab',
+                'instance': 'https://gitlab.example'}, 'provider_repository_id': 8, 'issue_ref': '6'}}
+        binding = {**task, 'record_type': 'native_pr_binding', 'record_id': 'binding',
+                   'payload': {'provider': 'gitlab', 'provider_repository_id': 8, 'pr_number': 15, 'head_sha': 'a' * 40}}
+        merge = {**common, 'record_type': 'story_merge', 'record_id': 'merge', 'native_id': '200',
+                 'native_number': '15', 'parent_native_id': '101', 'head_sha': 'a' * 40, 'merge_sha': 'b' * 40}
+        pipeline = {**common, 'record_type': 'pipeline_run', 'record_id': 'ci', 'source_commit': 'b' * 40, 'outcome': 'failed'}
+        foreign = {**pipeline, 'record_id': 'foreign', 'source_scope': '9'}
+        unrelated = {**pipeline, 'record_id': 'unrelated', 'source_commit': 'c' * 40}
+        deploy = {**common, 'source_system': 'deployment', 'record_type': 'deployment_attempt', 'record_id': 'deploy',
+                  'source_document': {'native_kind': 'gitlab'}, 'source_commit': 'b' * 40}
+        selected = {key: issue[key] for key in ('source_connection_id', 'source_system', 'source_scope', 'native_number')}
+        rows, *_ = selected_story([issue, task, binding, merge, pipeline, foreign, unrelated, deploy], selected, 'product', 'https://gitlab.example')
+        self.assertEqual({row['record_id'] for row in rows}, {'issue', 'task', 'binding', 'merge', 'ci', 'deploy'})
+        edges, _ = story_edges(rows, rows)
+        pairs = {(edge['from']['record_id'], edge['to']['record_id']) for edge in edges}
+        self.assertTrue({('issue', 'task'), ('task', 'binding'), ('binding', 'merge'), ('merge', 'ci'), ('merge', 'deploy')} <= pairs)

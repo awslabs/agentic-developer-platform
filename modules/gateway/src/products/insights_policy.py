@@ -40,6 +40,12 @@ class FeedSelection(BaseModel):
         return self
 
 
+class NativeFeedSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    feed: Literal["adp"]
+    mode: Literal["adp.delivery", "adp.usage"]
+
+
 def selected_feed(provider: str, binding_id: str, generation: int, mode: str | None = None) -> dict:
     selection = {"feed": provider, "binding_id": binding_id, "binding_generation": generation}
     if mode is not None:
@@ -59,12 +65,14 @@ class PolicyUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=0)
     enabled: bool
-    feeds: list[FeedSelection] = Field(max_length=20)
+    feeds: list[FeedSelection | NativeFeedSelection] = Field(max_length=20)
     interval_seconds: int = Field(ge=300, le=900)
 
     @model_validator(mode="after")
     def unique_sources(self):
-        if len({(feed.binding_id, feed.mode or LEGACY_MODES[feed.feed]) for feed in self.feeds}) != len(self.feeds):
+        if len({("adp", feed.mode) if feed.feed == "adp" else (feed.binding_id, feed.mode or LEGACY_MODES[feed.feed]) for feed in self.feeds}) != len(
+            self.feeds
+        ):
             raise ValueError("Each source and feed mode may be selected only once")
         return self
 
@@ -89,6 +97,8 @@ async def policy_view(
     source_statuses = {source.id: binding_view(source, True)["status"] for source in sources if source.kind == SUPPORTED_FEEDS[source.provider]}
     gaps = []
     for feed in feeds:
+        if feed.get("feed") == "adp":
+            continue
         source = await db.get(ProductSourceBinding, (tenant_id, feed["binding_id"]), populate_existing=True)
         if source is None or source.project_id != project_id or source.unlinked_at is not None:
             reason = "source_unlinked"
@@ -144,9 +154,11 @@ async def put_insights_policy(
     actor: TokenContext = Depends(get_current_user),
 ):
     member, product, _ = await scoped_product(db, actor, product_id, project_id)
-    if actor.account_type == "service" or product.owner_user_id != member.id:
+    if actor.account_type != "human" or product.owner_user_id != member.id:
         raise HTTPException(403, detail={"code": "permission_denied"})
     for selection in body.feeds:
+        if selection.feed == "adp":
+            continue
         source = await db.get(ProductSourceBinding, (product.tenant_id, selection.binding_id))
         if source is None or source.project_id != project_id or source.unlinked_at is not None:
             raise HTTPException(422, detail={"code": "invalid_source_selection"})

@@ -45,6 +45,21 @@ class StoryTraceDatasetTest(unittest.TestCase):
         app.include_router(dataset_router(self.authority, self.sink, enabled=lambda: enabled))
         self.client = TestClient(app)
 
+    def test_history_reuses_verified_source_bytes_without_a_second_s3_read(self):
+        admission = self.sink.admit(1, [self.record("story", 1)], revision="1")
+        original = self.storage.get_object
+        reads = []
+        def counted(**kwargs):
+            reads.append(kwargs["Key"])
+            return original(**kwargs)
+        with patch.object(self.storage, "get_object", side_effect=counted):
+            contents, manifest = story_trace.build(self.storage, self.sink.bucket, self.sink,
+                tenant_id="tenant-a", project_id="project-a", product_id="product-a",
+                admission_ids=[admission], generation=1)
+        self.assertEqual(manifest["history"]["row_count"], 1)
+        self.assertEqual(len([key for key in reads if "/uploads/objects/" in key]), 1)
+        self.assertEqual(parquet.read_table(io.BytesIO(contents["history.parquet"])).num_rows, 1)
+
     def test_mixed_report_admission_preserves_history_and_sealed_attachment(self):
         from modules.insights.tests.test_admission_contract import (
             AdmissionContractTests, BASE, PROJECT, PRODUCT, SOURCE, TENANT,

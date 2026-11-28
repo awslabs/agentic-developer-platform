@@ -434,17 +434,30 @@ async def usage_export(
     limit: int = Query(50, ge=1, le=500),
     cursor: str | None = None,
     delegation_id: str | None = Header(default=None, alias="X-L5-Delegation-ID"),
+    insights_policy: str | None = Header(default=None, alias="X-ADP-Insights-Policy"),
     db: AsyncSession = Depends(get_db),
 ):
     actor = service_actor(request)
     require_service_operation(request, "internal:insights:usage-export")
-    if source_stream == "project" and product_id and project_id:
+    if insights_policy and (delegation_id or source_stream != "project"):
+        _denied()
+
+    async def current_scope():
+        if insights_policy:
+            from src.products.insights_native_policy import native_policy_scope
+
+            return await native_policy_scope(db, actor, insights_policy, product_id, project_id, "adp.usage")
         grant = await service_product_scope(db, actor, delegation_id, product_id, project_id, "product:read")
         if grant is None:
             _denied()
-        tenant_id = grant.tenant_id
-        policy_revision = f"delegation:{grant.id}:{grant.revision}"
-        grant_scope = (grant.id, grant.tenant_id, grant.revision, grant.binding_generation, tuple(grant.operations), tuple(grant.sources))
+        return (grant.id, grant.tenant_id, grant.revision, grant.binding_generation, tuple(grant.operations), tuple(grant.sources))
+
+    if source_stream == "project" and product_id and project_id:
+        grant_scope = await current_scope()
+        tenant_id = grant_scope[1]
+        policy_revision = f"delegation:{grant_scope[0]}:{grant_scope[2]}"
+        if insights_policy:
+            policy_revision = "insights-policy:" + hashlib.sha256(json.dumps(grant_scope).encode()).hexdigest()
     elif source_stream == "tenant-reconciliation" and not product_id and not project_id:
         if "internal:insights:usage-reconcile" not in actor.credential_scopes or not actor.org_id or actor.org_id.startswith("__"):
             _denied()
@@ -464,19 +477,7 @@ async def usage_export(
         secret=get_settings().token_secret_key,
     )
     if source_stream == "project":
-        current = await service_product_scope(db, actor, delegation_id, product_id, project_id, "product:read")
-        if (
-            current is None
-            or (
-                current.id,
-                current.tenant_id,
-                current.revision,
-                current.binding_generation,
-                tuple(current.operations),
-                tuple(current.sources),
-            )
-            != grant_scope
-        ):
+        if await current_scope() != grant_scope:
             _denied()
     elif "internal:insights:usage-reconcile" not in actor.credential_scopes:
         _denied()

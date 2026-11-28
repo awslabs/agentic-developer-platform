@@ -1,17 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui';
-import { getInsightsPolicy, putInsightsPolicy, type InsightsFeedSelection, type InsightsPolicy } from '@/services/products';
+import { getInsightsPolicy, putInsightsPolicy, type ExternalInsightsFeedSelection, type InsightsFeedSelection, type InsightsPolicy } from '@/services/products';
 
 type Draft = Pick<InsightsPolicy, 'enabled' | 'feeds' | 'interval_seconds'>;
 
 const feedNames = { github: 'GitHub', gitlab: 'GitLab', jira: 'Jira' };
-const modeNames = { 'repository.story_history.v1': 'story history', 'pipeline.runs.v1': 'pipelines', 'backlog.issue_snapshot.v1': 'backlog' };
-const feedModes: Record<InsightsFeedSelection['feed'], NonNullable<InsightsFeedSelection['mode']>[]> = {
-  github: ['repository.story_history.v1', 'pipeline.runs.v1'],
-  gitlab: ['repository.story_history.v1', 'pipeline.runs.v1'],
+const modeNames = { 'repository.story_history.v1': 'story history', 'pipeline.runs.v1': 'pipelines', 'repository.deployments.v1': 'deployments', 'backlog.issue_snapshot.v1': 'backlog' };
+const feedModes: Record<ExternalInsightsFeedSelection['feed'], NonNullable<ExternalInsightsFeedSelection['mode']>[]> = {
+  github: ['repository.story_history.v1', 'pipeline.runs.v1', 'repository.deployments.v1'],
+  gitlab: ['repository.story_history.v1', 'pipeline.runs.v1', 'repository.deployments.v1'],
   jira: ['backlog.issue_snapshot.v1'],
 };
-const sameFeed = (left: InsightsFeedSelection, right: InsightsFeedSelection) => left.binding_id === right.binding_id && left.mode === right.mode;
+const sameFeed = (left: InsightsFeedSelection, right: InsightsFeedSelection) => left.feed === right.feed && left.mode === right.mode && (left.feed === 'adp' || (right.feed !== 'adp' && left.binding_id === right.binding_id));
 const gapMessages: Record<string, string> = {
   source_unlinked: 'Source is no longer linked to this Project.',
   source_changed: 'Source generation changed; select the current source again.',
@@ -39,7 +39,7 @@ export default function ProductInsightsPolicy({ productId, projectId }: { produc
     if (!draft) return;
     const selected = draft.feeds.some(feed => sameFeed(feed, source));
     setDraft({ ...draft, feeds: selected ? draft.feeds.filter(feed => !sameFeed(feed, source)) : [
-      ...draft.feeds, { feed: source.feed, binding_id: source.binding_id, binding_generation: source.binding_generation, ...(source.mode ? { mode: source.mode } : {}) },
+      ...draft.feeds, source.feed === 'adp' ? { feed: source.feed, mode: source.mode } : { feed: source.feed, binding_id: source.binding_id, binding_generation: source.binding_generation, ...(source.mode ? { mode: source.mode } : {}) },
     ] });
   }
 
@@ -64,18 +64,24 @@ export default function ProductInsightsPolicy({ productId, projectId }: { produc
 
   return <section className="blueprint-card product-card space-y-3" aria-label="Continuous Insights">
     <h2>Continuous Insights</h2>
-    <p className="product-muted">Off by default. When enabled, ADP delivery and usage remain available; choose external feeds for this Project separately.</p>
+    <p className="product-muted">Choose the evidence to collect for this Project. Delivery activity connects stories to flow steps, agent work and merge requests; repository feeds add CI and deployments.</p>
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     {draft && policy && <form className="space-y-3" onSubmit={event => void save(event)}>
       <label className="flex gap-2"><input type="checkbox" checked={draft.enabled} disabled={saving} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />Enable continuous Insights</label>
-      <fieldset disabled={saving}><legend>External feeds</legend>
+      <fieldset disabled={saving}><legend>ADP activity</legend>
+        {([{ feed: 'adp', mode: 'adp.delivery' }, { feed: 'adp', mode: 'adp.usage' }] as const).map(feed => <label className="flex gap-2" key={feed.mode}>
+          <input type="checkbox" checked={draft.feeds.some(selected => sameFeed(selected, feed))} onChange={() => toggleFeed(feed)} />
+          {feed.mode === 'adp.delivery' ? 'Delivery activity — flows, agents and merge requests' : 'Agent usage and cost'}
+        </label>)}
+      </fieldset>
+      <fieldset disabled={saving}><legend>Repository and backlog feeds</legend>
         {policy.sources.length === 0 && <p className="product-muted">No supported sources are linked. Set up and verify a GitHub, GitLab or Jira connection first.</p>}
         {policy.sources.flatMap(source => feedModes[source.feed].map(mode => ({ ...source, mode }))).map(source => <label className="flex gap-2" key={`${source.binding_id}:${source.mode}`}>
           <input type="checkbox" checked={draft.feeds.some(feed => sameFeed(feed, source))} onChange={() => toggleFeed(source)} />
           {feedNames[source.feed]} {source.mode ? modeNames[source.mode] : ''} · {source.binding_id} ({source.status === 'healthy' ? 'ready' : 'needs verification'})
         </label>)}
-        {draft.feeds.filter(feed => !policy.sources.some(source => source.binding_id === feed.binding_id && source.feed === feed.feed && feed.mode !== undefined)).map(feed =>
+        {draft.feeds.filter((feed): feed is ExternalInsightsFeedSelection => feed.feed !== 'adp').filter(feed => !policy.sources.some(source => source.binding_id === feed.binding_id && source.feed === feed.feed && feed.mode !== undefined)).map(feed =>
           <label className="flex gap-2" key={`${feed.binding_id}:${feed.mode ?? 'legacy'}`}>
             <input type="checkbox" checked onChange={() => toggleFeed(feed)} />
             {feedNames[feed.feed]} {feed.mode ? modeNames[feed.mode] : ''} · {feed.binding_id} (no longer available; deselect before saving)

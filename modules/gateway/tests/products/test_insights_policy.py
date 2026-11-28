@@ -602,3 +602,45 @@ async def test_scheduled_feed_can_export_without_a_manual_expiring_grant(test_cl
     assert disabled.status_code == 200, disabled.text
     denied = await test_client.post(path + "/export", json=lease)
     assert denied.status_code in (404, 409), denied.text
+
+
+@pytest.mark.asyncio
+async def test_native_feeds_use_current_owner_policy_without_credential_grant(test_client, db_session, two_sources):  # noqa: F811
+    from fastapi import HTTPException
+
+    from src.products.insights_native_policy import native_policy_scope
+    from src.products.models import ProductProjectBinding
+
+    path, body, admission, _ = await configured_workload(test_client, db_session, two_sources)
+    body["feeds"] = [{"feed": "adp", "mode": mode} for mode in ("adp.delivery", "adp.usage")]
+    before = await db_session.scalar(select(func.count()).select_from(CredentialServiceDelegation))
+    saved = await test_client.put(path, json=body)
+    assert saved.status_code == 200, saved.text
+    selected = await test_client.get("/internal/v1/collection-jobs/insights-selections", params={"cell_id": admission["cell_id"]})
+    assert selected.status_code == 200, selected.text
+    references = selected.json()["items"][0]["native_delegations"]
+    assert set(references) == {"adp.delivery", "adp.usage"}
+    assert await db_session.scalar(select(func.count()).select_from(CredentialServiceDelegation)) == before
+    reference = references["adp.delivery"]
+    actor = two_sources["service"]
+    product, project = admission["product_id"], admission["project_id"]
+    scope = await native_policy_scope(db_session, actor, reference, product, project, "adp.delivery")
+    assert scope[1] == two_sources["tenant"]
+    for changes in ({"agent_registry_id": "foreign"}, {"account_type": "human"}):
+        with pytest.raises(HTTPException) as error:
+            await native_policy_scope(db_session, actor.model_copy(update=changes), reference, product, project, "adp.delivery")
+        assert error.value.status_code == 403
+    for args in ((product, "other", "adp.delivery"), ("other", project, "adp.delivery"), (product, project, "other")):
+        with pytest.raises(HTTPException):
+            await native_policy_scope(db_session, actor, reference, *args)
+    relation = await db_session.get(ProductProjectBinding, (scope[1], scope[6]))
+    relation.relationship_revision += 1
+    await db_session.commit()
+    assert await native_policy_scope(db_session, actor, reference, product, project, "adp.delivery") != scope
+    changed = await test_client.put(path, json={**body, "expected_revision": 1, "feeds": [{"feed": "adp", "mode": "adp.usage"}]})
+    assert changed.status_code == 200, changed.text
+    with pytest.raises(HTTPException):
+        await native_policy_scope(db_session, actor, reference, product, project, "adp.delivery")
+    disabled = await test_client.put(path, json={**body, "expected_revision": 2, "enabled": False})
+    assert disabled.status_code == 200, disabled.text
+    assert (await test_client.get("/internal/v1/collection-jobs/insights-selections", params={"cell_id": admission["cell_id"]})).json()["items"] == []

@@ -6,6 +6,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY modules/insights/worker/server.py /app/server.py
 COPY modules/insights/worker/controller.py /app/controller.py
 COPY modules/insights/worker/pipeline_runtime.py /app/pipeline_runtime.py
+COPY modules/insights/worker/pipeline_admission.py /app/pipeline_admission.py
 COPY modules/insights/worker/story_runtime.py /app/story_runtime.py
 COPY modules/insights/worker/deployment_runtime.py /app/deployment_runtime.py
 COPY modules/insights/worker/story_trace.py /app/story_trace.py

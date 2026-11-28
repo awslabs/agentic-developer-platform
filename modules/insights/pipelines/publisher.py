@@ -33,7 +33,7 @@ ROW_SCHEMA = arrow.schema([
     ("raw_data_params", arrow.string()), ("raw_data_id", arrow.int64()),
     ("normalized_id", arrow.string()), ("status", arrow.string()), ("result", arrow.string()),
     ("original_status", arrow.string()), ("original_result", arrow.string()),
-    ("normalized_json", arrow.string()),
+    ("normalized_json", arrow.string()), ("commit_sha", arrow.string()),
 ])
 
 
@@ -163,6 +163,10 @@ def _pipeline_row(observation, *, tenant_id, project_id, cell_id, batch_id, gene
                 or str(raw.get("repository", {}).get("id")) != key["Scope"]
                 or observation["field_map_version"] != "github-actions-v1"):
             raise ValueError("GitHub run provenance does not match sealed source")
+    raw = json.loads(native_bytes)
+    commit_sha = raw.get("sha") if key["Tool"] == "gitlab" else raw.get("head_sha")
+    if not isinstance(commit_sha, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit_sha):
+        commit_sha = None
     fields = {name: normalized.get(name) for name in ("Status", "Result", "OriginalStatus", "OriginalResult")}
     if any(value is not None and not isinstance(value, str) for value in fields.values()):
         raise ValueError("invalid normalized pipeline field")
@@ -182,7 +186,7 @@ def _pipeline_row(observation, *, tenant_id, project_id, cell_id, batch_id, gene
         "raw_data_id": origin["_raw_data_id"], "normalized_id": normalized["id"],
         "status": fields["Status"], "result": fields["Result"],
         "original_status": fields["OriginalStatus"], "original_result": fields["OriginalResult"],
-        "normalized_json": _encoded(normalized).decode(),
+        "normalized_json": _encoded(normalized).decode(), "commit_sha": commit_sha,
     }
 
 

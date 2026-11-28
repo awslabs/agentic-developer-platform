@@ -401,14 +401,27 @@ async def lineage_export(
     limit: int = Query(50, ge=1, le=500),
     cursor: str | None = None,
     delegation_id: str | None = Header(default=None, alias="X-L5-Delegation-ID"),
+    insights_policy: str | None = Header(default=None, alias="X-ADP-Insights-Policy"),
     db: AsyncSession = Depends(get_db),
 ):
     actor = service_actor(request)
     require_service_operation(request, "internal:insights:lineage-export")
+    if insights_policy and (delegation_id or source_stream != "project"):
+        _denied()
+
+    async def current_scope():
+        if insights_policy:
+            from src.products.insights_native_policy import native_policy_scope
+
+            return await native_policy_scope(db, actor, insights_policy, product_id, project_id, "adp.delivery")
+        return await _project_scope(db, actor, delegation_id, product_id, project_id)
+
     if source_stream == "project" and product_id and project_id:
-        grant_scope = await _project_scope(db, actor, delegation_id, product_id, project_id)
+        grant_scope = await current_scope()
         tenant_id = grant_scope[1]
         policy_revision = f"delegation:{grant_scope[0]}:{grant_scope[2]}:{grant_scope[3]}:relationship:{grant_scope[6]}:{grant_scope[7]}"
+        if insights_policy:
+            policy_revision = "insights-policy:" + hashlib.sha256(json.dumps(grant_scope).encode()).hexdigest()
     elif source_stream == "tenant-reconciliation" and not product_id and not project_id:
         if "internal:insights:lineage-reconcile" not in actor.credential_scopes or not actor.org_id or actor.org_id.startswith("__"):
             _denied()
@@ -429,7 +442,7 @@ async def lineage_export(
     )
     if source_stream == "project":
         await db.rollback()
-        current = await _project_scope(db, actor, delegation_id, product_id, project_id)
+        current = await current_scope()
         if current != grant_scope:
             _denied()
     elif "internal:insights:lineage-reconcile" not in actor.credential_scopes:

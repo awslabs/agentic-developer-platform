@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pyarrow as arrow
@@ -48,7 +49,7 @@ def record_sources(value, tenant_id, project_id):
     return sources
 
 
-def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission_ids, generation):
+def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission_ids, generation, history_records=None):
     """Verify committed inputs and project their latest source revisions."""
     if (type(generation) is not int or generation < 1 or not admission_ids
             or len(admission_ids) > MAX_ADMISSIONS or len(set(admission_ids)) != len(admission_ids)):
@@ -56,9 +57,12 @@ def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission
     selected = {}
     inputs = []
     total_bytes = 0
-    for admission_id in admission_ids:
-        session_result = sink.upload_session(tenant_id, project_id, admission_id)
-        admitted = sink.upload_manifest(tenant_id, project_id, admission_id)
+    def load(admission_id):
+        return (admission_id, sink.upload_session(tenant_id, project_id, admission_id),
+                sink.upload_manifest(tenant_id, project_id, admission_id))
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        loaded = list(executor.map(load, admission_ids))
+    for admission_id, session_result, admitted in loaded:
         if not session_result or not admitted:
             raise ValueError("committed admission required")
         session, manifest = session_result[0], admitted[0]
@@ -138,6 +142,8 @@ def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission
                         or record["project_id"] != project_id
                         or record["source_connection_id"] not in source_set):
                     raise ValueError("sealed record scope or schema mismatch")
+                if history_records is not None:
+                    history_records.setdefault(admission_id, []).append(record)
                 seen_sources.update(record_sources(record, tenant_id, project_id))
                 for reference in [record.get("report"), *(record.get("artifact_refs") or [])]:
                     if isinstance(reference, dict) and "artifact_id" in reference:

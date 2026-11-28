@@ -27,8 +27,8 @@ class NativeSource:
             params["cursor"] = cursor
         path = ("/service/v1/insights/export" if self.kind == "adp.delivery"
                 else "/internal/v1/insights/usage-export")
-        return self.gateway.call("GET", path + "?" + urlencode(params),
-                                 headers={"X-L5-Delegation-ID": self.delegation_id})
+        header = "X-ADP-Insights-Policy" if self.delegation_id.startswith("insights-policy:") else "X-L5-Delegation-ID"
+        return self.gateway.call("GET", path + "?" + urlencode(params), headers={header: self.delegation_id})
 
 
 class UsageSink:

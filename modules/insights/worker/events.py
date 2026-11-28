@@ -39,6 +39,7 @@ class EventReader:
         self.bytes = 0
         self.objects = 0
         self.rows = []
+        self.received = {}
         self.allowed = {}
 
     def budget(self):
@@ -122,7 +123,12 @@ class EventReader:
             row["story_ref"] = {"source_connection_id": source,
                                 "source_system": record["source_system"],
                                 "source_scope": scope, "native_number": number}
-        self.rows.append(row)
+        previous = self.received.get(row["id"])
+        if previous is None:
+            self.received[row["id"]] = row
+            self.rows.append(row)
+        elif row["received_at"] < previous["received_at"]:
+            previous.update(row)
         self.budget()
 
     def admissions(self):
@@ -262,7 +268,10 @@ class EventReader:
             raise HTTPException(422, detail="invalid_query")
         self.admissions()
         self.registry()
-        self.pipelines()
+        # This store contains only cicd_pipelines. Do not scan its cumulative
+        # history when a caller explicitly asks for another event type.
+        if event_type in (None, "cicd_pipelines"):
+            self.pipelines()
         # A retry of the same source revision remains one event; retain its
         # earliest durable receipt rather than making retries look like activity.
         unique = {}

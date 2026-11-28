@@ -405,15 +405,16 @@ export interface SharedProfilePatch {
 export const getSharedProductProfile = (productId: string) =>
   apiClient.get<SharedProductProfile>(`/v1/products/${encodeURIComponent(productId)}/profile`);
 
-export interface InsightsFeedSelection {
+export interface ExternalInsightsFeedSelection {
   feed: 'github' | 'gitlab' | 'jira'; binding_id: string; binding_generation: number;
-  mode?: 'repository.story_history.v1' | 'pipeline.runs.v1' | 'backlog.issue_snapshot.v1';
+  mode?: 'repository.story_history.v1' | 'pipeline.runs.v1' | 'repository.deployments.v1' | 'backlog.issue_snapshot.v1';
 }
+export type InsightsFeedSelection = ExternalInsightsFeedSelection | { feed: 'adp'; mode: 'adp.delivery' | 'adp.usage' };
 export interface InsightsPolicy {
   product_id: string; project_id: string; enabled: boolean; revision: number;
   feeds: InsightsFeedSelection[]; interval_seconds: number;
   setup_gaps: { binding_id: string; reason: string }[];
-  sources: (InsightsFeedSelection & { status: string })[];
+  sources: (ExternalInsightsFeedSelection & { status: string })[];
 }
 const insightsPolicyPath = (productId: string, projectId: string) =>
   `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/insights-policy`;

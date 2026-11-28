@@ -303,12 +303,20 @@ class StoryTraceIntegrationTest(unittest.TestCase):
             self.assertEqual(capped.status_code, 429)
             self.assertNotIn("nodes", capped.text)
             deadline = FastAPI()
-            ticks = iter([0, 11])
+            ticks = iter([0, 21])
             deadline.include_router(trace_router(self.authority, self.source.sink, enabled=lambda: True,
                                                  clock=lambda: next(ticks)))
             timed_out = TestClient(deadline, headers={"Authorization": "Bearer fixture-token"}).get(path, params=params)
             self.assertEqual(timed_out.status_code, 503)
             self.assertNotIn("nodes", timed_out.text)
+            # Source authorization and sealed reads may exceed ten seconds while
+            # still completing inside the bounded worker/Gateway request budget.
+            delayed = FastAPI()
+            ticks = iter([0])
+            delayed.include_router(trace_router(self.authority, self.source.sink, enabled=lambda: True,
+                                                clock=lambda: next(ticks, 15)))
+            completed = TestClient(delayed, headers={"Authorization": "Bearer fixture-token"}).get(path, params=params)
+            self.assertEqual(completed.status_code, 200, completed.text)
             self.assertEqual(self.client.get(path, params={**params, "limit": 101}).status_code, 422)
             first = self.client.get(path, params=params)
             self.assertEqual(first.status_code, 200, first.text)

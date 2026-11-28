@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/sourceapi"
@@ -67,7 +68,15 @@ func collectAndProcessStoryWindow(ctx context.Context, gateway *Gateway, writer,
 	if !job.StoryHistory || source.Tool != "github" && source.Tool != "gitlab" {
 		return collection.Reconciled{}, nil, "", traceError("native_process_58", collection.ErrIncomplete)
 	}
-	raw, normalized, next, err := collectWindow(ctx, gateway, writer, source, job, generation, cursor, refresh)
+	var history []collection.BatchItem
+	if refresh && cursor != "" {
+		stored, err := collection.ReadCollectedDomainHistory(ctx, reader, []collection.Source{source}, gateway, job.Cutoff, time.Now().UTC())
+		if err != nil {
+			return collection.Reconciled{}, nil, "", err
+		}
+		history = stored.Items
+	}
+	raw, normalized, next, err := collectWindow(ctx, gateway, writer, source, job, generation, cursor, refresh, history...)
 	if err != nil || len(raw.Allowed) == 0 {
 		return raw, normalized, next, traceError("native_process_62", err)
 	}
@@ -85,7 +94,16 @@ func collectAndProcessStoryWindow(ctx context.Context, gateway *Gateway, writer,
 		}
 		parentKey := key
 		parentKey.Kind, parentKey.NativeID = "story_merge", review.Story.ParentID
-		if json.Unmarshal(normalized[parentKey].NormalizedBytes, &parent) != nil || parent.Story == nil || parent.ID != review.Story.ParentID {
+		parentItem, present := normalized[parentKey]
+		if !present {
+			for _, item := range history {
+				if item.Key == parentKey {
+					parentItem = item
+					break
+				}
+			}
+		}
+		if json.Unmarshal(parentItem.NormalizedBytes, &parent) != nil || parent.Story == nil || parent.ID != review.Story.ParentID {
 			return collection.Reconciled{}, nil, "", traceError("native_process_79", collection.ErrIncomplete)
 		}
 		parents[key] = StoryParent{ID: parent.ID, Number: parent.Story.NativeNumber}

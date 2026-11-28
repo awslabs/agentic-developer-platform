@@ -880,6 +880,10 @@ async def prepare_pipeline_sources(
 
 
 async def native_delivery_access(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str, source: str = "adp.delivery") -> bool:
+    from src.products.insights_native_policy import native_read_access
+
+    if await native_read_access(db, actor, product_id, project_id, source):
+        return True
     grants = (
         await db.scalars(
             select(CredentialServiceDelegation)
@@ -1258,7 +1262,7 @@ async def read_product_story_trace(
         query["authority_revision"] = revision
         if instance:
             query["repository_instance"] = instance
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=25) as client:
             answer = await client.get(
                 endpoint + "/" + story_ref_token + "/trace", params=query, headers={"Authorization": request.headers.get("Authorization", "")}
             )
@@ -1331,7 +1335,7 @@ async def read_product_story_trace(
                 )
             ):
                 return denied("access_denied", 403)
-            if time.monotonic() - entered >= 10:
+            if time.monotonic() - entered >= 30:
                 return denied("reader_deadline", 503)
             if await authority_revision() != revision:
                 return denied("stale_cursor" if "cursor" in params else "access_denied", 409 if "cursor" in params else 403)

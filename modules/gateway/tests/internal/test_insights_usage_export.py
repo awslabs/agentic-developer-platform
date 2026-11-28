@@ -306,11 +306,11 @@ async def test_tenant_reconciliation_requires_separate_capability(usage_db):
     )
     request = SimpleNamespace(state=SimpleNamespace(token_context=actor))
     with pytest.raises(HTTPException) as error:
-        await usage_export_module.usage_export(request, None, None, "tenant-reconciliation", 2, None, None, usage_db)
+        await usage_export_module.usage_export(request, None, None, "tenant-reconciliation", 2, None, None, None, usage_db)
     assert error.value.status_code == 403
     assert error.value.detail == "access denied"
     actor.credential_scopes.add("internal:insights:usage-reconcile")
-    page = await usage_export_module.usage_export(request, None, None, "tenant-reconciliation", 2, None, None, usage_db)
+    page = await usage_export_module.usage_export(request, None, None, "tenant-reconciliation", 2, None, None, None, usage_db)
     assert [item["line_id"] for item in page["items"]] == ["usage:x1"]
 
 
@@ -350,7 +350,7 @@ async def test_release_barrier_revocation_returns_generic_denial_without_page(us
     monkeypatch.setattr(usage_export_module, "service_product_scope", current_grant)
     monkeypatch.setattr(usage_export_module, "export_page", page_then_revoke)
     with pytest.raises(HTTPException) as error:
-        await usage_export_module.usage_export(request, "product", "project-a", "project", 2, None, "grant", usage_db)
+        await usage_export_module.usage_export(request, "product", "project-a", "project", 2, None, "grant", None, usage_db)
     assert error.value.status_code == 403
     assert error.value.detail == "access denied"
     assert "private" not in str(error.value.detail)

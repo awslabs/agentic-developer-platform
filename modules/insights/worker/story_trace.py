@@ -122,6 +122,32 @@ def story_edges(page, nodes):
                     gaps.add("linked_evidence_unavailable")
                     continue
                 linked.append((field, parent))
+        kind = child.get("record_type")
+        if kind == "native_node":
+            linked.extend(("issue_delivery_task", node) for node in nodes if node.get("record_type") == "story_issue")
+        if child.get("source_connection_id") == "adp.delivery" and kind != "native_node":
+            linked.extend(("delivery_task", node) for node in nodes if node.get("record_type") == "native_node"
+                          and (node.get("flow_id"), node.get("node_id")) == (child.get("flow_id"), child.get("node_id")))
+        if kind in ("pipeline_run", "deployment_attempt", "story_merge"):
+            for parent in nodes:
+                payload = parent.get("payload", {})
+                bound = parent.get("record_type") == "native_pr_binding"
+                merge = parent.get("record_type") == "story_merge"
+                same_repository = ((payload.get("provider") if bound else parent.get("source_system")) ==
+                                   (child.get("source_document", {}).get("native_kind") if kind == "deployment_attempt" else child.get("source_system"))
+                                   and str(payload.get("provider_repository_id") if bound else parent.get("source_scope")) == child.get("source_scope"))
+                if not same_repository or not (bound or merge):
+                    continue
+                if not bound and parent.get("source_connection_id") != child.get("source_connection_id"):
+                    continue
+                if kind == "story_merge" and bound and str(payload.get("pr_number")) == child.get("native_number"):
+                    linked.append(("merged_request", parent))
+                if kind != "story_merge" and child.get("source_commit") and child["source_commit"] in (
+                        payload.get("head_sha") if bound else parent.get("head_sha"), parent.get("merge_sha")):
+                    linked.append(("commit_identity", parent))
+        if kind == "usage_line":
+            linked.extend(("run_usage", node) for node in nodes if node.get("record_type") == "native_run_report"
+                          and child.get("run_id") and child["run_id"] == node.get("source_event_id"))
         for kind, parent in linked:
             parent_key = tuple(parent[field] for field in REFERENCE_FIELDS)
             if parent_key not in page_keys:
@@ -160,6 +186,18 @@ def selected_story(records, selected, product_id, repository_instance=None, expi
                if record.get("record_type") == "native_run_report"
                and record.get("source_connection_id") == "adp.delivery"
                and (record.get("flow_id"), record.get("node_id")) in native_nodes}
+    bindings = [record for record in records
+                  if record.get("record_type") == "native_pr_binding"
+                  and record.get("source_connection_id") == "adp.delivery"
+                  and (record.get("flow_id"), record.get("node_id")) in native_nodes
+                  and record.get("payload", {}).get("provider") == selected["source_system"]
+                  and str(record["payload"].get("provider_repository_id")) == selected["source_scope"]]
+    bound_numbers = {str(record["payload"].get("pr_number")) for record in bindings}
+    merges = [record for record in records if record.get("record_type") == "story_merge"
+              and record.get("source_connection_id") == selected["source_connection_id"]
+              and record.get("source_system") == selected["source_system"]
+              and record.get("source_scope") == selected["source_scope"]
+              and (record.get("parent_native_id") in native_ids or record.get("native_number") in bound_numbers)]
     bound_shas = {record["payload"]["head_sha"] for record in records
                   if record.get("record_type") == "native_pr_binding"
                   and record.get("source_connection_id") == "adp.delivery"
@@ -167,6 +205,8 @@ def selected_story(records, selected, product_id, repository_instance=None, expi
                   and record.get("payload", {}).get("provider") == selected["source_system"]
                   and str(record["payload"].get("provider_repository_id")) == selected["source_scope"]
                   and isinstance(record["payload"].get("head_sha"), str)}
+    bound_shas.update(record[field] for record in merges for field in ("head_sha", "merge_sha")
+                      if isinstance(record.get(field), str) and record[field])
     action_hashes = {catalog.digest(catalog.encoded({
         "tenant_id": record["tenant_id"], "project_id": record["project_id"],
         "product_id": record["product_id"], "flow_id": record["flow_id"],
@@ -219,6 +259,13 @@ def selected_story(records, selected, product_id, repository_instance=None, expi
             deployment_work = (record.get("record_type") == "deployment_attempt"
                                and record.get("source_connection_id") == "adp.delivery"
                                and record.get("native_sha256") in action_hashes)
+            provider_work = (record.get("source_connection_id") == selected["source_connection_id"]
+                             and record.get("source_scope") == selected["source_scope"]
+                             and (record.get("source_system") == selected["source_system"] or
+                                  record.get("record_type") == "deployment_attempt" and
+                                  record.get("source_document", {}).get("native_kind") == selected["source_system"])
+                             and record.get("record_type") in ("pipeline_run", "deployment_attempt")
+                             and record.get("source_commit") in bound_shas)
             ci_work = (record.get("source_connection_id") == selected["source_connection_id"]
                        and record.get("record_type") in ("test_run", "run_test", "test_result", "source_evidence")
                        and record.get("record_revision") in ci_revisions)
@@ -227,7 +274,7 @@ def selected_story(records, selected, product_id, repository_instance=None, expi
                           and record.get("product_id") == product_id
                           and record.get("run_id") is not None
                           and record.get("run_id") in run_ids)
-            if ref in linked or native_child or native_work or deployment_work or ci_work or usage_work or links & linked:
+            if ref in linked or native_child or native_work or deployment_work or ci_work or usage_work or provider_work or record in merges or links & linked:
                 selected_rows.append(record)
                 linked.add(ref)
                 linked.update(links)
@@ -306,10 +353,12 @@ def trace_router(authority, sink, *, enabled, clock=time.monotonic):
                                                    max_input_bytes=64 * 1024 * 1024)
             if "history" not in manifest or manifest["generation"] != pointer["generation"]:
                 raise HTTPException(409, detail="snapshot_pending")
-            if clock() - entered >= 10:
+            if clock() - entered >= 20:
                 raise HTTPException(503, detail="reader_deadline")
-            sealed_sources = {source for admitted in manifest["inputs"] for source in
-                              sink.upload_manifest(tenant_id, project_id, admitted["admission_id"])[0]["sources"]}
+            def admitted_sources(admitted):
+                return sink.upload_manifest(tenant_id, project_id, admitted["admission_id"])[0]["sources"]
+            with ThreadPoolExecutor(max_workers=min(8, max(1, len(manifest["inputs"])))) as executor:
+                sealed_sources = {source for sources in executor.map(admitted_sources, manifest["inputs"]) for source in sources}
             sources = [selected["source_connection_id"]]
             if (selected["source_connection_id"] not in sealed_sources
                     or not source_grants(authority, token, actor, tenant_id, project_id, product_id, sources)):
@@ -326,12 +375,12 @@ def trace_router(authority, sink, *, enabled, clock=time.monotonic):
             if len(content) != source["size"] or catalog.digest(content) != source["sha256"]:
                 raise ValueError("history changed")
             records = [json.loads(row["record_json"]) for row in parquet.read_table(io.BytesIO(content)).to_pylist()]
-            if clock() - entered >= 10:
+            if clock() - entered >= 20:
                 raise HTTPException(503, detail="reader_deadline")
             if len(records) != manifest["history"]["row_count"]:
                 raise ValueError("history row count changed")
             connected, _native_id, _capped, unqualified_ci = selected_story(
-                records, selected, product_id, repository_instance, expired=lambda: clock() - entered >= 10)
+                records, selected, product_id, repository_instance, expired=lambda: clock() - entered >= 20)
             # A project snapshot can contain unrelated repositories. Only the
             # selected story's full connected graph is an access dependency,
             # including records outside this page/window.
@@ -392,7 +441,7 @@ def trace_router(authority, sink, *, enabled, clock=time.monotonic):
             if offset + len(page) < len(nodes):
                 part = base64.urlsafe_b64encode(catalog.encoded({"query": query, "offset": offset + len(page)})).decode().rstrip("=")
                 next_cursor = part + "." + hmac.new(secret, part.encode(), hashlib.sha256).hexdigest()
-            if clock() - entered >= 10:
+            if clock() - entered >= 20:
                 raise HTTPException(503, detail="reader_deadline")
             if not source_grants(authority, token, actor, tenant_id, project_id, product_id, sources):
                 raise HTTPException(403, detail="access_denied")
@@ -401,7 +450,7 @@ def trace_router(authority, sink, *, enabled, clock=time.monotonic):
                 selected["source_connection_id"], selected["source_scope"]
             ) != repository_instance:
                 raise HTTPException(403, detail="access_denied")
-            if clock() - entered >= 10:
+            if clock() - entered >= 20:
                 raise HTTPException(503, detail="reader_deadline")
             result = {"schema_version": "story-trace/1.0", "dataset_version": version,
                       "product_id": product_id, "project_id": project_id, "subject_ref": selected,

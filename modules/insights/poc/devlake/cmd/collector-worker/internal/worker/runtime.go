@@ -12,6 +12,7 @@ import (
 	"log"
 	"math/rand"
 	"net/url"
+	"sort"
 	"time"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/celldb"
@@ -634,6 +635,7 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 
 type pageContinuation struct {
 	Kind           string    `json:"kind"`
+	Parent         string    `json:"parent,omitempty"`
 	Page           int       `json:"page"`
 	Cutoff         time.Time `json:"cutoff"`
 	Until          time.Time `json:"until"`
@@ -652,7 +654,7 @@ func (cursor pageContinuation) encode(kind string, page int) string {
 }
 
 func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source, job collection.Job,
-	generation int64, startCursor string, refresh bool) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, string, error) {
+	generation int64, startCursor string, refresh bool, history ...collection.BatchItem) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, string, error) {
 	result := collection.Reconciled{}
 	items := map[collection.NativeKey]collection.BatchItem{}
 	seen := map[collection.NativeKey]bool{}
@@ -706,6 +708,27 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 		byteLimit = 64 * 1024 * 1024
 	}
 	var storyParents, reviewParents []StoryParent
+	// A continuation resumes nested pages from already sealed, source-verified
+	// parent records. Do not embed an unbounded parent list in the cursor.
+	for _, item := range history {
+		var record sourceapi.Record
+		if json.Unmarshal(item.NormalizedBytes, &record) != nil || record.Story == nil {
+			continue
+		}
+		if record.Kind == "story_issue" {
+			storyParents = append(storyParents, StoryParent{ID: record.ID, Number: record.Story.NativeNumber, StoryID: record.ID, StoryNumber: record.Story.NativeNumber})
+		} else if record.Kind == "story_merge" {
+			reviewParents = append(reviewParents, StoryParent{ID: record.ID, Number: record.Story.NativeNumber, StoryID: record.Story.ParentID})
+		}
+	}
+	for i := range reviewParents {
+		for _, story := range storyParents {
+			if story.ID == reviewParents[i].StoryID {
+				reviewParents[i].StoryNumber = story.Number
+				break
+			}
+		}
+	}
 	for index, spec := range kinds {
 		kind := spec.kind
 		if kind == start.Kind {
@@ -725,7 +748,27 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 				parents = reviewParents
 			}
 		}
-		for _, parent := range parents {
+		if job.StoryHistory && kind != "story_issue" {
+			unique := make(map[string]StoryParent)
+			for _, parent := range parents {
+				unique[parent.ID] = parent
+			}
+			parents = nil
+			for _, parent := range unique {
+				parents = append(parents, parent)
+			}
+			sort.Slice(parents, func(i, j int) bool { return parents[i].ID < parents[j].ID })
+		}
+		parentFound := start.Parent == "" || kind != start.Kind
+		for parentIndex, parent := range parents {
+			if !parentFound {
+				if parent.ID != start.Parent {
+					continue
+				}
+				parentFound = true
+			} else if kind == start.Kind && start.Parent != "" && parent.ID != start.Parent {
+				firstPage = 1
+			}
 			for page := firstPage; ; page++ {
 				used++
 				if used > job.PageLimit || page > 10000 {
@@ -847,6 +890,19 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 						nativeReferences[key] = record.PullURL
 					}
 				}
+				if refresh && job.StoryHistory && used == job.PageLimit {
+					progress.Parent = ""
+					if !response.Complete {
+						progress.Parent = parent.ID
+						nextCursor = progress.encode(kind, page+1)
+					} else if parentIndex+1 < len(parents) {
+						progress.Parent = parents[parentIndex+1].ID
+						nextCursor = progress.encode(kind, 1)
+					} else if index < len(kinds)-1 {
+						nextCursor = progress.encode(kinds[index+1].kind, 1)
+					}
+					goto collected
+				}
 				if response.Complete {
 					if refresh && used == job.PageLimit && index < len(kinds)-1 {
 						nextCursor = progress.encode(kinds[index+1].kind, 1)
@@ -863,6 +919,9 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 				}
 			}
 		}
+		if !parentFound {
+			return result, nil, "", traceError("story_parent_missing", collection.ErrIncomplete)
+		}
 		if job.StoryHistory && kind == "story_issue" && len(storyParents) == 0 {
 			if refresh {
 				return result, items, "", nil
@@ -875,6 +934,7 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 	}
 collected:
 	if refresh && nextCursor == "" && (progress.PreviousDigest == "" || progress.Digest != progress.PreviousDigest) {
+		progress.Parent = ""
 		progress.PreviousDigest, progress.Digest = progress.Digest, ""
 		progress.Updated, progress.NativeID = time.Time{}, ""
 		nextCursor = progress.encode(kinds[0].kind, 1)

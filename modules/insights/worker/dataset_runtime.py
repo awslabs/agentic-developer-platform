@@ -1,6 +1,7 @@
 """Private worker entry point for committed, grant-checked dataset publication."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
@@ -31,9 +32,12 @@ def dataset_router(authority, sink, *, enabled):
     def authorizers(scope, token, actor):
         def authorize_admissions(admission_ids):
             sources = set()
-            for admission_id in admission_ids:
-                session = sink.upload_session(scope.tenant_id, scope.project_id, admission_id)
-                committed = sink.upload_manifest(scope.tenant_id, scope.project_id, admission_id)
+            def load(admission_id):
+                return (admission_id, sink.upload_session(scope.tenant_id, scope.project_id, admission_id),
+                        sink.upload_manifest(scope.tenant_id, scope.project_id, admission_id))
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                loaded = list(executor.map(load, admission_ids))
+            for admission_id, session, committed in loaded:
                 if (not session or not committed or session[0].get("product_id") != scope.product_id
                         or any(document.get("tenant_id") != scope.tenant_id
                                or document.get("project_id") != scope.project_id
@@ -78,6 +82,8 @@ def dataset_router(authority, sink, *, enabled):
             return publisher.publish(sink.client, sink.bucket, sink, manifest=manifest, authorize=authorized)
         except PermissionError:
             raise HTTPException(403, detail="access_denied") from None
+        except publisher.CapacityError:
+            raise HTTPException(503, detail="dataset_refresh_pending") from None
         except ValueError:
             raise HTTPException(422, detail="invalid_dataset") from None
 
@@ -95,6 +101,8 @@ def dataset_router(authority, sink, *, enabled):
                            product_id=scope.product_id, authorized=authorized)
         except PermissionError:
             raise HTTPException(403, detail="access_denied") from None
+        except publisher.CapacityError:
+            raise HTTPException(503, detail="dataset_refresh_pending") from None
         except ValueError:
             raise HTTPException(422, detail="invalid_dataset") from None
 

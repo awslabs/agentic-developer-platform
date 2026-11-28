@@ -9,7 +9,7 @@ export interface StoryTrace {
     record_id: string; record_revision: string; event_time: string; historical_membership?: string;
     title?: string; state?: string; reviewed_sha?: string; merge_sha?: string; head_sha?: string; gaps?: string[];
     url?: string; environment?: string | null; source_commit?: string | null; observation_basis?: string;
-    payload?: { attempt?: number; terminal_receipt?: { outcome?: string }; action_kind?: string; detail?: { deployment_receipt?: { operation_key?: string } } };
+    payload?: { title?: string; persona?: string; pr_number?: number; provider?: string; state?: string; head_sha?: string; attempt?: number; terminal_receipt?: { outcome?: string }; action_kind?: string; detail?: { deployment_receipt?: { operation_key?: string } } };
     attempt?: number; outcome?: string; report?: { artifact_id: string; version_id: string; sha256: string }; evidence_token?: string;
     coverage?: { covered: number; total: number } | null; deployment_id?: string; receipt_sha256?: string }>;
   edges: Array<{ from: Pick<StoryTrace['nodes'][number], 'tenant_id' | 'project_id' | 'source_connection_id' | 'record_type' | 'record_id' | 'record_revision'>;
@@ -24,7 +24,7 @@ export async function getStoryEvidence(productId: string, projectId: string, sou
     throw new Error('No admitted report is available for this story page.');
   const token = btoa(JSON.stringify(source)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return apiClient.requestVerifiedBlob(`/engineering-insights/v2/projects/${encodeURIComponent(projectId)}/stories/${token}` +
-    `/evidence/${encodeURIComponent(node.evidence_token)}${buildQueryString({ product_id: productId, start, end, limit: 25, cursor })}`,
+    `/evidence/${encodeURIComponent(node.evidence_token)}${buildQueryString({ product_id: productId, start, end, limit: 100, cursor })}`,
   node.report.sha256);
 }
 
@@ -32,7 +32,7 @@ export async function getStoryTrace(productId: string, projectId: string, source
   if (!['github', 'gitlab'].includes(source.source_system) || !/^[1-9][0-9]*$/.test(source.source_scope) ||
     !/^[1-9][0-9]*$/.test(source.native_number) || !source.source_connection_id) throw new Error('Select a qualified story source.');
   const token = btoa(JSON.stringify(source)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const value = await apiClient.get<StoryTrace>(`/engineering-insights/v2/projects/${encodeURIComponent(projectId)}/stories/${token}/trace${buildQueryString({ product_id: productId, start, end, limit: 25, cursor })}`, signal);
+  const value = await apiClient.get<StoryTrace>(`/engineering-insights/v2/projects/${encodeURIComponent(projectId)}/stories/${token}/trace${buildQueryString({ product_id: productId, start, end, limit: 100, cursor })}`, signal);
   if (value?.schema_version !== 'story-trace/1.0' || value.product_id !== productId || value.project_id !== projectId ||
     !(['source_connection_id', 'source_system', 'source_scope', 'native_number'] as const).every(key => value.subject_ref?.[key] === source[key]) || typeof value.dataset_version !== 'string' ||
     !Array.isArray(value.dependencies) || !value.dependencies.includes(source.source_connection_id) ||

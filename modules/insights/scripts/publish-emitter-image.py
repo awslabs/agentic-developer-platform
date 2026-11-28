@@ -42,6 +42,7 @@ WORKER_CONTEXT_PATHS = (
     "modules/insights/worker/Dockerfile",
     "modules/insights/worker/server.py",
     "modules/insights/worker/pipeline_runtime.py",
+    "modules/insights/worker/pipeline_admission.py",
     "modules/insights/worker/story_runtime.py",
     "modules/insights/worker/deployment_runtime.py",
     "modules/insights/worker/story_trace.py",

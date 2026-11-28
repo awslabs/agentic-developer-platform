@@ -9,6 +9,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request as URLRequest, urlopen
 
+from starlette.concurrency import run_in_threadpool
+
 from fastapi import APIRouter, Header, HTTPException, Request
 
 from insights.adapters.story_history import map_records
@@ -171,7 +173,7 @@ def story_router(gateway_url, sink, *, enabled, opener=urlopen):
                 raise PermissionError("publication authority unavailable") from error
 
         try:
-            scope = current()
+            scope = await run_in_threadpool(current)
             jira = request.url.path.endswith("/jira-snapshots/publish")
             sources = _selected(scope, tenant_id, jira=jira)
             payload = bytearray()
@@ -179,68 +181,71 @@ def story_router(gateway_url, sink, *, enabled, opener=urlopen):
                 payload.extend(chunk)
                 if len(payload) > 100 * 1024 * 1024 + 8192:
                     raise ValueError("sealed export exceeds bound")
-            body = json.loads(payload)
-            prepared = _records(body["pages"], scope, sources, body["generation"], jira=jira)
+            def publish_sync():
+                body = json.loads(payload)
+                prepared = _records(body["pages"], scope, sources, body["generation"], jira=jira)
 
-            class AdmissionAuthority:
-                def grant(self, token, actor, tenant, project, product, source):
-                    return (current() == scope and (tenant, project, product) ==
-                            (tenant_id, scope["project_id"], scope["product_id"]) and
-                            any(selected["ConnectionID"] == source for selected in sources.values()))
+                class AdmissionAuthority:
+                    def grant(self, token, actor, tenant, project, product, source):
+                        return (current() == scope and (tenant, project, product) ==
+                                (tenant_id, scope["project_id"], scope["product_id"]) and
+                                any(selected["ConnectionID"] == source for selected in sources.values()))
 
-            admission = UploadSessions(AdmissionAuthority(), sink, enabled=enabled)
-            actor = {"org_id": tenant_id, "user_id": scope["consumer"]}
-            receipts = []
-            for record, policy_revision in prepared:
-                identity = [record[field] for field in ("tenant_id", "project_id", "source_connection_id",
-                                                       "record_type", "record_id", "record_revision", "mapping_version")]
-                key = _digest(json.dumps(identity, separators=(",", ":")).encode())
-                session_id = _digest(json.dumps([tenant_id, scope["project_id"], actor["user_id"], key],
-                                                separators=(",", ":")).encode())
-                prior = sink.upload_session(tenant_id, scope["project_id"], session_id)
-                if prior:
-                    previous_session = prior[0]
-                    manifest = sink.upload_manifest(tenant_id, scope["project_id"], session_id)
-                    if manifest:
-                        item = manifest[0]["objects"][0]
-                        previous = sink.read_sealed_upload_object(previous_session, 0, item["size"])
-                    else:
-                        item = previous_session["objects"][0]
-                        previous = sink.read_upload_object(previous_session, 0, item["size"])
-                    if previous is not None:
-                        if (len(previous) != item["size"] or _digest(previous) != item["sha256"]
-                                or manifest and item["key"] != sink._upload_prefix(tenant_id, scope["project_id"]) +
-                                "objects/{}/0".format(session_id)):
-                            raise HTTPException(409, detail="conflicting_session")
-                        earlier = json.loads(previous)
-                        observed = earlier["ingested_at"]
-                        record["ingested_at"] = observed
-                        if jira:
-                            record["history_start"] = earlier["history_start"]
-                        if not any(record.get(field) for field in ("updated_at", "created_at", "merged_at")):
-                            record["event_time"] = observed
-                        if (json.dumps(record, sort_keys=True, separators=(",", ":")).encode() + b"\n" != previous):
-                            raise HTTPException(409, detail="conflicting_session")
-                data = json.dumps(record, sort_keys=True, separators=(",", ":")).encode() + b"\n"
-                declaration = SessionDeclaration(
-                    product_id=scope["product_id"], source_connection_id=record["source_connection_id"],
-                    source_revision=record["record_revision"], policy_revision=policy_revision,
-                    idempotency_key=key, objects=[ObjectDeclaration(
-                        name="tracker.jsonl" if jira else "story.jsonl", sha256=_digest(data), size=len(data), record_count=1,
-                        media_type="application/x-ndjson", schema_version="admission-v2")])
-                session = admission.create(authorization, actor, scope["project_id"], declaration)
-                if sink.upload_manifest(tenant_id, scope["project_id"], session["session_id"]) is None:
-                    admission.upload(authorization, actor, scope["project_id"], session["session_id"], 0, data)
-                admission.finalize(authorization, actor, scope["project_id"], session["session_id"])
-                receipt = admission.admission(authorization, actor, scope["project_id"], session["session_id"])
-                if receipt["state"] != "admitted" or receipt["admission_id"] != session["session_id"]:
-                    raise ValueError("admission readback mismatch")
-                receipts.append(receipt["digest"])
-            if current() != scope:
-                raise PermissionError("publication authority changed")
-            version = _digest(json.dumps([scope["receipt"]["content_digest"], *receipts],
-                                         separators=(",", ":")).encode())
-            return {"dataset_version": version}
+                admission = UploadSessions(AdmissionAuthority(), sink, enabled=enabled)
+                actor = {"org_id": tenant_id, "user_id": scope["consumer"]}
+                receipts = []
+                for record, policy_revision in prepared:
+                    identity = [record[field] for field in ("tenant_id", "project_id", "source_connection_id",
+                                                           "record_type", "record_id", "record_revision", "mapping_version")]
+                    key = _digest(json.dumps(identity, separators=(",", ":")).encode())
+                    session_id = _digest(json.dumps([tenant_id, scope["project_id"], actor["user_id"], key],
+                                                    separators=(",", ":")).encode())
+                    prior = sink.upload_session(tenant_id, scope["project_id"], session_id)
+                    if prior:
+                        previous_session = prior[0]
+                        manifest = sink.upload_manifest(tenant_id, scope["project_id"], session_id)
+                        if manifest:
+                            item = manifest[0]["objects"][0]
+                            previous = sink.read_sealed_upload_object(previous_session, 0, item["size"])
+                        else:
+                            item = previous_session["objects"][0]
+                            previous = sink.read_upload_object(previous_session, 0, item["size"])
+                        if previous is not None:
+                            if (len(previous) != item["size"] or _digest(previous) != item["sha256"]
+                                    or manifest and item["key"] != sink._upload_prefix(tenant_id, scope["project_id"]) +
+                                    "objects/{}/0".format(session_id)):
+                                raise HTTPException(409, detail="conflicting_session")
+                            earlier = json.loads(previous)
+                            observed = earlier["ingested_at"]
+                            record["ingested_at"] = observed
+                            if jira:
+                                record["history_start"] = earlier["history_start"]
+                            if not any(record.get(field) for field in ("updated_at", "created_at", "merged_at")):
+                                record["event_time"] = observed
+                            if (json.dumps(record, sort_keys=True, separators=(",", ":")).encode() + b"\n" != previous):
+                                raise HTTPException(409, detail="conflicting_session")
+                    data = json.dumps(record, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+                    declaration = SessionDeclaration(
+                        product_id=scope["product_id"], source_connection_id=record["source_connection_id"],
+                        source_revision=record["record_revision"], policy_revision=policy_revision,
+                        idempotency_key=key, objects=[ObjectDeclaration(
+                            name="tracker.jsonl" if jira else "story.jsonl", sha256=_digest(data), size=len(data), record_count=1,
+                            media_type="application/x-ndjson", schema_version="admission-v2")])
+                    session = admission.create(authorization, actor, scope["project_id"], declaration)
+                    if sink.upload_manifest(tenant_id, scope["project_id"], session["session_id"]) is None:
+                        admission.upload(authorization, actor, scope["project_id"], session["session_id"], 0, data)
+                    admission.finalize(authorization, actor, scope["project_id"], session["session_id"])
+                    receipt = admission.admission(authorization, actor, scope["project_id"], session["session_id"])
+                    if receipt["state"] != "admitted" or receipt["admission_id"] != session["session_id"]:
+                        raise ValueError("admission readback mismatch")
+                    receipts.append(receipt["digest"])
+                if current() != scope:
+                    raise PermissionError("publication authority changed")
+                version = _digest(json.dumps([scope["receipt"]["content_digest"], *receipts],
+                                             separators=(",", ":")).encode())
+                return {"dataset_version": version}
+
+            return await run_in_threadpool(publish_sync)
         except PermissionError as error:
             raise HTTPException(403, detail="publication_unauthorized") from error
         except (ValueError, KeyError, TypeError, IndexError, binascii.Error, UnicodeError) as error:

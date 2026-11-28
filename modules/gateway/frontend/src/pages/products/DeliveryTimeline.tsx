@@ -20,7 +20,7 @@ const stages = [
   { name: 'Issue', icon: 'issue', kinds: ['story_issue'] },
   { name: 'Agent', icon: 'agent', kinds: ['native_run_report', 'agent_invocation'] },
   { name: 'PR / MR', icon: 'review', kinds: ['native_pr_binding', 'pull_request', 'story_review'] },
-  { name: 'CI / tests', icon: 'tests', kinds: ['test_result', 'test_run', 'ci_job'] },
+  { name: 'CI / tests', icon: 'tests', kinds: ['test_result', 'test_run', 'ci_job', 'pipeline_run'] },
   { name: 'Merge', icon: 'merge', kinds: ['story_merge'] },
   { name: 'Deployment', icon: 'deploy', kinds: ['deployment_attempt'] },
 ] satisfies { name: string; icon: DeliveryIconName; kinds: string[] }[];
@@ -29,9 +29,10 @@ const labels: Record<string, string> = {
   story_merge: 'Merge', native_run_report: 'Agent run', native_pr_binding: 'Pull / merge request',
   test_result: 'Test result', test_run: 'Test run', source_evidence: 'Test report',
   deployment_attempt: 'Deployment', native_node: 'Delivery task', native_action: 'Agent action',
-  agent_invocation: 'Agent run', pull_request: 'Pull / merge request', ci_job: 'CI job',
+  agent_invocation: 'Agent run', pull_request: 'Pull / merge request', ci_job: 'CI job', pipeline_run: 'CI pipeline',
 };
 const gaps: Record<string, string> = {
+  commit_identity_unavailable: 'The CI provider did not supply a commit identity.',
   earlier_body_unavailable: 'Earlier issue descriptions were not captured.',
   reviewed_commit_unavailable: 'The reviewed commit is not recorded.',
   merge_commit_unavailable: 'The merge commit is not recorded.',
@@ -54,11 +55,15 @@ const gaps: Record<string, string> = {
 };
 export const deliveryIdentity = (node: Pick<Node, 'tenant_id' | 'project_id' | 'source_connection_id' | 'record_type' | 'record_id' | 'record_revision'>) =>
   JSON.stringify([node.tenant_id, node.project_id, node.source_connection_id, node.record_type, node.record_id, node.record_revision]);
-const outcome = (node: Node) => node.outcome ?? node.payload?.terminal_receipt?.outcome ?? node.state;
+const outcome = (node: Node) => node.outcome ?? node.payload?.terminal_receipt?.outcome ?? node.state ?? node.payload?.state;
 const failed = (node: Node) => ['failed', 'failure', 'error', 'blocked'].includes(outcome(node) ?? '');
 const passed = (node: Node) => ['succeeded', 'success', 'passed', 'merged', 'complete'].includes(outcome(node) ?? '');
 const date = (value: string | null | undefined) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Time not recorded';
-const label = (node: Node) => node.title || labels[node.record_type] || node.record_type.replace(/_/g, ' ');
+const label = (node: Node) => node.title || node.payload?.title || (node.record_type === 'native_pr_binding' && node.payload?.pr_number
+  ? `${node.payload.provider === 'gitlab' ? 'Merge request !' : 'Pull request #'}${node.payload.pr_number}`
+  : node.record_type === 'native_run_report' && node.payload?.persona ? `Agent run · ${node.payload.persona}`
+    : labels[node.record_type] || node.record_type.replace(/_/g, ' '));
+const commit = (node: Node) => node.merge_sha || node.head_sha || node.source_commit || node.payload?.head_sha;
 function sourceLink(value?: string) {
   try { const url = new URL(value ?? ''); return url.protocol === 'https:' && !url.username && !url.password ? url.href : null; }
   catch { return null; }
@@ -99,7 +104,7 @@ export default function DeliveryTimeline({ trace }: { trace: StoryTrace }) {
         <div className="delivery-event-heading"><strong>{label(node)}</strong><span className="delivery-outcome"><span aria-hidden="true">{failed(node) ? '× ' : passed(node) ? '✓ ' : '• '}</span>{outcome(node)?.replace(/_/g, ' ') || 'Recorded'}</span></div>
         <p><time dateTime={node.event_time}>{date(node.event_time)}</time>
           {(node.attempt ?? node.payload?.attempt) != null && ` · Attempt ${node.attempt ?? node.payload?.attempt}`}</p>
-        {(node.merge_sha || node.head_sha || node.source_commit) && <p>Commit <code title={node.merge_sha || node.head_sha || node.source_commit || undefined}>{(node.merge_sha || node.head_sha || node.source_commit)!.slice(0, 12)}</code></p>}
+        {commit(node) && <p>Commit <code title={commit(node) || undefined}>{commit(node)!.slice(0, 12)}</code></p>}
         {node.environment && <p>Environment: {node.environment}</p>}
         {node.observation_basis === 'source_reported' && <p className="product-muted">Reported by the deployment provider.</p>}
         {sourceLink(node.url) && <p><a href={sourceLink(node.url)!} target="_blank" rel="noopener noreferrer">Open source record</a></p>}
