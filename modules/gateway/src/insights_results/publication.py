@@ -58,7 +58,9 @@ async def publish(
         else "/internal/v1/pipelines/publish"
     )
     try:
-        async with httpx.AsyncClient(timeout=120, follow_redirects=False) as client:
+        # Allow retained-record admission to finish before the collector retries.
+        # Stay below its five-minute HTTP wait; authority expiry is unchanged.
+        async with httpx.AsyncClient(timeout=httpx.Timeout(240, connect=5), follow_redirects=False) as client:
             async with client.stream(
                 "POST",
                 WORKER + path,

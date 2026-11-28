@@ -484,7 +484,10 @@ func (gateway *Gateway) Publish(ctx context.Context, destination, token string, 
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
 	client := *gateway.Client
-	client.Timeout = 3 * time.Minute
+	// Admission may outlive three minutes for retained records. A premature
+	// retry replaces its publication token while the server is still admitting.
+	// Current authority remains checked throughout; this only bounds HTTP wait.
+	client.Timeout = 5 * time.Minute
 	response, err := client.Do(request)
 	if err != nil {
 		return ErrWork
