@@ -1309,6 +1309,8 @@ async def execute(context, action, *, provider_type=None):
                     node_observations = {
                         "node_observations": await observe_nodes(provider)
                     }
+                from app.services.hybrid_setup_progress import snapshot
+
                 return {
                     **node_observations,
                     "deployment_id": str(context.intent.id),
@@ -1341,6 +1343,12 @@ async def execute(context, action, *, provider_type=None):
                         context.operation, context.target, plan
                     ),
                     "nodes": list(provider.meta.get("nodes", {}).values()),
+                    "setup_progress": snapshot(
+                        provider.meta,
+                        observations,
+                        plan.data["node_count"],
+                        routed="remote_pod_cidr" in plan.hybrid,
+                    ),
                     **(
                         {"compute_connection": plan.data["compute_connection"]}
                         if "compute_connection" in plan.data

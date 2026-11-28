@@ -85,9 +85,13 @@ authorized window cannot cover it, resolve that constraint before launching.
 Keep the original issue agent alive while approval, provisioning, node joining,
 the workload or cleanup is pending. This worker ends when you return a final
 answer; scheduled wakeups and detached tasks cannot continue it. Use foreground
-Bash calls with explicit timeouts and short, bounded status-polling batches
+Bash calls with explicit timeouts. For manual status polling, use short batches
 (at most 60 seconds per call), then inspect the response and continue the same
-deployment. Do not use `run_in_background`, `&`, `nohup`, `ScheduleWakeup`,
+deployment. The packaged network setup runner can instead sequence and poll in
+one foreground call, bounded by its explicit timeout and the worker's tool limit,
+while writing heartbeat/progress events. If the tool limit interrupts it, resume
+the same command and deployment; do not manually recreate its network steps.
+Do not use `run_in_background`, `&`, `nohup`, `ScheduleWakeup`,
 `CronCreate` or `Monitor` to wait. Publish progress between batches. A pending
 status is not completion: continue to the next approved step when ready, start
 cleanup at the reserved time, and end only after the required final observation
@@ -334,6 +338,30 @@ require `observed: true` before its dependent action; native `SUCCEEDED` alone
 is insufficient. Start finalization before waiting for a node receipt, then
 prepare the original returned nodes so the GPU plugin and serving TLS can work.
 Never resubmit an action merely to poll it.
+
+For management namespace hybrid executions, submit the approved launch once,
+then use the packaged setup runner instead of selecting each networking action:
+
+```sh
+python /app/skills/skypilot/scripts/setup_network.py \
+  --workspace "$WORKSPACE_ID" --deployment "$DEPLOYMENT_ID" \
+  --progress-file /tmp/network-setup.jsonl --timeout-seconds 1800
+```
+
+Run it in the original issue's foreground tool context with sufficient tool time.
+It uses the existing CLI identity and execution API, follows the admitted node
+sequence and polls until **every** finalization is observed. It does not launch
+new capacity, change approval/deadline limits, deploy workloads or perform cleanup.
+Read its JSON progress stream for per-node phases, original request IDs, elapsed
+and unchanged time, waiting reasons and exact API failures. `heartbeat` means a
+call is still waiting; `stalled: true` reports unchanged observations, not failure.
+After interruption, rerun the same command/deployment to resume from server state.
+Exit zero plus `event: ready` is the handoff to workload deployment. A nonzero
+exit leaves capacity owned by the original operation; inspect the reported step
+and resume or follow its existing cleanup path. Do not infer success from a GPU
+count, provider `SUCCEEDED`, or the presence of workload manifests. Detailed
+`setup_progress` requires the API version that exposes hybrid setup milestones;
+on older APIs the runner reports request-level progress and the same finalization gate.
 
 Advance independent admitted children in interleaved bounded polling batches.
 While one child waits on setup or image loading, progress another child's next

@@ -91,8 +91,12 @@ do not run `prepare_nodes.py` or request cluster-wide Node credentials. Dedicate
 clusters retain registered broker access and the helper on original node receipts.
 Do not rewrite a previously approved same-region plan to make it hybrid.
 
-Use the same execution actions and node/workload checks as the
-[hybrid execution sequence](nebius-issue-execution.md): `launch`, then each
+For management namespaces, run `scripts/setup_network.py` after the original
+launch, as described in the skill. It reports live per-node progress and completes
+the following existing sequence before the agent starts a workload. Dedicated
+clusters retain their brokered node preparation.
+
+The [hybrid execution sequence](nebius-issue-execution.md) remains: `launch`, then each
 node's `wireguard-node-N`, `wireguard-gateway-N`, `join-node-N` and
 `finalize-node-N`. Preserve node UIDs, approve only their verified serving CSRs,
 check Ready/GPU capacity, run the approved workload, and retrieve its actual logs

@@ -692,6 +692,7 @@ def test_installed_asset_manifest_and_helper_run_from_selected_package(
         "skills/skypilot/scripts/hybrid_node.py",
         "skills/skypilot/scripts/approve_serving_csr.py",
         "skills/skypilot/scripts/prepare_nodes.py",
+        "skills/skypilot/scripts/setup_network.py",
         "skills/skypilot/references/node-preparation.md",
         "skills/skypilot/references/serving-inference.md",
         "skills/skypilot/scripts/hybrid_wireguard.py",
@@ -741,6 +742,19 @@ def test_installed_asset_manifest_and_helper_run_from_selected_package(
     task = json.loads(result.stdout)
     assert task["resources"]["cloud"] == "aws"
     assert task["resources"]["use_spot"] is True
+    helper = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(installed / "skills/skypilot/scripts/setup_network.py"),
+            "--help",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "--progress-file" in helper.stdout
 
 
 def test_core_only_package_has_no_superplane_assets(tmp_path: Path) -> None:

@@ -22,6 +22,7 @@
     "skills/skypilot/scripts/approve_serving_csr.py",
     "skills/skypilot/scripts/prepare_nodes.py",
     "skills/skypilot/references/node-preparation.md",
-    "skills/skypilot/references/serving-inference.md"
+    "skills/skypilot/references/serving-inference.md",
+    "skills/skypilot/scripts/setup_network.py"
   ]
 }
