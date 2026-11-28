@@ -52,6 +52,7 @@ class PlanProgress(Enum):
     PREFIX = "prefix"
     UNKNOWN = "unknown"
     RESOLVED_FAILURE = "resolved_failure"
+    RESOLVED_CANCELLATION = "resolved_cancellation"
     # All submitted effects have known outcomes, including failure/absence.
     # Missing steps are not completed; inventory must independently establish
     # ownership and absence before release. Never a continuation or success.
@@ -129,5 +130,39 @@ async def confirmed_plan_progress(connection, operation_id):
     if any(stored_outcome(call["outcome"]) != "succeeded" for call in calls):
         return PlanProgress.UNKNOWN
     if {call["idempotency_key"] for call in calls} != set(keys[: len(calls)]):
+        # Original teardown can complete after cancellation skips setup steps.
+        # Every submitted descriptor/outcome was checked above; omitted steps
+        # remain unexecuted and this is never permission to resume or succeed.
+        if row["cancel_requested_at"] is not None:
+            return PlanProgress.RESOLVED_CANCELLATION
         return PlanProgress.UNKNOWN
     return PlanProgress.COMPLETE if len(calls) == len(steps) else PlanProgress.PREFIX
+
+
+async def allocation_finalization_ready(connection, lease) -> bool:
+    """Finished effects, or a confirmed cancelled prefix under its recovery claim.
+
+    Cancellation prevents new execution. Missing plan steps remain missing; this
+    predicate only permits fresh inventory, never successful plan completion.
+    Callers must separately hold/verify the live lease before using the result.
+    """
+    progress = await confirmed_plan_progress(connection, lease.operation_id)
+    if progress in (PlanProgress.COMPLETE, PlanProgress.RESOLVED_FAILURE):
+        return True
+    if progress not in (PlanProgress.PREFIX, PlanProgress.RESOLVED_CANCELLATION):
+        return False
+    return bool(
+        await connection.fetchval(
+            "SELECT 1 FROM harness_operations o "
+            "JOIN harness_recovery_claim_bindings b USING(operation_id) "
+            "WHERE o.operation_id=$1 AND o.cancel_requested_at IS NOT NULL "
+            "AND b.fence_token=$2 AND b.org_id=$3 AND b.workspace_id=$4 "
+            "AND b.holder=$5 AND b.attempt_id=$6",
+            lease.operation_id,
+            lease.fence_token,
+            lease.org_id,
+            lease.workspace_id,
+            lease.holder,
+            lease.attempt_id,
+        )
+    )

@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from botocore.exceptions import ClientError
 from harness_jobs.execution import disposition_for, read_call
-from harness_jobs.execution_plan import PlanProgress, confirmed_plan_progress
+from harness_jobs.execution_plan import allocation_finalization_ready
 from harness_jobs.identity import OperationRefused
 from harness_jobs.inventory import (
     AllocationResource,
@@ -639,9 +639,7 @@ class Finalizer:
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 lease.operation_id,
             )
-            complete = await confirmed_plan_progress(
-                connection, lease.operation_id
-            ) in (PlanProgress.COMPLETE, PlanProgress.RESOLVED_FAILURE)
+            complete = await allocation_finalization_ready(connection, lease)
             calls = [
                 await read_call(connection, idempotency_key=row["idempotency_key"])
                 for row in rows

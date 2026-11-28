@@ -834,6 +834,7 @@ async def _recover_one(
     budget = next(iter(kinds)) if len(kinds) == 1 else "mixed" if kinds else "release"
     cleanup_complete = False
     settle_empty = False
+    settlement_prepared = False
     if not calls and prepare_settlement is not None:
         empty_operation = await connection.fetchrow(
             "SELECT cancel_requested_at IS NOT NULL AS cancelled, cleanup_required "
@@ -850,12 +851,18 @@ async def _recover_one(
     ):
         # Provider inventory uses other database connections and must run outside
         # the settling transaction. Its own writes are fenced; the transaction
-        # below rechecks the claim after all awaited work. Confirmed prefixes must
-        # remain available for bounded continuation rather than being finalized.
+        # below rechecks the claim after all awaited work. Only uncancelled
+        # prefixes remain available for bounded continuation.
         progress = await confirmed_plan_progress(connection, operation_id)
-        if progress is not PlanProgress.PREFIX:
+        cancellation_requested = await connection.fetchval(
+            "SELECT cancel_requested_at IS NOT NULL FROM harness_operations "
+            "WHERE operation_id=$1",
+            operation_id,
+        )
+        if progress is not PlanProgress.PREFIX or cancellation_requested:
             try:
                 cleanup_complete = await prepare_settlement(lease, calls) is True
+                settlement_prepared = True
             except Exception:
                 return SweepResult(
                     operation_id,
@@ -874,6 +881,22 @@ async def _recover_one(
             operation_id,
         )
         cancelled = operation["cancelled"]
+        if (
+            cancelled
+            and calls
+            and prepare_settlement is not None
+            and not settlement_prepared
+            and not any(c.stage is CallStage.INTENDED for c in calls)
+        ):
+            # Cancellation can arrive after a prefix was left for continuation.
+            # Obtain fresh inventory on the next claim before settling it.
+            return SweepResult(
+                operation_id,
+                "deferred",
+                "allocation finalization pending",
+                "retain",
+                dispositions,
+            )
         if (
             not calls
             and cancelled
@@ -1330,6 +1353,7 @@ async def _check_all_plan_steps_succeeded(connection, operation_id, calls):
     return {
         PlanProgress.COMPLETE: OperationState.SUCCEEDED,
         PlanProgress.RESOLVED_FAILURE: OperationState.FAILED,
+        PlanProgress.RESOLVED_CANCELLATION: OperationState.UNKNOWN,
         PlanProgress.PREFIX: _PLAN_PREFIX,
         PlanProgress.UNKNOWN: OperationState.UNKNOWN,
     }[progress]

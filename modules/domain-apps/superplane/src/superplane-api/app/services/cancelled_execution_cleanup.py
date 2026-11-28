@@ -249,7 +249,9 @@ class OwnerContext:
                         or c["operation_kind"].startswith("wireguard-node-")
                         or (
                             observed_hybrid
-                            and c["operation_kind"].startswith("join-node-")
+                            and c["operation_kind"].startswith(
+                                ("join-node-", "finalize-node-")
+                            )
                         )
                         or self.call_outcomes[c["idempotency_key"]]
                         in {"succeeded", "failed", "absent"}
@@ -562,7 +564,11 @@ class OwnerContext:
             "Original provider request "
             + statuses[kind]
             + "; fresh owned compute inventory absent",
-            None if absent else selected["request_id"],
+            # Finalize configures an existing node. Its request ID is not a
+            # created resource, matching the original execution observer.
+            None
+            if absent or kind.startswith("finalize-node-")
+            else selected["request_id"],
         )
 
 

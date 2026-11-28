@@ -186,7 +186,11 @@ from .allocation import (
     sealed_revision as _allocation_sealed_revision,
 )
 from .execution import BudgetDisposition, audit
-from .execution_plan import PlanProgress, confirmed_plan_progress
+from .execution_plan import (
+    PlanProgress,
+    allocation_finalization_ready,
+    confirmed_plan_progress,
+)
 from .execution_rpc import ExecutionGrant
 from .identity import ContractViolation, OperationRefused, ResolvedPrincipal
 from .leases import ExecutionLease, lock_lease
@@ -1344,9 +1348,7 @@ class InventoryAuthority:
                 # membership another operation is concurrently changing.
                 allocation_id = await self._hold_allocation(connection, lease)
                 await self._require_listing(connection, lease, allocation_id, attempt)
-                if await confirmed_plan_progress(
-                    connection, lease.operation_id
-                ) not in (PlanProgress.COMPLETE, PlanProgress.RESOLVED_FAILURE):
+                if not await allocation_finalization_ready(connection, lease):
                     refusal_after_commit = _Refused(
                         "resource creation has not finished under the fence; an "
                         "enumeration taken mid-creation cannot prove completeness",
@@ -1531,9 +1533,7 @@ class InventoryAuthority:
                         "an allocation with no enumerated members cannot be sealed",
                         "empty membership",
                     )
-                if await confirmed_plan_progress(
-                    connection, lease.operation_id
-                ) not in (PlanProgress.COMPLETE, PlanProgress.RESOLVED_FAILURE):
+                if not await allocation_finalization_ready(connection, lease):
                     raise _Refused(
                         "resource creation has not finished under the fence",
                         "creation unfinished",
@@ -2112,10 +2112,7 @@ class InventoryAuthority:
             connection, lease, allocation_id
         ):
             return False
-        if await confirmed_plan_progress(connection, lease.operation_id) not in (
-            PlanProgress.COMPLETE,
-            PlanProgress.RESOLVED_FAILURE,
-        ):
+        if not await allocation_finalization_ready(connection, lease):
             return False
         if sealed_revision is None or sealed_revision != _revision(resources):
             return False
