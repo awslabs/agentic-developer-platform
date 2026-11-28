@@ -35,6 +35,23 @@ class StoryTraceIntegrationTest(unittest.TestCase):
         unknown, _, _, _ = selected_story([root, *nodes], selected, "product-a")
         self.assertEqual([row["record_id"] for row in unknown], [root["record_id"]])
 
+    def test_replayed_native_evidence_is_one_node_without_losing_revisions(self):
+        from modules.insights.worker.story_trace import distinct_pipeline_observations, story_edges
+
+        node = {"tenant_id": "tenant-a", "project_id": "project-a", "source_connection_id": "adp.delivery",
+                "record_type": "native_node", "record_id": "node-1", "record_revision": "1",
+                "flow_id": "flow-1", "node_id": "node-1"}
+        decision = {**node, "record_type": "native_decision", "record_id": "decision-1",
+                    "payload": {"outcome": "retry"}}
+        changed = {**decision, "record_revision": "2", "payload": {"outcome": "proceed"}}
+        other_source = {**decision, "source_connection_id": "other-source"}
+        records = [node, decision, copy.deepcopy(node), copy.deepcopy(decision), changed, other_source]
+        actual = distinct_pipeline_observations(records)
+        self.assertEqual(actual, [node, decision, changed, other_source])
+        edges, _ = story_edges(actual, actual)
+        self.assertEqual(sum(edge["kind"] == "delivery_task" for edge in edges), 2)
+        self.assertEqual(len(records), 6)  # Display projection never mutates retained input.
+
     def test_accounting_follows_admission_order_not_revision_label(self):
         earlier = {"record_type": "usage_line", "product_id": "product-a", "source_connection_id": "adp.usage",
                    "record_id": "line-1", "record_revision": "usage-9", "currency": "USD", "basis": "metered",

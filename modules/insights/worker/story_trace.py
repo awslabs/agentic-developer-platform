@@ -160,7 +160,10 @@ def story_edges(page, nodes):
 
 
 def distinct_pipeline_observations(records):
-    """Collapse identical provider bytes, including older collector-local IDs."""
+    """Collapse replayed records and identical provider bytes in the display."""
+    # Retained batches can repeat the exact same evidence. Keep one display
+    # node while preserving changed bytes/revisions and every reference target.
+    records = list({catalog.encoded(record): record for record in records}.values())
     referenced = set().union(*(references(record) for record in records))
     seen, result = set(), []
     for record in records:
