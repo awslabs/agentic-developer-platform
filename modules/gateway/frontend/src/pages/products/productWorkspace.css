@@ -179,6 +179,9 @@
 .insights-event-link { display: inline-block; color: var(--color-primary-600); font-size: 13px; text-decoration: underline; margin: 5px 0; }
 .insights-event-evidence { margin-top: 8px; font-size: 12px; }
 .insights-event-evidence summary { color: var(--product-muted); font-weight: 400; }
+.insights-event-evidence ol { margin: 12px 0; padding-left: 20px; }
+.insights-event-evidence li { padding: 0 0 12px 4px; }
+.insights-event-evidence li details { margin-top: 6px; }
 .insights-collection-summary { font-size: 13px; color: var(--product-muted); }
 .insights-feed-details { border-top: 1px solid var(--product-line); padding-top: 18px; }
 .insights-feed-row { border-bottom: 1px solid var(--product-line); padding: 16px 0; font-size: 13px; }
