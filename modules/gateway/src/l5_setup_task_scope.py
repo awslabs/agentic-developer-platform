@@ -207,6 +207,77 @@ class SetupDevopsReader(DevopsService):
         config, version = await self.current(ctx["product_id"], ctx["project_id"])
         saved = next(e["value"] for e in ctx["evidence"] if e["id"] == "incident_setup")
         binding = await self.binding(config, version, saved["binding_id"], allow_blocked=True)
-        if binding.generation != saved["binding_generation"]:
+        if binding.generation != saved["binding_generation"] and not await self._completed_access_generation(binding, saved):
             raise refuse("setup_configuration_changed")
         return binding
+
+    async def _completed_access_generation(self, binding, saved):
+        """Recognize only this Task's completed, exact reader installation.
+
+        Resource verification advances the binding generation. A later reader
+        inspection must follow that retained effect, while an unrelated check,
+        suspended binding or changed selection still invalidates the Task.
+        This grants no setup authority and never repeats provider operations.
+        """
+        from l5_services.api.bindings import _intent_hash
+        from l5_services.devops.resource_scope import ResourceSelection
+        from l5_services.models.setup import BindingOperation, SetupIntent
+
+        ctx = self.scope.context
+        selected = ctx.get("execution") or {}
+        journal = self.scope.draft.task.get("execution") or {}
+        effects = journal.get("effects") or {}
+        if (
+            selected.get("mode") != "configure_access"
+            or journal.get("phase") != "ready"
+            or any(journal.get(key) for key in ("error", "verification_failure", "stopped", "pending", "lease"))
+            or effects.get("consent_closed") is not True
+            or selected.get("binding_id") != binding.binding_id
+            or selected.get("configuration_id") != binding.configuration_id
+            or selected.get("binding_generation") != saved["binding_generation"]
+            or binding.generation != saved["binding_generation"] + 1
+            or binding.state != "ready"
+        ):
+            return False
+        operation_id = effects.get("resource_verification", {}).get("operation_id")
+        if not operation_id:
+            return False
+        db = self.backend.db
+        key = (binding.tenant_id, operation_id)
+        intent = await db.get(SetupIntent, key, populate_existing=True)
+        operation = await db.get(BindingOperation, key, populate_existing=True)
+        expected_request = {
+            "action": "check",
+            "configuration_revision": selected["configuration_revision"],
+            "binding_id": binding.binding_id,
+            "resource_selection": selected["resource_selection"],
+        }
+        if (
+            intent is None
+            or operation is None
+            or intent.product_id != ctx["product_id"]
+            or intent.project_id != ctx["project_id"]
+            or intent.service_id != "devops"
+            or intent.actor_id != self.scope.owner_id
+            or intent.idempotency_key != "setup-access-" + ctx["context_id"]
+            or intent.configuration_id != binding.configuration_id
+            or intent.scope != binding.scope
+            or intent.binding_generation != binding.generation
+            or intent.request != expected_request
+            or intent.intent_hash != _intent_hash(intent)
+            or operation.action != "check"
+            or operation.state != "succeeded"
+            or operation.gaps
+            or operation.binding_id != binding.binding_id
+        ):
+            return False
+        receipt = operation.readback_ref or {}
+        association = receipt.get("association_journal") or {}
+        return (
+            receipt.get("kind") == "devops_resource_verification"
+            and association.get("state") == "observed"
+            and association.get("attempt_id") == operation_id
+            and association.get("native_space_id") == saved["native_space_id"]
+            and association.get("native_space_id") == (binding.native_resource_ref or {}).get("record_id")
+            and association.get("scope_fingerprint") == ResourceSelection(**selected["resource_selection"]).fingerprint()
+        )

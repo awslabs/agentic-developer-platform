@@ -119,6 +119,12 @@ reported as absent; access denied remains a failure. Task stages and progress
 appear in the setup card. This mode starts no investigation and does not change
 alarms or budgets; normal activation and run consent remain in force.
 
+A reader inspection after successful setup follows the binding generation
+created by that exact completed verification operation. ADP checks its original
+owner, request, selection and native association receipt; another operation or
+configuration change still stops the prepared Task. This read does not reopen
+setup consent or repeat installation.
+
 Install missing privileges from the returned `installation_inputs` using the
 independent provisioning root before retrying a failed setup. A policy plan or
 simulation alone is not a successful resource verification.

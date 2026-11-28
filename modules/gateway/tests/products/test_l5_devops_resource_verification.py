@@ -1110,6 +1110,30 @@ async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_cli
     else:
         assert journal["effects"]["access_policy"]["observations"]["cloudtrail_events_sampled"] == 0
         setup.native.update_association.assert_called_once()
+        # The Task may inspect the reader after configure_access finishes.
+        # Verification itself advanced the binding generation; follow only its
+        # exact native receipt, without issuing another check or reopening consent.
+        from src.l5_setup_task_scope import SetupDevopsReader
+
+        scope.backend.db = db_session
+        scope.owner_id = l5_owner.user_id
+        scope.relationship_revision = binding.scope["relationship_revision"]
+        context["evidence"].append(
+            {
+                "id": "incident_setup",
+                "kind": "devops_setup",
+                "value": {
+                    "binding_id": binding.binding_id,
+                    "binding_generation": selected["binding_generation"],
+                    "native_space_id": "new-space",
+                    "configuration_hash": selected["configuration_hash"],
+                },
+            }
+        )
+        inspected = await SetupDevopsReader(scope).selected_binding()
+        assert inspected.generation == selected["binding_generation"] + 1
+        assert not setup.messages
+        assert grant.revoked_at is not None
     setup.native.associate_service.assert_called_once()  # Original association only.
     setup.native.create_backlog_task.assert_not_called()
     current = await test_client.get(setup.path + "/configuration")
