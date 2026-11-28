@@ -859,3 +859,59 @@ def test_definition_and_explanation_reserve_their_complete_envelopes_together():
     assert bounds["truncated"]
     # A definition cannot be paired with an explanation from another revision.
     assert product_explain._implementation_pair([definition, {**overview, "analyzed_revision": "old"}], body, maximum) == []
+
+
+def test_compound_packing_keeps_persistence_instead_of_explaining_the_same_formula_twice():
+    base = {"source_id": "one", "native_revision": "r", "analyzed_revision": "r", "coverage": {},
+            "evidence": [{"version_id": "v", "object_key": "immutable/" + "x" * 800}]}
+    definition = {**base, "kind": "repository_passage", "_retrieval_definition": True,
+                  "_retrieval_definition_terms": ["quota", "pressure"],
+                  "text": "def quota_pressure(usage, limit):\n    return usage / limit"}
+    duplicate = {**base, "kind": "guide", "_retrieval_title": "Quota pressure calculation",
+                 "text": "Resource usage becomes quota pressure by dividing usage by the quota limit. " * 3}
+    persistence = {**base, "kind": "guide", "_retrieval_title": "Snapshot persistence",
+                   "text": "The usage snapshot is saved in the tenant's object-store bucket after every update."}
+    claims = product_explain._cite([duplicate, persistence, definition])
+    maximum = product_explain._claim_bytes(duplicate) + product_explain._claim_bytes(definition)
+    body = product_explain.ExplainRequest(question="How does resource usage become quota pressure, and where is it saved?",
+                                         max_items=5, max_tokens=maximum)
+    assert product_explain._rank_claims([duplicate, persistence], body.question)[0] is duplicate
+    selected, bounds = product_explain._bound_claims(claims, body, maximum)
+    assert {claim["text"] for claim in selected} == {definition["text"], persistence["text"]}
+    assert sum(product_explain._claim_bytes(claim) for claim in selected) <= maximum
+    assert bounds["truncated"]
+
+
+def test_coordinated_actions_keep_authoring_instructions_beside_build_definition():
+    base = {"source_id": "one", "native_revision": "r", "analyzed_revision": "r", "coverage": {},
+            "evidence": [{"version_id": "v", "object_key": "immutable/" + "x" * 800}]}
+    definition = {**base, "kind": "repository_passage", "_retrieval_definition": True,
+                  "_retrieval_definition_terms": ["build", "classifier"],
+                  "text": "def build_classifier(examples):\n    return compile_model(examples)"}
+    mixed = {**base, "kind": "guide", "_retrieval_title": "Classifier build / Application state",
+             "text": "The classifier build saves a checkpoint. Add a new classifier by changing the model identifier. " * 3}
+    authoring = {**base, "kind": "guide", "_retrieval_title": "Training examples / Authoring",
+                 "text": "Add a labeled example to the examples array, then validate that its expected label exists."}
+    claims = product_explain._cite([mixed, authoring, definition])
+    maximum = product_explain._claim_bytes(mixed) + product_explain._claim_bytes(definition)
+    body = product_explain.ExplainRequest(question="How do I add training examples and build a classifier?", max_items=5, max_tokens=maximum)
+    selected, _ = product_explain._bound_claims(claims, body, maximum)
+    assert {claim["text"] for claim in selected} == {definition["text"], authoring["text"]}
+    assert sum(product_explain._claim_bytes(claim) for claim in selected) <= maximum
+    assert all(not any(key.startswith("_retrieval_") for key in claim) for claim in selected)
+
+
+def test_complementary_packing_keeps_applicability_qualifier_and_exact_revision():
+    base = {"source_id": "one", "native_revision": "r", "analyzed_revision": "r", "coverage": {}, "evidence": [{"version_id": "v"}]}
+    definition = {**base, "kind": "repository_passage", "_retrieval_definition": True,
+                  "_retrieval_definition_terms": ["risk"], "text": "def risk(events):\n    return len(events)"}
+    qualifier = {**base, "kind": "guide", "text": "This persistence procedure applies only to the preview environment."}
+    persistence = {**base, "kind": "guide", "text": "Risk events are saved to the preview bucket.", "_retrieval_context": qualifier["text"]}
+    claims = product_explain._cite([definition, persistence, qualifier])
+    maximum = sum(product_explain._claim_bytes(claim) for claim in claims)
+    body = product_explain.ExplainRequest(question="How is risk calculated, and where is it saved?", max_items=3, max_tokens=maximum)
+    picked = product_explain._implementation_pair(claims, body, maximum)
+    assert {claim["text"] for claim in picked} == {claim["text"] for claim in claims}
+    assert product_explain._implementation_pair([definition, persistence], body, maximum) == []
+    assert product_explain._implementation_pair([definition, {**persistence, "analyzed_revision": "old"}, qualifier], body, maximum) == []
+    assert product_explain._implementation_pair(claims, body.model_copy(update={"max_items": 2}), maximum) == []

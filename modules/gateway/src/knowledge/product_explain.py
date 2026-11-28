@@ -635,6 +635,55 @@ def _compound_claims(claims, body, maximum):
     return best
 
 
+def _requested_parts(question):
+    """Split explicit question clauses; keep noun lists inside a clause intact."""
+    parts = [
+        part.strip(" ?")
+        for part in re.split(
+            r"\?\s*|,\s*(?:and\s+)?(?=(?:what|where|how|which|why)\b)|\s+and\s+(?=(?:what|where|how|which|why)\b)",
+            question,
+            flags=re.I,
+        )
+        if part.strip(" ?")
+    ]
+    if len(parts) == 1:
+        parts = [part.strip(" ?") for part in re.split(r"\s+and\s+", question, flags=re.I) if part.strip(" ?")]
+    return parts if 2 <= len(parts) <= 4 else []
+
+
+def _complementary_pair(definition, guides, claims, body, maximum):
+    """Pack the other requested parts before repeating the source definition."""
+    parts = _requested_parts(body.question)
+    subjects = set(definition.get("_retrieval_definition_terms", []))
+    terms = [set(_retrieval_terms(part)) - repository_passages.STOP for part in parts]
+    covered = [len(subjects.intersection(part)) for part in terms]
+    if not covered or not max(covered):
+        return []
+    implemented = max(range(len(parts)), key=lambda index: covered[index])
+    choices = []
+    for index, part in enumerate(parts):
+        if index == implemented:
+            continue
+        ranked = _rank_claims(guides, part, relevant_only=True)
+        # A mixed paragraph mentioning one requested object must not crowd out
+        # a complete answer to that part. Existing relevance breaks coverage ties.
+        ranked.sort(key=lambda claim: -len(terms[index].intersection(_retrieval_terms(claim["text"] + " " + claim.get("_retrieval_title", "")))))
+        choices.append(ranked[:8])
+    if not all(choices):
+        return []
+    best, best_order = [], None
+    for ranks in product(*(range(len(options)) for options in choices)):
+        explanations = list({id(options[rank]): options[rank] for options, rank in zip(choices, ranks)}.values())
+        picked = _with_context([*explanations, definition], claims)
+        if definition not in picked or any(guide not in picked for guide in explanations):
+            continue
+        size = sum(_claim_bytes(claim) for claim in picked)
+        order = (sum(ranks), max(ranks), size)
+        if len(picked) <= body.max_items and size <= maximum and (best_order is None or order < best_order):
+            best, best_order = picked, order
+    return best
+
+
 def _implementation_pair(claims, body, maximum):
     """Keep a matching implementation definition beside its source's explanation.
 
@@ -657,6 +706,9 @@ def _implementation_pair(claims, body, maximum):
             and claim["source_id"] == definition["source_id"]
             and claim["analyzed_revision"] == definition["analyzed_revision"]
         ]
+        complementary = _complementary_pair(definition, guides, claims, body, maximum)
+        if complementary:
+            return complementary
         for guide in _rank_claims(guides, body.question, relevant_only=True)[:8]:
             pair = _with_context([guide, definition], claims)
             if definition not in pair or guide not in pair:
