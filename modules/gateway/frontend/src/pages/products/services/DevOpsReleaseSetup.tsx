@@ -30,7 +30,7 @@ export default function DevOpsReleaseSetup(props: Props) {
 
 export function ReleaseForm({ productId, projectId, capability, incident, security, children, compact = false }: Props & { capability: SetupCapability; compact?: boolean; children?: ReactNode;
   security?: { values: SetupValues; selection: (options: SetupOption[]) => SetupSelection; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> };
-  incident?: { values: SetupValues; environment?: { connectionId: string; accountId: string; region: string }; canExecute?: boolean; accessSelection?: { workload_kind: string; resource_arn: string; telemetry_arn: string; manage_role: true; diagnostic_access: boolean }; onSetupComplete?: () => Promise<void>; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
+  incident?: { values: SetupValues; environment?: { connectionId: string; accountId: string; region: string }; canExecute?: boolean; accessSelection?: { workload_kind: string; resource_arn: string; telemetry_arn: string; manage_role: true; diagnostic_access: boolean }; onSetupComplete?: (task: SetupTask) => Promise<void>; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
   const isIncident = capability === 'investigation';
   const isSecurity = isSecuritySetup(capability);
   const optionalRepository = isIncident || capability === 'threat_model';
@@ -145,7 +145,7 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
               ? 'Workload reader and selected diagnostic access verified. No investigation was started.'
               : 'Automatic investigation setup verified. Open the linked run to see its report and findings.')
               : `Setup needs attention: ${resultTask.execution.error?.code || resultTask.execution.phase}. Completed steps are retained.`);
-            await incidentRef.current?.onSetupComplete?.();
+            await incidentRef.current?.onSetupComplete?.(resultTask);
           }
           applied.current = taskId!;
           setAppliedTaskId(taskId!);

@@ -170,7 +170,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     if (items.some(item => !consentScopeMatches(item, config) || item.service_id !== 'l5-devops-worker'
       || (item.execution_scope && (item.execution_scope.created_by !== owner || !consentScopeMatches(item.execution_scope, config))))) throw { status: 403 };
   }
-  async function readSetup() {
+  async function readSetup(refreshVerified = false) {
     if (blocked) return;
     await task(async () => {
       const request = epoch.current;
@@ -247,6 +247,11 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
         if (!selectionEdited.current) setDiagnosticAccess(diagnostic);
       }
       setGrants(consent.items); setAccessDenied(false); setReadBack(true); retain(next);
+      if (refreshVerified && !pending) {
+        const id = selectedBinding?.binding_id || (matchingBindings.length === 1 ? matchingBindings[0].binding_id : '');
+        await loadVerifiedResources(id, request);
+        return;
+      }
       setMessage('Saved setup and consent read. Select the existing space binding to continue.');
       if (matchingBindings.length === 1 && !next.consent && !next.check && !next.activation && !pendingChange) {
         setBindingId(matchingBindings[0].binding_id);
@@ -382,19 +387,22 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     if (blocked || accessDenied || !readBack || pending) return;
     await task(async () => {
       const request = epoch.current;
-      const id = bindingId || journal.check?.body.binding_id || journal.consent?.body.binding_id;
-      if (!id) throw new Error('Select an existing binding.');
-      const current = await readResourceBinding(productId, projectId, id);
-      if (request !== epoch.current) return;
-      if (!bindingMatches(current.value, config) || current.value.state !== 'ready' || current.value.gaps.length) throw new Error('Resolve the selected binding gaps and read its verification operation first.');
-      const refs = await readVerifiedResources(productId, projectId, id);
-      if (request !== epoch.current) return;
-      const document = await readResourceAccessPolicy(productId, projectId, id);
-      if (request !== epoch.current) return;
-      validateResourceReadback(config, current.value, refs, document);
-      setBinding(current); setBindingId(id); setResources(refs); setPolicy(document); setActivation(null); setActivationReviewed(false);
-      setMessage('Verified workload references and access policy read. Set bounded limits and review activation before their evidence expires.');
+      const id = bindingId || journal.check?.body.binding_id || journal.consent?.body.binding_id || '';
+      await loadVerifiedResources(id, request);
     }, 'Verified resources are unavailable. Complete resource verification again if its readback expired.');
+  }
+  async function loadVerifiedResources(id: string, request: number) {
+    if (!id) throw new Error('Select an existing binding.');
+    const current = await readResourceBinding(productId, projectId, id);
+    if (request !== epoch.current) return;
+    if (!bindingMatches(current.value, config) || current.value.state !== 'ready' || current.value.gaps.length) throw new Error('Resolve the selected binding gaps and read its verification operation first.');
+    const refs = await readVerifiedResources(productId, projectId, id);
+    if (request !== epoch.current) return;
+    const document = await readResourceAccessPolicy(productId, projectId, id);
+    if (request !== epoch.current) return;
+    validateResourceReadback(config, current.value, refs, document);
+    setBinding(current); setBindingId(id); setResources(refs); setPolicy(document); setActivation(null); setActivationReviewed(false);
+    setMessage('Verified workload references and access policy read. Set bounded limits and review activation before their evidence expires.');
   }
   function reviewActivation() {
     if (blocked || !binding || !resources || !policy || pending) return;
@@ -535,7 +543,12 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
           ...(!config.settings.enabled && setupEligible && manageRole && lambda && logs ? { accessSelection: { workload_kind: workloadKind, resource_arn: lambda.trim(), telemetry_arn: logs.trim(), manage_role: true as const, diagnostic_access: diagnosticAccess } } : {}),
           environment: { connectionId: config.settings.devops.hosting_connection_ref.record_id,
             accountId: String((config.settings.devops.accounts[0] as { account_id?: string })?.account_id ?? ''), region: config.settings.devops.region },
-          onSetupComplete: async () => { const current = await getDevOpsConfiguration(productId, projectId); onActivated(current as Versioned<SetupConfiguration>); } }} />
+          onSetupComplete: async completed => {
+            const current = await getDevOpsConfiguration(productId, projectId);
+            assertIdentity(current);
+            if (current.value.hash !== config.hash) onActivated(current);
+            else await readSetup(completed.request.inputs.l5_setup.execution?.mode === 'configure_access' && completed.execution?.phase === 'ready');
+          } }} />
     </>}
     {preview && <div>
       <p>Consent permits reading the selected workload and logs and creating its AWS association in this DevOps space. If selected, ADP also creates a scoped reader role. An existing association changes only when its previous ID and role match this reviewed scope. Diagnostic access includes account-wide CloudTrail event history in the selected region.</p>
