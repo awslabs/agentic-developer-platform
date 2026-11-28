@@ -19,6 +19,8 @@ MAX_LOG_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_FILES = 500
 
 _SECRET_PATTERNS = (
+    re.compile(rb"(?:glpat-|glrt-|glcbt-|glptt-)[A-Za-z0-9_-]{8,}", re.IGNORECASE),
+    re.compile(rb"https?://[^\s/@]+:[^\s/@]+@", re.IGNORECASE),
     re.compile(rb"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{12,}", re.IGNORECASE),
     re.compile(rb"(?:AKIA|ASIA)[A-Z0-9]{16}"),
     re.compile(rb"\bBearer\s+[^\s'\"]+", re.IGNORECASE),

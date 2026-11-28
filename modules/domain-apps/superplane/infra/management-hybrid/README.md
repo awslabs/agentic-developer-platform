@@ -111,6 +111,19 @@ and budget validation remain unchanged.
 Preserve existing native/other-connection state and inputs. No AWS
 regional compute prerequisites are needed for an all-Nebius run.
 
+For AWS Spot workloads, also set `aws_native_placement` with the same Product
+role, explicit public AMI publishers, and this installation's
+`${name_prefix}-aws-spot-node` role and instance-profile ARNs. The root creates
+that empty EC2 role/profile and attaches the canonical native-placement policy
+to the Product role. The existing SSM node role and gateway are unchanged.
+Review four additive resources against the original backend; preserve the
+installed gateway template during an existing installation's IAM-only update.
+Use `installation/aws_hybrid_profiles.py` to render an additive native Spot
+profile from the management selector, hybrid settings and workload bounds,
+with the new instance profile. Install it through the existing profile projection
+path. SkyPilot chooses AWS placement; each run retains native approval and
+budget checks, and cleanup uses the existing API.
+
 Source validation is `terraform init -backend=false && terraform test`; tests use
 mock providers and create nothing. Live acceptance must separately prove an
 Auto Mode-origin request through a normal Service to a hybrid Pod, hybrid Pod

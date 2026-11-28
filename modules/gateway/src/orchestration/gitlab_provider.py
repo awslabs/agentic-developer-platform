@@ -62,7 +62,9 @@ class GitlabFlowClient:
         except Exception:
             raise CycleBlockedError("gitlab_repository_authority_unavailable") from None
 
-    async def request(self, method, path, *, body=None, params=None, absent=False):
+    async def request(self, method, path, *, body=None, params=None, absent=False, _trace=False):
+        if _trace and (method != "GET" or not re.fullmatch(r"/jobs/[1-9][0-9]*/trace", path)):
+            raise CycleBlockedError("gitlab_provider_path_invalid")
         if (
             not path.startswith("/")
             or path.startswith("//")
@@ -82,12 +84,19 @@ class GitlabFlowClient:
                 raw = bytearray()
                 async for chunk in response.aiter_bytes():
                     raw.extend(chunk)
-                    if len(raw) > MAX_RESPONSE_BYTES:
+                    if len(raw) > (2 * 1024 * 1024 if _trace else MAX_RESPONSE_BYTES):
                         raise CycleBlockedError("gitlab_provider_response_limit")
                 if method == "GET":
                     self.observations.append(
                         {"url": str(response.url), "observed_at": datetime.now(UTC), "payload_sha256": hashlib.sha256(raw).hexdigest()}
                     )
+                if _trace:
+                    from .ci_failure_evidence import failure_excerpt, redact_details
+
+                    # Keep the bounded tail, where CI normally emits its failure,
+                    # and redact before reducing it to a model-sized excerpt.
+                    clean = redact_details(raw[-256 * 1024 :].decode("utf-8", errors="replace"), token=self.credential["token"], limit=256 * 1024)
+                    return dict(details=failure_excerpt(clean, limit=1700), truncated=len(raw) > 1700), response.headers
                 return (None if response.status_code == 404 else json.loads(raw) if raw else None), response.headers
         except CycleBlockedError:
             raise
@@ -103,6 +112,15 @@ class GitlabFlowClient:
 
     async def get(self, path, *, params=None, absent=False):
         value, _ = await self.request("GET", path, params=params, absent=absent)
+        return value
+
+    async def job_trace(self, identifier):
+        """Read only a provider-selected job; never persist or return raw traces."""
+        import asyncio
+
+        if type(identifier) is not int or identifier < 1:
+            raise CycleBlockedError("gitlab_job_identity_changed")
+        value, _ = await asyncio.wait_for(self.request("GET", f"/jobs/{identifier}/trace", _trace=True), timeout=20)
         return value
 
     async def pages(self, path, *, params=None):
