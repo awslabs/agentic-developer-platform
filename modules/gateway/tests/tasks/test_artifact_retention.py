@@ -498,9 +498,15 @@ def test_legacy_recovery_hold_also_clears_result_artifact_ttls_in_bounded_batche
     assert all("expires_at" not in row(store, artifact_id) for artifact_id in ids)
 
 
-def test_largest_bounded_worker_inventory_fits_with_full_parent_payloads(store):
+def test_largest_bounded_worker_inventory_fits_with_full_parent_payloads(store, monkeypatch):
     from moto.dynamodb.models import Item
-    from moto.dynamodb.models.dynamo_type import DynamoType
+    from moto.dynamodb.models.dynamo_type import DynamoType, LimitedSizeDict
+
+    from .moto_item_copy import copy_item_attributes
+
+    # Keep full payloads and real transaction semantics. Avoid Moto repeatedly
+    # size-checking the same inventory while making rollback backup copies.
+    monkeypatch.setattr(LimitedSizeDict, "__deepcopy__", copy_item_attributes, raising=False)
 
     # Host admits at most128 tool calls; publication produces two artifacts.
     # Include extra room for four inputs/eight final refs, and full-sized input,
