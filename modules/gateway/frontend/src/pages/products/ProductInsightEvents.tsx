@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { getInsightEvents, getInsightSourcesStatus } from '@/services/insightsEvents';
 import { listSourceBindings } from '@/services/products';
-import { EventIcon, eventTypeLabel, eventTitle, eventStatus, providerLabel, sourceLink } from './insightEventPresentation';
+import { EventIcon, eventTypeLabel, eventTitle, eventStatus, providerLabel, sourceLink, repositoryLabel } from './insightEventPresentation';
 
 const date = (value: string | null) => value ? new Date(value).toLocaleString() : 'Not reported';
 
@@ -32,19 +32,20 @@ export default function ProductInsightEvents({ productId, projectId }: { product
   }, [cursor, query.isFetching, end]);
   const statusQuery = useQuery({ queryKey: ['insight-source-status', user?.orgId, user?.id, productId, projectId, end],
     queryFn: ({ signal }) => getInsightSourcesStatus(productId, projectId, signal), enabled: !!user, retry: false, gcTime: 0 });
-  const sourceLabel = (id: string, scope?: string | null) => {
+  const sourceLabel = (id: string, scope?: string | null, url?: string) => {
     const native: Record<string, string> = { 'adp.profile': 'ADP Product profile', 'adp.catalog': 'ADP catalog', 'adp.delivery': 'ADP agents and delivery', 'adp.usage': 'ADP usage and costs' };
     if (native[id]) return native[id];
     const matches = bindings.data?.items.filter(binding => binding.selection?.connection_ref?.id === id) ?? [];
     const selected = (scope ? matches.find(binding => binding.selection?.native_id === scope) : matches.length === 1 ? matches[0] : undefined)?.selection;
     const provider = selected?.provider ?? query.data?.items.find(row => row.source_connection_id === id)?.source_system;
-    return selected ? `${providerLabel(selected.provider)} · ${(selected.display_name || selected.namespace).replace(/^tenant-[^/]+\/product-[^/]+\//, '')}` : provider ? providerLabel(provider) : 'Connected source';
+    const name = repositoryLabel(selected?.display_name || selected?.namespace, url, provider);
+    return provider ? `${providerLabel(provider)}${name ? ` · ${name}` : ''}` : 'Connected source';
   };
   const code = (query.error as { error?: { code?: string } } | null)?.error?.code;
   const status = (query.error as { status?: number } | null)?.status;
   return <section className="product-lifecycle" aria-label="Received Insights events">
     <h3>Events</h3>
-    <p className="product-muted">Follow issues, agent work, CI and deployments across this project. New activity appears after collection; this page checks for updates automatically.</p>
+    <p className="product-muted">Follow issues, agent work, CI and deployments across this project. Newest activity appears first. New events appear after collection; this page checks for updates automatically.</p>
     <div className="insights-collection-summary">
       {statusQuery.isPending ? <span role="status">Checking collection…</span> : statusQuery.isError ?
         <span role="alert">Collection status is unavailable. Received events may still be available below.</span> :
@@ -89,7 +90,7 @@ export default function ProductInsightEvents({ productId, projectId }: { product
               </details>
             </div></div></td>
             <td><span className={`insights-event-status ${result.tone}`} title={row.status ?? 'Event received; no outcome reported'}><span aria-hidden="true">{result.mark}</span> {result.label}</span></td>
-            <td>{sourceLabel(row.source_connection_id, row.source_scope)}</td>
+            <td>{sourceLabel(row.source_connection_id, row.source_scope, row.url)}</td>
             <td><time dateTime={row.event_time ?? row.received_at}>{date(row.event_time ?? row.received_at)}</time><small className="insights-event-kind">{row.event_time ? 'Source event time' : 'Collection time; event time unavailable'}</small></td>
           </tr>;
         })}</tbody>
@@ -100,7 +101,7 @@ export default function ProductInsightEvents({ productId, projectId }: { product
     <details className="insights-feed-details">
       <summary>Collection details</summary>
       <section aria-label="Feed coverage">
-        <p className="product-muted">The list is ordered by when Insights received each record. Source event time may be earlier during backfill. A successful collection does not guarantee every type of evidence is available.</p>
+        <p className="product-muted">The list is ordered by source event time, using collection time when the source does not report a time. The Collected filter controls when Insights received the records. A successful collection does not guarantee every type of evidence is available.</p>
         {statusQuery.data?.sources.map((feed, index) => <div className="insights-feed-row" key={`${feed.feed}:${feed.mode}:${feed.binding_id ?? index}`}>
           <strong>{providerLabel(feed.feed)} · {feed.mode.includes('pipeline') ? 'CI pipelines' : feed.mode.includes('deployment') ? 'Deployments' : feed.mode.includes('story') ? 'Issues and pull requests' : 'Activity'}: {feed.state.replace(/_/g, ' ')}</strong>
           <p>Last collected: {date(feed.collected_at)} · Next retry: {date(feed.next_retry_at)}</p>

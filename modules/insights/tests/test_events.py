@@ -94,6 +94,16 @@ class EventTests(unittest.TestCase):
     def read(self, **kwargs):
         return EventReader(self.sink, lambda source, scope: source not in self.authority.denied, "cursor-secret").read(**(self.params | kwargs))
 
+    def test_backfilled_batch_shows_newest_activity_first_with_time_fallback(self):
+        records = [self.record("github", "pipeline_run", "older") | {"event_time": "2026-11-22T10:00:00Z"},
+                   self.record("github", "pipeline_run", "newer") | {"event_time": "2026-11-23T11:00:00Z"},
+                   self.record("github", "pipeline_run", "unknown") | {"event_time": None}]
+        self.admit(records)
+        first = self.read(limit=2)
+        self.assertEqual([row["record_id"] for row in first["items"]], ["unknown", "newer"])
+        second = self.read(limit=2, cursor=first["next_cursor"])
+        self.assertEqual([row["record_id"] for row in second["items"]], ["older"])
+
     def test_all_source_types_and_original_event_time_without_story_link(self):
         kinds = [("github", "story_issue"), ("gitlab", "commit"), ("jenkins", "cicd_tasks"),
                  ("sonarqube", "quality_gate"), ("argocd", "deployment"), ("adp.delivery", "native_run_report"),

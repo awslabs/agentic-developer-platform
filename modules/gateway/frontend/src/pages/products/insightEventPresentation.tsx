@@ -24,6 +24,15 @@ export function sourceLink(value?: string) {
     return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 }
+export function repositoryLabel(name?: string, link?: string, provider?: string) {
+  if (name && !/^\d+$/.test(name)) return name.replace(/^tenant-[^/]+\/product-[^/]+\//, '');
+  const safe = sourceLink(link);
+  if (!safe) return null;
+  const url = new URL(safe);
+  if (provider === 'github' && url.hostname === 'github.com') return url.pathname.split('/').filter(Boolean).slice(0, 2).join('/');
+  if (provider === 'gitlab' && url.pathname.includes('/-/')) return url.pathname.split('/-/')[0].split('/').filter(Boolean).pop() ?? null;
+  return null;
+}
 export function EventIcon({ type }: { type: string }) {
   const path = type.includes('pipeline') || type === 'ci_job'
     ? <><circle cx="12" cy="12" r="9" /><path d="m10 8 6 4-6 4Z" /></>

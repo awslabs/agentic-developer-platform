@@ -354,7 +354,7 @@ class EventReader:
         for row in sorted(self.rows, key=lambda row: (row["received_at"], row["id"])):
             unique.setdefault(row["id"], row)
         rows = sorted(unique.values(), key=lambda row: (
-            instant(row["event_time"] if row["event_type"] == "tracker_snapshot" else row["received_at"]), row["id"]), reverse=True)
+            instant(row["event_time"] or row["received_at"]), row["received_at"], row["id"]), reverse=True)
         snapshot = hashlib.sha256(encoded(rows)).hexdigest()
         scope = [tenant_id, product_id, project_id, viewer_id, start, end, limit, source, event_type, snapshot]
         position = 0
