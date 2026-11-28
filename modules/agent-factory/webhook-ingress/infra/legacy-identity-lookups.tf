@@ -38,6 +38,7 @@ resource "aws_dynamodb_table_item" "webhook_identity_lookup" {
   count      = local.legacy_lookup_gateway[0] != "" ? 1 : 0
   table_name = data.aws_ssm_parameter.legacy_lookup_registry[0].value
   hash_key   = "agent_id"
+  # Match the provider's StringSet readback without changing capability scope.
   item = jsonencode({
     agent_id          = { S = "webhook-identity-lookup" }
     role_arn          = { S = aws_iam_role.lambda_execution.arn }
@@ -46,7 +47,7 @@ resource "aws_dynamodb_table_item" "webhook_identity_lookup" {
     team_id           = { S = "__agents__" }
     owner             = { S = "platform" }
     scope             = { S = "internal" }
-    credential_scopes = { SS = ["internal:identity:resolve", "internal:installation:resolve", "internal:cross-tenant"] }
+    credential_scopes = { SS = sort(["internal:identity:resolve", "internal:installation:resolve", "internal:cross-tenant"]) }
     status            = { S = "active" }
     description       = { S = "Webhook ingress canonical installation and user identity lookups; no model or credential grants." }
   })

@@ -309,10 +309,12 @@ resource "aws_dynamodb_table_item" "agent_authority_worker" {
     # These are transport capabilities; canonical run/user/tenant and accepted
     # execution-policy checks remain mandatory at the gateway. Legacy seeds are
     # deliberately unchanged. See docs/security/s12-credential-capabilities.md.
-    credential_scopes = { SS = [
+    # The AWS provider sorts StringSets on read; serialize the same order so a
+    # successful apply does not leave a perpetual item update in the next plan.
+    credential_scopes = { SS = sort([
       "credential:list", "credential:proxy", "credential:assume-role",
       "credential:task-session", "credential:raw-read", "credential:materialize"
-    ] }
+    ]) }
     budget_config_id = { S = "" }
   })
 }
