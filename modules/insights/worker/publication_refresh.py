@@ -1,6 +1,7 @@
 """Bounded recovery and publication of committed admission generations."""
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from insights.datasets import catalog, publisher, story_trace
 
@@ -21,17 +22,19 @@ def refresh(sink, *, tenant_id, project_id, product_id, authorized, clock=time.m
 
     storage, bucket = sink.client, sink.bucket
     base = publisher.prefix(sink, tenant_id, project_id, product_id)
-    pointer, _ = publisher.document(storage, bucket, base + "published.json")
-    publisher.reconcile(storage, bucket, sink, tenant_id=tenant_id, project_id=project_id,
-                        product_id=product_id, authorize=authorized)
+    before, _ = publisher.document(storage, bucket, base + "published.json")
+    recovered = publisher.reconcile(storage, bucket, sink, tenant_id=tenant_id, project_id=project_id,
+                                    product_id=product_id, authorize=authorized)
+    if recovered is not None and recovered != before:
+        # Recovery has verified and published a generation. Do not spend this
+        # request's remaining budget building a second generation as well.
+        return recovered
     pointer, _ = publisher.document(storage, bucket, base + "published.json")
     previous = []
     if pointer:
         current_manifest = publisher.verified_manifest(
             storage, bucket, sink, tenant_id, project_id, product_id,
             pointer["dataset_version"])
-        if not authorized(current_manifest):
-            raise PermissionError("current dataset authority required")
         previous = [item["admission_id"] for item in current_manifest["inputs"]]
         if len(previous) > catalog.MAX_ADMISSIONS:
             raise publisher.CapacityError("dataset history exceeds admission limit")
@@ -56,9 +59,13 @@ def refresh(sink, *, tenant_id, project_id, product_id, authorized, clock=time.m
 
     additions = set(indexed) - set(previous)
     if not additions:
+        if pointer and not authorized(current_manifest):
+            raise PermissionError("current dataset authority required")
         return pointer or {"state": "empty"}
-    admissions = sorted(set(previous) | additions, key=lambda admission_id: (
-        sink.upload_session(tenant_id, project_id, admission_id)[0]["expires_at"], admission_id))
+    def admission_order(admission_id):
+        return (sink.upload_session(tenant_id, project_id, admission_id)[0]["expires_at"], admission_id)
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        admissions = [admission_id for _, admission_id in sorted(executor.map(admission_order, set(previous) | additions))]
     if len(admissions) > catalog.MAX_ADMISSIONS:
         raise publisher.CapacityError("dataset history exceeds admission limit")
     if not authorized({"tenant_id": tenant_id, "project_id": project_id,

@@ -15,14 +15,40 @@ const trace = (nodes: StoryTrace['nodes'], extra: Partial<StoryTrace> = {}): Sto
 });
 
 describe('Delivery timeline', () => {
+  it('counts native agent work and supervisor observations without attributing engine decisions to the supervisor', () => {
+    render(<DeliveryTimeline trace={trace([
+      { ...node('native_action', 'action'), payload: { action_kind: 'reviewer_merge_ci', status: 'succeeded' } },
+      { ...node('native_decision', 'supervisor'), payload: { actor_role: 'flow_supervisor', decision_kind: 'supervisor_tool', reason: JSON.stringify({ operation: 'inspect', result: { private_configuration: 'hidden-value' } }) } },
+      { ...node('native_decision', 'engine'), payload: { actor_role: 'engine', decision_kind: 'result_checked' } },
+    ])} />);
+    const stages = within(screen.getByRole('list', { name: 'Delivery stages' })).getAllByRole('listitem');
+    expect(stages[1]).toHaveTextContent('2 records · 1 successful');
+    expect(screen.getByText('Supervisor inspected the flow')).toBeVisible();
+    expect(screen.getByText('Agent action · reviewer merge ci')).toBeVisible();
+    expect(screen.getByText('Flow decision · result checked')).toBeVisible();
+    expect(screen.queryByText(/hidden-value/)).not.toBeInTheDocument();
+  });
+  it('shows provider MRs without requiring an agent binding and counts only actual merges', () => {
+    render(<DeliveryTimeline trace={trace([
+      { ...node('story_merge', 'open'), native_number: '15', source_system: 'gitlab', state: 'opened' },
+      { ...node('story_merge', 'merged'), native_number: '16', source_system: 'gitlab', state: 'merged', merged_at: '2026-11-27T12:00:00Z' },
+    ])} />);
+    const stages = within(screen.getByRole('list', { name: 'Delivery stages' })).getAllByRole('listitem');
+    expect(stages[2]).toHaveTextContent('2 records');
+    expect(stages[4]).toHaveTextContent('1 record · 1 successful');
+    expect(screen.getByText('Merge request !15')).toBeVisible();
+    expect(screen.getByText('Merge request !16')).toBeVisible();
+  });
   it('shows the recorded MR number, agent role and bound commit', () => {
     render(<DeliveryTimeline trace={trace([
       { ...node('native_pr_binding', 'binding'), payload: { provider: 'gitlab', pr_number: 15, head_sha: 'a'.repeat(40) } },
       { ...node('native_run_report', 'run'), payload: { persona: 'reviewer' } },
-      node('pipeline_run', 'pipeline', 'failed'),
+      { ...node('pipeline_run', 'pipeline', 'failed'), native_id: '125', title: 'gitlab:GitlabPipeline:103:125' },
     ])} />);
     expect(screen.getByText('Merge request !15')).toBeVisible();
     expect(screen.getByText('Agent run · reviewer')).toBeVisible();
+    expect(screen.getByText('CI pipeline #125')).toBeVisible();
+    expect(screen.queryByText('gitlab:GitlabPipeline:103:125')).not.toBeInTheDocument();
     expect(screen.getByText('aaaaaaaaaaaa')).toHaveAttribute('title', 'a'.repeat(40));
     expect(within(screen.getByRole('list', { name: 'Delivery stages' })).getByText('Includes failed attempts')).toBeVisible();
   });

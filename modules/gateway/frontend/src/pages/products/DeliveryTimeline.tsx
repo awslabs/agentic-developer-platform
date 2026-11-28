@@ -18,8 +18,8 @@ function DeliveryIcon({ name }: { name: DeliveryIconName }) {
 }
 const stages = [
   { name: 'Issue', icon: 'issue', kinds: ['story_issue'] },
-  { name: 'Agent', icon: 'agent', kinds: ['native_run_report', 'agent_invocation'] },
-  { name: 'PR / MR', icon: 'review', kinds: ['native_pr_binding', 'pull_request', 'story_review'] },
+  { name: 'Agent / supervisor', icon: 'agent', kinds: ['native_run_report', 'agent_invocation', 'native_action', 'native_decision'] },
+  { name: 'PR / MR', icon: 'review', kinds: ['native_pr_binding', 'pull_request', 'story_review', 'story_merge'] },
   { name: 'CI / tests', icon: 'tests', kinds: ['test_result', 'test_run', 'ci_job', 'pipeline_run'] },
   { name: 'Merge', icon: 'merge', kinds: ['story_merge'] },
   { name: 'Deployment', icon: 'deploy', kinds: ['deployment_attempt'] },
@@ -55,11 +55,30 @@ const gaps: Record<string, string> = {
 };
 export const deliveryIdentity = (node: Pick<Node, 'tenant_id' | 'project_id' | 'source_connection_id' | 'record_type' | 'record_id' | 'record_revision'>) =>
   JSON.stringify([node.tenant_id, node.project_id, node.source_connection_id, node.record_type, node.record_id, node.record_revision]);
-const outcome = (node: Node) => node.outcome ?? node.payload?.terminal_receipt?.outcome ?? node.state ?? node.payload?.state;
+const outcome = (node: Node) => node.outcome ?? node.payload?.terminal_receipt?.outcome ?? node.state ?? node.payload?.state ?? node.payload?.status;
 const failed = (node: Node) => ['failed', 'failure', 'error', 'blocked'].includes(outcome(node) ?? '');
 const passed = (node: Node) => ['succeeded', 'success', 'passed', 'merged', 'complete'].includes(outcome(node) ?? '');
 const date = (value: string | null | undefined) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Time not recorded';
-const label = (node: Node) => node.title || node.payload?.title || (node.record_type === 'native_pr_binding' && node.payload?.pr_number
+const words = (value: string) => value.replace(/_/g, ' ');
+function decisionLabel(node: Node) {
+  if (node.payload?.actor_role !== 'flow_supervisor') return `Flow decision · ${words(node.payload?.decision_kind || 'recorded')}`;
+  // Show only the operation name, never the embedded diagnostic/configuration payload.
+  try {
+    const operation = JSON.parse(node.payload.reason || '{}').operation;
+    if (operation === 'inspect') return 'Supervisor inspected the flow';
+    if (operation === 'preview') return 'Supervisor previewed a recovery';
+  } catch { /* Older decisions can have a plain-text reason. */ }
+  return 'Supervisor action';
+}
+const belongsToStage = (node: Node, stage: typeof stages[number]) => stage.kinds.includes(node.record_type)
+  && (node.record_type !== 'native_decision' || node.payload?.actor_role === 'flow_supervisor')
+  && (stage.name !== 'Merge' || Boolean(node.merged_at) || outcome(node) === 'merged');
+const label = (node: Node) => node.record_type === 'native_decision' ? decisionLabel(node)
+  : node.record_type === 'native_action' ? `Agent action · ${words(node.payload?.action_kind || 'recorded')}`
+  : node.record_type === 'pipeline_run' && node.native_id ? `CI pipeline #${node.native_id}`
+  : node.record_type === 'story_merge' && node.native_number
+    ? `${node.source_system === 'gitlab' ? 'Merge request !' : 'Pull request #'}${node.native_number}${node.title ? ` · ${node.title}` : ''}`
+  : node.title || node.payload?.title || (node.record_type === 'native_pr_binding' && node.payload?.pr_number
   ? `${node.payload.provider === 'gitlab' ? 'Merge request !' : 'Pull request #'}${node.payload.pr_number}`
   : node.record_type === 'native_run_report' && node.payload?.persona ? `Agent run · ${node.payload.persona}`
     : labels[node.record_type] || node.record_type.replace(/_/g, ' '));
@@ -83,7 +102,7 @@ export default function DeliveryTimeline({ trace }: { trace: StoryTrace }) {
     </header>
     {trace.next_cursor && <p role="status">More evidence is available on the next page. Stage summaries cover this page only.</p>}
     <ol className="delivery-stages" aria-label="Delivery stages">{stages.map((stage, index) => {
-      const rows = nodes.filter(node => stage.kinds.includes(node.record_type));
+      const rows = nodes.filter(node => belongsToStage(node, stage));
       const hasFailure = rows.some(failed);
       const successCount = rows.filter(passed).length;
       const state = !rows.length ? 'No evidence on this page' : hasFailure ? 'Includes failed attempts'
@@ -98,7 +117,7 @@ export default function DeliveryTimeline({ trace }: { trace: StoryTrace }) {
     {failures.length > 0 && <p className="delivery-attention">{failures.length} failed or blocked record{failures.length === 1 ? '' : 's'} in this history. Later successes do not erase earlier attempts.</p>}
     <ol className="delivery-history" aria-label="Recorded delivery events">{nodes.map((node, index) => {
       const connections = (trace.edges ?? []).filter(edge => deliveryIdentity(edge.to) === deliveryIdentity(node));
-      const icon = stages.find(stage => stage.kinds.includes(node.record_type))?.icon ?? 'record';
+      const icon = stages.find(stage => belongsToStage(node, stage))?.icon ?? 'record';
       return <li key={deliveryIdentity(node)} id={`delivery-event-${index}`} data-outcome={failed(node) ? 'failed' : passed(node) ? 'passed' : 'recorded'}>
         <span className="delivery-event-icon"><DeliveryIcon name={icon} /></span>
         <div className="delivery-event-heading"><strong>{label(node)}</strong><span className="delivery-outcome"><span aria-hidden="true">{failed(node) ? '× ' : passed(node) ? '✓ ' : '• '}</span>{outcome(node)?.replace(/_/g, ' ') || 'Recorded'}</span></div>

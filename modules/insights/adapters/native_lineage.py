@@ -37,6 +37,15 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
                     or payload["provider_repository_id"] < 1
                     or not re.fullmatch(r"[1-9][0-9]*", str(payload.get("issue_ref", "")))):
                 raise ValueError("native story lacks qualified issue identity")
+            if connection.get("provider") == "gitlab" and "project_id" in connection:
+                if connection["project_id"] != payload["provider_repository_id"]:
+                    raise ValueError("native story repository identity mismatch")
+                # GitLab calls repositories projects. This is provider metadata,
+                # not an ADP project reference; retain the original in the source
+                # export and use an unambiguous field in the admitted projection.
+                connection = {key: value for key, value in connection.items() if key != "project_id"}
+                connection["provider_repository_id"] = payload["provider_repository_id"]
+                payload = {**payload, "repository_connection": connection}
         revision = hashlib.sha256(json.dumps(item, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         records.append({"tenant_id": tenant_id, "project_id": project_id,
                         "source_connection_id": source_connection_id, "source_system": "adp-engine",
@@ -45,5 +54,5 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
                         "record_revision": revision, "event_time": item["event_time"],
                         "source_event_id": item["record_id"], "node_id": item.get("node_id"),
                         "flow_id": item["flow_id"], "payload": payload,
-                        "mapping_version": "native-lineage/1", "product_id": document["product_id"]})
+                        "mapping_version": "native-lineage/2", "product_id": document["product_id"]})
     return records

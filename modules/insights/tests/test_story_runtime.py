@@ -267,6 +267,25 @@ class StoryPublicationTest(unittest.TestCase):
         self.assertEqual({record["native_id"] for record in records}, {"100"})
         self.assertEqual(len({record["record_id"] for record in records}), 2)
 
+    def test_independent_story_admissions_overlap_and_replay_the_same_receipt(self):
+        from threading import Barrier
+        body = self.two_selected_repositories()
+        original = self.sink.upload_object
+        barrier = Barrier(2, timeout=2)
+
+        def together(session, index, data):
+            barrier.wait()
+            return original(session, index, data)
+
+        self.sink.upload_object = together
+        first = self.publish(body)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.sink.upload_object = original
+        replay = self.publish(body)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), first.json())
+        self.assertEqual(len(list(Path(self.directory.name).rglob("uploads/manifests/*.json"))), 2)
+
     def test_colliding_repository_identity_cannot_cross_selected_scope(self):
         body = self.two_selected_repositories()
         second = body["pages"][0]["page"]["items"][1]["observation"]

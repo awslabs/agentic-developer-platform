@@ -208,7 +208,7 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                     authorized=authorized,
                     enabled=enabled, clock=lambda: now, slot_seconds=interval,
                     prepare_cutoff=prepare_cutoff,
-                    resume_job=resume_job,
+                    resume_job=resume_job, continue_pending=service_scope,
                     namespace="sources/v2/slots", generation=feed_generation)
                 retry, retry_etag = document(sink.client, sink.bucket, retry_key)
                 if retry and retry["state"] == "deferred" and now >= datetime.fromisoformat(retry["deadline"]):

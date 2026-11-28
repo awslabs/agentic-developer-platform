@@ -7,7 +7,10 @@ import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from itertools import islice
+from threading import Lock
 
 import pyarrow.parquet as parquet
 from fastapi import APIRouter, Header, HTTPException, Response
@@ -41,6 +44,7 @@ class EventReader:
         self.rows = []
         self.received = {}
         self.allowed = {}
+        self.io_lock = Lock()
 
     def budget(self):
         if self.clock() >= self.deadline:
@@ -49,17 +53,20 @@ class EventReader:
             raise HTTPException(429, detail="event_scan_limit")
 
     def read_object(self, key, *, optional=False, maximum=2 * 1024 * 1024):
-        self.objects += 1
-        self.budget()
+        with self.io_lock:
+            self.objects += 1
+            self.budget()
+            read_limit = min(maximum, MAX_BYTES - self.bytes)
         try:
             result = self.sink.client.get_object(Bucket=self.sink.bucket, Key=key)
         except Exception as error:
             if optional and getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
                 return None
             raise
-        raw = result["Body"].read(min(maximum, MAX_BYTES - self.bytes) + 1)
-        self.bytes += len(raw)
-        self.budget()
+        raw = result["Body"].read(read_limit + 1)
+        with self.io_lock:
+            self.bytes += len(raw)
+            self.budget()
         if len(raw) > maximum:
             raise HTTPException(429, detail="event_scan_limit")
         return raw, result
@@ -133,18 +140,30 @@ class EventReader:
 
     def admissions(self):
         prefix = self.sink._upload_prefix(self.tenant, self.project)
-        for item in self.listed(prefix + "states/"):
-            modified = item.get("LastModified")
-            if modified and not self.start <= modified <= self.end:
-                continue
+        def load(item):
             state = json.loads(self.read_object(item["Key"])[0])
             if state.get("state") != "admitted":
-                continue
-            manifest = state["manifest"]
-            admission = manifest["receipt"]["admission_id"]
+                return item, None, None
+            admission = state["manifest"]["receipt"]["admission_id"]
             if not re.fullmatch(r"[0-9a-f]{64}", admission):
                 raise ValueError("invalid admission id")
             session = json.loads(self.read_object(prefix + f"sessions/{admission}.json")[0])
+            return item, state["manifest"], session
+
+        def metadata():
+            items = (item for item in self.listed(prefix + "states/")
+                     if not item.get("LastModified") or self.start <= item["LastModified"] <= self.end)
+            # Only bounded metadata reads overlap. Validation, authority checks,
+            # object verification and event ordering remain in the reader thread.
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                while batch := list(islice(items, 8)):
+                    yield from executor.map(load, batch)
+
+        for item, manifest, session in metadata():
+            if manifest is None:
+                continue
+            modified = item.get("LastModified")
+            admission = manifest["receipt"]["admission_id"]
             if session.get("product_id") != self.product:
                 continue
             if any((doc.get("tenant_id"), doc.get("project_id")) != (self.tenant, self.project) for doc in (session, manifest)):

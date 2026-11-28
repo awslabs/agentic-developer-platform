@@ -128,8 +128,10 @@ def refresh_scope(gateway, evidence, authority, token, actor, scope, *, admissio
                     return publisher(page, product_id=product, policy_revision=page["policy_revision"],
                                      base_url=admission_url, token=token, **options)
 
+                # Use the source's supported page bound so a scheduled backfill
+                # can finish before its immutable snapshot expires.
                 result = emit_page(source_api, evidence_scope, tenant_id=tenant, product_id=product,
-                                   project_id=project, enabled=True, publish_trace=publish_trace)
+                                   project_id=project, limit=500, enabled=True, publish_trace=publish_trace)
             else:
                 prefix = (evidence_scope._lineage_prefix(tenant, project)
                           + "usage/source=adp.usage/scope=" + namespace + "/")

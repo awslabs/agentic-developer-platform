@@ -19,6 +19,13 @@ def pipeline_records(pages, scope):
                 continue
             raw = json.loads(_checked_bytes(observation, 'native_bytes'))
             normalized = json.loads(_checked_bytes(observation, 'normalized_bytes'))
+            native_id = str(raw.get('id', key['NativeID']))
+            run_id = native_id
+            if key['Tool'] == 'github':
+                run_id += ':' + str(raw.get('run_attempt', 1))
+            title = normalized.get('Name')
+            if not title or title.startswith(('gitlab:', 'github:')):
+                title = f'Pipeline #{native_id}'
             sha = raw.get('sha') if key['Tool'] == 'gitlab' else raw.get('head_sha')
             if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', sha):
                 sha = None
@@ -31,19 +38,26 @@ def pipeline_records(pages, scope):
                 'tenant_id': scope['tenant_id'], 'project_id': scope['project_id'],
                 'source_connection_id': key['ConnectionID'], 'source_system': key['Tool'],
                 'source_scope': key['Scope'], 'record_type': 'pipeline_run',
-                'record_id': f"{key['Tool']}:{key['Scope']}:pipeline:{key['NativeID']}",
-                'record_revision': observation['source_revision'], 'mapping_version': 'pipeline-trace/1',
-                'native_id': str(raw.get('id', key['NativeID'])),
+                'record_id': f"{key['Tool']}:{key['Scope']}:pipeline:{run_id}",
+                'record_revision': observation['source_revision'], 'mapping_version': 'pipeline-trace/2',
+                'native_id': native_id,
                 'native_sha256': observation['native_sha256'], 'source_snapshot': observation['source_snapshot'],
                 'source_policy_version': observation['source_policy_version'], 'binding': observation['binding'],
                 'event_time': event_time, 'ingested_at': observed,
                 'created_at': raw.get('created_at'), 'updated_at': raw.get('updated_at'),
                 'source_commit': sha, 'outcome': outcome,
-                'title': normalized.get('Name') or f"Pipeline {raw.get('id', key['NativeID'])}",
+                'title': title,
                 'url': raw.get('web_url') or raw.get('html_url'),
                 'gaps': [] if sha else ['commit_identity_unavailable'],
             })
-    return records
+    # Collector-local connection IDs can change between jobs. Keep one copy of
+    # each provider revision while retaining the selected sealed provenance.
+    unique = {}
+    for record in records:
+        identity = tuple(record[field] for field in (
+            'source_connection_id', 'record_id', 'record_revision', 'native_sha256'))
+        unique.setdefault(identity, record)
+    return list(unique.values())
 
 
 def admit_pipelines(pages, scope, *, sink, token, authorized, enabled):
@@ -81,7 +95,7 @@ def admit_pipelines(pages, scope, *, sink, token, authorized, enabled):
             declaration = SessionDeclaration(
                 product_id=scope['product_id'], source_connection_id=source, source_revision=revision,
                 policy_revision=_digest(json.dumps(sorted({record['source_policy_version'] for record in selected})).encode()),
-                idempotency_key=_digest(json.dumps(['pipeline-trace/1', source, revision, _digest(data)]).encode()),
+                idempotency_key=_digest(json.dumps(['pipeline-trace/2', source, revision, _digest(data)]).encode()),
                 objects=[ObjectDeclaration(name='pipelines.jsonl', sha256=_digest(data), size=len(data),
                     record_count=len(selected), media_type='application/x-ndjson', schema_version='admission-v2')])
             session = admission.create(token, actor, scope['project_id'], declaration)

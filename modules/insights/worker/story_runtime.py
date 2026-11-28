@@ -5,6 +5,7 @@ import binascii
 import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request as URLRequest, urlopen
@@ -193,8 +194,8 @@ def story_router(gateway_url, sink, *, enabled, opener=urlopen):
 
                 admission = UploadSessions(AdmissionAuthority(), sink, enabled=enabled)
                 actor = {"org_id": tenant_id, "user_id": scope["consumer"]}
-                receipts = []
-                for record, policy_revision in prepared:
+                def publish_record(item):
+                    record, policy_revision = item
                     identity = [record[field] for field in ("tenant_id", "project_id", "source_connection_id",
                                                            "record_type", "record_id", "record_revision", "mapping_version")]
                     key = _digest(json.dumps(identity, separators=(",", ":")).encode())
@@ -238,7 +239,12 @@ def story_router(gateway_url, sink, *, enabled, opener=urlopen):
                     receipt = admission.admission(authorization, actor, scope["project_id"], session["session_id"])
                     if receipt["state"] != "admitted" or receipt["admission_id"] != session["session_id"]:
                         raise ValueError("admission readback mismatch")
-                    receipts.append(receipt["digest"])
+                    return receipt["digest"]
+
+                # Independent immutable records retain every admission and
+                # authority check; collect digests in sealed source order.
+                with ThreadPoolExecutor(max_workers=8) as executor:
+                    receipts = list(executor.map(publish_record, prepared))
                 if current() != scope:
                     raise PermissionError("publication authority changed")
                 version = _digest(json.dumps([scope["receipt"]["content_digest"], *receipts],

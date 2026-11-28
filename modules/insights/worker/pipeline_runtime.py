@@ -27,7 +27,9 @@ def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener
             raise reader.ReadError(503, "reader_deadline")
         return opener(request, timeout=min(timeout, remaining))
 
-    authority = GatewayAuthority(gateway_url, opener=bounded_open)
+    # This isolated reader has a shared deadline and a process resource limit.
+    # Keep its authority calls serial; ordinary web readers can overlap them.
+    authority = GatewayAuthority(gateway_url, opener=bounded_open, concurrent_reads=False)
     try:
         token, actor = authority.authenticate(authorization)
         if actor["org_id"] != parameters["tenant_id"] or not 1 <= len(parameters["sources"]) <= 20:

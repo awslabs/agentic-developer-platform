@@ -35,7 +35,7 @@ def dataset_router(authority, sink, *, enabled):
             def load(admission_id):
                 return (admission_id, sink.upload_session(scope.tenant_id, scope.project_id, admission_id),
                         sink.upload_manifest(scope.tenant_id, scope.project_id, admission_id))
-            with ThreadPoolExecutor(max_workers=4) as executor:
+            with ThreadPoolExecutor(max_workers=8) as executor:
                 loaded = list(executor.map(load, admission_ids))
             for admission_id, session, committed in loaded:
                 if (not session or not committed or session[0].get("product_id") != scope.product_id

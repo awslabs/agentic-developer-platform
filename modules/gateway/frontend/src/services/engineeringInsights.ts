@@ -7,9 +7,10 @@ export interface StoryTrace {
   dependencies: string[];
   nodes: Array<{ tenant_id: string; project_id: string; source_connection_id: string; record_type: string;
     record_id: string; record_revision: string; event_time: string; historical_membership?: string;
-    title?: string; state?: string; reviewed_sha?: string; merge_sha?: string; head_sha?: string; gaps?: string[];
+    title?: string; native_id?: string; native_number?: string; source_system?: string; merged_at?: string | null;
+    state?: string; reviewed_sha?: string; merge_sha?: string; head_sha?: string; gaps?: string[];
     url?: string; environment?: string | null; source_commit?: string | null; observation_basis?: string;
-    payload?: { title?: string; persona?: string; pr_number?: number; provider?: string; state?: string; head_sha?: string; attempt?: number; terminal_receipt?: { outcome?: string }; action_kind?: string; detail?: { deployment_receipt?: { operation_key?: string } } };
+    payload?: { title?: string; persona?: string; pr_number?: number; provider?: string; state?: string; status?: string; actor_role?: string; decision_kind?: string; reason?: string; head_sha?: string; attempt?: number; terminal_receipt?: { outcome?: string }; action_kind?: string; detail?: { deployment_receipt?: { operation_key?: string } } };
     attempt?: number; outcome?: string; report?: { artifact_id: string; version_id: string; sha256: string }; evidence_token?: string;
     coverage?: { covered: number; total: number } | null; deployment_id?: string; receipt_sha256?: string }>;
   edges: Array<{ from: Pick<StoryTrace['nodes'][number], 'tenant_id' | 'project_id' | 'source_connection_id' | 'record_type' | 'record_id' | 'record_revision'>;

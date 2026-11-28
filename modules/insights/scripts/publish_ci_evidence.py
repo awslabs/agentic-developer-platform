@@ -93,6 +93,8 @@ def publish(document, *, base_url, token, product_id, client=None, report_object
     if len(content) > 64 * 1024 * 1024 or len(records) > 10_000:
         raise ValueError("admission object too large")
     source_identity = [kind, document["source_connection_id"], document["source_revision"]]
+    if kind == "native":
+        source_identity.append(sorted({record["mapping_version"] for record in records}))
     if kind == "ci":
         source_identity.extend([document["subject_sha"], document["run_id"], document["run_attempt"]])
         if "source_scope" in document:

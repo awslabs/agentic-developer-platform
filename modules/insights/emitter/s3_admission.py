@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
 from botocore.exceptions import ClientError
@@ -342,8 +343,7 @@ class S3Admission:
         prefix = (self._upload_prefix(tenant_id, project_id) + "pending/product={}/".format(
             self._part(product_id)))
         entries, next_token = self._admission_page(prefix, limit, cursor)
-        admissions = []
-        for entry in entries:
+        def validate_entry(entry):
             indexed = self._read(entry["Key"])
             if indexed is None:
                 raise ValueError("committed admission index disappeared")
@@ -357,7 +357,11 @@ class S3Admission:
                                   "manifest_sha256": hashlib.sha256(json.dumps(
                                       committed[0], sort_keys=True, separators=(",", ":")).encode()).hexdigest()}):
                 raise ValueError("committed admission index does not match manifest")
-            admissions.append(admission_id)
+            return admission_id
+        # Verify independent immutable entries concurrently, retaining the S3
+        # page order and failing the entire page if any entry is invalid.
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            admissions = list(executor.map(validate_entry, entries))
         return admissions, next_token
 
     def seal_upload_object(self, session, index, data):

@@ -159,6 +159,24 @@ def story_edges(page, nodes):
     return edges, sorted(gaps)
 
 
+def distinct_pipeline_observations(records):
+    """Collapse identical provider bytes, including older collector-local IDs."""
+    referenced = set().union(*(references(record) for record in records))
+    seen, result = set(), []
+    for record in records:
+        if (record.get('record_type') == 'pipeline_run' and record.get('native_id')
+                and record.get('native_sha256')):
+            identity = tuple(record.get(field) for field in (
+                'tenant_id', 'project_id', 'source_connection_id', 'source_system',
+                'source_scope', 'native_id', 'native_sha256'))
+            ref = tuple(record[field] for field in REFERENCE_FIELDS)
+            if identity in seen and ref not in referenced:
+                continue
+            seen.add(identity)
+        result.append(record)
+    return result
+
+
 def selected_story(records, selected, product_id, repository_instance=None, expired=None):
     matched = [record for record in records if record.get("record_type") == "story_issue"
                and record["source_connection_id"] == selected["source_connection_id"]
@@ -285,7 +303,7 @@ def selected_story(records, selected, product_id, repository_instance=None, expi
         if len(deferred) == previous:
             break
         remaining = deferred
-    return selected_rows, native_id, False, unqualified_ci
+    return distinct_pipeline_observations(selected_rows), native_id, False, unqualified_ci
 
 
 def accounting(nodes, product_id):

@@ -69,13 +69,14 @@ class CatalogWork(BaseModel):
 class GatewayAuthority:
     """Authenticate the forwarded token with Gateway; never decode or trust caller claims locally."""
 
-    def __init__(self, base_url, opener=None):
+    def __init__(self, base_url, opener=None, *, concurrent_reads=True):
         parsed = urlsplit(base_url)
         if (parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password
                 or parsed.query or parsed.fragment):
             raise ValueError("Gateway authority requires an HTTPS origin")
         self.base_url = base_url.rstrip("/")
         self.opener = opener or build_opener(NoCatalogRedirect()).open
+        self.concurrent_reads = concurrent_reads
 
     def get(self, path, token):
         request = Request(self.base_url + path, headers={"Authorization": "Bearer " + token})
@@ -102,8 +103,14 @@ class GatewayAuthority:
                 or any(not isinstance(source, str) or not source for source in sources)):
             return False
         if any(source.startswith("adp.") for source in sources):
-            return all(self.grant(token, actor, tenant_id, project_id, product_id, source)
-                       for source in sources)
+            native = [source for source in sources if source.startswith("adp.")]
+            repositories = [source for source in sources if not source.startswith("adp.")]
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                checks = [executor.submit(self.grant, token, actor, tenant_id, project_id, product_id, source)
+                          for source in native]
+                if repositories:
+                    checks.append(executor.submit(self.grants, token, actor, tenant_id, project_id, product_id, repositories))
+                return all(check.result() for check in checks)
         path = "/v1/products/{}/projects/{}".format(quote(product_id, safe=""), quote(project_id, safe=""))
         try:
             # Both endpoints independently enforce project access. Their results
@@ -131,11 +138,26 @@ class GatewayAuthority:
             return False
 
     def grant(self, token, actor, tenant_id, project_id, product_id, source, reference=None):
+        from concurrent.futures import ThreadPoolExecutor
+
         if (tenant_id != actor["org_id"] or not isinstance(source, str) or not source):
             return False
         path = "/v1/products/{}/projects/{}".format(quote(product_id, safe=""), quote(project_id, safe=""))
         try:
-            profile = self.get(path, token)
+            native = source in ("adp.delivery", "adp.usage")
+            permission_path = (
+                "/engineering-insights/v2/projects/{}/native-lineage-authority?{}".format(
+                    quote(project_id, safe=""), urlencode({"product_id": product_id, "source": source}))
+                if native else path + "/bindings")
+            if source in ("adp.profile", "adp.catalog") or not self.concurrent_reads:
+                profile = self.get(path, token)
+            else:
+                # Both reads enforce current access independently. Retain the
+                # profile and exact repository checks before accepting either.
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    profile_read = executor.submit(self.get, path, token)
+                    permission_read = executor.submit(self.get, permission_path, token)
+                    profile, page = profile_read.result(), permission_read.result()
             if (profile.get("tenant_id") != tenant_id or profile.get("project_id") != project_id):
                 return False
             if source == "adp.profile":
@@ -146,15 +168,12 @@ class GatewayAuthority:
                 return True
             if source == "adp.catalog":
                 return True
-            if source in ("adp.delivery", "adp.usage"):
-                approved = self.get("/engineering-insights/v2/projects/{}/native-lineage-authority?{}".format(
-                    quote(project_id, safe=""), urlencode({"product_id": product_id, "source": source})), token)
-                return approved == {"authorized": True}
-            cursor = None
+            if not self.concurrent_reads:
+                page = self.get(permission_path, token)
+            if native:
+                return page == {"authorized": True}
             seen = set()
             while True:
-                suffix = "/bindings" + ("?" + urlencode({"cursor": cursor}) if cursor else "")
-                page = self.get(path + suffix, token)
                 for item in page["items"]:
                     selection = item.get("selection") or {}
                     if (item.get("status") in ("healthy", "degraded", "unverified")
@@ -162,10 +181,10 @@ class GatewayAuthority:
                             and (reference is None or selection.get("native_id") == reference["record_id"])):
                         return True
                 next_cursor = page.get("next_cursor")
-                if not next_cursor or next_cursor in seen or next_cursor == cursor:
+                if not next_cursor or next_cursor in seen:
                     return False
                 seen.add(next_cursor)
-                cursor = next_cursor
+                page = self.get(path + "/bindings?" + urlencode({"cursor": next_cursor}), token)
         except (HTTPError, ValueError, KeyError, TypeError):
             return False
 

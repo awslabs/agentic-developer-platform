@@ -114,6 +114,23 @@ class EventTests(unittest.TestCase):
         with patch("insights.worker.events.MAX_ROWS", 1):
             self.assertEqual(len(self.read()["items"]), 1)
 
+    def test_metadata_reads_overlap_but_source_validation_and_limits_still_apply(self):
+        from threading import Barrier
+        for index in range(2):
+            self.admit([self.record("github", "issue", str(index))], key=str(index))
+        rendezvous = Barrier(2)
+        original = self.storage.get_object
+        def read(**kwargs):
+            if "/states/" in kwargs["Key"]:
+                rendezvous.wait(timeout=3)
+            return original(**kwargs)
+        with patch.object(self.storage, "get_object", read):
+            self.assertEqual(len(self.read()["items"]), 2)
+        with patch("insights.worker.events.MAX_OBJECTS", 1):
+            with self.assertRaises(HTTPException) as error:
+                self.read()
+            self.assertEqual(error.exception.status_code, 429)
+
     def test_pagination_filter_and_replay_deduplicate_source_revisions(self):
         rows = [self.record("github", "issue", str(n)) for n in range(3)]
         self.admit(rows)

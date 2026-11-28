@@ -13,10 +13,50 @@ from test_admission_contract import AdmissionS3
 from s3_admission import S3Admission
 from pipeline_admission import admit_pipelines, pipeline_records
 from insights.pipelines import publisher
-from story_trace import selected_story, story_edges
+from story_trace import distinct_pipeline_observations, selected_story, story_edges
 
 
 class PipelineTraceTest(unittest.TestCase):
+    def test_collector_connection_changes_keep_provider_identity(self):
+        from copy import deepcopy
+        page, _, _ = source_page(native_id='125')
+        duplicate = deepcopy(page)
+        duplicate['page']['items'][0]['observation']['source_native_key']['NativeID'] = 'gitlab:GitlabPipeline:103:125'
+        original = page['page']['items'][0]['observation']
+        original['source_native_key']['NativeID'] = 'gitlab:GitlabPipeline:99:125'
+        scope = {'tenant_id': 'tenant', 'project_id': 'project', 'window': WINDOW}
+        records = pipeline_records([page, duplicate], scope)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]['record_id'], 'gitlab:example-scope:pipeline:125')
+        self.assertEqual(records[0]['source_snapshot'], original['source_snapshot'])
+
+    def test_timeline_collapses_duplicate_bytes_but_preserves_changes_and_links(self):
+        common = {'tenant_id': 'tenant', 'project_id': 'project', 'source_connection_id': 'connection',
+                  'source_system': 'gitlab', 'source_scope': '8', 'record_type': 'pipeline_run',
+                  'native_id': '125', 'native_sha256': 'a' * 64, 'record_revision': '1'}
+        first = {**common, 'record_id': 'old-connection:125'}
+        duplicate = {**common, 'record_id': 'new-connection:125'}
+        changed = {**duplicate, 'native_sha256': 'b' * 64, 'record_revision': '2'}
+        foreign = {**duplicate, 'source_connection_id': 'other'}
+        self.assertEqual(distinct_pipeline_observations([first, duplicate, changed, foreign]), [first, changed, foreign])
+        linked = {'record_type': 'test_run', 'run_ref': {key: duplicate[key] for key in (
+            'tenant_id', 'project_id', 'source_connection_id', 'record_type', 'record_id', 'record_revision')}}
+        self.assertEqual(distinct_pipeline_observations([first, duplicate, linked]), [first, duplicate, linked])
+
+    def test_github_retry_attempts_remain_distinct(self):
+        pages = []
+        for attempt in (1, 2):
+            page, _, _ = source_page(native_id='125')
+            observation = page['page']['items'][0]['observation']
+            observation['source_native_key']['Tool'] = 'github'
+            raw = json.dumps({'id': 125, 'run_attempt': attempt, 'head_sha': 'a' * 40}).encode()
+            observation.update(native_bytes=base64.b64encode(raw).decode(), native_sha256=publisher._digest(raw))
+            pages.append(page)
+        records = pipeline_records(pages, {'tenant_id': 'tenant', 'project_id': 'project', 'window': WINDOW})
+        self.assertEqual([row['record_id'] for row in records], [
+            'github:example-scope:pipeline:125:1', 'github:example-scope:pipeline:125:2'])
+        self.assertEqual(len(distinct_pipeline_observations(records)), 2)
+
     def test_sealed_run_retains_sha_and_is_admitted_idempotently(self):
         page, _, _ = source_page()
         observation = page['page']['items'][0]['observation']

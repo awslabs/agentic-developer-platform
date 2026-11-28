@@ -60,8 +60,33 @@ def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission
     def load(admission_id):
         return (admission_id, sink.upload_session(tenant_id, project_id, admission_id),
                 sink.upload_manifest(tenant_id, project_id, admission_id))
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with ThreadPoolExecutor(max_workers=8) as executor:
         loaded = list(executor.map(load, admission_ids))
+    # Reserve the complete input budget before overlapping immutable S3 reads.
+    # The existing scope, receipt, schema and reference checks below still run
+    # in admission order, so concurrency cannot change revision precedence.
+    read_plan = []
+    planned_bytes = 0
+    for admission_id, session_result, admitted in loaded:
+        if not session_result or not admitted:
+            raise ValueError("committed admission required")
+        for index, item in enumerate(admitted[0].get("objects", [])):
+            expected_key = sink._upload_prefix(tenant_id, project_id) + f"objects/{admission_id}/{index}"
+            size = item.get("size")
+            if item.get("key") != expected_key or type(size) is not int or not 0 < size <= MAX_INPUT_BYTES:
+                raise ValueError("invalid sealed input declaration")
+            planned_bytes += size
+            if planned_bytes > MAX_INPUT_BYTES:
+                raise ValueError("admitted input exceeds byte limit")
+            read_plan.append((expected_key, size))
+    def read_input(item):
+        key, size = item
+        body = storage.get_object(Bucket=bucket, Key=key)["Body"].read(size + 1)
+        if len(body) != size:
+            raise ValueError("sealed input size mismatch")
+        return key, body
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        sealed_bodies = dict(executor.map(read_input, read_plan))
     for admission_id, session_result, admitted in loaded:
         if not session_result or not admitted:
             raise ValueError("committed admission required")
@@ -125,7 +150,7 @@ def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission
             total_bytes += item["size"]
             if total_bytes > MAX_INPUT_BYTES:
                 raise ValueError("dataset input exceeds limit")
-            body = storage.get_object(Bucket=bucket, Key=expected_key)["Body"].read(item["size"] + 1)
+            body = sealed_bodies.pop(expected_key)
             if len(body) != item["size"] or digest(body) != item["sha256"]:
                 raise ValueError("sealed input digest mismatch")
             if report is not None:

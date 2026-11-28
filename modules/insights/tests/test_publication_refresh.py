@@ -184,6 +184,18 @@ class CommittedIndexTest(unittest.TestCase):
                                                                 cursor=cursor, limit=1)
         self.assertEqual((set(first_page + second_page), last), ({first, second}, None))
         self.assertEqual(self.finalize(second).status_code, 200)
+        from threading import Barrier
+        barrier = Barrier(2, timeout=2)
+        original_read = self.sink._read
+
+        def simultaneous_index_read(key):
+            if f"/pending/product={PRODUCT}/" in key:
+                barrier.wait()
+            return original_read(key)
+
+        with patch.object(self.sink, "_read", side_effect=simultaneous_index_read):
+            combined, cursor = self.sink.list_committed_admissions(TENANT, PROJECT, PRODUCT)
+        self.assertEqual((combined, cursor), (first_page + second_page, None))
         index_file = next(Path(self.fixture.directory.name).rglob(f"pending/product={PRODUCT}/{first}.json"))
         record = json.loads(index_file.read_text())
         record["manifest_sha256"] = "0" * 64

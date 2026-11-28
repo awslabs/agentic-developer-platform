@@ -15,7 +15,7 @@ class DailyScheduler:
     def __init__(self, storage, bucket, sink, *, prepare_job, admit_job, job_state, authorized,
                  enabled=lambda: False, clock=lambda: datetime.now(UTC),
                  slot_seconds=None, namespace="datasets/v2/slots", generation=None,
-                 prepare_cutoff=None, resume_job=None):
+                 prepare_cutoff=None, resume_job=None, continue_pending=False):
         self.storage = storage
         self.bucket = bucket
         self.sink = sink
@@ -30,6 +30,7 @@ class DailyScheduler:
         self.generation = generation
         self.prepare_cutoff = prepare_cutoff or (lambda now: now)
         self.resume_job = resume_job
+        self.continue_pending = continue_pending
 
     def missed(self, key, slot, reason, etag=None):
         result = {"slot": slot, "state": "missed", "reason": reason}
@@ -93,6 +94,36 @@ class DailyScheduler:
         prefix = "{}/{}/".format(self.namespace, scope)
         active_key = prefix + "active.json"
         slot_key = prefix + (slot[:10] if self.slot_seconds is None else slot.replace(":", "-")) + ".json"
+        resumed_request = None
+        previous_checked = False
+        active, active_etag = document(self.storage, self.bucket, active_key)
+        if self.continue_pending and self.resume_job is not None and active is not None:
+            if self.slot_seconds is None:
+                raise ValueError("continuous resumptions require interval slots")
+            old_key = prefix + active["slot"].replace(":", "-") + ".json"
+            old, old_etag = document(self.storage, self.bucket, old_key)
+            if old is None or old["state"] != "missed" and old.get("actor_id") != actor_id:
+                raise PermissionError("previous admission identity unavailable")
+            if not self.authorized():
+                raise PermissionError("continuation requires current authority")
+            if old["state"] in ("claimed", "submitting") and active["slot"].split("~", 1)[0] == slot:
+                return self.submit(old_key, old, old_etag, actor_id)
+            if old["state"] == "started":
+                state = self.job_state(old["job_id"])
+                if state in ("succeeded", "expired"):
+                    resumed_request = self.resume_job(old)
+                    if resumed_request is not None:
+                        # An unfinished scan is existing work. Give its next
+                        # bounded job a durable identity without waiting for a
+                        # new polling interval or changing its retained cursor.
+                        suffix = digest(encoded([old["job_id"], resumed_request]))
+                        slot += "~" + suffix
+                        slot_key = prefix + slot.replace(":", "-") + ".json"
+                        previous_checked = True
+                if resumed_request is None and active["slot"].split("~", 1)[0] == slot:
+                    if state not in ("pending", "running", "succeeded", "failed", "cancelled", "expired"):
+                        raise ValueError("native job terminal state unavailable")
+                    return old
         scheduled, scheduled_etag = document(self.storage, self.bucket, slot_key)
         if scheduled and scheduled["state"] in ("started", "missed", "stopped"):
             return scheduled
@@ -102,9 +133,7 @@ class DailyScheduler:
             if scheduled["state"] == "claimed" and "native_request" in scheduled:
                 return self.missed(slot_key, slot, "revoked", scheduled_etag)
             raise PermissionError("uncertain admission requires current authority")
-        active, active_etag = document(self.storage, self.bucket, active_key)
-        resumed_request = None
-        if active is not None and active["slot"] != slot:
+        if active is not None and active["slot"] != slot and not previous_checked:
             old_key = prefix + (active["slot"][:10] if self.slot_seconds is None else
                                 active["slot"].replace(":", "-")) + ".json"
             old, old_etag = document(self.storage, self.bucket, old_key)

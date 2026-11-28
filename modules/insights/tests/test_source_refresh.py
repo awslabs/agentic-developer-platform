@@ -179,7 +179,7 @@ class SourceRefreshTest(unittest.TestCase):
             interval_seconds=lambda: self.interval, selection=lambda: self.selection,
             clock=lambda: self.now, opener=self.admit, service_gateway=service))
         client = TestClient(restarted)
-        self.now += timedelta(minutes=10)
+        self.now += timedelta(minutes=1)
         resumed = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
         self.assertEqual(resumed.status_code, 200, resumed.text)
         self.assertEqual(admissions[3][0]["mode"], "repository.deployments.v1")
@@ -197,6 +197,101 @@ class SourceRefreshTest(unittest.TestCase):
         denied = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
         self.assertEqual(denied.json()["feeds"], [])
         self.assertEqual(len(admissions), 4)
+
+    def test_continuations_resume_each_tick_and_completed_scans_wait_for_poll_interval(self):
+        from insights.datasets.scheduler import DailyScheduler
+        requests, states, continuations, admitted = [], {}, {}, {}
+        allowed = [True]
+        lose_response = [False]
+
+        def admit(*, native_request, idempotency_key):
+            requests.append((native_request, idempotency_key))
+            if idempotency_key not in admitted:
+                admitted[idempotency_key] = "scan-" + str(len(admitted) + 1)
+                states[admitted[idempotency_key]] = "running"
+            if lose_response[0]:
+                lose_response[0] = False
+                raise TimeoutError("response lost after admission")
+            return admitted[idempotency_key]
+
+        def resume(old):
+            cursor = continuations.get(old["job_id"])
+            if cursor is not None:
+                return {**old["native_request"], "continuation_cursor": cursor}
+            return None
+
+        def scheduler():
+            return DailyScheduler(self.storage, "bucket", self.sink,
+                prepare_job=lambda **kwargs: {"cutoff": kwargs["cutoff"].isoformat(), "page_limit": 5},
+                admit_job=admit, job_state=lambda job: states[job], authorized=lambda: allowed[0],
+                enabled=lambda: True, clock=lambda: self.now, slot_seconds=600,
+                resume_job=resume, continue_pending=True)
+
+        def tick():
+            return scheduler().tick(tenant_id="tenant-a", project_id="project-a", product_id="product-a",
+                                    source_ids=["source-a"], grant_ids=["grant-a"], actor_id="collector")
+
+        first = tick()
+        states[first["job_id"]] = "succeeded"
+        continuations[first["job_id"]] = "sealed-cursor-1"
+        self.now += timedelta(minutes=1)
+        lose_response[0] = True
+        with self.assertRaises(TimeoutError):
+            tick()
+        # A restart reconciles the uncertain admission with the same key.
+        second = tick()
+        self.assertEqual(second["job_id"], "scan-2")
+        self.assertEqual(requests[-1][1], requests[-2][1])
+        self.assertEqual(len(admitted), 2)
+        self.assertEqual(tick(), second)
+        self.assertEqual(second["native_request"]["continuation_cursor"], "sealed-cursor-1")
+        states[second["job_id"]] = "succeeded"
+        continuations[second["job_id"]] = "sealed-cursor-2"
+        self.now += timedelta(minutes=1)
+        allowed[0] = False
+        with self.assertRaises(PermissionError):
+            tick()
+        self.assertEqual(len(admitted), 2)
+        allowed[0] = True
+        third = tick()
+        self.assertEqual(third["native_request"]["continuation_cursor"], "sealed-cursor-2")
+        self.assertEqual(third["native_request"]["cutoff"], first["native_request"]["cutoff"])
+        self.assertEqual(third["native_request"]["page_limit"], 5)
+        states[third["job_id"]] = "succeeded"
+        self.now = self.now.replace(minute=9)
+        self.assertEqual(tick(), third)
+        self.assertEqual(len(admitted), 3)
+        self.now = self.now.replace(minute=10)
+        fourth = tick()
+        self.assertEqual(len(admitted), 4)
+        self.assertNotIn("continuation_cursor", fourth["native_request"])
+
+    def test_continuous_missed_slot_can_recover_when_authority_returns(self):
+        from insights.datasets.scheduler import DailyScheduler
+        allowed, admissions = [True], []
+        def admitted(**request):
+            admissions.append(request)
+            return "recovered-job"
+        def tick():
+            return DailyScheduler(self.storage, "bucket", self.sink,
+                prepare_job=lambda **_: {"page_limit": 5}, admit_job=admitted,
+                job_state=lambda _: "running", authorized=lambda: allowed[0],
+                enabled=lambda: True, clock=lambda: self.now, slot_seconds=600,
+                resume_job=lambda _: None, continue_pending=True).tick(
+                    tenant_id="tenant-a", project_id="project-a", product_id="product-a",
+                    source_ids=["source-a"], grant_ids=["grant-a"], actor_id="collector")
+        def revoke_after_claim(key):
+            if key.endswith("active.json"):
+                allowed[0] = False
+        self.storage.after_put = revoke_after_claim
+        self.assertEqual(tick()["reason"], "revoked")
+        self.assertEqual(admissions, [])
+        self.storage.after_put = None
+        allowed[0] = True
+        self.assertEqual(tick()["state"], "missed")
+        self.now += timedelta(minutes=10)
+        self.assertEqual(tick()["job_id"], "recovered-job")
+        self.assertEqual(len(admissions), 1)
 
     def test_expired_service_publication_preserves_original_window(self):
         self.enabled = True

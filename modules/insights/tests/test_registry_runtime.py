@@ -170,6 +170,51 @@ class GatewayFixture:
 
 
 class RegistryRuntimeTests(unittest.TestCase):
+    def test_scoped_repository_grant_is_concurrent_and_rechecks_revocation(self):
+        from threading import Barrier
+        gateway = GatewayFixture()
+        gateway.bindings = [{"status": "healthy", "selection": {
+            "connection_ref": {"id": "repo-a"}, "native_id": "42"}}]
+        barrier = Barrier(2, timeout=2)
+
+        def together(request, timeout=30):
+            barrier.wait()
+            return gateway.open(request, timeout)
+
+        authority = runtime.GatewayAuthority("https://gateway.example", opener=together)
+        actor = {"org_id": TENANT, "user_id": "example-publisher"}
+        reference = {"record_type": "repository", "record_id": "42"}
+        self.assertTrue(authority.grant("accepted", actor, TENANT, PROJECT, PRODUCT, "repo-a", reference))
+        self.assertFalse(authority.grant("accepted", actor, TENANT, PROJECT, PRODUCT, "repo-a",
+                                         reference | {"record_id": "43"}))
+        gateway.granted = False
+        self.assertFalse(authority.grant("accepted", actor, TENANT, PROJECT, PRODUCT, "repo-a", reference))
+
+    def test_mixed_native_and_repository_grants_are_fresh_and_concurrent(self):
+        from threading import Barrier
+        gateway = GatewayFixture()
+        gateway.native_allowed = True
+        gateway.bindings = [{"status": "healthy", "selection": {"connection_ref": {"id": source}}}
+                            for source in ("repo-a", "repo-b")]
+        barrier = Barrier(2, timeout=2)
+
+        def together(request, timeout=30):
+            if urlsplit(request.full_url).path.endswith(("/bindings", "/native-lineage-authority")):
+                barrier.wait()
+            return gateway.open(request, timeout)
+
+        authority = runtime.GatewayAuthority("https://gateway.example", opener=together)
+        actor = {"org_id": TENANT, "user_id": "example-publisher"}
+        sources = ["adp.delivery", "repo-a", "repo-b"]
+        self.assertTrue(authority.grants("accepted", actor, TENANT, PROJECT, PRODUCT, sources))
+        self.assertEqual(sum(path.endswith("/bindings") for path in gateway.calls), 1)
+        authority.opener = gateway.open
+        gateway.native_allowed = False
+        self.assertFalse(authority.grants("accepted", actor, TENANT, PROJECT, PRODUCT, sources))
+        gateway.native_allowed = True
+        gateway.bindings.pop()
+        self.assertFalse(authority.grants("accepted", actor, TENANT, PROJECT, PRODUCT, sources))
+
     def test_native_lineage_requires_current_product_delegation(self):
         gateway = GatewayFixture()
         authority = runtime.GatewayAuthority("https://gateway.example", opener=gateway.open)

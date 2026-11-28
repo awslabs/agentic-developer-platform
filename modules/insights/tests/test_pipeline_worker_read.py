@@ -105,7 +105,7 @@ class WorkerReadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["native_id"] for item in response.json()["items"]], ["7", "8"])
         self.assertIsNotNone(response.json()["next_cursor"])
         self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(revoked.status_code, 404)
+        self.assertEqual(revoked.status_code, 404, revoked.text)
         self.assertNotIn("native_id", revoked.text)
         self.assertEqual(self.storage.writes, before)
 

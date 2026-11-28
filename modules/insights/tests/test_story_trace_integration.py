@@ -161,6 +161,17 @@ class StoryTraceIntegrationTest(unittest.TestCase):
         page["next_cursor"] = "continuation"
         self.assertGreater(len(normalize(page, tenant_id="tenant-a", project_id="project-a",
                                          source_connection_id="adp.delivery")), 0)
+        connection = {"provider": "gitlab", "instance": "https://gitlab.example", "project_id": 42}
+        page["items"][0]["payload"]["repository_connection"] = connection
+        records = normalize(page, tenant_id="tenant-a", project_id="project-a", source_connection_id="adp.delivery")
+        projected = next(record for record in records if record["record_type"] == "native_node")
+        self.assertEqual(projected["payload"]["repository_connection"], {
+            "provider": "gitlab", "instance": "https://gitlab.example", "provider_repository_id": 42})
+        self.assertEqual(connection["project_id"], 42)
+        connection["project_id"] = 99
+        with self.assertRaisesRegex(ValueError, "repository identity mismatch"):
+            normalize(page, tenant_id="tenant-a", project_id="project-a", source_connection_id="adp.delivery")
+        connection["project_id"] = 42
         page["complete"], page["next_cursor"] = True, None
         page["items"][0]["project_id"] = "foreign"
         with self.assertRaisesRegex(ValueError, "outside selected scope"):
@@ -177,7 +188,7 @@ class StoryTraceIntegrationTest(unittest.TestCase):
         self.client = TestClient(self.app, headers={"Authorization": "Bearer fixture-token"})
         native = FixtureSource()
         native.items[0]["payload"].update(issue_ref="3", provider_repository_id=42,
-            repository_connection={"provider": "github", "installation_id": 1})
+            repository_connection={"provider": "gitlab", "instance": "https://gitlab.example", "project_id": 42})
         for item in native.items:
             item["event_time"] = "2026-11-21T14:03:00Z"
         pages = (native.items[:1], native.items[1:])
