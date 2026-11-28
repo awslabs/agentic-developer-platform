@@ -66,6 +66,10 @@ export type DevBox = {
   desired_state?: string;
   machine_generation: number;
   lease_expires_at?: string | null;
+  lease_mode?: 'fixed' | 'inactivity';
+  inactivity_shutdown_at?: string | null;
+  lease_renewal_state?: 'pending' | 'refused' | null;
+  lease_renewal_reason?: string | null;
   /** "image" (baked AMI) or "user-data" (installed at first boot) — #8055. */
   crew_bootstrap?: 'image' | 'user-data' | string;
   /** Controller-verified Crew readiness when the desktop read carries it (#8056). */
