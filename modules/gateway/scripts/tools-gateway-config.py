@@ -12,7 +12,15 @@ PARAMETERS = {
     "ADP_TOOLS_FACADE_ROLE_ARN": "caller-role-arn",
     "ADP_TOOLS_ASSERTION_KEY_ARN": "assertion-signing-key-arn",
 }
+RECONCILER = "ADP_TOOLS_RECONCILER_ROLE_ARN"
+VARIABLES = (*PARAMETERS, RECONCILER)
 PREPARED = "adp.io/tools-prepared"
+
+
+def reconciler_role(account, environment):
+    # platform/infra.tools_reconciler_irsa_role_arn owns this canonical role.
+    # No new role, IAM grant or fourth published SSM parameter is introduced.
+    return f"arn:aws:iam::{account}:role/adp-{environment}-role-tools-reconciler"
 
 
 def validate(values, account, region, environment, *, prepared=False):
@@ -25,6 +33,8 @@ def validate(values, account, region, environment, *, prepared=False):
     if prepared and (values["ADP_TOOLS_GATEWAY_ROLE_ARN"] != f"arn:aws:iam::{account}:role/adp-tools-{environment}-gateway"
                      or values["ADP_TOOLS_FACADE_ROLE_ARN"] != f"arn:aws:iam::{account}:role/adp-{environment}-role-tools-facade"):
         raise ValueError("Prepared Tools roles belong to another installation")
+    if RECONCILER in values and values[RECONCILER] != reconciler_role(account, environment):
+        raise ValueError("Tools cleanup role differs from the installed core identity")
     return values
 
 
@@ -53,10 +63,13 @@ def identity(value, kind, name):
 
 def configured(current):
     if current is None:
-        return dict.fromkeys(PARAMETERS, "")
+        return dict.fromkeys(VARIABLES, "")
     identity(current, "ConfigMap", "bedrockgateway-config")
     data = current.get("data", {})
     values = {key: data.get(key, "") for key in PARAMETERS}
+    # Preserve absence separately from an explicitly cleared cleanup binding.
+    if RECONCILER in data:
+        values[RECONCILER] = data[RECONCILER]
     if any(not isinstance(value, str) for value in values.values()):
         raise ValueError("Tools gateway configuration is malformed")
     return values
@@ -69,11 +82,15 @@ def prepared(values, deployment, account, region, environment):
     identity(deployment, "Deployment", "bedrockgateway")
     # This is the existing installer.runtime() restart marker, including its final
     # newline. It preserves that installation; it is not qualified release metadata.
-    encoded = (json.dumps(values, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    legacy = {key: values[key] for key in PARAMETERS}
+    complete = {**legacy, RECONCILER: reconciler_role(account, environment)}
+    candidates = [legacy, complete] if RECONCILER in values else [legacy]
+    hashes = {hashlib.sha256((json.dumps(candidate, sort_keys=True, separators=(",", ":")) + "\n").encode()).hexdigest()
+              for candidate in candidates}
     marker = deployment.get("spec", {}).get("template", {}).get("metadata", {}).get("annotations", {}).get(PREPARED)
-    if marker != hashlib.sha256(encoded).hexdigest():
+    if marker not in hashes:
         raise ValueError("Tools bindings do not match the prepared installation")
-    return values
+    return complete
 
 
 def read_command(*args, absent=False, missing_parameter=False):
@@ -111,13 +128,13 @@ def resolve(account, region, environment):
     response = read_parameters(region, environment)
     values = published(response, account, region, environment)
     if values is not None:
-        return values
+        return {**values, RECONCILER: reconciler_role(account, environment)}
     current = read_command("kubectl", "get", "configmap", "bedrockgateway-config", "-n", "adp-gateway",
                            "--ignore-not-found", "-o", "json", absent=True)
     values = configured(current)
     if not any(values.values()):
         # Missing or explicitly cleared configuration stays off, including after cleanup.
-        return values
+        return dict.fromkeys(VARIABLES, "")
     deployment = read_command("kubectl", "get", "deployment", "bedrockgateway", "-n", "adp-gateway",
                               "--ignore-not-found", "-o", "json", absent=True)
     return prepared(values, deployment, account, region, environment)
@@ -134,7 +151,7 @@ def main():
         raise SystemExit("Invalid Tools deployment target")
     try:
         values = resolve(args.account, args.region, args.environment)
-        print(" ".join(values[key] for key in PARAMETERS))
+        print(" ".join(values[key] for key in VARIABLES))
     except (ValueError, TypeError, KeyError, AttributeError, OSError, subprocess.TimeoutExpired):
         raise SystemExit("Cannot resolve complete published or prepared Tools bindings; deployment refused") from None
 

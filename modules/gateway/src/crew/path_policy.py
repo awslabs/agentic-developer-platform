@@ -8,6 +8,21 @@ from fastapi import HTTPException
 _DENIED_PREFIXES = ("/api/token", "/api/instances", "/api/auth/mobile-link", "/crew")
 
 
+def is_disabled_instances_read(scope: dict) -> bool:
+    """Pinned Crew's exact capability read, answered locally after normal owner/host gates.
+
+    This is never permission to forward an instance route. Encodings, aliases,
+    queries, mutations and WebSocket upgrades retain the ordinary path denial.
+    """
+    return (
+        scope.get("type") == "http"
+        and scope.get("method") == "GET"
+        and scope.get("path") == "/api/instances"
+        and scope.get("raw_path") == b"/api/instances"
+        and scope.get("query_string", b"") == b""
+    )
+
+
 def require_dashboard_path(scope: dict) -> None:
     try:
         raw = scope.get("raw_path", scope["path"].encode("utf-8"))

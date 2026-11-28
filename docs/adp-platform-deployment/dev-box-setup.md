@@ -114,9 +114,16 @@ states remain `<env>/modules/dev-box-platform/terraform.tfstate` and
 normal destructive-change checks.
 
 The stage builds the bundle and Crew AMI using `release-crew-image.sh --pin`
-when no image/profile is published. It verifies the resulting profile and AMI
-tags before the foundation runs. Subsequent runs verify and reuse an existing
-Crew AMI; deliberate rebuilds remain `deploy-dev-box.sh --build-image`. Existing
+when no image/profile is published or the committed guest build inputs change.
+Normal full updates automatically deliver changes to guest helpers, Crew runtime,
+clients, CLI, assets and build pins. A verified AMI with the same guest inputs is
+reused across unrelated gateway changes. Both builds verify the complete committed
+source archive, and the AMI records its guest source fingerprint. Legacy images
+without that fingerprint are reused only when their recorded source is available
+and proves the same inputs; otherwise they are rebuilt. Ownership or release-pin
+mismatches stop the stage before the foundation runs.
+
+Deliberate rebuilds remain `deploy-dev-box.sh --build-image`. Existing
 `user-data` deployments retain their persisted mode and pinned-bundle path when
 the JSON is rendered again. The config renderer leaves bootstrap mode omitted;
 the stage uses the live SSM selection and defaults to image only when absent.

@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from image_source_fixtures import SOURCE, source_tree
+
 IMAGE_DIR = Path(__file__).resolve().parents[1] / "image"
 SPEC = importlib.util.spec_from_file_location(
     "dev_box_image_template", IMAGE_DIR / "render_template.py"
@@ -267,8 +269,8 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
         "/tmp/adp-crew.tar.gz",
     ):
         assert forbidden not in source.lower()
-    # Eight root-only helpers plus profile.json travel through the tunnel; the bundle does not.
-    assert source.count('provisioner "file"') == 8
+    # Guest helpers, image sealer and profile travel through the tunnel; the bundle does not.
+    assert source.count('provisioner "file"') == 9
     assert "crew.tar.gz" not in "".join(
         re.findall(r'provisioner "file" \{[^}]*\}', source)
     )
@@ -334,7 +336,7 @@ def test_image_buildspec_uses_authenticated_caller_and_exact_image_root():
     build = spec["phases"]["build"]["commands"][0]
     assert 'export PKR_VAR_environment="$ENVIRONMENT"' in build
     caller = "PKR_VAR_build_caller=$(aws sts get-caller-identity --query UserId --output text)"
-    assert build.index(caller) < build.index("packer build")
+    assert build.index(caller) < build.index("python3 ./run_packer.py")
     assert "export PKR_VAR_build_caller" in build
     for source_ami, template in (("$SOURCE_AMI", "base.pkr.hcl"), ("$BASE_AMI", "crew.pkr.hcl")):
         lookup = f'--image-ids "{source_ami}" --query \'Images[0].RootDeviceName\''
@@ -351,8 +353,7 @@ def test_buildspec_binds_both_builds_to_sts_and_stops_on_root_lookup_failure(tmp
 
     import yaml
 
-    image = tmp_path / "modules/user-services/dev-box/image"
-    image.mkdir(parents=True)
+    source_tree(tmp_path)
     tools = tmp_path / "bin"
     tools.mkdir()
     (tools / "aws").write_text(textwrap.dedent('''\
@@ -394,6 +395,7 @@ def test_buildspec_binds_both_builds_to_sts_and_stops_on_root_lookup_failure(tmp
         "CODEBUILD_SRC_DIR": str(tmp_path),
         "ENVIRONMENT": "example",
         "ADP_SOURCE_SHA": "a" * 40,
+        "ADP_DEV_BOX_GUEST_SOURCE_SHA256": SOURCE.directory_fingerprint(tmp_path),
         "REGION": "us-east-1",
         "SUBNET_ID": "subnet-11111111111111111",
         "BUILD_INSTANCE_PROFILE": "example-build",

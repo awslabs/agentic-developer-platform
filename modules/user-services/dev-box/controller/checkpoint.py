@@ -10,7 +10,8 @@ a ``DevBoxEvent`` on the stop operation:
 * ``pre_stop_checkpoint_verified`` / ``_unchanged`` — the owner's latest verified checkpoint now
   covers the home as it was at the stop (or already did);
 * ``pre_stop_checkpoint_failed`` — the host refused, timed out or could not be reached;
-* ``pre_stop_checkpoint_skipped`` — a Crew box that never reached ``crew_ready`` (nothing to save).
+* ``pre_stop_checkpoint_skipped`` — a Crew box that never reached ``crew_ready`` (nothing to save),
+  or the host's current bootstrap explicitly disabled optional checkpoint storage.
 
 The stop proceeds in every case (fail-open): the retained workspace disk still holds the home,
 the periodic timer's last checkpoint remains the recovery point, and a stop that could never
@@ -63,6 +64,8 @@ def pre_stop_outcome(result):
     except ValueError:
         return "failed"
     status = verdict.get("status") if isinstance(verdict, dict) else None
+    if verdict == {"status": "skipped", "mode": "final", "reason": "crew_checkpoints_disabled"}:
+        return "skipped"
     return status if status in ("verified", "unchanged") else "failed"
 
 
@@ -197,4 +200,4 @@ async def _run_final_capture(ssm, instance_id, lease):
             (result.get("StandardOutputContent") or "")[-200:], (result.get("StandardErrorContent") or "")[-400:],
         )
         return outcome, refusal_detail(result)
-    return outcome, None
+    return outcome, "Crew checkpoints are disabled for this deployment" if outcome == "skipped" else None

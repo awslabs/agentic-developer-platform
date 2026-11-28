@@ -3,6 +3,15 @@ kind: CronJob
 metadata:
   name: tools-facade-reconciler
   namespace: adp-gateway
+  annotations:
+    cloudwatch.aws.amazon.com/auto-annotate-java: "false"
+    cloudwatch.aws.amazon.com/auto-annotate-python: "false"
+    cloudwatch.aws.amazon.com/auto-annotate-dotnet: "false"
+    cloudwatch.aws.amazon.com/auto-annotate-nodejs: "false"
+    instrumentation.opentelemetry.io/inject-java: "false"
+    instrumentation.opentelemetry.io/inject-python: "false"
+    instrumentation.opentelemetry.io/inject-dotnet: "false"
+    instrumentation.opentelemetry.io/inject-nodejs: "false"
 spec:
   schedule: "* * * * *"
   concurrencyPolicy: Forbid
@@ -12,6 +21,17 @@ spec:
       activeDeadlineSeconds: 50
       backoffLimit: 0
       template:
+        metadata:
+          # Match the facade runtime opt-out for restricted PodSecurity.
+          annotations:
+            cloudwatch.aws.amazon.com/auto-annotate-java: "false"
+            cloudwatch.aws.amazon.com/auto-annotate-python: "false"
+            cloudwatch.aws.amazon.com/auto-annotate-dotnet: "false"
+            cloudwatch.aws.amazon.com/auto-annotate-nodejs: "false"
+            instrumentation.opentelemetry.io/inject-java: "false"
+            instrumentation.opentelemetry.io/inject-python: "false"
+            instrumentation.opentelemetry.io/inject-dotnet: "false"
+            instrumentation.opentelemetry.io/inject-nodejs: "false"
         spec:
           restartPolicy: Never
           serviceAccountName: tools-facade-reconciler

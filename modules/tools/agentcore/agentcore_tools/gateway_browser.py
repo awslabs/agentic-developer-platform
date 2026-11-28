@@ -13,6 +13,7 @@ from adp_tools.storage import serialize
 from fastapi import HTTPException
 
 from agentcore_tools.gateway_search import _json
+from agentcore_tools.browser_runtime.errors import BrowserBrokerError
 from agentcore_tools.url_contract import checked_url
 
 
@@ -160,6 +161,59 @@ class GatewayBrowser:
         ])
         return True
 
+    def fail_unattempted_start(self, arguments, claims, session):
+        """Retain a trusted local failure only in its still-running original claim.
+
+        The local dispatch marker stays intact. Old unknown claims cannot be
+        certified by a later failure, missing provider identity or elapsed time.
+        """
+        execution, request = arguments["execution_id"], arguments["request_id"]
+        partition = self._partition(claims, execution)
+        binding = {":execution": execution, ":request": request,
+                   ":generation": session["generation"], ":deadline": session["deadline_at"],
+                   ":proof": "provider_start_unattempted"}
+        self._transact([
+            {"Update": {"TableName": self.table.name, "Key": self._key(partition, "OP#" + request),
+                "UpdateExpression": "SET #state = :failed, #result = :result, cleanup_proof = :proof",
+                "ConditionExpression": ("#state = :running AND #operation = :start AND provider_dispatch = :sent "
+                    "AND digest = :digest AND receipt_id = :receipt AND request_id = :request "
+                    "AND execution_id = :execution AND generation = :generation "
+                    "AND execution_deadline_at = :deadline AND provider_deadline_at = :deadline "
+                    "AND attribute_not_exists(provider_id) AND attribute_not_exists(provider_token) "
+                    "AND attribute_not_exists(cleanup_proof)"),
+                "ExpressionAttributeNames": {"#state": "state", "#operation": "operation", "#result": "result"},
+                "ExpressionAttributeValues": {**binding, ":running": "running", ":failed": "failed",
+                    ":start": "start", ":sent": "sent", ":digest": self._digest("start", arguments, claims),
+                    ":receipt": claims["receipt_id"],
+                    ":result": {"status": "failed", "reason": "browser_start_unattempted"}}}},
+            {"Update": {"TableName": self.table.name, "Key": self._key(partition, "SESSION"),
+                "UpdateExpression": ("SET #state = :closed, cleanup_status = :confirmed, cleanup_proof = :proof "
+                                     "REMOVE cleanup_partition, next_cleanup_at"),
+                "ConditionExpression": ("#state IN (:starting, :closing) AND start_id = :request "
+                    "AND execution_id = :execution AND generation = :generation AND deadline_at = :deadline "
+                    "AND attribute_not_exists(provider_id) AND attribute_not_exists(provider_token) "
+                    "AND attribute_not_exists(cleanup_proof)"),
+                "ExpressionAttributeNames": {"#state": "state"},
+                "ExpressionAttributeValues": {**binding, ":starting": "starting", ":closing": "closing",
+                    ":closed": "closed", ":confirmed": "confirmed"}}},
+        ])
+
+    def _closed_unattempted_start(self, partition, session):
+        if (session.get("state") != "closed" or session.get("cleanup_status") != "confirmed"
+                or session.get("cleanup_proof") != "provider_start_unattempted"
+                or not session.get("start_id") or "provider_id" in session or "provider_token" in session):
+            return False
+        start = self._read(partition, "OP#" + session["start_id"])
+        return bool(start and start.get("state") == "failed" and start.get("operation") == "start"
+            and start.get("provider_dispatch") == "sent"
+            and start.get("cleanup_proof") == "provider_start_unattempted"
+            and "provider_id" not in start and "provider_token" not in start
+            and start.get("request_id") == session["start_id"]
+            and start.get("execution_id") == session["execution_id"]
+            and start.get("generation") == session["generation"]
+            and start.get("execution_deadline_at") == session["deadline_at"]
+            and start.get("provider_deadline_at") == session["deadline_at"])
+
     def execution_close(self, arguments, claims, revalidate):
         if revalidate() != (claims, arguments, "browser", "execution_close"):
             raise HTTPException(403, "Browser authority changed")
@@ -170,6 +224,10 @@ class GatewayBrowser:
             session = self._read(partition, "SESSION")
             if not session or session.get("execution_id") != execution_id:
                 raise HTTPException(404, "Browser session unavailable")
+            if self._closed_unattempted_start(partition, session):
+                return {"execution_id": execution_id, "status": "confirmed",
+                        "termination_confirmed": True, "provider_status": "NOT_STARTED",
+                        "cleanup_proof": "provider_start_unattempted"}
             if session["state"] in {"active", "starting"}:
                 try:
                     self.table.update_item(Key=key,
@@ -467,11 +525,28 @@ class GatewayBrowserConsumer:
                 ExpressionAttributeNames={"#state": "state", "#result": "result"},
                 ExpressionAttributeValues={":confirmed": "confirmed", ":running": "running",
                                            ":digest": row["digest"], ":result": result})
-        except Exception:
-            self.browser.table.update_item(Key=key, UpdateExpression="SET #state = :unknown",
-                ConditionExpression="#state = :running",
-                ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={":unknown": "unknown", ":running": "running"})
+        except Exception as error:
+            if (operation == "start" and isinstance(error, BrowserBrokerError)
+                    and error.browser_start_unattempted is True
+                    and (error.cleanup is None or isinstance(error.cleanup, dict)
+                         and error.cleanup.get("session_id") is None
+                         and error.cleanup.get("session_open") is not True)):
+                try:
+                    self.browser.fail_unattempted_start(arguments, claims, session)
+                except (ClientError, BotoCoreError):
+                    # A lost write response is not proof that the transaction
+                    # committed. Its original durable state decides recovery.
+                    pass
+                else:
+                    return
+            try:
+                self.browser.table.update_item(Key=key, UpdateExpression="SET #state = :unknown",
+                    ConditionExpression="#state = :running",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":unknown": "unknown", ":running": "running"})
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
 
 
 class GatewayBrowserProvider:

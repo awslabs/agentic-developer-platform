@@ -10,6 +10,98 @@ import pytest
 ROOT = Path(__file__).resolve().parents[4]
 
 
+@pytest.mark.parametrize("failure", ["import", "driver", "before_start", "start_call", "after_start"])
+def test_worker_no_start_proof_tracks_the_sdk_boundary(monkeypatch, failure):
+    import io
+    import json
+    from types import ModuleType
+    from agentcore_tools.browser_runtime import isolated_browser, case_capture, investigation_browser, native_browser
+
+    starts = []
+
+    def fail():
+        error = RuntimeError("injected runtime failure")
+        # A provider exception's annotation must never override the SDK-call fence.
+        error.browser_start_unattempted = True
+        raise error
+
+    class Driver:
+        def __enter__(self):
+            if failure == "driver":
+                fail()
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    class Client:
+        def start(self):
+            starts.append(True)
+            if failure == "start_call":
+                fail()
+            return "provider-session"
+
+    def open_browser(url, driver, *, client_factory):
+        if failure == "before_start":
+            fail()
+        client_factory().start()
+        fail()
+
+    def record(payload, driver, *, opener):
+        return opener(payload["url"], driver)
+
+    def investigate(payload, driver, *, recorder_factory, **kwargs):
+        return recorder_factory(payload, driver)
+
+    for name, attribute, value in [("playwright.sync_api", "sync_playwright", Driver),
+                                   ("bedrock_agentcore.tools.browser_client", "BrowserClient", Client)]:
+        module = ModuleType(name)
+        setattr(module, attribute, value)
+        monkeypatch.setitem(sys.modules, name, module)
+    if failure == "import":
+        monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
+    monkeypatch.setattr(native_browser, "open_native_browser", open_browser)
+    monkeypatch.setattr(case_capture, "recorded_browser", record)
+    monkeypatch.setattr(investigation_browser, "BrowserInvestigation", investigate)
+    output = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"payload": {"url": "https://example.com"}}) + "\n"))
+    monkeypatch.setattr(sys, "stdout", output)
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    monkeypatch.setattr(sys, "argv", ["worker", "--native"])
+    isolated_browser.worker()
+    events = [json.loads(line) for line in output.getvalue().splitlines()]
+    error = next(event for event in events if event["event"] == "error")
+    unattempted = failure in {"import", "driver", "before_start"}
+    assert error["browser_start_unattempted"] is unattempted
+    assert len(starts) == (0 if unattempted else 1)
+    assert [event["session_id"] for event in events if event["event"] == "session"] == (
+        ["provider-session"] if failure == "after_start" else [])
+
+
+@pytest.mark.parametrize("session_seen", [False, True])
+def test_supervisor_preserves_only_noncontradictory_private_no_start_proof(session_seen):
+    from agentcore_tools.browser_runtime.isolated_browser import ProcessActor
+    from agentcore_tools.browser_runtime.investigation_browser import InvestigationError
+
+    script = """import json,sys
+sys.stdin.readline()
+if SESSION:
+    print(json.dumps({"event":"session","session_id":"provider-session"}), flush=True)
+print(json.dumps({"event":"error","message":"driver failed","browser_start_unattempted":True}), flush=True)
+""".replace("SESSION", repr(session_seen))
+    stopped = []
+    actor = ProcessActor({}, None, lambda _: None,
+                         command=[sys.executable, "-c", script],
+                         stop=lambda sid: stopped.append(sid) or False, startup_seconds=3)
+    try:
+        with pytest.raises(InvestigationError) as failure:
+            actor.initial()
+        assert failure.value.browser_start_unattempted is (not session_seen)
+        assert stopped == (["provider-session"] if session_seen else [])
+    finally:
+        actor.abort()
+
+
 def test_native_consumer_launches_playwright_and_navigates_inert_https_fixture(tmp_path):
     import time
     from functools import partial

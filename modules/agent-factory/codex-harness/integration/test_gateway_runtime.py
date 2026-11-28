@@ -45,6 +45,7 @@ from src.tasks.dynamo_read_store import DynamoTaskReadStore
 from src.tasks.task_commands import TaskCommands
 
 from tests.agentauth.test_task_model import Price
+from tests.agentauth.test_task_runtime import runtime as credential_runtime  # noqa: F401
 from tests.tasks import test_store as storage
 from tests.tasks.test_store import client  # noqa: F401
 from tests.tasks.test_store import concurrent_store as store  # noqa: F401
@@ -143,8 +144,10 @@ def sdk_otel_collector(request, monkeypatch):
     ],
 )
 def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch, request, scenario, caplog):
+    clock_offset = timedelta()
+
     def now():
-        return datetime.now(UTC)
+        return datetime.now(UTC) + clock_offset
 
     store._clock = now
     missing_milestones = scenario == "tools_developer_board_milestones"
@@ -1116,6 +1119,26 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             reads=reads, policy=policy, events=events, workflow=workflow, admission_budget=admission_budget,
             asynchronous=scenario != "tools_developer_board_legacy",
         )
+    renewed_control_headers = []
+    if scenario == "tools_developer_board":
+        import botocore.auth
+
+        sign = botocore.auth.SigV4Auth.add_auth
+
+        def renew_after_header_capture(signer, outgoing):
+            nonlocal clock_offset
+            if outgoing.url.endswith("/task/control") and not renewed_control_headers:
+                # Force the production ordering: control already captured its
+                # header while a provider request renews the same run's token.
+                renewed_control_headers.append(False)
+                captured = outgoing.headers["X-Adp-Run-Credential"]
+                clock_offset += timedelta(seconds=2)
+                gateway.bootstrap(gateway._bootstrap_body)
+                assert captured != gateway._run_credential
+                renewed_control_headers[0] = True
+            return sign(signer, outgoing)
+
+        monkeypatch.setattr(botocore.auth.SigV4Auth, "add_auth", renew_after_header_capture)
     monkeypatch.setattr(
         "lib.task_host.workload_identity", lambda: {"pod_uid": pod.uid, "namespace": pod.namespace}
     )
@@ -1139,6 +1162,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             heartbeat=worker.FakeHeartbeat(events),
             acknowledge=lambda: events.append("ack"),
         )
+        if scenario == "tools_developer_board":
+            assert renewed_control_headers == [True]
     except Exception:
         if board_mode:
             print(json.dumps({"events": events, "model_requests": len(model_requests), "tool_results": len(workflow.get("artifact_reads", []))}))
@@ -1331,3 +1356,90 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         assert "Also inspect the retry configuration." in json.dumps(model_requests[1])
     assert "ack" in events
     assert not list((tmp_path / "work").iterdir())
+
+
+@pytest.fixture
+def credential_delivery(credential_runtime):
+    from board_http_fixture import RequestCredentialIdentity
+
+    runtime, pod, body, delivery = credential_runtime
+    initial = runtime.bootstrap(body=body, pod=pod, delivery=delivery)
+    captured = initial["run_credential"]
+    identity = runtime.authenticate(credential=captured, pod=pod, require_attempt=False)
+    runtime.register_attempt(identity=identity, body={
+        "task_id": identity.task_id, "invocation_id": identity.invocation_id,
+        "generation": identity.generation, "runtime_attempt_id": str(uuid.uuid4()),
+    })
+    captured_at = runtime.clock()
+    runtime.clock = lambda: captured_at + timedelta(seconds=2)
+    renewed = runtime.bootstrap(body=body, pod=pod, delivery=delivery)["run_credential"]
+    assert captured != renewed
+    gateway = SimpleNamespace(_run_credential=renewed)
+    gateway.identity = lambda require_attempt=True: runtime.authenticate(
+        credential=gateway._run_credential, pod=pod, require_attempt=require_attempt
+    )
+    request_identity = RequestCredentialIdentity(gateway, runtime, pod)
+    gateway.identity = request_identity
+    return runtime, pod, gateway, request_identity, captured
+
+
+def test_http_fixture_authenticates_header_captured_before_renewal(credential_delivery):
+    runtime, pod, gateway, request_identity, captured = credential_delivery
+    expected = runtime.authenticate(credential=captured, pod=pod)
+    with request_identity.bind(captured):
+        assert gateway.identity() == expected
+    assert gateway.identity() == expected
+
+
+@pytest.mark.parametrize("wire_case", ["tampered", "wrong_invocation", "expired", "missing", "empty"])
+def test_http_fixture_rejects_invalid_wire_token_despite_valid_cache(credential_delivery, wire_case):
+    from src.agentauth.bootstrap import BootstrapRefusedError
+    from src.agentauth.run_credential import CredentialError, mint_credential, verify_credential
+
+    runtime, pod, gateway, request_identity, captured = credential_delivery
+    expected = gateway.identity()
+    if wire_case == "tampered":
+        prefix, mac = captured.rsplit(".", 1)
+        supplied = prefix + "." + ("A" if mac[0] != "A" else "B") + mac[1:]
+    elif wire_case in {"wrong_invocation", "expired"}:
+        claims = verify_credential(captured, now=runtime.clock(), env=runtime.env)
+        supplied = mint_credential(
+            invocation_id=str(uuid.uuid4()) if wire_case == "wrong_invocation" else claims.invocation_id,
+            attempt=claims.attempt, tenant_id=claims.tenant_id, credential_epoch=claims.credential_epoch,
+            now=runtime.clock() - timedelta(seconds=5) if wire_case == "expired" else runtime.clock(),
+            ttl_seconds=1 if wire_case == "expired" else 60, env=runtime.env,
+        )
+    else:
+        supplied = None if wire_case == "missing" else ""
+    with pytest.raises((CredentialError, BootstrapRefusedError)):
+        with request_identity.bind(supplied):
+            gateway.identity()
+    assert gateway.identity() == expected
+
+
+def test_http_fixture_request_identities_are_thread_local(credential_delivery):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from src.agentauth.run_credential import CredentialError
+
+    _, _, gateway, request_identity, captured = credential_delivery
+    expected = gateway.identity()
+    ready = Barrier(2)
+
+    def valid_request():
+        with request_identity.bind(captured):
+            ready.wait(timeout=5)
+            assert gateway.identity() == expected
+
+    def invalid_request():
+        with request_identity.bind(None):
+            ready.wait(timeout=5)
+            with pytest.raises(CredentialError):
+                gateway.identity()
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        valid = threads.submit(valid_request)
+        invalid = threads.submit(invalid_request)
+        valid.result(timeout=10)
+        invalid.result(timeout=10)
+    assert gateway.identity() == expected

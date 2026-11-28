@@ -18,11 +18,11 @@
       "openai.gpt-6.1-terra": "008fcfc6646f67edac5dd983f8bd08b557d1c10e9ae6c8cb5befb1e43d33c69c"
     },
     "agent-codex-pm": {
-      "openai.gpt-6-astra": "bc8a20e8f4f2cbd9ee7a2b8feb054cb42ae03c2c1f3e993fe78c1e8c5b008ea9",
-      "openai.gpt-6-sol": "6505ad346e92fefce7ca22d5395dfdf5cde2ddae249215973ae672542931b72b",
-      "openai.gpt-6-luna": "74e370c7ced264089af04c81a1f150271c17995729be3bcf23594c9d1afd3aaf",
-      "openai.gpt-6.1-sol": "5b18517ca7c6108145266b69f1ef9890f4f121ed54a6920eb2e69dc3839d3daa",
-      "openai.gpt-6.1-terra": "44c91761e5ed39d737fc1d6bea4bd0578752505653c66243be3585d3ca7aceea"
+      "openai.gpt-6-astra": "0844ee44a861e97db9678878e07eecc0ea5fb30550f35863f28fcf656c403163",
+      "openai.gpt-6-sol": "30cdf228e585ef7bf63aabe0f8d0517a9d9e63c1cbb542a457ba7b84fe049ad4",
+      "openai.gpt-6-luna": "a62df5018dcda72d35e1b4f4a99ac71d86d08f6f43a21d033b37349de3dc72b5",
+      "openai.gpt-6.1-sol": "f1a42d668c2e049eca165a6636a7b0cdee82e671b3d2aae81489bfc4422ecc27",
+      "openai.gpt-6.1-terra": "2c75bedf97d06543c364252bb7f2e854566a191249de61659e49aa662ff3087a"
     },
     "agent-codex-intent-refinement": {
       "openai.gpt-6-astra": "dfc32c8f0231d94d24d85998771d1bcba69d28f9a48f137168166813f8614bee",

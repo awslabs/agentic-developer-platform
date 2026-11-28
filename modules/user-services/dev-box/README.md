@@ -782,7 +782,17 @@ configured without an origin as before.
 The retained disk protects the Crew home against stop/start and Replace, not against
 losing the volume, releasing the box or moving to another zone or account. The host
 therefore publishes **verified S3 checkpoints** of its home through the same system the
-crew pods use (#7202), with nothing but its instance role:
+crew pods use (#7202), with nothing but its instance role, when checkpoint storage is enabled:
+
+Checkpoint storage is optional and defaults off (`crew_checkpoints_enabled = false` in the
+gateway module). The verified host bootstrap carries the gateway's explicit setting in a
+response header and publishes `/run/adp/crew-checkpoints.json`, bound to the current run and
+generation. A disabled host starts Crew without the periodic timer or shutdown capture service;
+a controller-requested final capture returns `skipped` before reading the home, stopping Crew
+or using the network. Context backups displays **disabled**, retaining previous checkpoint and
+failure history. A missing or invalid configuration receipt, or a failed capture when enabled,
+remains a failure. Deploy the gateway before a guest image that requires this setting; older
+guests keep their existing restore response contract.
 
 * **What.** `image/checkpoint_crew_host.py` captures the allowlisted home with
   `crew_checkpoint.capture` (memory databases through SQLite online backup, every other
@@ -794,7 +804,7 @@ crew pods use (#7202), with nothing but its instance role:
   days (2026-11-06 → 11-10, 33 consecutive `pre_stop_checkpoint_failed`). The rest of
   `.codex` (config, settings, history, sessions) is owner state and is still archived.
 * **When.** `adp-crew-checkpoint.timer` runs a background (non-quiesced) capture every
-  15 minutes while the host is ready; an unchanged inventory uploads nothing (the last
+  15 minutes while the host is ready and checkpoints are enabled; an unchanged inventory uploads nothing (the last
   verified files digest is remembered root-only in `/mnt/crew/.adp-host/checkpoint.json`).
   Before a stop the controller runs the **final** capture over SSM
   (`controller/checkpoint.py`: `--mode final` stops the Crew units first, so the manifest
@@ -819,7 +829,7 @@ crew pods use (#7202), with nothing but its instance role:
   no longer silent. The controller stores the host's own refusal on the event
   (`dev_box_events.detail`, e.g. `CheckpointRefused: Crew home exceeds the checkpoint size
   bound`), `GET /cloud-desktops` reports `crew_checkpoint` for every Crew box (state
-  `healthy` / `failing` / `stale` / `never`, the last verified capture, the refusal reason and
+  `disabled` / `healthy` / `failing` / `stale` / `never`, the last verified capture, the refusal reason and
   the length of the current failure run; `src/cloud_desktop/checkpoint_health.py`), and the
   owner's Dev Box page says it in words on the Context backups panel. The 15-minute timer's
   refusals never reach the control plane at all, so they surface as `stale`: a running box

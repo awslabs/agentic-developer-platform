@@ -31,6 +31,7 @@ from src.shared.models.onboarding import TenantMembership
 
 from controller.cleanup import reap_orphaned_snapshots, reconcile_release, retire_superseded_instances
 from controller.identity import (
+    HOST_RUN_ACTIVATION_PENDING,
     reconcile_enrollment,
     reconcile_expired_enrollment,
     reconcile_expired_host_key,
@@ -714,7 +715,13 @@ async def scan_once(
                         .where(
                             DevBox.deployment_id == deployment_id,
                             DevBox.profile == "crew",
-                            DevBox.auth_readiness == "pending",
+                            or_(
+                                DevBox.auth_readiness == "pending",
+                                and_(
+                                    DevBox.auth_readiness == "ready",
+                                    DevBoxInstance.error_class == HOST_RUN_ACTIVATION_PENDING,
+                                ),
+                            ),
                             DevBox.status == "running",
                             DevBox.desired_state == "running",
                             DevBox.machine_generation

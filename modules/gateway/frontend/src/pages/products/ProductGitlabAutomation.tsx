@@ -4,9 +4,13 @@ import { Button } from '@/components/ui';
 import { getModelCatalogue, getPreferences } from '@/services/personaModelsSelf';
 
 const personas = [
-  ['developer', 'Developer'], ['reviewer', 'Reviewer'], ['architect', 'Architect'],
-  ['product', 'Product'], ['pm', 'PM'], ['intent-refinement', 'Intent Refinement'],
-  ['aidlc', 'AI-DLC'],
+  ['developer', 'Developer', '@agent-codex-developer'],
+  ['reviewer', 'Reviewer', '@agent-codex-reviewer'],
+  ['architect', 'Architect', '@agent-codex-architect'],
+  ['product', 'Product', '@agent-codex-product'],
+  ['pm', 'PM', '@agent-codex-pm'],
+  ['intent-refinement', 'Intent Refinement', '@agent-codex-intent-refinement'],
+  ['aidlc', 'AI-DLC', '@agent-aidlc'],
 ] as const;
 
 const personaId = (key: string) => key === 'aidlc' ? key : `agent-codex-${key}`;
@@ -98,16 +102,16 @@ export default function ProductGitlabAutomation({ productId }: { productId: stri
 
   if (!config?.available) return error ? <p role="alert">{error}</p> : null;
   return <div className="space-y-3" aria-label="GitLab agents">
-    <p>This Product’s GitLab repositories are connected to agents automatically. Once your agent models are ready, mention an allowed agent in an issue to start work.</p>
+    <p>This Product’s GitLab repositories are connected to agents automatically. Once your agent models are ready, use an allowed mention below in a GitLab issue or issue comment to start work. For a review, mention Reviewer in a merge request comment.</p>
     <p className="product-muted">New repositories use this Product’s Base project. Existing project mappings are preserved.</p>
     <fieldset disabled={busy} className="flex flex-wrap gap-3">
       <legend>Allowed agents</legend>
-      {personas.map(([key, label]) => {
+      {personas.map(([key, label, mention]) => {
         const id = personaId(key);
         return <label key={id} className="flex items-center gap-2">
-          <input type="checkbox" checked={selected.includes(id)} onChange={event => setSelected(current =>
+          <input type="checkbox" aria-label={label} checked={selected.includes(id)} onChange={event => setSelected(current =>
             event.target.checked ? [...current, id] : current.filter(value => value !== id))} />
-          {label}
+          {label} <code className="text-xs">{mention}</code>
         </label>;
       })}
     </fieldset>

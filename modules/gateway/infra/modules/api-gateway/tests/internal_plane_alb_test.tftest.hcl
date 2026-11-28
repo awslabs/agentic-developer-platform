@@ -66,6 +66,7 @@ run "internal_route_targets_internal_plane_alb_when_set" {
   variables {
     internal_plane_alb_arn = "arn:aws:elasticloadbalancing:us-east-1:879318057152:loadbalancer/app/internal-alb/def456"
     internal_plane_alb_dns = "internal-internal-plane-alb-2.us-east-1.elb.amazonaws.com"
+    integration_timeout_ms = 900000
   }
 
   assert {
@@ -92,6 +93,32 @@ run "internal_route_targets_internal_plane_alb_when_set" {
       jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].requestParameters["integration.request.header.X-Caller-Identity"] == "context.identity.userArn"
     )
     error_message = "Lineage export must use signed, identity-verified access to the private ALB."
+  }
+
+  assert {
+    condition = (
+      try(jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].responseTransferMode, "") == "BUFFERED" &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].timeoutInMillis == 29000
+    )
+    error_message = "Bounded Insights export must use BUFFERED with at most 29000ms, even when streaming routes allow 900000ms."
+  }
+}
+
+run "insights_export_preserves_shorter_timeout_and_alb_fallback" {
+  command = plan
+
+  variables {
+    integration_timeout_ms = 5000
+  }
+
+  assert {
+    condition = (
+      try(jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].responseTransferMode, "") == "BUFFERED" &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].timeoutInMillis == 5000 &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].uri == "http://${var.internal_alb_dns}/service/v1/insights/export" &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].integrationTarget == var.internal_alb_arn
+    )
+    error_message = "Insights buffering must preserve a shorter configured timeout and the existing ALB fallback."
   }
 }
 

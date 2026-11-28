@@ -3339,3 +3339,98 @@ async def test_direct_setup_checks_crew_policy_before_creating_or_replaying(data
     async with database() as db:
         assert await db.scalar(select(func.count()).select_from(DevBox)) == int(existing)
         assert await db.scalar(select(func.count()).select_from(DevBoxOperation)) == int(existing)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revision", ["r1", "r2"])
+async def test_replace_uses_new_approved_image_and_preserves_owned_workspace(database, monkeypatch, revision):
+    from dataclasses import replace
+
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    identifier = setup["desktop_id"]
+    ec2.volume["Files"] = {"draft.txt": "kept across image upgrade"}
+    assert http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "upgrade-stop"}).status_code == 202
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "stop-worker")
+    async with database.begin() as db:
+        box = await db.get(DevBox, identifier)
+        previous = await db.get(DevBoxTemplate, box.template_id)
+        template_id = previous.id if revision == "r1" else "upgrade-template"
+        if revision == "r1":
+            previous.image_ref, previous.tools_revision = "ami-upgraded", "tools-new"
+        else:
+            db.add(
+                DevBoxTemplate(
+                    id=template_id,
+                    name=previous.name,
+                    revision=revision,
+                    profile=previous.profile,
+                    instance_size=previous.instance_size,
+                    disk_gb=previous.disk_gb,
+                    image_ref="ami-upgraded",
+                    tools_revision="tools-new",
+                    approved=True,
+                )
+            )
+    upgraded = replace(launch_template, revision=revision, image_id="ami-upgraded", profile_revision="crew-new", source_revision="b" * 40)
+    response = http.post(f"/cloud-desktops/{identifier}/replace", headers={"Idempotency-Key": "upgrade-replace"})
+    assert response.status_code == 202, response.text
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        assert (box.template_id, box.template_revision) == (template_id, revision)
+    ec2.lose_response = False
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", upgraded, "upgrade-worker")
+    operation = http.get(f"/cloud-desktops/{identifier}/operations/{response.json()['operation_id']}").json()
+    assert operation["status"] == "succeeded", operation
+    assert ec2.volume["Files"] == {"draft.txt": "kept across image upgrade"}
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-example-replacement"
+    async with database() as db:
+        instances = list(await db.scalars(select(DevBoxInstance).order_by(DevBoxInstance.machine_generation)))
+        assert [row.template_revision for row in instances] == ["r1", revision]
+        assert instances[-1].image_ref == "ami-upgraded"
+        assert instances[-1].profile_revision == "crew-new" and instances[-1].source_revision == "b" * 40
+        assert instances[-1].launch_template_version == launch_template.version
+        assert (await db.get(DevBoxTemplate, template_id)).tools_revision == "tools-new"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        {"disk_gb": 20},
+        {"disk_gb": 60},
+        {"instance_size": "large"},
+        {"disk_gb": 40, "max_storage_gb": 35},
+    ],
+    ids=["cannot-shrink-workspace", "per-disk-limit", "instance-size-policy", "total-storage-limit"],
+)
+async def test_replace_refuses_incompatible_template_without_switching_generation(database, monkeypatch, replacement):
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    identifier = setup["desktop_id"]
+    assert http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "stop"}).status_code == 202
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "stop-worker")
+    async with database.begin() as db:
+        box = await db.get(DevBox, identifier)
+        previous = await db.get(DevBoxTemplate, box.template_id)
+        original = (box.template_id, box.template_revision, box.machine_generation)
+        db.add(
+            DevBoxTemplate(
+                id="incompatible-template",
+                name=previous.name,
+                revision="r2",
+                profile=previous.profile,
+                instance_size=replacement.get("instance_size", previous.instance_size),
+                disk_gb=replacement.get("disk_gb", previous.disk_gb),
+                image_ref="ami-upgraded",
+                approved=True,
+            )
+        )
+        if "max_storage_gb" in replacement:
+            (await db.get(DevBoxPolicy, "p1")).max_storage_gb = replacement["max_storage_gb"]
+    response = http.post(f"/cloud-desktops/{identifier}/replace", headers={"Idempotency-Key": "refused-upgrade"})
+    assert response.status_code == 403, response.text
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        assert (box.template_id, box.template_revision, box.machine_generation) == original
+        assert box.status == box.observed_state == box.desired_state == "stopped"
+        assert await db.scalar(select(func.count()).select_from(DevBoxOperation).where(DevBoxOperation.action == "replace")) == 0
+    assert len(ec2.launches) == 1

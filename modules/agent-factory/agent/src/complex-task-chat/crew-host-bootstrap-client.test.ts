@@ -29,8 +29,28 @@ const scope = {
   private_ip: '10.2.3.4', lease_generation: 2, lease_expires_at: 4_000_000_000,
   checkpoint_id: 'checkpoint', manifest_sha256: 'a'.repeat(64),
   restore_manifest_version: 7, deployment_id: 'deployment', client_certificate: certificate,
-  gateway_fingerprint: fingerprint, verification_keys: { current: 'public-key' },
+  gateway_fingerprint: fingerprint, verification_keys: { current: 'public-key' }, checkpoints_enabled: true,
 };
+
+function scopeResponse(value: Record<string, unknown>): Response {
+  const { checkpoints_enabled, ...body } = value;
+  return new Response(JSON.stringify(body), { headers: { 'x-adp-crew-checkpoints-enabled': String(checkpoints_enabled) } });
+}
+
+test.each([true, false])('checkpoint scheduling is explicit gateway configuration: %s', async enabled => {
+  const send = jest.fn(async () => scopeResponse({ ...scope, checkpoints_enabled: enabled })) as unknown as typeof fetch;
+  const found = await discoverCrewHostRestore({ gatewayExecuteArn, credentials, currentInstance: async () => instanceRef, send });
+  expect(found.checkpoints_enabled).toBe(enabled);
+});
+
+test.each([undefined, '', 'False', '0', 'true,false'])('missing or invalid checkpoint configuration %s never implies disabled', async flag => {
+  const { checkpoints_enabled: _enabled, ...body } = scope;
+  const send = jest.fn(async () => new Response(JSON.stringify(body), {
+    headers: flag === undefined ? {} : { 'x-adp-crew-checkpoints-enabled': flag },
+  })) as unknown as typeof fetch;
+  await expect(discoverCrewHostRestore({ gatewayExecuteArn, credentials, currentInstance: async () => instanceRef, send }))
+    .rejects.toThrow('Crew checkpoint configuration unavailable');
+});
 
 test('the on-box caller gets its own scope and pins the returned gateway client certificate', async () => {
   const send = jest.fn(async (_url, init) => {
@@ -38,7 +58,7 @@ test('the on-box caller gets its own scope and pins the returned gateway client 
     expect(init?.redirect).toBe('error');
     expect(init?.headers).toHaveProperty('authorization');
     expect(init?.headers).not.toHaveProperty('x-agent-runid');
-    return new Response(JSON.stringify(scope));
+    return scopeResponse(scope);
   }) as unknown as typeof fetch;
   const found = await discoverCrewHostRestore({ gatewayExecuteArn, credentials,
     currentInstance: async () => instanceRef, send });
@@ -47,7 +67,7 @@ test('the on-box caller gets its own scope and pins the returned gateway client 
   await expect(discoverCrewHostRestore({ gatewayExecuteArn, credentials,
     currentInstance: async () => 'i-aaaaaaaaaaaaaaaaa', send })).rejects.toThrow('identity mismatch');
   const wrong = { ...scope, gateway_fingerprint: '0'.repeat(64) };
-  const tampered = jest.fn(async () => new Response(JSON.stringify(wrong))) as unknown as typeof fetch;
+  const tampered = jest.fn(async () => scopeResponse(wrong)) as unknown as typeof fetch;
   await expect(discoverCrewHostRestore({ gatewayExecuteArn, credentials,
     currentInstance: async () => instanceRef, send: tampered })).rejects.toThrow('identity mismatch');
 });
@@ -115,12 +135,12 @@ test('a scope that mixes fresh and pinned restore fields is refused, and a fresh
     { ...scope, restore_manifest_version: 0 },
     { ...scope, checkpoint_id: null, manifest_sha256: null, restore_manifest_version: -1 },
   ]) {
-    const send = jest.fn(async () => new Response(JSON.stringify(mixed))) as unknown as typeof fetch;
+    const send = jest.fn(async () => scopeResponse(mixed)) as unknown as typeof fetch;
     await expect(discoverCrewHostRestore({ gatewayExecuteArn, credentials, currentInstance: async () => instanceRef, send }))
       .rejects.toThrow();
   }
   const fresh = { ...scope, checkpoint_id: null, manifest_sha256: null, restore_manifest_version: 0 };
-  const send = jest.fn(async () => new Response(JSON.stringify(fresh))) as unknown as typeof fetch;
+  const send = jest.fn(async () => scopeResponse(fresh)) as unknown as typeof fetch;
   await expect(discoverCrewHostRestore({ gatewayExecuteArn, credentials, currentInstance: async () => instanceRef, send }))
     .resolves.toEqual(fresh);
   const restore = jest.fn();

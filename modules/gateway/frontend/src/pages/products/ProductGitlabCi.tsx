@@ -11,6 +11,7 @@ export default function ProductGitlabCi({ configuration, disabled, onSave }: Pro
   const selected = environments.filter(environment => environment.authorized).map(environment => environment.id);
   return <section id="product-gitlab-ci" className="blueprint-card product-card space-y-3" aria-label="GitLab CI">
     <div><h2>GitLab CI</h2><p className="product-muted">Each repository defines its images, services and jobs in .gitlab-ci.yml.</p></div>
+    <p className="product-muted">CI jobs need a group runner configured for this Product’s GitLab group. Ask your ADP administrator to confirm runner availability before your first pipeline; GitLab hosting and agent setup do not configure CI runners.</p>
     <fieldset disabled={disabled} className="space-y-2">
       <legend>AWS environments available to CI</legend>
       <p className="product-muted">Allow this Product’s jobs on protected branches and tags to use the environment’s connected AWS role. Credentials are temporary; no keys are stored in the repository.</p>

@@ -109,8 +109,8 @@ def tfvars(tmp_path):
     return copy
 
 
-def release(tmp_path, aws, *arguments):
-    return subprocess.run(["bash", str(RELEASE_SCRIPT), "--env", "dev", "--region", "us-east-1", *arguments],
+def release(tmp_path, aws, *arguments, script=RELEASE_SCRIPT):
+    return subprocess.run(["bash", str(script), "--env", "dev", "--region", "us-east-1", *arguments],
                           capture_output=True, text=True, check=False, env=aws.env, cwd=tmp_path)
 
 
@@ -265,11 +265,20 @@ def test_release_refuses_a_foreign_account_and_missing_model(aws, tfvars, tmp_pa
 
 
 def test_release_dry_run_without_a_published_image_plans_with_placeholders(aws, tfvars, tmp_path):
+    from image_source_fixtures import commit, source_repo
+
+    # Dry-run now verifies committed guest input provenance too. Keep its source
+    # archive independent of whether the developer has committed the current edits.
+    repo = source_repo(tmp_path / "source")
+    scripts = repo / "modules/user-services/dev-box/scripts"
+    for name in ("release-crew-image.sh", "crew_release_pin.py"):
+        shutil.copy(SCRIPTS / name, scripts / name)
+    commit(repo)
     state = aws.state
     state["ssm"] = {k: v for k, v in state["ssm"].items() if k.endswith("image-builder-project")}
     aws.set_state(ssm=state["ssm"])
     result = release(tmp_path, aws, "--crew-model-id", MODEL, "--profile-revision", PROFILE, "--tfvars", str(tfvars), "--dry-run",
-                     "--bundle-dir", str(tmp_path / "bundle"))
+                     "--bundle-dir", str(tmp_path / "bundle"), script=scripts / "release-crew-image.sh")
     assert result.returncode == 0, result.stderr + result.stdout
     assert "dry-run: not starting the bundle build" in result.stdout
     assert "override name=BUNDLE_REVISION,value=" + PROFILE in result.stdout

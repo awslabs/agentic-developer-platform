@@ -476,15 +476,18 @@ resource "aws_api_gateway_rest_api" "main" {
           security                   = [{ sigv4 = [] }]
           "x-amazon-apigateway-auth" = { type = "AWS_IAM" }
           x-amazon-apigateway-integration = {
-            type                = "http_proxy"
-            httpMethod          = "ANY"
-            uri                 = "http://${local.internal_plane_alb_dns}/service/v1/insights/export"
-            timeoutInMillis     = var.integration_timeout_ms
-            passthroughBehavior = "when_no_match"
-            connectionType      = "VPC_LINK"
-            connectionId        = aws_apigatewayv2_vpc_link.main.id
-            integrationTarget   = local.internal_plane_alb_arn
-            requestParameters   = local.verified_caller_identity
+            type       = "http_proxy"
+            httpMethod = "ANY"
+            uri        = "http://${local.internal_plane_alb_dns}/service/v1/insights/export"
+            # Export returns bounded JSON pages (snapshot creation is capped at
+            # 25s); buffered integrations cannot use the streaming timeout.
+            timeoutInMillis      = min(var.integration_timeout_ms, 29000)
+            responseTransferMode = "BUFFERED"
+            passthroughBehavior  = "when_no_match"
+            connectionType       = "VPC_LINK"
+            connectionId         = aws_apigatewayv2_vpc_link.main.id
+            integrationTarget    = local.internal_plane_alb_arn
+            requestParameters    = local.verified_caller_identity
           }
         }
       }

@@ -54,6 +54,7 @@ class World:
         self.uploads = {}
         self.begin_status = "uploading"
         self.refuse_begin = None
+        self.refusal_reason = "host_checkpoint_fenced"
         self.versioned = True
         self.checkpoint_id = "0f3b8e6a-1111-4222-8333-444455556666"
 
@@ -72,7 +73,7 @@ class World:
             assert request.headers["Authorization"].startswith("AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/")
             assert request.headers["X-agent-runid"] == "11111111-2222-4333-8444-555555555555"
             if self.refuse_begin:
-                raise HTTPError(url, self.refuse_begin, "refused", {}, io.BytesIO(b'{"error":"host_checkpoint_fenced"}'))
+                raise HTTPError(url, self.refuse_begin, "refused", {}, io.BytesIO(json.dumps({"detail": {"error": self.refusal_reason}}).encode()))
             body = json.loads(request.data)
             self.begin_body = body
             if self.begin_status == "verified":
@@ -124,7 +125,8 @@ def host(tmp_path):
     (root / "crew-model.json").write_text(json.dumps({"run_id": authority["run_id"], "lease_generation": 3,
                                                        "gateway_execute_arn": GATEWAY_ARN, "model_id": "example-model"}))
     (root / "crew-ready").write_text("{}")
-    for path in (root / "crew-host.json", root / "crew-model.json", root / "crew-ready"):
+    (root / "crew-checkpoints.json").write_text(json.dumps({"run_id": authority["run_id"], "lease_generation": 3, "enabled": True}))
+    for path in (root / "crew-host.json", root / "crew-model.json", root / "crew-ready", root / "crew-checkpoints.json"):
         path.chmod(0o600)
     return root, home
 
@@ -162,9 +164,50 @@ def test_periodic_capture_uploads_the_allowlisted_home_and_records_the_verified_
             assert "Authorization" not in headers and "X-amz-security-token" not in headers
 
 
+@pytest.mark.parametrize("mode", ["periodic", "final"])
+def test_disabled_capture_skips_before_reading_home_quiescing_or_network(host, monkeypatch, mode):
+    root, home = host
+    path = root / "crew-checkpoints.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "enabled": False}))
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("disabled checkpoints must not capture or inspect owner data")
+    monkeypatch.setattr(HELPER, "capture", unexpected)
+    monkeypatch.setattr(HELPER, "_trusted_home", unexpected)
+    result, world, units = run(host, mode)
+    assert result == {"status": "skipped", "mode": mode, "reason": "crew_checkpoints_disabled"}
+    assert world.calls == [] and units == []
+    assert not (home / ".adp-host" / "checkpoint.json").exists()
+
+
+@pytest.mark.parametrize("change", [None, {"enabled": "false"}, {"enabled": None}, {"run_id": "retired"},
+                                  {"lease_generation": 2}, {"lease_generation": True}])
+def test_unproven_disabled_configuration_is_a_failure(host, change):
+    root, home = host
+    path = root / "crew-checkpoints.json"
+    if change is None:
+        path.unlink()
+    else:
+        path.write_text(json.dumps({**json.loads(path.read_text()), "enabled": False, **change}))
+    world = World()
+    with pytest.raises((HELPER.InvalidCheckpoint, OSError)):
+        run(host, "final", world=world)
+    assert world.calls == [] and not (home / ".adp-host" / "checkpoint.json").exists()
+
+
+@pytest.mark.parametrize("code, reason", [(403, "host_checkpoint_denied"), (503, "checkpoint_storage_unavailable"),
+                                        (503, "crew_checkpoints_disabled")])
+def test_enabled_checkpoint_never_converts_gateway_failures_to_disabled(host, code, reason):
+    world = World()
+    world.refuse_begin, world.refusal_reason = code, reason
+    with pytest.raises(HELPER.CheckpointRefused, match=f"{code} {reason}"):
+        run(host, "periodic", world=world)
+    assert not world.uploads and not (host[1] / ".adp-host" / "checkpoint.json").exists()
+
+
 
 def test_capture_from_owner_home_includes_codex_metadata_but_not_rollout(host, tmp_path):
     owner = tmp_path / "ec2-user"
+    owner.mkdir(mode=0o700)
     codex = owner / ".codex"
     codex.mkdir(parents=True, mode=0o700)
     codex.chmod(0o700)

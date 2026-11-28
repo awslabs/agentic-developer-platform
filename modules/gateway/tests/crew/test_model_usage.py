@@ -12,6 +12,7 @@ from src.crew.model_usage import CrewModelUsage
 from src.crew.targets import CrewLease, CrewOwner, ResolvedCrewTarget
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, User
+from src.shared.models.vault import UserIdentity
 from tests.agentauth.test_chat_crew_run import registry as registry_fixture
 
 registry = registry_fixture
@@ -177,6 +178,103 @@ async def test_model_receipt_route_uses_owner_or_admin_membership(active, db_ses
     with pytest.raises(HTTPException) as denied:
         await proxy.crew_model_receipts(target.host_run_id, SimpleNamespace(user_id="foreign-a", org_id="tenant-a", account_type="human"), db_session)
     assert denied.value.status_code == 403
+
+
+@pytest.fixture
+async def recorded_usage(active):
+    store, owner, target = active
+    token = await mint_model_token(owner, target, now=NOW)
+
+    async def model():
+        return {"usage": {"input_tokens": 4, "output_tokens": 2}}
+
+    await CrewModelUsage(store).invoke(token, target, "test-model", model, now=NOW + 1)
+    return store, target
+
+
+@pytest.mark.parametrize("link", ["cognito_sub", "org_placement", "signed_github_username"])
+async def test_receipt_route_resolves_the_same_owner_as_the_crew_target(recorded_usage, db_session, monkeypatch, link):
+    """The login subject may differ from both the home user and the tenant owner."""
+    from src.crew import proxy
+
+    store, target = recorded_usage
+    db_session.add_all([Organization(id="tenant-a", name="Tenant A"), Organization(id="personal", name="Personal")])
+    db_session.add(
+        User(id="owner-a", org_id="tenant-a", team_id="team", email="owner@example.test", cognito_sub="owner-sub" if link == "cognito_sub" else None)
+    )
+    membership = TenantMembership(user_id="owner-a", tenant_id="tenant-a", role="member")
+    db_session.add(membership)
+    if link != "cognito_sub":
+        db_session.add(User(id="login-a", org_id="personal", team_id="", email="login@example.test", cognito_sub="owner-sub"))
+        db_session.add(
+            UserIdentity(
+                user_id="owner-a",
+                org_id="tenant-a",
+                team_id="team",
+                provider="cognito" if link == "org_placement" else "github",
+                provider_user_id="owner-sub" if link == "org_placement" else "123",
+                verification_method="org_placement" if link == "org_placement" else "oauth",
+                verified_at=datetime.now(UTC),
+            )
+        )
+    await db_session.commit()
+    identity = SimpleNamespace(
+        account_type="human", user_id="owner-sub", org_id="tenant-a", cognito_username="GitHub_123" if link == "signed_github_username" else ""
+    )
+    monkeypatch.setattr("src.agentauth.chat_crew_run.current_crew_store", lambda: store)
+    assert await proxy.resolve_crew_owner(db_session, identity) == CrewOwner("tenant-a", "owner-a")
+    rows = await proxy.crew_model_receipts(target.host_run_id, identity, db_session)
+    assert len(rows) == 1 and rows[0]["run_id"] == target.host_run_id
+    assert rows[0]["usage"] == {"input_tokens": 4, "output_tokens": 2}
+
+    membership.revoked_at = datetime.now(UTC)
+    await db_session.commit()
+    with pytest.raises(HTTPException) as denied:
+        await proxy.crew_model_receipts(target.host_run_id, identity, db_session)
+    assert denied.value.status_code == 403 and denied.value.detail == {"error": "crew_model_usage_denied"}
+
+
+@pytest.mark.parametrize(
+    ("subject", "tenant", "account_type", "allowed"),
+    [
+        ("admin-sub", "tenant-a", "human", True),
+        ("tenant-owner-sub", "tenant-a", "human", True),
+        ("other-sub", "tenant-a", "human", False),
+        ("foreign-admin-sub", "tenant-b", "human", False),
+        ("foreign-admin-sub", "tenant-a", "human", False),
+        ("legacy-sub", "tenant-a", "human", False),
+        ("unknown-sub", "tenant-a", "human", False),
+        ("admin-sub", "tenant-a", "service", False),
+        ("ambiguous-sub", "tenant-a", "human", False),
+    ],
+)
+async def test_mapped_receipt_access_keeps_tenant_membership_and_role_boundaries(recorded_usage, db_session, subject, tenant, account_type, allowed):
+    store, target = recorded_usage
+    db_session.add_all([Organization(id="tenant-a", name="Tenant A"), Organization(id="tenant-b", name="Tenant B")])
+    for name, org, role in (
+        ("admin", "tenant-a", "admin"),
+        ("tenant-owner", "tenant-a", "owner"),
+        ("other", "tenant-a", "member"),
+        ("foreign-admin", "tenant-b", "admin"),
+        ("legacy", "tenant-a", None),
+        ("ambiguous", "tenant-a", "admin"),
+    ):
+        db_session.add(User(id=name, org_id=org, team_id="team", email=f"{name}@example.test", cognito_sub=f"{name}-sub"))
+        if role:
+            db_session.add(TenantMembership(user_id=name, tenant_id=org, role=role))
+    # A canonical ID that is someone else's login subject must not pick either human.
+    db_session.add(User(id="ambiguous-sub", org_id="tenant-a", team_id="team", email="collision@example.test"))
+    await db_session.commit()
+    # A token's platform admin flag never grants receipt access by itself.
+    identity = SimpleNamespace(account_type=account_type, user_id=subject, org_id=tenant, is_admin=True)
+    usage = CrewModelUsage(store)
+    if allowed:
+        rows = await usage.receipts(target.host_run_id, identity, db_session)
+        assert len(rows) == 1 and rows[0]["usage"] == {"input_tokens": 4, "output_tokens": 2}
+    else:
+        with pytest.raises(HTTPException) as denied:
+            await usage.receipts(target.host_run_id, identity, db_session)
+        assert denied.value.status_code == 403 and denied.value.detail == {"error": "crew_model_usage_denied"}
 
 
 def _sse(event: dict) -> bytes:

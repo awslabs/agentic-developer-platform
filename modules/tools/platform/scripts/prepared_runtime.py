@@ -151,12 +151,16 @@ def gateway_patch(current, binding):
                "ADP_TOOLS_FACADE_ROLE_ARN": binding["facade_role_arn"],
                "ADP_TOOLS_ASSERTION_KEY_ARN": binding["assertion_key_arn"]}
     require(all(key in data for key in updates), "existing gateway tools configuration slots required")
-    require(all(data[key] in ("", value) for key, value in updates.items()),
+    # The core owns this exact role; Installer.target already reads it back.
+    # Keep the private v1 binding schema while filling the previously omitted
+    # runtime slot on existing three-slot gateway installations.
+    updates["ADP_TOOLS_RECONCILER_ROLE_ARN"] = f"arn:aws:iam::{binding['account']}:role/adp-{binding['environment']}-role-tools-reconciler"
+    require(all(data.get(key, "") in ("", value) for key, value in updates.items()),
             "gateway is bound to another tools installation")
     patch = [{"op": "test", "path": "/metadata/uid", "value": metadata["uid"]},
              {"op": "test", "path": "/metadata/resourceVersion", "value": metadata["resourceVersion"]}]
-    patch.extend({"op": "replace", "path": f"/data/{key}", "value": value}
-                 for key, value in updates.items() if data[key] != value)
+    patch.extend({"op": "replace" if key in data else "add", "path": f"/data/{key}", "value": value}
+                 for key, value in updates.items() if data.get(key) != value)
     return patch, {**data, **updates}
 
 

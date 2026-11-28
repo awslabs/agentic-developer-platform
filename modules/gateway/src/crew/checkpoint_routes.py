@@ -423,7 +423,9 @@ async def host_restore_context(
                 "gateway_fingerprint": client.fingerprint,
                 "verification_keys": keys,
             },
-            headers=NO_CACHE,
+            # Keep the response body compatible with older guests' strict scope schema.
+            # New guests require this explicit setting before scheduling captures.
+            headers={**NO_CACHE, "X-Adp-Crew-Checkpoints-Enabled": str(os.environ.get("ADP_CREW_CHECKPOINTS_ENABLED") == "true").lower()},
         )
 
 

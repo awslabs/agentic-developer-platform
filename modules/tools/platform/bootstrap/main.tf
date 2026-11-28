@@ -183,7 +183,12 @@ resource "aws_iam_role_policy" "reconciler_provider" {
     { Effect = "Allow", Action = "kms:Sign", Resource = aws_kms_key.reconciler[0].arn },
     { Effect = "Allow", Action = "lambda:InvokeFunction", Resource = "arn:aws:lambda:${var.aws_region}:${var.aws_account_id}:function:${local.shared_tools_function_name}" },
     { Effect = "Allow", Action = "execute-api:Invoke", Resource = "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/native-cleanup" },
-    { Effect = "Allow", Action = "execute-api:Invoke", Resource = "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/outcome-repair" }
+    { Effect = "Allow", Action = "execute-api:Invoke", Resource = "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/outcome-repair" },
+    # Standalone Tools installation starts the reconciler without reapplying
+    # core. Its Tools-owned policy must include the table this stack creates;
+    # the optional core policy remains separately owned at its original address.
+    { Effect = "Allow", Action = "dynamodb:Query", Resource = "${aws_dynamodb_table.executions.arn}/index/cleanup-due" },
+    { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Scan"], Resource = aws_dynamodb_table.executions.arn }
   ] })
 }
 

@@ -1002,8 +1002,8 @@ platform account, and it refuses with a named input when any is missing. What it
 `BG_DEV_BOX_SSH_GRANT_ROLE_ARN` hold the same role ARN (then `adp devbox ssh <box>`
 reaches the guest, #8049); the gateway's
 `GET /cloud-desktops/policy` answers `admission_allowed: true` for a member of the
-policy's organization; the UI shows Settings → Runtime → "Kiro Crew on my EC2 box"
-and the chat "Open my EC2 Crew" action.
+policy's organization; open Settings → Dev Box → "Provision and open my Dev Box"
+on first use. Existing boxes show "Start and open my Dev Box" or "Open my Dev Box".
 
 **Known limits (dev, 2026-10-17)**: the guest reaches only the gateway group and the
 SSM endpoints (module contract; plus the S3 gateway endpoint prefix list when

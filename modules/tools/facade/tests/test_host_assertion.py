@@ -113,10 +113,12 @@ def test_host_assertion_without_its_run_or_with_a_duplicate_is_refused(gateway):
         client.post("/agent/tools/call", json=CALL, headers={"x-adp-crew-host-assertion": "host-assertion"}).status_code
         == 403
     )
-    duplicate = httpx.Headers(
-        [("x-adp-crew-host-assertion", "one"), ("x-adp-crew-host-assertion", "two"), ("x-agent-runid", RUN)]
-    )
-    assert client.post("/agent/tools/call", json=CALL, headers=duplicate).status_code == 403
+    # Preserve two wire fields: copying an httpx.Headers mapping can combine
+    # duplicate values into one comma-separated field before ASGI receives it.
+    duplicate = [("x-adp-crew-host-assertion", "one"), ("x-adp-crew-host-assertion", "two"), ("x-agent-runid", RUN)]
+    request = client.build_request("POST", "/agent/tools/call", json=CALL, headers=duplicate)
+    assert request.headers.get_list("x-adp-crew-host-assertion") == ["one", "two"]
+    assert client.send(request).status_code == 403
     assert gateway == [] and provider.calls == []
 
 

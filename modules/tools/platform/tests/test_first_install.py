@@ -247,9 +247,33 @@ def test_core_patch_preserves_every_unrelated_value_and_rejects_existing_foreign
     obj = {"kind": "ConfigMap", "metadata": {"name": "bedrockgateway-config", "namespace": "adp-gateway", "uid": "core", "resourceVersion": "456"},
            "data": {"ADP_TOOLS_GATEWAY_ROLE_ARN": "", "ADP_TOOLS_FACADE_ROLE_ARN": "", "ADP_TOOLS_ASSERTION_KEY_ARN": "", "RETAINED": "unchanged"}}
     operations, expected = gateway_patch(obj, selected)
-    assert len(operations) == 5 and expected["RETAINED"] == "unchanged"
+    assert len(operations) == 6 and expected["RETAINED"] == "unchanged"
     assert all(item["path"].startswith("/data/ADP_TOOLS_") for item in operations[2:])
+    assert operations[-1] == {"op": "add", "path": "/data/ADP_TOOLS_RECONCILER_ROLE_ARN",
+                              "value": ROLE + "adp-dev-role-tools-reconciler"}
     obj["data"]["ADP_TOOLS_GATEWAY_ROLE_ARN"] = ROLE + "another-role"
+    with pytest.raises(Refused, match="another tools installation"):
+        gateway_patch(obj, selected)
+
+
+@pytest.mark.parametrize("existing,operation", [(None, "add"), ("", "replace"), (ROLE + "adp-dev-role-tools-reconciler", None)])
+def test_core_cleanup_binding_fills_only_the_missing_or_blank_slot(existing, operation):
+    selected = binding()
+    data = {"ADP_TOOLS_GATEWAY_ROLE_ARN": selected["gateway_role_arn"], "ADP_TOOLS_FACADE_ROLE_ARN": selected["facade_role_arn"],
+            "ADP_TOOLS_ASSERTION_KEY_ARN": selected["assertion_key_arn"], "RETAINED": "unchanged"}
+    if existing is not None:
+        data["ADP_TOOLS_RECONCILER_ROLE_ARN"] = existing
+    obj = {"kind": "ConfigMap", "metadata": {"name": "bedrockgateway-config", "namespace": "adp-gateway", "uid": "core", "resourceVersion": "456"},
+           "data": data}
+    original = deepcopy(obj)
+    operations, expected = gateway_patch(obj, selected)
+    assert obj == original and expected["RETAINED"] == "unchanged"
+    assert operations[:2] == [{"op": "test", "path": "/metadata/uid", "value": "core"},
+                              {"op": "test", "path": "/metadata/resourceVersion", "value": "456"}]
+    assert operations[2:] == ([] if operation is None else [{"op": operation, "path": "/data/ADP_TOOLS_RECONCILER_ROLE_ARN",
+                                                           "value": ROLE + "adp-dev-role-tools-reconciler"}])
+    assert expected["ADP_TOOLS_RECONCILER_ROLE_ARN"] == ROLE + "adp-dev-role-tools-reconciler"
+    obj["data"]["ADP_TOOLS_RECONCILER_ROLE_ARN"] = ROLE + "foreign-cleanup-role"
     with pytest.raises(Refused, match="another tools installation"):
         gateway_patch(obj, selected)
 

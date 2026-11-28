@@ -27,7 +27,7 @@ from test_qualification_candidate import case
 @pytest.mark.parametrize(("outcome", "runtime"), [
     (outcome, False) for outcome in ("completed", "uncertain", "deadline", "expired", "tampered_source", "revoked", "broker_denied")
 ] + [("completed", True), ("runtime_wrong_target", True), ("runtime_unpinned", True)])
-async def test_candidate_keeps_original_send_and_never_creates_ready_or_normal_run(monkeypatch, outcome, dispatch, runtime):
+async def test_candidate_keeps_original_send_and_never_creates_ready_or_normal_run(monkeypatch, tmp_path, outcome, dispatch, runtime):
     from hashlib import sha256
 
     _, _, selected = case()
@@ -137,7 +137,9 @@ async def test_candidate_keeps_original_send_and_never_creates_ready_or_normal_r
         intent_hash="",
     )
     setup.intent_hash = _intent_hash(setup)
-    engine = create_async_engine("sqlite+aiosqlite://")
+    # Deadline cancellation can invalidate a connection. Like PostgreSQL, the
+    # fixture must retain its schema and committed original send on reconnect.
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'qualification.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with engine.begin() as database:
         await database.run_sync(Base.metadata.create_all)

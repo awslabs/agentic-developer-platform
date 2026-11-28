@@ -15,7 +15,8 @@ import hashlib
 import io
 import json
 import tarfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import urlparse
@@ -28,6 +29,35 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from urllib3.response import HTTPResponse
+
+
+_OUTSIDE_REQUEST = object()
+
+
+class RequestCredentialIdentity:
+    """Authenticate the immutable wire token, including nonrouted fixture calls."""
+
+    def __init__(self, gateway, runtime, pod):
+        self.cached_identity = gateway.identity
+        self.runtime = runtime
+        self.pod = pod
+        self.credential = ContextVar("board_http_request_credential", default=_OUTSIDE_REQUEST)
+
+    @contextmanager
+    def bind(self, credential):
+        token = self.credential.set(credential)
+        try:
+            yield
+        finally:
+            self.credential.reset(token)
+
+    def __call__(self, require_attempt=True):
+        credential = self.credential.get()
+        if credential is _OUTSIDE_REQUEST:
+            return self.cached_identity(require_attempt)
+        return self.runtime.authenticate(
+            credential=credential, pod=self.pod, require_attempt=require_attempt
+        )
 
 
 def install_board_http_transport(
@@ -64,6 +94,8 @@ def install_board_http_transport(
     store = reads.repository
     source_binding = repositories(policy)["application"]
     exchanges = []
+    request_identity = RequestCredentialIdentity(gateway, runtime, pod)
+    monkeypatch.setattr(gateway, "identity", request_identity)
     routed = {
         "artifact",
         "tool-operation",
@@ -281,6 +313,13 @@ def install_board_http_transport(
             pass
 
         def post(self, url, **kwargs):
+            # A concurrent provider request can renew the client's cache after
+            # control captured its header. The real routes authenticate that
+            # signed header; nonrouted fixture services must do the same.
+            with request_identity.bind(kwargs["headers"].get("X-Adp-Run-Credential")):
+                return self._post(url, **kwargs)
+
+        def _post(self, url, **kwargs):
             parsed = urlparse(url)
             assert (
                 parsed.scheme == "https"
@@ -310,7 +349,7 @@ def install_board_http_transport(
                 # work after an attempt's run credential has expired or stopped.
                 assert "X-Adp-Run-Credential" not in kwargs["headers"]
             else:
-                assert kwargs["headers"]["X-Adp-Run-Credential"] == gateway._run_credential
+                assert kwargs["headers"].get("X-Adp-Run-Credential")
             body = json.loads(kwargs["data"])
             try:
                 if action in routed:

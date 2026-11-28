@@ -78,6 +78,8 @@ def adapter(tmp_path):
                         }
                     ]
                 }
+            elif path == "/gitlab/status":
+                result = {"contract": "gitlab_cli_v1", "org_id": "tenant-a", "providers": []}
             elif path == "/orchestration/flows":
                 result = {"flows": [], "total": 0, "limit": 20, "offset": 0}
             elif path == "/orchestration/flows/flow-1/plans":
@@ -270,6 +272,28 @@ def test_github_status_reports_immutable_repository_id(adapter):
     assert [path for _, path, _, _ in gateway_calls(requests)] == ["/github/status"] * 2
 
 
+def test_gitlab_status_uses_the_host_owner_session(adapter):
+    env, requests, _ = adapter
+    result = command(env, "gitlab", "status", "--json")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["detail"]["org_id"] == "tenant-a"
+    assert len(mints(requests)) == 1
+    calls = gateway_calls(requests)
+    assert len(calls) == 1 and calls[0][1] == "/gitlab/status"
+    assert calls[0][2]["Authorization"] == f"Bearer {OWNER_TOKEN}"
+    assert "X-Agent-Runid" not in calls[0][2]
+    assert not (Path(env["HOME"]) / ".bedrock-gateway/tokens.json").exists()
+
+
+@pytest.mark.parametrize("selector", ["--deployment", "--tenant"])
+def test_host_gitlab_setup_rejects_laptop_selectors_before_requests(adapter, selector):
+    env, requests, _ = adapter
+    result = command(env, selector, "other", "gitlab", "setup")
+    assert result.returncode == 2
+    assert "laptop" in result.stderr
+    assert requests == []
+
+
 def test_host_run_preserves_the_existing_mcp_bridge_without_enabling_mcp_setup(adapter):
     env, requests, _ = adapter
     initialized = subprocess.run(
@@ -287,10 +311,11 @@ def test_host_run_preserves_the_existing_mcp_bridge_without_enabling_mcp_setup(a
     assert requests == []
 
 
-def test_invalid_binding_does_not_fall_back_to_a_laptop_session(adapter):
+@pytest.mark.parametrize("args", [("product", "list"), ("gitlab", "status"), ("gitlab", "setup")])
+def test_invalid_binding_does_not_fall_back_to_a_laptop_session(adapter, args):
     env, requests, _ = adapter
     env["ADP_CREW_TOOLS_URL"] = "https://example.test"
-    result = command(env, "product", "list")
+    result = command(env, *args)
     assert result.returncode == 2
     assert "binding" in result.stderr.lower()
     assert requests == []
