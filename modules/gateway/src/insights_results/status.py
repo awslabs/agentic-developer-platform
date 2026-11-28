@@ -5,11 +5,12 @@ import os
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
-from src.products.insights_policy import LEGACY_MODES, SOURCE_MODES, SUPPORTED_FEEDS
+from src.products.insights_policy import LEGACY_MODES, SOURCE_MODES, SUPPORTED_FEEDS, NativeFeedSelection
 from src.products.models import ProductInsightsPolicy, ProductOperation, ProductSourceBinding
 from src.products.routes import scoped_product
 from src.products.source_routes import binding_view, collection_connection_access
@@ -50,6 +51,12 @@ def feed_status(selection, binding, job, *, enabled, authorized, interval_second
 
     if not enabled:
         state, action, error = "disabled", "Enable Insights collection in the Product policy.", None
+    elif provider == "adp" and mode in ("adp.delivery", "adp.usage"):
+        state, action, error = (
+            "enabled",
+            "Native collection is enabled. Inspect admitted activity in Deliveries or Events; freshness is not reported here.",
+            None,
+        )
     elif mode not in SOURCE_MODES.get(provider, ()):
         state, action, error = "unsupported", "Select a supported source and feed mode.", "unsupported_feed"
     elif binding is None:
@@ -77,11 +84,15 @@ def feed_status(selection, binding, job, *, enabled, authorized, interval_second
         "binding_id": binding.id if binding is not None and authorized else None,
         "source_connection_id": (binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id)
         if binding is not None and authorized
+        else mode
+        if provider == "adp"
         else None,
         "connection_state": binding_view(binding, True)["status"]
         if binding is not None and authorized
         else "unknown"
         if not enabled
+        else "native"
+        if provider == "adp"
         else "not_configured",
         "state": state,
         "last_attempt_at": attempted if authorized else None,
@@ -137,6 +148,16 @@ async def read_source_status(
             ],
         }
     for selection in selections:
+        if isinstance(selection, dict) and selection.get("feed") == "adp":
+            try:
+                NativeFeedSelection.model_validate(selection)
+            except ValidationError:
+                raise HTTPException(503, detail={"code": "status_unavailable"}) from None
+            # Native exports have no repository binding or collector job. Policy
+            # enablement is known; do not invent an admission/freshness receipt.
+            rows.append(feed_status(selection, None, None, enabled=True, authorized=True,
+                                    interval_seconds=policy.interval_seconds, now=now))
+            continue
         if (
             not isinstance(selection, dict)
             or not isinstance(selection.get("feed"), str)

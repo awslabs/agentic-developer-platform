@@ -28,7 +28,7 @@ export interface InsightEvents {
 
 export interface InsightSourceStatus {
   feed: string; mode: string; binding_id: string | null; source_connection_id: string | null;
-  connection_state: string; state: 'disabled' | 'not_configured' | 'backfilling' | 'current' |
+  connection_state: string; state: 'disabled' | 'enabled' | 'not_configured' | 'backfilling' | 'current' |
     'delayed' | 'publication_pending' | 'authorization_required' | 'unavailable' | 'unsupported';
   last_attempt_at: string | null; collected_at: string | null; collected_watermark: string | null;
   admitted_at: string | null; admitted_watermark: string | null;
@@ -47,7 +47,7 @@ export async function getInsightSourcesStatus(productId: string, projectId: stri
   if (result?.schema_version !== 'insights-sources-status/1.0' || result.product_id !== productId || result.project_id !== projectId ||
     typeof result.enabled !== 'boolean' || !Array.isArray(result.sources) || result.sources.length > 20 ||
     !result.sources.every(row => typeof row.feed === 'string' && typeof row.mode === 'string' &&
-      ['disabled', 'not_configured', 'backfilling', 'current', 'delayed', 'publication_pending', 'authorization_required', 'unavailable', 'unsupported'].includes(row.state) &&
+      ['disabled', 'enabled', 'not_configured', 'backfilling', 'current', 'delayed', 'publication_pending', 'authorization_required', 'unavailable', 'unsupported'].includes(row.state) &&
       ['unknown', 'partial', 'complete'].includes(row.history_coverage) && typeof row.owner_action === 'string' &&
       ['last_attempt_at', 'collected_at', 'collected_watermark', 'admitted_at', 'admitted_watermark', 'published_at', 'published_watermark', 'published_version', 'next_retry_at', 'error', 'binding_id', 'source_connection_id'].every(key =>
         row[key as keyof InsightSourceStatus] === null || typeof row[key as keyof InsightSourceStatus] === 'string'))) {

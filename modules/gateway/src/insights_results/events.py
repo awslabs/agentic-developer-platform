@@ -38,7 +38,9 @@ async def refresh_dataset(project_id: str, request: Request, db: AsyncSession = 
     if origin.scheme != "http" or origin.hostname != "insights-worker.adp-insights.svc.cluster.local" or origin.username or origin.password:
         raise HTTPException(503, detail="feature_disabled")
     try:
-        async with httpx.AsyncClient(timeout=40, follow_redirects=False) as client:
+        # Building is bounded separately from the final grant checks and pointer
+        # publication. Allow those checks to finish within the edge's 60s limit.
+        async with httpx.AsyncClient(timeout=httpx.Timeout(55, connect=5), follow_redirects=False) as client:
             answer = await client.post(
                 f"{origin.scheme}://{origin.netloc}/internal/v2/datasets/refresh",
                 json={"tenant_id": actor.org_id, "product_id": product_id, "project_id": project_id},
