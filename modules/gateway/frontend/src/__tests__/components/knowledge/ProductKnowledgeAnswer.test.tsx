@@ -64,3 +64,27 @@ it('scopes a question to the selected repository and clears the prior answer on 
   await userEvent.selectOptions(screen.getByLabelText('Answer using'), '');
   expect(screen.queryByRole('article')).not.toBeInTheDocument();
 });
+
+it('keeps explanations visible and lets readers expand additional source matches', async () => {
+  const match = { ...answer.sections[0].claims[0], kind: 'repository', text: 'meta learner is defined in app/app.js', citation_id: 'symbol' };
+  vi.mocked(askProductKnowledge).mockResolvedValue({ ...answer, sections: [{ title: 'Evidence', claims: [match, ...answer.sections[0].claims] }] });
+  render(<ProductKnowledgeAnswer productId="coach" />);
+  await userEvent.click(screen.getByRole('button', { name: 'Ask Knowledge' }));
+  await userEvent.type(screen.getByLabelText('What do you want to understand?'), 'mastery');
+  await userEvent.click(screen.getByRole('button', { name: 'Ask', exact: true }));
+  expect(await screen.findByText('two distinct days')).toBeVisible();
+  expect(screen.getByText(match.text)).not.toBeVisible();
+  await userEvent.click(screen.getByText('Additional source matches (1)'));
+  expect(screen.getByText(match.text)).toBeVisible();
+});
+
+it('shows indexed evidence directly when no generated explanation is available', async () => {
+  const match = { ...answer.sections[0].claims[0], kind: 'indexed_passage', text: 'Progress is saved in localStorage.', citation_id: 'passage' };
+  vi.mocked(askProductKnowledge).mockResolvedValue({ ...answer, sections: [{ title: 'Evidence', claims: [match] }] });
+  render(<ProductKnowledgeAnswer productId="coach" />);
+  await userEvent.click(screen.getByRole('button', { name: 'Ask Knowledge' }));
+  await userEvent.type(screen.getByLabelText('What do you want to understand?'), 'progress');
+  await userEvent.click(screen.getByRole('button', { name: 'Ask', exact: true }));
+  expect(await screen.findByText(match.text)).toBeVisible();
+  expect(screen.queryByText(/Additional source matches/)).not.toBeInTheDocument();
+});

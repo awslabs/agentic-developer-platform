@@ -331,5 +331,5 @@ it('opens the authorized architecture view only after an assistant answer comple
   rerender(<ChatMessageRenderer message={{ ...message, status: 'complete' }} />);
   expect(await screen.findByText(/No current architecture has been verified/)).toBeVisible();
   expect(getProductMap).toHaveBeenCalledWith(product, expect.any(AbortSignal), { overview: true, directory: '', source_id: undefined });
-  expect(listProductGuides).toHaveBeenCalledWith(product, {}, expect.any(AbortSignal));
+  await waitFor(() => expect(listProductGuides).toHaveBeenCalledWith(product, {}, expect.any(AbortSignal)));
 });
