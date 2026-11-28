@@ -41,6 +41,7 @@ from tests.orchestration.security_original_release_fixture import build_original
 from tests.products.membership import add_team_member
 from tests.products.security_original_transport import cli_profile, isolated_child_transport, loopback_gateway, private_json
 from tests.products.test_i05 import REQUEST
+from tests.subprocess_diagnostics import report_child_failure
 
 
 @pytest.fixture
@@ -537,8 +538,14 @@ async def test_original_selector_readback_and_partial_receipts(
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             process.kill()
-            process.communicate()
+            stdout, stderr = process.communicate()
+            report_child_failure("Offline Security selector timed out", stdout, stderr, secrets=credentials.values())
             raise
+        selector_did_not_pass = command[1:3] == ["-m", "pytest"] and (b" skipped" in stdout or b" passed" not in stdout)
+        if process.returncode != 0 or selector_did_not_pass:
+            # The production runner retains its private log and original failure.
+            # Also surface the offline child's cause in the parent CI failure.
+            report_child_failure("Offline Security selector did not pass", stdout, stderr, secrets=credentials.values())
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
     monkeypatch.setattr(run_security_live.subprocess, "run", child)
