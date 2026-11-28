@@ -56,6 +56,7 @@ GOOD_PERMISSIONS = {
     "checks": "write",
     "actions": "write",
     "workflows": "write",
+    "deployments": "read",
     "metadata": "read",
     "members": "read",
     "emails": "read",
@@ -171,7 +172,7 @@ class TestDiffAppConfig:
         assert result.webhook_url_matches is True
         assert result.events_match is True
 
-    @pytest.mark.parametrize("permission,level", [("actions", "write"), ("workflows", "write"), ("emails", "read")])
+    @pytest.mark.parametrize("permission,level", [("actions", "write"), ("workflows", "write"), ("emails", "read"), ("deployments", "read")])
     def test_missing_permission_names_the_required_grant(self, permission, level):
         from src.admin.connections.service import diff_app_config
 

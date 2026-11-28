@@ -6,6 +6,7 @@ const labels: Record<string, string> = {
   setup_url: 'Setup URL', webhook_url: 'Webhook URL',
   contents: 'Repository → Contents', issues: 'Repository → Issues',
   pull_requests: 'Repository → Pull requests', checks: 'Repository → Checks',
+  deployments: 'Repository → Deployments',
   metadata: 'Repository → Metadata', members: 'Organization → Members',
   issue_comment: 'Issue comment', pull_request: 'Pull request',
   pull_request_review: 'Pull request review',
@@ -15,6 +16,7 @@ const labels: Record<string, string> = {
 const permissionDescriptions: Record<string, string> = {
   checks: 'Publish check results on commits and pull requests.',
   contents: 'Read repository code and create changes.',
+  deployments: 'Read deployment environments and outcomes for Engineering Insights.',
   issues: 'Read and respond to issues and comments.',
   metadata: 'Discover repository details.',
   pull_requests: 'Create and update pull requests.',
@@ -28,7 +30,7 @@ const eventDescriptions: Record<string, string> = {
   pull_request_review: 'Receive submitted reviews and review decisions.',
   pull_request_review_comment: 'Receive feedback on specific lines of code.',
 };
-const permissionOrder = ['checks', 'contents', 'issues', 'metadata', 'pull_requests', 'members'];
+const permissionOrder = ['checks', 'contents', 'deployments', 'issues', 'metadata', 'pull_requests', 'members'];
 const eventOrder = ['issue_comment', 'issues', 'label', 'pull_request', 'pull_request_review', 'pull_request_review_comment'];
 function formOrder(keys: string[], order: string[]) {
   return [...keys].sort((a, b) => {
@@ -107,6 +109,9 @@ export function GitHubAppImportGuide() {
                 <td>{permissionDescriptions[key] ?? 'Required by this deployment’s GitHub integration.'}</td>
               </tr>)}</tbody>
             </table>
+            <p className="mt-2">For an existing App, open its Permissions &amp; events page and save these changes.
+              Then an installation owner must approve the new permissions under GitHub Settings → GitHub Apps → Installed GitHub Apps → Configure.
+              Selecting repositories alone does not grant new permissions.</p>
           </li>
           <li><strong>Subscribe to events</strong><p>Select these events after setting permissions; GitHub uses the permissions to determine which events are available.</p>
             <ul className="mt-2 list-inside list-disc space-y-1">{formOrder(guide.events, eventOrder).map(event => <li key={event}>

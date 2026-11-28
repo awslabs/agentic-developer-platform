@@ -823,6 +823,7 @@ class TestManifestStructure:
         assert perms["checks"] == "write"
         assert perms["actions"] == "write"
         assert perms["workflows"] == "write"
+        assert perms["deployments"] == "read"
         assert perms["metadata"] == "read"
         assert perms["emails"] == "read"
 

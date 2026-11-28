@@ -273,6 +273,7 @@ class TestRegisterAppManualService:
                 "checks": "write",
                 "actions": "write",
                 "workflows": "write",
+                "deployments": "read",
                 "metadata": "read",
                 "members": "read",
                 "emails": "read",
@@ -374,6 +375,7 @@ class TestRegisterAppManualService:
                 "checks": "write",
                 "actions": "write",
                 "workflows": "write",
+                "deployments": "read",
                 "metadata": "read",
                 "members": "read",
                 "emails": "read",
@@ -462,6 +464,7 @@ class TestRegisterAppManualService:
                 "checks": "write",
                 "actions": "write",
                 "workflows": "write",
+                "deployments": "read",
                 "metadata": "read",
                 "members": "read",
                 "emails": "read",
@@ -546,6 +549,7 @@ class TestRegisterAppManualService:
                 "checks": "write",
                 "actions": "write",
                 "workflows": "write",
+                "deployments": "read",
                 "metadata": "read",
                 "members": "read",
                 "emails": "read",
@@ -689,6 +693,7 @@ class TestRegisterAppManualService:
         perm_warnings = [w for w in result["warnings"] if "permissions" in w.lower()]
         assert len(perm_warnings) == 1
         assert "contents" in perm_warnings[0]
+        assert "deployments: read" in perm_warnings[0]
 
     @pytest.mark.asyncio
     async def test_missing_events_produces_warning(self):
@@ -706,6 +711,7 @@ class TestRegisterAppManualService:
                 "checks": "write",
                 "actions": "write",
                 "workflows": "write",
+                "deployments": "read",
                 "metadata": "read",
                 "members": "read",
                 "emails": "read",
@@ -786,6 +792,7 @@ class TestRegisterAppManualService:
                 "checks": "write",
                 "actions": "write",
                 "workflows": "write",
+                "deployments": "read",
                 "metadata": "read",
                 "members": "read",
                 "emails": "read",
@@ -871,6 +878,7 @@ class TestRegisterAppManualService:
                 "checks": "write",
                 "actions": "write",
                 "workflows": "write",
+                "deployments": "read",
                 "metadata": "read",
                 "members": "read",
                 "emails": "read",
@@ -938,6 +946,7 @@ class TestRegisterAppManualService:
                 "checks": "write",
                 "actions": "write",
                 "workflows": "write",
+                "deployments": "read",
                 "metadata": "read",
                 "members": "read",
                 "emails": "read",
@@ -1007,6 +1016,7 @@ class TestRegisterAppManualService:
                 "checks": "write",
                 "actions": "write",
                 "workflows": "write",
+                "deployments": "read",
                 "metadata": "read",
                 "members": "read",
                 "emails": "read",

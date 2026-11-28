@@ -106,6 +106,7 @@ _EXPECTED_APP_PERMISSIONS: dict[str, str] = {
     "checks": "write",
     "actions": "write",
     "workflows": "write",
+    "deployments": "read",
     "metadata": "read",
 }
 
