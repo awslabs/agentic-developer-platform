@@ -11,7 +11,7 @@ from urllib.parse import quote, urlparse
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 
-from l5_services.devops.resource_scope import ScopeError, evaluate_role_scope
+from l5_services.devops.resource_scope import ScopeError, evaluate_role_scope, managed_role_spec
 
 LOGGER = logging.getLogger(__name__)
 
@@ -280,7 +280,8 @@ class AWSAccessAdapter:
         try:
             policy = await asyncio.to_thread(evaluate_role_scope, session.client("iam"),
                                              selection.role_arn, space_arn, host_account, allowed_actions,
-                                             inline_only=inline_only, conditions=selection.conditions())
+                                             inline_only=inline_only, conditions=selection.conditions(),
+                                             managed_spec=managed_role_spec(selection, space_arn) if selection.manage_role else None)
         except ScopeError as exc:
             raise AccessDenied(str(exc)) from exc
         except (ClientError, BotoCoreError, KeyError, TypeError) as exc:

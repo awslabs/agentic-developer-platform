@@ -73,9 +73,10 @@ async def revalidate(db, binding, receipt, owner_id):
         ]
     ]
     for statement in statements:
-        statement["Condition"] = {"DateLessThan": {"aws:CurrentTime": expiry.isoformat()}}
         if isinstance(statement["Action"], str):
-            statement["Condition"].update(resource.conditions().get(statement["Action"], {}))
+            condition = resource.conditions().get(statement["Action"], {})
+            if condition:
+                statement["Condition"] = condition
     policies = observed.get("effective_scope", {}).get("policy_snapshot", {})
     pinned_policies = [p["arn"] for p in policies.get("managed_policies", [])]
     if policies.get("permissions_boundary"):
@@ -86,10 +87,16 @@ async def revalidate(db, binding, receipt, owner_id):
                 "Effect": "Allow",
                 "Action": ["iam:GetPolicy", "iam:GetPolicyVersion"],
                 "Resource": sorted(set(pinned_policies)),
-                "Condition": {"DateLessThan": {"aws:CurrentTime": expiry.isoformat()}},
             }
         )
-    provider = await service.selected_provider(binding, session_policy=json.dumps({"Version": "2012-10-17", "Statement": statements}))
+    # Every allow has the same expiry. A common deny retains that strict bound
+    # without repeating it alongside each read and exceeding STS's 2,048 limit.
+    statements.append(
+        {"Effect": "Deny", "Action": "*", "Resource": "*", "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": expiry.isoformat()}}}
+    )
+    provider = await service.selected_provider(
+        binding, session_policy=json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
+    )
     try:
         fresh = await AWSAccessAdapter(None).verify_session(
             resource,
