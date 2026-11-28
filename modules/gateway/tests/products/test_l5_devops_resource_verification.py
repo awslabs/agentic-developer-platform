@@ -919,7 +919,8 @@ async def test_resource_stale_lease_denied_before_provider_call(test_client, db_
     assert setup.native.mock_calls == [] and item.iam.mock_calls == []
 
 
-async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_client, db_session, resource_setup, l5_owner, monkeypatch):
+@pytest.mark.parametrize("denied_read", [False, True])
+async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_client, db_session, resource_setup, l5_owner, monkeypatch, denied_read):
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
@@ -972,6 +973,10 @@ async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_cli
     item.function.get_function_event_invoke_config.return_value = {"FunctionArn": resource.resource_arn}
     trail = Mock()
     trail.lookup_events.return_value = {"Events": []}
+    if denied_read:
+        from botocore.exceptions import ClientError
+
+        trail.lookup_events.side_effect = ClientError({"Error": {"Code": "AccessDeniedException"}}, "LookupEvents")
     clients = {"devops-agent": setup.native, "iam": item.iam, "lambda": item.function, "logs": item.logs, "cloudtrail": trail}
     monkeypatch.setattr(runtime_support, "provider_session", lambda credentials, region: SimpleNamespace(client=lambda name, **kwargs: clients[name]))
 
@@ -1029,13 +1034,41 @@ async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_cli
     assert len(setup.messages) == 1
     assert await setup.worker.execute(setup.messages.pop())
     journal = await advance(scope, backend, journal)
-    assert journal["phase"] == "ready", journal
+    assert journal["phase"] == ("access_failed" if denied_read else "ready"), journal
     assert journal["effects"]["consent_closed"]
     grant = await db_session.get(CredentialServiceDelegation, journal["effects"]["delegation"]["delegation_id"], populate_existing=True)
     assert grant.revoked_at is not None
-    assert journal["effects"]["access_policy"]["observations"]["cloudtrail_events_sampled"] == 0
     trail.lookup_events.assert_called_once()
-    setup.native.update_association.assert_called_once()
+    if denied_read:
+        from l5_services.models.devops_space import DevopsSpaceIntent
+        from sqlalchemy import select
+
+        from src.l5_setup_access_execution import repeatable_access_failure
+
+        setup.native.update_association.assert_not_called()
+        assert await repeatable_access_failure(owner_backend, draft, {"status": "completed"})
+        assert not await repeatable_access_failure(owner_backend, draft, {"status": "failed"})
+        failed_candidate = next(r["observation"] for r in binding.readiness if r["kind"] == "resource_access")
+        assert failed_candidate["status"] == "blocked"
+        assert failed_candidate["resource_selection"] == selected["resource_selection"]
+        assert failed_candidate["resource_arn"] == resource.resource_arn
+        receipt = await db_session.scalar(
+            select(DevopsSpaceIntent)
+            .where(
+                DevopsSpaceIntent.tenant_id == setup.tenant,
+                DevopsSpaceIntent.selection["binding_id"].as_string() == selected["binding_id"],
+            )
+            .order_by(DevopsSpaceIntent.configuration_revision.desc())
+            .limit(1)
+        )
+        observation = deepcopy(receipt.resource_observation)
+        observation["association_journal"]["state"] = "submission_started"
+        receipt.resource_observation = observation
+        await db_session.flush()
+        assert not await repeatable_access_failure(owner_backend, draft, {"status": "completed"})
+    else:
+        assert journal["effects"]["access_policy"]["observations"]["cloudtrail_events_sampled"] == 0
+        setup.native.update_association.assert_called_once()
     setup.native.associate_service.assert_called_once()  # Original association only.
     setup.native.create_backlog_task.assert_not_called()
     current = await test_client.get(setup.path + "/configuration")

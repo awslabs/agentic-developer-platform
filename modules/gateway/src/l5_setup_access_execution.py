@@ -15,6 +15,86 @@ def reject(code):
     raise HTTPException(409, detail={"code": code})
 
 
+async def repeatable_access_failure(backend, draft, prior):
+    """A new owner request may follow a completed, pre-association failure.
+
+    This never resumes a failed/refused Task or clears an uncertain mutation.
+    The original Task, consent and native operation must all be closed; the
+    new preparation rechecks its sources and issues its own bounded authority.
+    """
+    from l5_services.devops.resource_scope import ResourceSelection
+    from l5_services.models.binding import Binding
+    from l5_services.models.devops_space import DevopsSpaceIntent
+    from l5_services.models.setup import BindingOperation, SetupWork
+
+    from src.shared.models.vault import CredentialServiceDelegation
+
+    saved = draft.task or {}
+    journal = saved.get("execution") or {}
+    selected = saved.get("request", {}).get("inputs", {}).get("l5_setup", {}).get("execution", {})
+    effects = journal.get("effects") or {}
+    if (
+        (prior or {}).get("status") != "completed"
+        or selected.get("mode") != "configure_access"
+        or journal.get("phase") != "access_failed"
+        or any(journal.get(k) for k in ("lease", "pending", "stopped"))
+        or effects.get("consent_closed") is not True
+        or len(saved.get("previous_access_attempts", [])) >= 8
+    ):
+        return False
+    grant = effects.get("delegation") or {}
+    consent = await backend.db.get(CredentialServiceDelegation, grant.get("delegation_id"), populate_existing=True)
+    operation_id = effects.get("resource_verification", {}).get("operation_id")
+    operation = await backend.db.get(BindingOperation, (draft.tenant_id, operation_id), populate_existing=True)
+    binding = await backend.db.get(Binding, (draft.tenant_id, selected["binding_id"]), populate_existing=True)
+    if (
+        consent is None
+        or consent.revoked_at is None
+        or consent.revision != grant.get("revision", 0) + 1
+        or consent.execution_scope != grant.get("execution_scope")
+        or operation is None
+        or operation.action != "check"
+        or operation.state not in {"blocked", "failed"}
+        or operation.binding_id != selected["binding_id"]
+        or binding is None
+        or binding.configuration_id != selected["configuration_id"]
+        or binding.generation != selected["binding_generation"] + 1
+    ):
+        return False
+    works = (
+        await backend.db.scalars(
+            select(SetupWork)
+            .where(SetupWork.tenant_id == draft.tenant_id, SetupWork.operation_id == operation_id)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    # Completed work retains its historical lease owner. Completion fences all
+    # further credential acquisition; a blocked or unfinished row is not proof.
+    if not works or any(w.completed_at is None or w.dispatch_owner for w in works):
+        return False
+    receipts = (
+        await backend.db.scalars(
+            select(DevopsSpaceIntent)
+            .where(
+                DevopsSpaceIntent.tenant_id == draft.tenant_id,
+                DevopsSpaceIntent.selection["binding_id"].as_string() == selected["binding_id"],
+                DevopsSpaceIntent.native_space_id == (binding.native_resource_ref or {}).get("record_id"),
+            )
+            .order_by(DevopsSpaceIntent.configuration_revision.desc())
+            .limit(2)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    if not receipts or len(receipts) > 1 and receipts[0].configuration_revision == receipts[1].configuration_revision:
+        return False
+    observed = receipts[0].resource_observation or {}
+    return (
+        observed.get("status") == "blocked"
+        and observed.get("scope_fingerprint") == ResourceSelection(**selected["resource_selection"]).fingerprint()
+        and (observed.get("association_journal") or {}).get("state") == "not_submitted"
+    )
+
+
 async def prepare_access(backend, configuration, version, binding, request, evidence):
     from l5_services.models.run import Run
 

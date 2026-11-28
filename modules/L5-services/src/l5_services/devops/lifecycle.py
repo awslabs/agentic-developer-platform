@@ -386,6 +386,14 @@ class SpaceLifecycle:
             interrupted = exc
             observation = {"status": "blocked", "reason": "resource_verification_interrupted",
                            "scope_fingerprint": scope_fingerprint, "checked_at": self.clock().isoformat()}
+        if observation.get("status") == "blocked":
+            # Retain the owner's candidate for a later supported preparation,
+            # including untagged workloads. Blocked status is never readiness.
+            observation.update(resource_selection=resource_selection.document(),
+                               resource_arn=resource_selection.resource_arn,
+                               telemetry_arn=resource_selection.telemetry_arn,
+                               role_arn=resource_selection.role_arn,
+                               native_space_id=receipt.native_space_id)
         observation = submission.observed(observation)
         async with self.sessions() as session:
             updated = await session.execute(update(DevopsSpaceIntent).where(

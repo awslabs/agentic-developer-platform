@@ -113,6 +113,13 @@ Install missing privileges from the returned `installation_inputs` using the
 independent provisioning root before retrying a failed setup. A policy plan or
 simulation alone is not a successful resource verification.
 
+A completed Task whose access check failed before association submission can
+be prepared again after its consent and worker operation are closed. ADP retains
+the previous Task and operation, rechecks sources and issues fresh bounded
+authority. Failed/refused Tasks, unfinished work and uncertain association
+submissions retain their recovery gates. Blocked observations retain the selected
+workload as a candidate, never as proof of verified access.
+
 AWS contracts: [Lambda asynchronous configuration](https://docs.aws.amazon.com/lambda/latest/api/API_GetFunctionEventInvokeConfig.html),
 [CloudTrail event history](https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_LookupEvents.html),
 [CloudTrail IAM scope](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awscloudtrail.html),

@@ -188,7 +188,8 @@ async def _task_status(request, backend, draft):
         "discovery_evidence": [e for read in draft.task.get("inspections", []) for e in read["evidence"]],
         "discovery_reads": [read["query"] for read in draft.task.get("inspections", [])],
         "execution": draft.task.get("execution"),
-        "previous_task_ids": [item["prior_task_id"] for item in draft.task.get("continuations", [])],
+        "previous_task_ids": [item["prior_task_id"] for item in draft.task.get("continuations", [])]
+        + [item["task_id"] for item in draft.task.get("previous_access_attempts", [])],
     }
     if receipt:
         if receipt["request_digest"] != payload_digest(draft.task["request"]):
@@ -359,8 +360,13 @@ def create_router(backend_dependency):
             return view(current, capability, available, profile, prior)
         if prior and prior["status"] not in {"completed", "failed", "cancelled"}:
             raise denied("setup_task_in_progress")
+        previous_access = None
         if current and (current.task or {}).get("execution", {}).get("phase") not in {None, "discovering", "ready"}:
-            raise denied("setup_execution_continuation_required")
+            from src.l5_setup_access_execution import repeatable_access_failure
+
+            if not await repeatable_access_failure(backend, current, prior):
+                raise denied("setup_execution_continuation_required")
+            previous_access = deepcopy(current.task)
         if body.expected_revision != (current.revision if current else 0):
             raise denied("stale_setup_draft", 412)
         try:
@@ -471,6 +477,9 @@ def create_router(backend_dependency):
             "request": submission,
             "prepared_at": datetime.now(UTC).isoformat(),
         }
+        if previous_access is not None:
+            history = previous_access.pop("previous_access_attempts", [])
+            task["previous_access_attempts"] = history + [{"task_id": prior["task_id"], "previous": previous_access}]
         if "execution" in context:
             task["execution"] = {
                 "phase": "discovering",
