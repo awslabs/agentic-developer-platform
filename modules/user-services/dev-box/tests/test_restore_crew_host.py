@@ -46,6 +46,7 @@ def host(tmp_path):
     authority["gateway_fingerprint"] = hashlib.sha256(RESTORE.ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
     (root / "crew-host.json").write_text(json.dumps(authority))
     (root / "crew-model.json").write_text(json.dumps({"run_id": scope["run_id"], "lease_generation": 2}))
+    (root / "crew-checkpoints.json").write_text(json.dumps({"run_id": scope["run_id"], "lease_generation": 2, "enabled": True}))
     archive_stream = io.BytesIO()
     with tarfile.open(fileobj=archive_stream, mode="w") as archive:
         content = b"verified Crew state"
@@ -100,6 +101,42 @@ def invoke(host, **options):
     RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(),
                          agent_uid=os.getuid(), agent_gid=os.getgid(), opener=opener, run=service)
     return commands
+
+
+def test_disabled_checkpoint_setup_starts_only_crew_and_is_idempotent(host):
+    root, home, scope, _opener = _fresh(host)
+    config = root / "crew-checkpoints.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "enabled": False}))
+    expected = [["systemctl", "start", "adp-crew.service"], ["systemctl", "start", "adp-crew-host.service"]]
+    commands = []
+    assert RESTORE.ensure_host(scope, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                               run=lambda command, **_kwargs: commands.append(command)) == "restored"
+    assert commands == expected
+    (home / "memory.db").write_bytes(b"owner state")
+    commands.clear()
+    assert RESTORE.ensure_host(scope, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                               run=lambda command, **_kwargs: commands.append(command)) == "ready"
+    assert commands == expected
+    assert (root / "crew-ready").exists() and (home / "memory.db").read_bytes() == b"owner state"
+    resumed = _resume_receipts((root, home, scope, None, None))
+    config.write_text(json.dumps({**json.loads(config.read_text()), "enabled": False}))
+    commands.clear()
+    assert RESTORE.ensure_host(resumed, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                               run=lambda command, **_kwargs: commands.append(command)) == "resumed"
+    assert commands == expected and (home / "memory.db").read_bytes() == b"owner state"
+
+
+@pytest.mark.parametrize("change", [None, {"enabled": "false"}, {"run_id": "retired"}, {"lease_generation": 1}])
+def test_checkpoint_config_must_be_explicit_and_current_before_provisioning(host, change):
+    root, home, *_ = host
+    path = root / "crew-checkpoints.json"
+    if change is None:
+        path.unlink()
+    else:
+        path.write_text(json.dumps({**json.loads(path.read_text()), **change}))
+    with pytest.raises((RESTORE.InvalidCheckpoint, OSError)):
+        invoke(host)
+    assert not (root / "crew-ready").exists() and not (home / "memory.db").exists()
 
 
 def test_verified_exact_version_writes_root_owned_scope_and_starts_services(host):
@@ -251,6 +288,7 @@ def _resume_receipts(host, new_run="resumed-run"):
     authority["run_id"] = new_run
     (root / "crew-host.json").write_text(json.dumps(authority))
     (root / "crew-model.json").write_text(json.dumps({"run_id": new_run, "lease_generation": scope["lease_generation"]}))
+    (root / "crew-checkpoints.json").write_text(json.dumps({"run_id": new_run, "lease_generation": scope["lease_generation"], "enabled": True}))
     return scope
 
 
@@ -380,6 +418,7 @@ def test_replace_onto_the_retained_disk_resumes_across_generations(host):
     authority.update(lease_generation=3, instance_ref="i-22222222")
     (root / "crew-host.json").write_text(json.dumps(authority))
     (root / "crew-model.json").write_text(json.dumps({"run_id": "resumed-run", "lease_generation": 3}))
+    (root / "crew-checkpoints.json").write_text(json.dumps({"run_id": "resumed-run", "lease_generation": 3, "enabled": True}))
     marker = RESTORE.resume_host(resumed, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
                                  run=lambda *_a, **_k: None, configure=lambda _home: None)
     assert marker["lease_generation"] == 3 and marker["instance_ref"] == "i-22222222"

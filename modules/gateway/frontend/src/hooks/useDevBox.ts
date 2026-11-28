@@ -45,7 +45,7 @@ export type DevBoxCost = {
 };
 
 export type CrewCheckpointHealth = {
-  state: 'healthy' | 'failing' | 'stale' | 'never' | 'unknown' | string;
+  state: 'disabled' | 'healthy' | 'failing' | 'stale' | 'never' | 'unknown' | string;
   last_verified_at: string | null;
   verified_at?: string | null;
   archive_size: number | null;
@@ -254,6 +254,7 @@ export function hostReadinessSentence(box: Pick<DevBox, 'host_readiness_refusal'
  */
 export function checkpointHealthSentence(health: CrewCheckpointHealth | null | undefined): string | null {
   if (!health) return null;
+  if (health.state === 'disabled') return 'Context backups are disabled for this deployment. Your Crew home is not being backed up.';
   if (health.state === 'failing') {
     const reason = health.refusal_reason ? ` The box said: ${health.refusal_reason}.` : '';
     const since = health.last_verified_at ? `, so your newest backup is the one from ${new Date(health.last_verified_at).toLocaleString()}`

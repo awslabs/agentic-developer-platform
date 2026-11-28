@@ -3763,6 +3763,8 @@ async def test_mounted_first_host_without_checkpoint_storage(pending_host, monke
         else:
             assert response.status_code == 200, response.text
             body = response.json()
+            assert response.headers["x-adp-crew-checkpoints-enabled"] == str(checkpoints_enabled == "true").lower()
+            assert "checkpoints_enabled" not in body  # Older guests retain their strict JSON contract.
             assert body["run_id"] == run_id
             assert body["instance_ref"] == "i-0123456789abcdef0"
             assert body["lease_generation"] == 1

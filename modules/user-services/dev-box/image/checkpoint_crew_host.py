@@ -16,8 +16,9 @@ verifies the exact S3 versions and advances the owner's pointer; the helper cann
 uploading. An unchanged inventory (same files, digests and sizes as the last verified capture,
 remembered root-only in ``/mnt/crew/.adp-host/checkpoint.json``) uploads nothing.
 
-Output: one JSON line on stdout — ``{"status": "verified"|"unchanged"|"failed", ...}`` — and the
-refusal class on stderr. Exit 0 for verified/unchanged, 1 otherwise. Stdlib only: the guest runs
+Output: one JSON line on stdout — ``{"status": "verified"|"unchanged"|"skipped"|"failed", ...}`` — and the
+refusal class on stderr. Explicitly disabled checkpoints are skipped before capture or quiescence.
+Exit 0 for verified/unchanged/skipped, 1 otherwise. Stdlib only: the guest runs
 helpers on AL2023's system Python (3.9); keep ``X | None`` annotations lazy.
 """
 
@@ -146,6 +147,7 @@ def read_receipts(root: Path = RUN_ROOT, uid: int = 0) -> dict:
         raise CheckpointRefused("Crew host is not ready")
     authority = json.loads(_trusted_file(root / "crew-host.json", uid))
     model = json.loads(_trusted_file(root / "crew-model.json", uid))
+    config = json.loads(_trusted_file(root / "crew-checkpoints.json", uid))
     if (not isinstance(authority, dict) or not isinstance(model, dict)
             or any(not authority.get(field) for field in AUTHORITY_FIELDS)
             or type(authority["lease_generation"]) is not int
@@ -154,7 +156,12 @@ def read_receipts(root: Path = RUN_ROOT, uid: int = 0) -> dict:
             or not isinstance(model.get("gateway_execute_arn"), str)
             or GATEWAY_ARN.fullmatch(model["gateway_execute_arn"]) is None):
         raise CheckpointRefused("Crew host receipts are stale or incomplete")
-    return {**{field: authority[field] for field in AUTHORITY_FIELDS}, "gateway_execute_arn": model["gateway_execute_arn"]}
+    if (not isinstance(config, dict) or set(config) != {"run_id", "lease_generation", "enabled"}
+            or type(config["enabled"]) is not bool or type(config["lease_generation"]) is not int
+            or config["run_id"] != authority["run_id"] or config["lease_generation"] != authority["lease_generation"]):
+        raise CheckpointRefused("Crew checkpoint configuration differs from host authority")
+    return {**{field: authority[field] for field in AUTHORITY_FIELDS}, "gateway_execute_arn": model["gateway_execute_arn"],
+            "checkpoints_enabled": config["enabled"]}
 
 
 def gateway_endpoint(execute_arn: str) -> dict:
@@ -317,6 +324,8 @@ def run_checkpoint(mode: str, *, home: Path = HOME, root: Path = RUN_ROOT, owner
         raise CheckpointRefused("unknown checkpoint mode")
     opener = opener or build_opener(NoRedirect, ProxyHandler({}))
     receipts = read_receipts(root, uid)
+    if not receipts["checkpoints_enabled"]:
+        return {"status": "skipped", "mode": mode, "reason": "crew_checkpoints_disabled"}
     _trusted_home(home, uid, _agent_uid(agent_uid, uid))
     previous = read_state(home, uid)
     endpoint = gateway_endpoint(receipts["gateway_execute_arn"])

@@ -34,6 +34,18 @@ beforeEach(() => {
 });
 
 describe('owner context backups', () => {
+  it('names disabled backups without scheduling unsupported API reads or claiming successful captures', () => {
+    const health = { state: 'disabled', last_verified_at: timestamp, archive_size: 1024,
+      last_attempt_at: timestamp, last_attempt_outcome: 'failed', consecutive_failures: 2,
+      refusal_reason: 'CheckpointRefused: previous storage failure' };
+    render(<ContextBackups health={health} />);
+    expect(screen.getByTestId('checkpoint-health')).toHaveTextContent('Context backups are disabled');
+    expect(screen.getByTestId('checkpoint-health')).toHaveTextContent('not being backed up');
+    expect(screen.queryByText(/Captured every 15 minutes/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Backup status unavailable/)).not.toBeInTheDocument();
+    fireEvent.focus(window);
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
   it('shows exactly five newest verified rows with absolute and relative time and size, using selection not latest flag', async () => {
     checkpoints = [checkpoint(6), checkpoint(5), checkpoint(4), checkpoint(3), checkpoint(2), checkpoint(1), checkpoint(7, 'failed')]
       .map(row => ({ ...row, archive_size: row.sequence * 1_048_576 })).reverse();

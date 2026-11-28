@@ -222,6 +222,18 @@ def _verify_authority(scope: dict, root: Path, uid: int) -> None:
             or model.get("run_id") != scope["run_id"]
             or model.get("lease_generation") != scope["lease_generation"]):
         raise InvalidCheckpoint("host trust or model authority differs from restore scope")
+    _checkpoints_enabled(root, uid)
+
+
+def _checkpoints_enabled(root: Path, uid: int) -> bool:
+    authority = json.loads(_trusted_file(root / "crew-host.json", uid))
+    config = json.loads(_trusted_file(root / "crew-checkpoints.json", uid))
+    if (not isinstance(config, dict) or set(config) != {"run_id", "lease_generation", "enabled"}
+            or type(config["enabled"]) is not bool or type(config["lease_generation"]) is not int
+            or config["run_id"] != authority.get("run_id")
+            or config["lease_generation"] != authority.get("lease_generation")):
+        raise InvalidCheckpoint("Crew checkpoint configuration differs from host authority")
+    return config["enabled"]
 
 
 def _require_unready(root: Path, scope: dict, uid: int) -> None:
@@ -333,14 +345,16 @@ def _restore_receipt(scope: dict) -> dict:
     return {"checkpoint_id": scope["checkpoint_id"], "manifest_sha256": scope["manifest_sha256"]}
 
 
-def _start_services(root: Path, run) -> None:
+def _start_services(root: Path, run, uid: int) -> None:
     try:
+        checkpoints_enabled = _checkpoints_enabled(root, uid)
         run(["systemctl", "start", "adp-crew.service"], check=True)
         run(["systemctl", "start", "adp-crew-host.service"], check=True)
         # Checkpoints from the box (#8379): the shutdown capture placeholder and the periodic
         # timer are started only once the host is verified; their units stay inert otherwise.
-        run(["systemctl", "start", "adp-crew-checkpoint-final.service"], check=True)
-        run(["systemctl", "start", "adp-crew-checkpoint.timer"], check=True)
+        if checkpoints_enabled:
+            run(["systemctl", "start", "adp-crew-checkpoint-final.service"], check=True)
+            run(["systemctl", "start", "adp-crew-checkpoint.timer"], check=True)
     except Exception:
         for name in ("crew-ready", "crew-restore.json"):
             try:
@@ -358,7 +372,7 @@ def _start_services(root: Path, run) -> None:
 def _activate(scope: dict, root: Path, uid: int, agent_gid: int, run) -> None:
     _publish(root / "crew-restore.json", _restore_receipt(scope), uid)
     _publish(root / "crew-ready", {field: scope[field] for field in SCOPE_FIELDS}, uid, agent_gid)
-    _start_services(root, run)
+    _start_services(root, run, uid)
 
 
 def resume_host(scope: dict, *, home: Path = Path("/mnt/crew"), root: Path = Path("/run/adp"),
@@ -505,7 +519,7 @@ def ensure_host(scope: dict, grant, *, home: Path = Path("/mnt/crew"), root: Pat
             raise InvalidCheckpoint("host restore receipt differs from current scope")
         # systemctl start is idempotent. Recover if the process died after publishing
         # readiness but before starting every service; the marker alone is not health.
-        _start_services(root, run)
+        _start_services(root, run, uid)
         return "ready"
     verdict = probe_home(scope, home=home, root=root, uid=uid, agent_uid=agent_uid)
     if verdict == "resumable":

@@ -125,6 +125,10 @@ def fast(monkeypatch):
     ('{"status": "verified", "checkpoint_id": "c1", "sequence": 3}', "verified"),
     ('noise line\n{"status": "unchanged", "checkpoint_id": "c1"}', "unchanged"),
     ('{"status": "failed", "error": "CheckpointRefused"}', "failed"),
+    ('{"status": "skipped", "mode": "final", "reason": "crew_checkpoints_disabled"}', "skipped"),
+    ('{"status": "skipped"}', "failed"),
+    ('{"status": "skipped", "mode": "periodic", "reason": "crew_checkpoints_disabled"}', "failed"),
+    ('{"status": "skipped", "mode": "final", "reason": "checkpoint_storage_unavailable"}', "failed"),
     ("not json", "failed"),
 ])
 async def test_pre_stop_capture_is_recorded_and_the_stop_completes(controller_db, verdict, expected):
@@ -198,6 +202,8 @@ async def test_nothing_is_captured_or_recorded_outside_the_first_crew_stop_attem
 def test_verdict_parsing_only_trusts_a_clean_json_status():
     assert checkpoint.pre_stop_outcome(None) == "failed"
     assert checkpoint.pre_stop_outcome({"Status": "Failed", "StandardOutputContent": '{"status": "verified"}'}) == "failed"
+    assert checkpoint.pre_stop_outcome({"Status": "Failed", "StandardOutputContent": json.dumps({
+        "status": "skipped", "mode": "final", "reason": "crew_checkpoints_disabled"})}) == "failed"
     assert checkpoint.pre_stop_outcome({"Status": "Success", "StandardOutputContent": ""}) == "failed"
     assert checkpoint.pre_stop_outcome({"Status": "Success", "StandardOutputContent": '{"status": "published"}'}) == "failed"
     assert checkpoint.pre_stop_outcome({"Status": "Success", "StandardOutputContent": json.dumps({"status": "unchanged"})}) == "unchanged"
