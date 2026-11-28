@@ -405,7 +405,7 @@ def create_router(backend_dependency):
         elif capability == "investigation":
             from src.l5_setup_incident_evidence import incident_evidence
 
-            evidence.extend(await incident_evidence(backend, product_id, project_id, binding))
+            evidence.extend(await incident_evidence(backend, product_id, project_id, binding, access_profile=values.get("access_profile")))
             if repository:
                 from src.l5_setup_repository_reader import inspect_repository
 

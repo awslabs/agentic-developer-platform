@@ -56,9 +56,12 @@ def factory():
     async def binding_authorize(intent, claim):
         if intent.authorization.get("purpose") == "devops_resource_verification":
             workload_client = "ecs" if intent.request.get("resource_selection", {}).get("workload_kind") == "ecs" else "lambda"
+            clients = {"devops-agent", "iam", workload_client, "logs"}
+            if intent.request.get("resource_selection", {}).get("diagnostic_access"):
+                clients.add("cloudtrail")
             verified, identity, provider, deadline = await runtime_support.setup_provider_session(
                 intent, claim, transport, sessions, runtime_support.provider_session,
-                service_id="devops", client_name="devops-agent", allowed_clients={"devops-agent", "iam", workload_client, "logs"})
+                service_id="devops", client_name="devops-agent", allowed_clients=clients)
             async def role_session():
                 _verified, _identity, role_provider, _deadline = await runtime_support.setup_provider_session(
                     intent, claim, transport, sessions, runtime_support.provider_session,

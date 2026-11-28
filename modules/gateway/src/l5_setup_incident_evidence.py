@@ -41,7 +41,7 @@ def candidates(binding_id, items, saved):
     return result
 
 
-async def incident_evidence(backend, product_id, project_id, environment):
+async def incident_evidence(backend, product_id, project_id, environment, *, access_profile=None):
     service = DevopsService(backend)
     configuration, version = await service.current(product_id, project_id)
     binding = await service.binding(configuration, version, allow_blocked=True)
@@ -74,6 +74,15 @@ async def incident_evidence(backend, product_id, project_id, environment):
     current = await service.binding(latest, latest_version, binding_id, allow_blocked=True)
     if fence != (latest_version.hash, current.generation, current.connection_ref, current.provider_identity):
         raise HTTPException(412, detail={"code": "setup_configuration_changed"})
+    targets = candidates(current.binding_id, discovery["items"], saved)
+    if access_profile is not None:
+        for item in targets:
+            item["value"]["access_profile"] = access_profile
+            if access_profile == "diagnostics":
+                # Proposed access is not proof that the existing reader has it.
+                item["value"]["reader_mode"] = "managed"
+                item["value"].pop("role_arn", None)
+                item["origin"] = "selected_diagnostic_access_requires_verification"
     return [
         {
             "id": "incident_setup",
@@ -92,5 +101,5 @@ async def incident_evidence(backend, product_id, project_id, environment):
                 "automatic_incident_routing": "select_verified_alarms_then_enable",
             },
         },
-        *candidates(current.binding_id, discovery["items"], saved),
+        *targets,
     ]

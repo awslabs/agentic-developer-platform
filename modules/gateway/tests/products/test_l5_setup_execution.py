@@ -169,7 +169,7 @@ async def test_committed_configuration_recovery_never_replays_setup(monkeypatch)
     monkeypatch.setattr(execution, "persist", persist)
     monkeypatch.setattr(execution, "configure", configure)
     journal = {"phase": "configuring", "effects": {"configuration": {"revision": 7, "hash": "a" * 64}}}
-    result = await advance(Mock(), Mock(), journal)
+    result = await advance(SimpleNamespace(context={"execution": {"mode": "configure_and_test"}}), Mock(), journal)
     assert result["phase"] == "authorizing"
     configure.assert_not_awaited()
     persist.assert_awaited_once()
@@ -180,7 +180,8 @@ async def test_unknown_test_outcome_keeps_same_operation_key(monkeypatch):
 
     operation = AsyncMock(side_effect=HTTPException(409, detail={"code": "alarm_test_outcome_unknown"}))
     monkeypatch.setattr(alarms, "operate", operation)
-    scope = SimpleNamespace(context={"product_id": "p", "project_id": "j", "context_id": "context", "execution": {"binding_id": "binding"}})
+    scope = SimpleNamespace(context={"product_id": "p", "project_id": "j", "context_id": "context",
+                                     "execution": {"mode": "configure_and_test", "binding_id": "binding"}})
     journal = {"phase": "testing", "effects": {}, "configuration_revision": 7, "alarm_arn": "arn:alarm:example"}
     for _ in range(2):
         with pytest.raises(HTTPException):

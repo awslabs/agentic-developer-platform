@@ -5,7 +5,7 @@ import asyncio
 import logging
 import re
 import ssl
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -28,7 +28,7 @@ def _association_call(client, operation, **parameters):
             return str(value) if re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", str(value)) else "unavailable"
         LOGGER.warning("DevOps association API failed: operation=%s code=%s request_id=%s",
                        operation, safe(code), safe(request_id))
-        if operation == "associate_service":
+        if operation in {"associate_service", "update_association"}:
             reason = "association_outcome_unknown"
         else:
             stage = "discovery" if operation == "list_associations" else "readback"
@@ -125,7 +125,13 @@ class AWSAccessAdapter:
                 current = item.get("configuration") or {}
                 selected = current.get("aws") or current.get("sourceAws") or {}
                 if selected.get("accountId") == selection.account_id:
-                    if item.get("agentSpaceId") != space_id or current != configuration:
+                    prior = selection.replace_association
+                    expected_prior = {key: {**value, "assumableRoleArn": prior["role_arn"]} for key, value in configuration.items()} if prior else None
+                    replacement = (prior is not None and item.get("associationId") == prior["association_id"]
+                                   and current == expected_prior and item.get("serviceId") == "aws")
+                    if item.get("agentSpaceId") != space_id or (current != configuration and not replacement):
+                        raise AccessDenied("association_scope_conflict")
+                    if prior and item.get("associationId") != prior["association_id"]:
                         raise AccessDenied("association_scope_conflict")
                     matches.append(item)
             token = page.get("nextToken")
@@ -138,7 +144,16 @@ class AWSAccessAdapter:
             raise AccessDenied("duplicate_resource_associations")
         if matches:
             association_id = matches[0].get("associationId")
+            if matches[0].get("configuration") != configuration:
+                if reconcile_only:
+                    raise AccessDenied("association_outcome_unknown")
+                # Change only the exact owner-reviewed association. A lost
+                # response is reconciled by readback, never a replacement call.
+                _association_call(host_client, "update_association", agentSpaceId=space_id,
+                                  associationId=association_id, configuration=configuration)
         else:
+            if selection.replace_association:
+                raise AccessDenied("association_scope_conflict")
             if reconcile_only:
                 LOGGER.warning("DevOps association reconciliation found no matching account: listed=%d", listed)
                 raise AccessDenied("association_outcome_unknown")
@@ -264,7 +279,8 @@ class AWSAccessAdapter:
             allowed_actions = selection.allowed_actions()
         try:
             policy = await asyncio.to_thread(evaluate_role_scope, session.client("iam"),
-                                             selection.role_arn, space_arn, host_account, allowed_actions, inline_only=inline_only)
+                                             selection.role_arn, space_arn, host_account, allowed_actions,
+                                             inline_only=inline_only, conditions=selection.conditions())
         except ScopeError as exc:
             raise AccessDenied(str(exc)) from exc
         except (ClientError, BotoCoreError, KeyError, TypeError) as exc:
@@ -314,6 +330,8 @@ class AWSAccessAdapter:
                 raise AccessDenied("telemetry_readback_incomplete")
             resource = {"resource_arn": selection.resource_arn, "telemetry_arn": selection.telemetry_arn,
                         "observations": {**counts, "log_events_sampled": len(logs["events"])}}
+            if selection.diagnostic_access:
+                resource["observations"].update(await self._diagnostic_reads(session, selection))
         try:
             association = await asyncio.to_thread(self._association, host_client, space_id, selection,
                                                    host_account, reconcile_only=reconcile_only)
@@ -323,3 +341,33 @@ class AWSAccessAdapter:
                 "role_arn": selection.role_arn, **resource, **association, "effective_scope": policy,
                 "scope_fingerprint": fingerprint, "checked_at": self.clock().isoformat(),
                 "expires_at": expiry.isoformat()}
+
+    async def _diagnostic_reads(self, session, selection):
+        observations = {}
+        if selection.workload_kind == "lambda":
+            try:
+                config = await asyncio.to_thread(session.client("lambda").get_function_event_invoke_config,
+                                                 FunctionName=selection.resource_arn)
+                if config.get("FunctionArn") != selection.resource_arn:
+                    raise AccessDenied("retry_configuration_readback_outside_selection")
+                observations["async_invoke_configuration"] = "configured"
+            except ClientError as error:
+                if error.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
+                    raise AccessDenied("retry_configuration_read_unavailable") from error
+                # GetFunction already proved existence. Lambda returns 404 when
+                # this function has no explicit async invocation configuration.
+                observations["async_invoke_configuration"] = "not_configured"
+            except BotoCoreError as error:
+                raise AccessDenied("retry_configuration_read_unavailable") from error
+        end = self.clock()
+        try:
+            events = await asyncio.to_thread(session.client("cloudtrail").lookup_events,
+                                            LookupAttributes=[{"AttributeKey": "ResourceName", "AttributeValue": selection.resource_arn}],
+                                            StartTime=end - timedelta(hours=1), EndTime=end, MaxResults=1)
+        except (ClientError, BotoCoreError) as error:
+            raise AccessDenied("cloudtrail_event_history_read_unavailable") from error
+        if not isinstance(events.get("Events"), list):
+            raise AccessDenied("cloudtrail_event_history_readback_incomplete")
+        # Do not retain potentially unrelated audit payloads in setup evidence.
+        observations["cloudtrail_events_sampled"] = len(events["Events"])
+        return observations

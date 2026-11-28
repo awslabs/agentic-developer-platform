@@ -29,7 +29,7 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
   const maxReads = context.discovery?.version === 2 ? context.discovery.max_reads ?? 32 : 8;
   if (!Number.isInteger(maxReads) || maxReads < 8 || maxReads > 64) throw new InvalidAgentOutputError('Invalid setup inspection limit');
   if (context.execution) {
-    if (context.execution.mode !== 'configure_and_test' || !start.tool_grants?.includes('l5_setup.execute') || !host.executeSetup) throw new InvalidAgentOutputError('Setup execution was not admitted');
+    if (!['configure_and_test', 'configure_access'].includes(context.execution.mode) || !start.tool_grants?.includes('l5_setup.execute') || !host.executeSetup) throw new InvalidAgentOutputError('Setup execution was not admitted');
     const retained = await setupOperation(host, { action: 'status' });
     if (retained.plan?.document) return finishSetup(start, host, control, retained.plan.document, 0, retained);
   }

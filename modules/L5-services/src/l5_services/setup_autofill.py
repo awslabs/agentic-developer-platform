@@ -37,6 +37,7 @@ class SetupValues(BaseModel):
     resource_arn: str | None = Field(default=None, min_length=1, max_length=2048)
     telemetry_arn: str | None = Field(default=None, min_length=1, max_length=2048)
     reader_mode: Literal["managed", "existing"] | None = None
+    access_profile: Literal["workload", "diagnostics"] | None = None
     role_arn: str | None = Field(default=None, min_length=1, max_length=2048)
     alarm_arns: list[Annotated[str, Field(min_length=1, max_length=2048)]] | None = Field(default=None, max_length=10)
     investigation_guidance: str | None = Field(default=None, min_length=1, max_length=2000)
@@ -81,7 +82,7 @@ class SetupValues(BaseModel):
 FIELDS = {
     **SECURITY_FIELDS,
     "investigation": (
-        "binding_id", "workload_kind", "resource_arn", "telemetry_arn", "reader_mode", "role_arn",
+        "binding_id", "workload_kind", "resource_arn", "telemetry_arn", "reader_mode", "role_arn", "access_profile",
         "alarm_arns", "investigation_guidance",
     ),
     "release_readiness": (
@@ -149,7 +150,9 @@ def task_request(context: dict, instructions: str) -> dict:
         "acceptance_criteria": [
             "Return setup-autofill.json with typed values and evidence references for the selected capability.",
             "Keep unsupported or unknown values missing; field population does not establish native readiness.",
-            ("Validate and apply the authorized setup through the Task setup tools, then verify one controlled alarm investigation and its retained result."
+            ("Install and verify only the prepared workload reader and diagnostic access; close its setup consent. Start no investigation."
+             if context.get("execution", {}).get("mode") == "configure_access" else
+             "Validate and apply the authorized setup through the Task setup tools, then verify one controlled alarm investigation and its retained result."
              if context.get("execution") else "Populate fields only. Do not save configuration or launch provider work."),
         ],
     }

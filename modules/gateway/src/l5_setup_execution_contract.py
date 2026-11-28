@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import HTTPException
+from l5_services.api.devops_access import ResourceSelectionInput
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from src.l5_devops_alarm_operations import CreateAlarm
@@ -19,9 +20,10 @@ class AlarmDefinition(BaseModel):
 
 class SetupExecutionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["configure_and_test"]
+    mode: Literal["configure_and_test", "configure_access"]
     expires_at: AwareDatetime
     alarm_definition: AlarmDefinition | None = None
+    resource_access: ResourceSelectionInput | None = None
 
 
 async def prepare_execution(backend, product_id, project_id, capability, request, evidence):
@@ -35,7 +37,13 @@ async def prepare_execution(backend, product_id, project_id, capability, request
         raise HTTPException(422, detail={"code": "setup_execution_expiry_invalid"})
     configuration, version = await _owner(backend, product_id, project_id, "devops")
     service = DevopsService(backend)
-    binding = await service.binding(configuration, version)
+    binding = await service.binding(configuration, version, allow_blocked=request.mode == "configure_access")
+    if request.mode == "configure_access":
+        from src.l5_setup_access_execution import prepare_access
+
+        return await prepare_access(backend, configuration, version, binding, request, evidence)
+    if request.resource_access is not None:
+        raise HTTPException(422, detail={"code": "setup_access_requires_separate_mode"})
     manual = [t for t in version.settings["devops"]["trigger_policies"] if t["kind"] == "manual"]
     targets = [e for e in evidence if e["kind"] == "investigation_target"]
     if (

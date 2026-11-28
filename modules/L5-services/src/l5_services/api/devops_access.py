@@ -26,6 +26,7 @@ class ResourceSelectionInput(BaseModel):
     resource_arn: str = Field(min_length=1, max_length=1024)
     telemetry_arn: str = Field(min_length=1, max_length=1024)
     manage_role: bool = False
+    diagnostic_access: bool = False
     role_arn: str | None = Field(default=None, max_length=1024)
 
 

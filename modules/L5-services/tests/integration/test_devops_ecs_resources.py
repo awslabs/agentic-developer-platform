@@ -164,3 +164,106 @@ async def test_ecs_actual_readbacks_precede_association(selection, foreign):
         assert result["observations"] == {"services": 1, "clusters": 1, "log_events_sampled": 0}
         ecs.describe_services.assert_called_once_with(cluster=selection.cluster_arn, services=[selection.resource_arn])
         native.associate_service.assert_called_once()
+
+
+def test_diagnostic_policy_is_explicit_and_does_not_widen_workload_reads(selection):
+    from l5_services.devops.resource_scope import ScopeError, evaluate_role_scope
+
+    old = managed_role_spec(selection, SPACE)
+    diagnostic = replace(selection, diagnostic_access=True)
+    spec = managed_role_spec(diagnostic, SPACE)
+    assert spec['role_arn'] != old['role_arn']
+    diagnostic = replace(diagnostic, role_arn=spec['role_arn'])
+    iam = IAM()
+    ensure_resource_role(iam, diagnostic, SPACE)
+    evaluate = lambda: evaluate_role_scope(iam, diagnostic.role_arn, SPACE, diagnostic.account_id,
+                                          diagnostic.allowed_actions(), conditions=diagnostic.conditions())
+    assert 'cloudtrail:LookupEvents' in evaluate()['selected_actions']
+    trail = next(s for s in iam.policy['Statement'] if s['Action'] == 'cloudtrail:LookupEvents')
+    assert trail['Resource'] == ['*'] and trail['Condition'] == {'StringEquals': {'aws:RequestedRegion': selection.region}}
+    trail['Condition']['StringEquals']['aws:RequestedRegion'] = 'us-west-2'
+    with pytest.raises(ScopeError, match='condition_requires_review'):
+        evaluate()
+    trail['Condition']['StringEquals']['aws:RequestedRegion'] = selection.region
+    workload = next(s for s in iam.policy['Statement'] if s['Action'] == 'ecs:DescribeServices')
+    workload['Resource'] = ['*']
+    with pytest.raises(ScopeError, match='unselected_policy_resource'):
+        evaluate()
+
+
+@pytest.mark.parametrize('failure', [None, 'different_role', 'different_id', 'reconcile_old', 'lost_update'])
+def test_replace_only_exact_reviewed_association(selection, failure):
+    prior = {'association_id': 'association-one', 'role_arn': 'arn:aws:iam::123456789012:role/old-reader'}
+    selection = replace(selection, replace_association=prior)
+    native = Mock()
+    original = {'associationId': prior['association_id'], 'agentSpaceId': 'space-one', 'serviceId': 'aws', 'status': 'valid',
+                'configuration': {'aws': {'accountId': selection.account_id, 'accountType': 'monitor', 'assumableRoleArn': prior['role_arn']}}}
+    current = deepcopy(original)
+    current['configuration']['aws']['assumableRoleArn'] = selection.role_arn
+    if failure == 'different_role':
+        original['configuration']['aws']['assumableRoleArn'] += '-tampered'
+    if failure == 'different_id':
+        original['associationId'] = 'unexpected-association'
+    native.list_associations.return_value = {'associations': [original]}
+    native.get_association.return_value = {'association': current}
+    if failure == 'lost_update':
+        def update(**kwargs):
+            native.list_associations.return_value = {'associations': [current]}
+            raise TimeoutError()
+        native.update_association.side_effect = update
+    call = lambda reconcile: AWSAccessAdapter._association(native, 'space-one', selection, selection.account_id, reconcile_only=reconcile)
+    if failure:
+        with pytest.raises(AccessDenied):
+            call(failure == 'reconcile_old')
+        if failure != 'lost_update':
+            native.update_association.assert_not_called()
+    else:
+        assert call(False)['association_id'] == prior['association_id']
+        native.update_association.assert_called_once_with(agentSpaceId='space-one', associationId=prior['association_id'], configuration=current['configuration'])
+    if failure == 'lost_update':
+        assert call(True)['association_id'] == prior['association_id']
+        native.update_association.assert_called_once()
+    native.associate_service.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['configured', 'absent', 'denied', 'wrong_function', 'cloudtrail_denied'])
+async def test_diagnostic_actual_reads_and_absent_async_configuration(selection, outcome):
+    selected = replace(selection, workload_kind='lambda', cluster_name=None, diagnostic_access=True,
+                       resource_arn='arn:aws:lambda:us-east-1:123456789012:function:api')
+    aws_lambda, trail, session = Mock(), Mock(), Mock()
+    session.client.side_effect = lambda name: {'lambda': aws_lambda, 'cloudtrail': trail}[name]
+    aws_lambda.get_function_event_invoke_config.return_value = {'FunctionArn': selected.resource_arn}
+    if outcome in {'absent', 'denied'}:
+        aws_lambda.get_function_event_invoke_config.side_effect = ClientError({'Error': {'Code': 'ResourceNotFoundException' if outcome == 'absent' else 'AccessDeniedException'}}, 'GetFunctionEventInvokeConfig')
+    if outcome == 'wrong_function':
+        aws_lambda.get_function_event_invoke_config.return_value = {'FunctionArn': selected.resource_arn + '-foreign'}
+    trail.lookup_events.return_value = {'Events': []}
+    if outcome == 'cloudtrail_denied':
+        trail.lookup_events.side_effect = ClientError({'Error': {'Code': 'AccessDeniedException'}}, 'LookupEvents')
+    call = AWSAccessAdapter(None)._diagnostic_reads(session, selected)
+    if outcome in {'denied', 'wrong_function', 'cloudtrail_denied'}:
+        with pytest.raises(AccessDenied):
+            await call
+    else:
+        observed = await call
+        assert observed['async_invoke_configuration'] == ('not_configured' if outcome == 'absent' else 'configured')
+        assert observed['cloudtrail_events_sampled'] == 0
+        request = trail.lookup_events.call_args.kwargs
+        assert request['MaxResults'] == 1 and request['LookupAttributes'][0]['AttributeValue'] == selected.resource_arn
+        assert request['EndTime'] - request['StartTime'] == timedelta(hours=1)
+
+
+@pytest.mark.parametrize('state', ['observed', 'submission_started', 'legacy_unknown'])
+def test_new_access_request_cannot_erase_uncertain_prior_update(selection, state):
+    from l5_services.devops.resource_verification import replacement_journal
+
+    prior = {'association_id': 'association-one', 'role_arn': 'arn:aws:iam::123456789012:role/previous'}
+    selection = replace(selection, replace_association=prior)
+    observation = {**prior, 'association_status': 'valid', 'association_journal': {'version': 1, 'state': state}}
+    journal = replacement_journal(observation, selection)
+    if state == 'observed':
+        assert journal['state'] == 'not_submitted' and journal['operation'] == 'update_association'
+        assert journal['previous_association'] == prior
+    else:
+        assert journal == observation['association_journal']

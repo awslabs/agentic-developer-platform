@@ -45,7 +45,7 @@ Both release modes currently populate fields only; retain ADP's native gaps.
 Return `l5.setup-autofill.v1`. Each `sources` value is one evidence ID string,
 never an array; extra citations go in `notes`. Omit `role_arn` absent from the
 selected workload candidate.
-Native Codex: use `l5_setup.inspect`; with admitted `execution.mode=configure_and_test`,
+Native Codex: use `l5_setup.inspect`; with admitted `execution.mode=configure_and_test` or `configure_access`,
 call `l5_setup.execute` with `action=run` and the document. The host validates,
 advances one journal and streams progress. A `setup_document_validation` or
 `setup_inspection_validation` receipt (`valid=false`, `changes_made=false`)
@@ -58,9 +58,20 @@ final document. Follow its supplied contract. Without execution admission,
 return editable fields only. No shell, arbitrary APIs or additional agents.
 Follow-ups stay in this Task.
 
+For missing diagnostic permissions, follow [diagnostic access](references/diagnostic-access.md).
+Copy the owner-selected `access_profile` from the complete workload candidate.
+`configure_access` installs and verifies only that prepared reader selection;
+it does not run an investigation, configure alarms or claim those were tested.
+`diagnostics` permits CloudTrail event-history reads across the selected account
+in one region (AWS has no workload-level IAM scope for LookupEvents), plus
+GetFunctionEventInvokeConfig on the selected Lambda. Query filters are not IAM
+boundaries. These reads are verified before readiness; an absent explicit async
+configuration is reported as absent, not as a permission denial. Missing installation
+permissions remain exact prerequisite gaps; the model cannot broaden its scope.
+
 ## Grounding
 
-AWS documentation and examples checked 2026-11-23:
+AWS documentation and examples checked 2026-11-28:
 
 - [Autonomous incident response](https://docs.aws.amazon.com/devopsagent/latest/userguide/production-operations-autonomous-incident-response.html).
 - [Webhook guide](https://docs.aws.amazon.com/devopsagent/latest/userguide/configuring-integrations-and-knowledge-invoking-devops-agent-through-webhook.html).

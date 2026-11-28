@@ -7,13 +7,14 @@ export type SetupConfiguration = DevOpsConfiguration & { scope: DevOpsConfigurat
 export interface ResourceBinding {
   binding_id: string; configuration_id: string; scope: SetupConfiguration['scope']; generation: number; revision: number;
   state: string; ownership: string; connection_ref: RecordReference; gaps: string[];
+  readiness?: { kind?: string; observation?: Record<string, unknown> }[];
   native_resource_ref?: RecordReference;
   provider_identity?: { account_id: string; region: string; role_arn: string };
 }
 export interface ResourceSelection {
   account_id: string; region: string; role_arn: string; setup_role_arn: string; connection_ref: RecordReference;
   workload_kind: 'lambda' | 'ecs'; cluster_name: string | null; namespace: null; resource_arn: string; telemetry_arn: string;
-  manage_role?: true;
+  manage_role?: true; diagnostic_access?: true; replace_association?: { association_id: string; role_arn: string };
 }
 export interface ResourceConsentSelection {
   binding_id: string; for_control: true; control_action: 'devops_resource_verification'; resource_selection: ResourceSelection;
@@ -43,7 +44,7 @@ export interface ActivationReceipt {
   state: 'pending' | 'confirmed' | 'rejected';
 }
 export interface WorkloadDraft {
-  bindingId: string; workloadKind: 'lambda' | 'ecs'; resourceArn: string; telemetryArn: string; manageRole: boolean; roleArn: string;
+  bindingId: string; workloadKind: 'lambda' | 'ecs'; resourceArn: string; telemetryArn: string; manageRole: boolean; roleArn: string; diagnosticAccess?: boolean;
 }
 export interface WorkloadChangeReceipt {
   key: string; etag: string; configuration_id: string; previous_revision: number; body: DevOpsSettings; selection: WorkloadDraft;
@@ -107,7 +108,7 @@ export function workloadChangeMatches(result: Versioned<SetupConfiguration>, con
 }
 
 export const prepareResourceSelection = (productId: string, projectId: string, bindingId: string, etag: string,
-  body: { workload_kind: 'lambda' | 'ecs'; resource_arn: string; telemetry_arn: string; manage_role: boolean; role_arn?: string }) =>
+  body: { workload_kind: 'lambda' | 'ecs'; resource_arn: string; telemetry_arn: string; manage_role: boolean; role_arn?: string; diagnostic_access?: boolean }) =>
   apiClient.request<{ resource_selection: ResourceSelection; managed_role: unknown }>(
     `${devOpsPath(productId, projectId)}/bindings/${encodeURIComponent(bindingId)}/resource-selection`,
     { method: 'POST', body, headers: { 'If-Match': etag } });
@@ -159,7 +160,7 @@ export function bindingMatches(binding: ResourceBinding, configuration: SetupCon
     && binding.provider_identity?.region === configuration.settings.devops.region;
 }
 export function resourceSelection(configuration: SetupConfiguration, binding: ResourceBinding, role: string, lambda: string, logs: string,
-  kind: 'lambda' | 'ecs' = 'lambda', manageRole = false): ResourceSelection {
+  kind: 'lambda' | 'ecs' = 'lambda', manageRole = false, diagnosticAccess = false, replaceAssociation?: ResourceSelection['replace_association']): ResourceSelection {
   const identity = binding.provider_identity;
   if (!devOpsSetupDraft(configuration.settings, configuration.scope) || !bindingMatches(binding, configuration) || !identity
     || !/^\d{12}$/.test(identity.account_id)) throw new Error('Read the created or adopted binding matching the saved disabled Investigation draft and exact space selection.');
@@ -177,7 +178,8 @@ export function resourceSelection(configuration: SetupConfiguration, binding: Re
   return { account_id: identity.account_id, region: identity.region, setup_role_arn: identity.role_arn, role_arn: role,
     connection_ref: { ...binding.connection_ref, record_type: 'credential' }, workload_kind: kind,
     cluster_name: kind === 'ecs' ? lambda.slice(servicePrefix.length).split('/')[0] : null, namespace: null,
-    resource_arn: lambda, telemetry_arn: logs, ...(manageRole ? { manage_role: true as const } : {}) };
+    resource_arn: lambda, telemetry_arn: logs, ...(manageRole ? { manage_role: true as const } : {}), ...(diagnosticAccess ? { diagnostic_access: true as const } : {}),
+    ...(replaceAssociation ? { replace_association: replaceAssociation } : {}) };
 }
 export function validResourcePreview(result: Versioned<ConsentPreview>, config: SetupConfiguration, binding: ResourceBinding, selection: ResourceSelection) {
   const scope = result.value?.scope;
@@ -213,7 +215,7 @@ export function validateResourceReadback(config: SetupConfiguration, binding: Re
     || !(Date.parse(observed.checked_at) <= now && now - Date.parse(observed.checked_at) <= 15 * 60_000 && now < Date.parse(observed.expires_at))
     || !sameConsentScope(observed.resource_selection, resourceSelection(config, binding, observed.resource_selection.role_arn,
       observed.resource_selection.resource_arn, observed.resource_selection.telemetry_arn,
-      observed.resource_selection.workload_kind, observed.resource_selection.manage_role))
+      observed.resource_selection.workload_kind, observed.resource_selection.manage_role, observed.resource_selection.diagnostic_access, observed.resource_selection.replace_association))
     || resources.resource_refs.length !== 1 || resources.telemetry_refs.length !== 1
     || resources.resource_refs[0].record_revision !== resources.telemetry_refs[0].record_revision
     || !resources.resource_refs.every(ref => referenceValid(ref, config, 'resource') && ref.source_connection_id === binding.connection_ref.source_connection_id && ref.record_id === observed.resource_selection.resource_arn)

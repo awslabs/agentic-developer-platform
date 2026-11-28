@@ -20,3 +20,28 @@ run "only_selected_reader_can_be_provisioned" {
     error_message = "The role can only be passed to DevOps Agent."
   }
 }
+run "diagnostics_keep_account_history_separate_from_workload_reads" {
+  command = plan
+  variables {
+    workload = {
+      kind                = "lambda"
+      resource_arn        = "arn:aws:lambda:us-east-1:000000000000:function:example"
+      telemetry_arn       = "arn:aws:logs:us-east-1:000000000000:log-group:/aws/lambda/example:*"
+      native_space_id     = "space-one"
+      diagnostic_access   = true
+      replace_association = true
+    }
+  }
+  assert {
+    condition     = alltrue([for s in jsondecode(aws_iam_policy.connection.policy).Statement : s.Action == "cloudtrail:LookupEvents" && s.Condition.StringEquals["aws:RequestedRegion"] == "us-east-1" if s.Resource == "*"])
+    error_message = "Only regional CloudTrail event history may use Resource:*."
+  }
+  assert {
+    condition     = length([for s in jsondecode(aws_iam_policy.connection.policy).Statement : s if s.Action == "lambda:GetFunctionEventInvokeConfig" && s.Resource == var.workload.resource_arn]) == 1
+    error_message = "Retry configuration must select the exact function."
+  }
+  assert {
+    condition     = length([for s in jsondecode(aws_iam_policy.connection.policy).Statement : s if s.Action == "aidevops:UpdateAssociation" && s.Resource == "arn:aws:aidevops:us-east-1:000000000000:agentspace/space-one"]) == 1
+    error_message = "Only the selected native space may update its association."
+  }
+}

@@ -57,6 +57,8 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const [logs, setLogs] = useState(initial?.telemetryArn ?? '');
   const [workloadKind, setWorkloadKind] = useState<'lambda' | 'ecs'>(initial?.workloadKind ?? 'ecs');
   const [manageRole, setManageRole] = useState(true);
+  const [diagnosticAccess, setDiagnosticAccess] = useState(false);
+  const [savedDiagnostics, setSavedDiagnostics] = useState(false);
   const [workloads, setWorkloads] = useState<{ arn: string; kind: string; label: string }[]>([]);
   const [workloadPreset, setWorkloadPreset] = useState(false);
   const selectionEdited = useRef(false);
@@ -100,7 +102,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const pending = Boolean(pendingConsent || pendingCheck || pendingActivation || pendingChange);
   const verificationRunning = Boolean(journal.check?.operation && !['succeeded', 'blocked', 'failed'].includes(journal.check.operation.state));
   const setupEligible = devOpsSetupDraft(config.settings, config.scope);
-  const changedWorkload = Boolean(initial && (lambda.trim() !== initial.resourceArn || logs.trim() !== initial.telemetryArn || workloadKind !== initial.workloadKind));
+  const changedWorkload = Boolean(initial && (lambda.trim() !== initial.resourceArn || logs.trim() !== initial.telemetryArn || workloadKind !== initial.workloadKind || diagnosticAccess !== savedDiagnostics));
   useEffect(() => { onDraftChange?.(changedWorkload || Boolean(pendingChange)); }, [changedWorkload, pendingChange, onDraftChange]);
   useEffect(() => { onAttention?.(error || (pending || verificationRunning ? 'Workload setup has an unfinished request. Review its original outcome before continuing.' : '')); }, [error, pending, verificationRunning, onAttention]);
 
@@ -237,6 +239,13 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
       if (found.items.some(item => !consentScopeMatches(item.scope, config) || item.configuration_id !== config.configuration_id)) throw { status: 403 };
       const matchingBindings = found.items.filter(item => bindingMatches(item, config));
       setBindings(matchingBindings);
+      const selectedBinding = matchingBindings.find(item => item.binding_id === bindingId);
+      const savedSelection = selectedBinding?.readiness?.find(item => item.kind === 'resource_access')?.observation?.resource_selection;
+      if (savedSelection && typeof savedSelection === 'object') {
+        const diagnostic = 'diagnostic_access' in savedSelection && savedSelection.diagnostic_access === true;
+        setSavedDiagnostics(diagnostic);
+        if (!selectionEdited.current) setDiagnosticAccess(diagnostic);
+      }
       setGrants(consent.items); setAccessDenied(false); setReadBack(true); retain(next);
       setMessage('Saved setup and consent read. Select the existing space binding to continue.');
       if (matchingBindings.length === 1 && !next.consent && !next.check && !next.activation && !pendingChange) {
@@ -252,7 +261,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   }
   function applyDraft(selection: WorkloadDraft) {
     setBindingId(selection.bindingId); setWorkloadKind(selection.workloadKind); setLambda(selection.resourceArn); setLogs(selection.telemetryArn);
-    setManageRole(selection.manageRole); setRole(selection.roleArn); setWorkloadPreset(false);
+    setManageRole(selection.manageRole); setRole(selection.roleArn); setDiagnosticAccess(selection.diagnosticAccess ?? savedDiagnostics); setWorkloadPreset(false);
   }
   async function saveWorkloadChange() {
     if (blocked || accessDenied || !readBack || !changeReviewed || !owner?.trim() || pendingConsent || pendingCheck || pendingActivation || verificationRunning) return;
@@ -261,7 +270,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
       const current = await getDevOpsConfiguration(productId, projectId);
       if (request !== epoch.current) return;
       assertCurrent(current);
-      const selection: WorkloadDraft = { bindingId, workloadKind, resourceArn: lambda.trim(), telemetryArn: logs.trim(), manageRole, roleArn: role.trim() };
+      const selection: WorkloadDraft = { bindingId, workloadKind, resourceArn: lambda.trim(), telemetryArn: logs.trim(), manageRole, roleArn: role.trim(), diagnosticAccess };
       const receipt: WorkloadChangeReceipt = pendingChange ?? { key: productReceipt(), etag: configuration.etag,
         configuration_id: config.configuration_id, previous_revision: config.revision, body: workloadChangeSettings(config, selection), selection, state: 'pending' };
       if (!bindings.some(item => item.binding_id === receipt.selection.bindingId && bindingMatches(item, config))) throw new Error('Read the current workspace before saving workload changes.');
@@ -290,7 +299,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
       const current = await readResourceBinding(productId, projectId, id);
       if (request !== epoch.current) return;
       const selection = pendingConsent?.body.resource_selection ?? (await prepareResourceSelection(productId, projectId, id, configuration.etag,
-        { workload_kind: workloadKind, resource_arn: lambda.trim(), telemetry_arn: logs.trim(), manage_role: manageRole,
+        { workload_kind: workloadKind, resource_arn: lambda.trim(), telemetry_arn: logs.trim(), manage_role: manageRole, ...(diagnosticAccess ? { diagnostic_access: true } : {}),
           ...(manageRole ? {} : { role_arn: role.trim() }) })).resource_selection;
       if (request !== epoch.current) return;
       const result = await previewResourceConsent(productId, projectId, { binding_id: id, for_control: true, control_action: 'devops_resource_verification', resource_selection: selection });
@@ -445,7 +454,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   }
   const changeLimits = () => { setActivation(null); setActivationReviewed(false); };
   const incidentValues: SetupValues = Object.fromEntries(Object.entries({
-    binding_id: bindingId, ...(lambda ? { workload_kind: workloadKind, resource_arn: lambda, reader_mode: manageRole ? 'managed' : 'existing' } : {}), telemetry_arn: logs, ...(!manageRole && role ? { role_arn: role } : {}),
+    access_profile: diagnosticAccess ? 'diagnostics' : 'workload', binding_id: bindingId, ...(lambda ? { workload_kind: workloadKind, resource_arn: lambda, reader_mode: manageRole ? 'managed' : 'existing' } : {}), telemetry_arn: logs, ...(!manageRole && role ? { role_arn: role } : {}),
   }).filter(([, value]) => value));
   function populateIncident(document: SetupDocument, setupTask: SetupTask) {
     const evidence = setupTask.request.inputs.l5_setup.evidence.find(item => item.id === 'incident_setup')?.value;
@@ -472,7 +481,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     }
     setBindingId(String(values.binding_id)); setWorkloadKind(values.workload_kind as 'ecs' | 'lambda');
     setLambda(String(values.resource_arn)); setLogs(String(values.telemetry_arn));
-    setManageRole(values.reader_mode === 'managed'); setRole(String(values.role_arn || ''));
+    setManageRole(values.reader_mode === 'managed'); setRole(String(values.role_arn || '')); setDiagnosticAccess(values.access_profile === 'diagnostics');
     setWorkloadPreset(false); setPreview(null); setConsentReviewed(false); setResources(null); setPolicy(null);
     setActivation(null); setActivationReviewed(false);
     setMessage('Workload and logs filled by ADP Agent from the selected Product. Review the editable values, then verify access.');
@@ -502,6 +511,8 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
         <label className="block">CloudWatch log-group ARN ending in :* <input list="devops-log-groups" value={logs} onChange={event => { setLogs(event.target.value); changeSelection(); }} /></label>
         <datalist id="devops-log-groups">{workloads.filter(item => item.kind === 'logs').map(item => <option key={item.arn} value={item.arn.endsWith(':*') ? item.arn : `${item.arn}:*`}>{item.label}</option>)}</datalist>
         <label className="block"><input type="checkbox" checked={manageRole} onChange={event => { setManageRole(event.target.checked); changeSelection(); }} /> Let ADP create the scoped workload reader</label>
+        <label className="block"><input type="checkbox" checked={diagnosticAccess} onChange={event => { setDiagnosticAccess(event.target.checked); changeSelection(); }} /> Include diagnostic access</label>
+        <p className="product-muted">Read CloudTrail event history across the selected AWS account and region{workloadKind === 'lambda' ? ', plus asynchronous retry settings for this Lambda function' : ''}. AWS cannot restrict event-history permission to one workload. ADP verifies these reads before enabling them.</p>
         {!manageRole && <label className="block">Existing resource IAM role ARN <input value={role} onChange={event => { setRole(event.target.value); changeSelection(); }} /></label>}
       </fieldset>
       {config.settings.enabled ? <>
@@ -521,12 +532,13 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
       {config.settings.enabled && <p>ADP Agent can inspect this setup without changing your active investigations.</p>}
       <SetupAgentForm productId={productId} projectId={projectId} tenantId={config.scope.tenant_id}
         capability="investigation" incident={{ values: incidentValues, canExecute: config.settings.enabled === true, onAutofill: populateIncident,
+          ...(!config.settings.enabled && setupEligible && manageRole && lambda && logs ? { accessSelection: { workload_kind: workloadKind, resource_arn: lambda.trim(), telemetry_arn: logs.trim(), manage_role: true as const, diagnostic_access: diagnosticAccess } } : {}),
           environment: { connectionId: config.settings.devops.hosting_connection_ref.record_id,
             accountId: String((config.settings.devops.accounts[0] as { account_id?: string })?.account_id ?? ''), region: config.settings.devops.region },
           onSetupComplete: async () => { const current = await getDevOpsConfiguration(productId, projectId); onActivated(current as Versioned<SetupConfiguration>); } }} />
     </>}
     {preview && <div>
-      <p>Consent permits reading the selected workload and logs and creating its AWS association in this DevOps space. If selected, ADP also creates a scoped reader role; it preserves conflicting existing roles.</p>
+      <p>Consent permits reading the selected workload and logs and creating its AWS association in this DevOps space. If selected, ADP also creates a scoped reader role. An existing association changes only when its previous ID and role match this reviewed scope. Diagnostic access includes account-wide CloudTrail event history in the selected region.</p>
       <details open><summary>Complete resource consent scope</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(preview.value.scope, null, 2)}</pre></details>
       <label className="block">Resource consent expiry (UTC) <input value={pendingConsent?.body.expires_at ?? expiry} disabled={blocked || Boolean(pendingConsent)} placeholder="YYYY-MM-DDTHH:mm:ssZ" onChange={event => setExpiry(event.target.value)} /></label>
       <p>Choose an expiry more than one minute and no more than 24 hours from now. Consent is never renewed automatically.</p>
