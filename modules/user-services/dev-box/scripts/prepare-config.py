@@ -18,18 +18,20 @@ FOUNDATION = {
     'run_table_arn': r'arn:aws:dynamodb:{region}:{account}:table/[A-Za-z0-9_.-]+',
     'crew_model_id': r'[A-Za-z0-9_.:-]{1,256}', 'instance_size': SIZE,
     'template_revision': NAME, 'workspace_disk_gb': int, 'max_disk_gb': int,
-    'max_live_boxes': int, 'max_running_boxes': int, 'max_storage_gb': int,
+    'max_running_boxes': int, 'max_storage_gb': int,
     'max_running_hours': int, 'max_lease_minutes': int, 'idle_stop_minutes': int,
     'budget_usd': RATE, 'instance_hour_rate_usd': RATE,
     'disk_gb_hour_rate_usd': RATE, 'snapshot_gb_hour_rate_usd': RATE,
     'snapshot_retention_count': int, 'snapshot_max_gb_per_owner': int,
 }
 OPTIONAL_FOUNDATION = {
+    'max_live_boxes': int,
     'dashboard_enabled': bool, 'private_subnet_ids': [SUBNET],
     'allowed_sizes': [SIZE], 'fallback_sizes': [SIZE], 'instance_hour_rates_usd': {SIZE: RATE},
     'rds_resource_id': r'db-[A-Z0-9]+', 'rds_username': r'[A-Za-z][A-Za-z0-9_]{0,62}',
     'snapshot_schedule': r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',
 }
+FOUNDATION_DEFAULTS = {'max_live_boxes': 100}
 PLATFORM = {
     'vpc_id': r'vpc-[0-9a-f]{8,17}', 'vpc_cidr_block': 'cidr',
     'endpoint_subnet_ids': [SUBNET], 'build_subnet_id': SUBNET,
@@ -77,7 +79,8 @@ def validate(config, account, environment, region):
                 rule = rule.replace('{account}', account).replace('{region}', re.escape(region)).replace('{env}', environment)
             if not valid(value, rule):
                 raise ValueError(f'Invalid Dev Box {group}.{key}')
-    foundation, platform = config['foundation'], config['platform']
+    foundation = {**FOUNDATION_DEFAULTS, **config['foundation']}
+    platform = config['platform']
     if foundation['vpc_id'] != platform['vpc_id']:
         raise ValueError('Foundation and platform must use the same VPC')
     subnets = {foundation['private_subnet_id'], *foundation.get('private_subnet_ids', []), platform['build_subnet_id']}

@@ -96,12 +96,25 @@ new setup and start operations. The approved `dev_box_template_versions` row
 fixes the image/profile revision, instance size and disk size. The policy must allow that
 size, disk and total live-box and running-box limits. Admission locks the policy
 row, checks capacity and existing owner reservation, and writes the logical box,
-pending operation and admission
-event in one transaction. A non-released box consumes a slot, even if it has
-not reached a provider. Until #7372 reconciles running capacity, every such
-reservation conservatively consumes both limits. The database also enforces one
-live owner reservation, one active operation per box and one digest per
+pending operation and admission event in one transaction. A non-released box
+consumes a live slot, even if it has not reached a provider. Stopped boxes keep
+their live slot and free running capacity after the stop is observed; pending
+or uncertain outcomes conservatively hold running capacity. Released boxes
+with retained resources also consume live capacity until their deletion is
+verified. The database also enforces one live owner reservation, one active
+operation per box and one digest per
 owner/org/deployment/key.
+
+The Terraform foundation defaults to 100 live slots and 100 concurrent running
+boxes. These limits do not precreate EC2 instances. Explicit overrides remain
+in effect, and storage, running hours and infrastructure budget are enforced
+independently. The default infrastructure allowance is 400 cumulative running
+hours and USD 250. If `max_storage_gb` is zero, its existing derived ceiling is
+`max_live_boxes * max_disk_gb * (1 + snapshot_retention_count)`; an explicit
+positive storage ceiling is preserved. Portable customer JSON also defaults
+omitted `max_live_boxes` to 100 and requires an explicit `max_running_boxes`,
+storage, hours and budget, as described in the
+[setup guide](../../../docs/adp-platform-deployment/dev-box-setup.md).
 
 `POST /cloud-desktops` accepts only `{ "template": "assistant", "profile":
 "crew" }` plus a required `Idempotency-Key` header. Start, stop and release

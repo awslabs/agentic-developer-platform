@@ -19,8 +19,9 @@ The Dev Box infrastructure budget does not supply or expand model budgets.
 
 Keep this JSON outside source control. The following values are illustrative;
 replace them with your target bindings and chosen limits. Monetary rates must
-be decimal strings, and disk/hour/count limits must be JSON integers. There are
-no inherited development budget or capacity values in this input path.
+be decimal strings, and disk/hour/count limits must be JSON integers. This input
+path does not copy development configuration. Omitted `max_live_boxes` defaults
+to 100; running capacity, storage, hours and budget remain explicit inputs.
 
 ```json
 {
@@ -40,13 +41,13 @@ no inherited development budget or capacity values in this input path.
     "template_revision": "r1",
     "workspace_disk_gb": 50,
     "max_disk_gb": 50,
-    "max_live_boxes": 1,
-    "max_running_boxes": 1,
-    "max_storage_gb": 150,
-    "max_running_hours": 3,
+    "max_live_boxes": 100,
+    "max_running_boxes": 100,
+    "max_storage_gb": 15000,
+    "max_running_hours": 400,
     "max_lease_minutes": 60,
     "idle_stop_minutes": 15,
-    "budget_usd": "10",
+    "budget_usd": "250",
     "instance_hour_rate_usd": "0.2",
     "disk_gb_hour_rate_usd": "0.0001",
     "snapshot_gb_hour_rate_usd": "0.0001",
@@ -64,10 +65,19 @@ no inherited development budget or capacity values in this input path.
 }
 ```
 
+The 100 live slots include running and stopped boxes, plus released boxes with
+retained resources. This is capacity; installation does not create 100 EC2
+instances. The example admits up to 100 running boxes while independently
+enforcing storage, cumulative running hours and infrastructure budget. Those
+limits may be reached before all live or running slots are used. Its 15,000 GB
+storage ceiling allows 100 workspace disks of 50 GB plus two snapshots each;
+choose explicit lower values for a smaller installation. Existing explicit
+limits always take precedence over defaults.
+
 For existing private-DNS SSM endpoints, set `create_ssm_endpoints=false` and add
 `existing_ssm_endpoint_security_group_id` to `platform`; preserve their original
-owner. Optional foundation inputs are `private_subnet_ids`, `allowed_sizes`,
-`fallback_sizes`, `instance_hour_rates_usd`, `rds_resource_id`, `rds_username` and
+owner. Optional foundation inputs are `max_live_boxes`, `private_subnet_ids`,
+`allowed_sizes`, `fallback_sizes`, `instance_hour_rates_usd`, `rds_resource_id`, `rds_username` and
 `snapshot_schedule`. Each additional admitted instance size requires its own
 explicit rate. The installer discovers the live gateway IRSA role, EKS OIDC,
 RDS resource, registry encryption key and private STS endpoint groups as before.

@@ -1,4 +1,5 @@
 """Customer release configuration is complete, target-bound and portable."""
+import copy
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -57,11 +58,46 @@ def test_rendered_modules_preserve_explicit_limits_and_existing_parser(tmp_path)
     assert not list(modules.glob('*backend*'))
 
 
+@pytest.mark.parametrize('running_limit', [1, 100])
+def test_omitted_live_capacity_defaults_to_100_without_changing_other_inputs(tmp_path, running_limit):
+    data = inputs()
+    del data['foundation']['max_live_boxes']
+    data['foundation']['max_running_boxes'] = running_limit
+    before = copy.deepcopy(data)
+    rendered = CONFIG.validate(data, '111122223333', 'staging', 'eu-west-1')['dev-box']
+    assert rendered['max_live_boxes'] == 100
+    for key, value in before['foundation'].items():
+        assert rendered[key] == value, key
+    render(tmp_path, data)
+    assert 'max_live_boxes = 100\n' in (tmp_path / 'environments/staging/modules/dev-box.tfvars').read_text()
+    assert data == before
+
+
+@pytest.mark.parametrize('limit', [0, 1, 3, 250])
+def test_explicit_live_capacity_is_preserved(tmp_path, limit):
+    data = inputs()
+    data['foundation'].update(max_live_boxes=limit, max_running_boxes=min(limit, 1))
+    render(tmp_path, data)
+    content = (tmp_path / 'environments/staging/modules/dev-box.tfvars').read_text()
+    assert f'max_live_boxes = {limit}\n' in content
+
+
+def test_omitted_live_capacity_still_bounds_explicit_concurrency_before_writes(tmp_path):
+    data = inputs()
+    del data['foundation']['max_live_boxes']
+    data['foundation']['max_running_boxes'] = 101
+    with pytest.raises(ValueError, match='limits are inconsistent'):
+        render(tmp_path, data)
+    assert not (tmp_path / 'environments').exists()
+
+
 @pytest.mark.parametrize('group,key,value', [
     (None, 'account_id', '999988887777'), (None, 'environment', 'dev'), (None, 'region', 'us-east-1'),
     ('foundation', 'run_table_arn', 'arn:aws:dynamodb:eu-west-1:999988887777:table/foreign'),
     ('foundation', 'gateway_execute_arn', 'arn:aws:execute-api:us-east-1:111122223333:abc123/staging'),
     ('foundation', 'budget_usd', 250), ('foundation', 'max_live_boxes', True),
+    ('foundation', 'max_live_boxes', None), ('foundation', 'max_live_boxes', '100'),
+    ('foundation', 'max_live_boxes', -1), ('foundation', 'max_live_boxes', 1.5),
     ('foundation', 'max_running_hours', -1), ('foundation', 'crew_model_id', ''),
     ('foundation', 'policy_org_id', '${file("/private/token")}'),
     ('foundation', 'controller_principal_arn', 'arn:aws:iam::111122223333:role/operator'),

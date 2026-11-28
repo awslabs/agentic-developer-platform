@@ -83,12 +83,14 @@ variable "max_disk_gb" {
   default     = 0
 }
 variable "max_live_boxes" {
-  type    = number
-  default = 2
+  description = "Organization and deployment capacity for live boxes and released boxes with retained resources. This limit does not precreate instances; max_running_boxes controls concurrent running capacity."
+  type        = number
+  default     = 100
 }
 variable "max_running_boxes" {
-  type    = number
-  default = 1
+  description = "Organization and deployment concurrent running-box ceiling. Storage, running-hours and infrastructure budget limits are enforced independently."
+  type        = number
+  default     = 100
 }
 variable "max_storage_gb" {
   description = "Organization and deployment storage ceiling in GB; defaults to max_live_boxes * max_disk_gb * (1 + snapshot_retention_count): each live-box slot budgets its own workspace disk plus a full nightly DLM chain (controller/cleanup.py's reaper caps a released box's chain far below this once its source volume is verified deleted, so this is the live-box worst case, not the released one)."
