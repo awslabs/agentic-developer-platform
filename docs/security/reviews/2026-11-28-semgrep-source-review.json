@@ -6,7 +6,7 @@
   "scanned_source_revision": "05ca2125c27c6bc9040b4452306033b77b2793e7",
   "scan_run": 46097725378,
   "scan_attempt": 1,
-  "scan_job": 140832848224,
+  "scan_job_url": "https://github.com/aws-e/adp/actions/runs/46097725378/job/140832848224",
   "scan_artifact_sha256": "4ce242d31a541d78aba4cd89f6f4d503b704603dd100c8f991799196ada3d687",
   "input_artifacts": {
     "gate_sha256": "ed25997a79d7e63191f5630a26f23c289edb4036039b5ffece5d235847eec329",
