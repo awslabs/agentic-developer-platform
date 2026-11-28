@@ -11,7 +11,7 @@ import (
 // Keep every per-record authorization, while allowing large sealed batches to
 // finish within the existing export grant lifetime. Results retain source order;
 // no page is returned unless all checks and the final grant recheck succeed.
-const exportPolicyConcurrency = 4
+const exportPolicyConcurrency = 8
 
 func deriveExportDescriptors(ctx context.Context, page ExportPage, sources map[string]Source, authority ExportAuthority) ([]*ExportPolicyDescriptor, error) {
 	selected := make([]Source, len(page.Items))
