@@ -67,6 +67,14 @@ class ReleaseTests(unittest.TestCase):
                     release.upgrade(self.args(dev_box=mode, dev_box_config='/private/config.json'))
             resolve.assert_not_called()
 
+    def test_retained_door_scope_rejects_fresh_and_other_partial_updates(self):
+        with patch.object(release, 'resolve') as resolve:
+            for values in ({'update': False}, {'gateway_only': True},
+                           {'agent_factory_only': True}, {'gitlab_only': True}):
+                with self.assertRaisesRegex(ValueError, 'include-worker-door requires'):
+                    release.upgrade(self.args(include_worker_door=True, **values))
+            resolve.assert_not_called()
+
     def test_old_selected_release_refuses_product_mode_before_installation(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -86,6 +94,8 @@ class ReleaseTests(unittest.TestCase):
                  patch.object(release.subprocess, 'run') as deploy:
                 with self.assertRaisesRegex(ValueError, 'does not support --product-profile'):
                     release.upgrade(self.args(product_profile='on'))
+                with self.assertRaisesRegex(ValueError, 'does not support --include-worker-door'):
+                    release.upgrade(self.args(include_worker_door=True))
                 deploy.assert_not_called()
 
     def test_selected_fresh_release_checks_prerequisites_before_backend_mutation(self):
@@ -193,7 +203,7 @@ class ReleaseTests(unittest.TestCase):
             (release_scripts / 'bootstrap.sh').write_text('exit 0\n')
             (release_scripts / 'deploy-all.sh').write_text(
                 '# --update) --confirm-destructive) --allow-known-claude-gap) --agent-factory-only)\n'
-                '# --chat) --chat-exception) --dev-box) --dev-box-only) --dev-box-config) --product-profile)\n'
+                '# --chat) --chat-exception) --dev-box) --dev-box-only) --dev-box-config) --product-profile) --include-worker-door)\n'
                 '# --gitlab) --gitlab-only) --gitlab-plan-only) --gitlab-config)\n'
                 'printf "%s\\0" "$@" > "$FORWARDED_FILE"\n')
             def git(*args):
@@ -233,6 +243,8 @@ class ReleaseTests(unittest.TestCase):
                 (True, ['--chat', 'keep-legacy'], 'full'),
                 (True, ['--dev-box-only'], 'dev-box-only'),
                 (True, ['--dev-box-only', '--dev-box-config', str(gitlab_config)], 'dev-box-only'),
+                (True, ['--dev-box-only', '--dev-box-config', str(gitlab_config), '--include-worker-door'], 'dev-box-only'),
+                (True, ['--include-worker-door'], 'full'),
                 (False, ['--dev-box', 'on', '--dev-box-config', str(gitlab_config)], 'full'),
                 (True, ['--agent-factory-only', '--confirm-destructive', '--allow-known-claude-gap', '--dev-box', 'off'], 'agent-factory-only'),
                 (False, ['--dev-box', 'off', '--chat', 'retire'], 'full'),
@@ -278,6 +290,7 @@ class ReleaseTests(unittest.TestCase):
                     receipt_path, = case_directory.glob(f'adp-github-release-*/release-{mode}.json')
                     receipt = json.loads(receipt_path.read_text())
                     self.assertEqual(receipt['scope'], scope)
+                    self.assertEqual(receipt['include_worker_door'], '--include-worker-door' in options)
                     self.assertEqual(receipt['status'], 'planned' if '--gitlab-plan-only' in options else 'complete')
 
     def test_restrictive_umask_release_build_uses_committed_source_permissions(self):

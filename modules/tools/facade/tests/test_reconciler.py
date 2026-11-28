@@ -360,7 +360,8 @@ def test_scheduled_worker_confirms_only_valid_provider_termination_after_restart
     assert "cleanup_partition" not in saved and "next_cleanup_at" not in saved
 
 
-def test_scheduled_worker_requires_original_undispatched_proof():
+@pytest.mark.parametrize("cleanup_proof", ["start_not_dispatched", "provider_start_unattempted"])
+def test_scheduled_worker_requires_original_undispatched_proof(cleanup_proof):
     store = ExecutionStore(clock=lambda: 1000)
     execution_id = UUID(store.admit(None, "browser___start", decision()))
     store.close(execution_id, "browser___start", decision())
@@ -369,13 +370,13 @@ def test_scheduled_worker_requires_original_undispatched_proof():
     run_once(store, stop_provider=lambda _: proof)
     assert row(execution_id)["state"]["S"] == "closing"
     run_once(ExecutionStore(clock=lambda: 1060), stop_provider=lambda _: {
-        **proof, "execution_id": str(uuid4()), "cleanup_proof": "start_not_dispatched"})
+        **proof, "execution_id": str(uuid4()), "cleanup_proof": cleanup_proof})
     assert row(execution_id)["state"]["S"] == "closing"
     run_once(ExecutionStore(clock=lambda: 1180), stop_provider=lambda _: {
-        **proof, "cleanup_proof": "start_not_dispatched"})
+        **proof, "cleanup_proof": cleanup_proof})
     saved = row(execution_id)
     assert saved["state"]["S"] == "closed" and saved["cleanup_status"]["S"] == "confirmed"
-    assert saved["cleanup_evidence"]["S"] == "start_not_dispatched"
+    assert saved["cleanup_evidence"]["S"] == cleanup_proof
     assert ExecutionStore.cleanup_proved(saved)
     assert "cleanup_partition" not in saved and "next_cleanup_at" not in saved
 

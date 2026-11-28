@@ -62,6 +62,12 @@ export default function ClaudeSetup() {
         <CardTitle>GitLab CLI setup (optional)</CardTitle>
         <div className="mt-2 text-sm space-y-2 text-gray-700 dark:text-gray-300">
           <p>
+            GitLab needs a verified email for your ADP login and membership of your Product&apos;s team.
+            In your selected organization, open <a href="/products" className="underline">Products</a>,
+            choose your Product and wait for its GitLab home to be ready. Ask your ADP administrator
+            if you need team access.
+          </p>
+          <p>
             If your deployment provides GitLab, install Git and <code>glab</code> 1.125.0 or newer on your computer
             before <code>adp login</code>. ADP configures GitLab access automatically. If already signed in,
             run <code>adp gitlab setup</code>.
@@ -70,6 +76,19 @@ export default function ClaudeSetup() {
             The managed Dev Box includes Git and glab and configures them when you open its enrolled shell.
             Use the HTTPS clone URL from your Product&apos;s GitLab home. See the{' '}
             <a href="https://docs.gitlab.com/editor_extensions/gitlab_cli/" className="underline">GitLab CLI installation documentation</a>.
+          </p>
+          <details>
+            <summary className="cursor-pointer">GitLab asks for a verified email?</summary>
+            <p className="mt-2">
+              Verify your email with your sign-in provider, then sign in to ADP again and retry
+              <code> adp gitlab setup</code>. For GitHub sign-in, your ADP administrator may also need
+              to enable the GitHub App&apos;s Email addresses: Read-only permission.
+            </p>
+          </details>
+          <p>
+            To start agent work, open <strong>Product → Profile → Manage connections → GitLab home</strong>.
+            Check repository readiness and your Agent Models, then use an allowed agent mention shown
+            there in a GitLab issue or comment.
           </p>
         </div>
       </Card>

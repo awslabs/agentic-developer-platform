@@ -74,3 +74,15 @@ async def test_an_image_mode_release_never_asks_the_host(origin_db):  # noqa: F8
         instance = await db.get(DevBoxInstance, "inst")
         pins = await resolve_generation_pins(db, ssm, instance, release)
     assert pins.profile_revision == "crew-img" and pins.crew_bootstrap == "image" and ssm.sent == []
+
+
+@pytest.mark.parametrize("pinned, same_template, expected", [(True, True, True), (False, True, False), (True, False, False)])
+def test_retained_generation_keeps_its_release_after_live_template_upgrade(pinned, same_template, expected):
+    from types import SimpleNamespace
+    from controller.identity import release_image_matches
+
+    box = SimpleNamespace(profile="crew", template_revision="r1")
+    instance = SimpleNamespace(profile_revision="crew-old" if pinned else None,
+                               template_revision="r1" if same_template else "r0", image_ref="ami-old")
+    current = LaunchTemplate("lt", "2", "us-east-1", revision="r2", image_id="ami-new", profile_revision="crew-new")
+    assert release_image_matches(box, instance, current) is expected

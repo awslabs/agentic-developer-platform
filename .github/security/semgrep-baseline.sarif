@@ -8396,6 +8396,946 @@
           "ruleId": "tmp.gitlab.python_exec_rule-subprocess-call-array"
         }
       ]
+    },
+    {
+      "tool": {
+        "driver": {
+          "name": "Semgrep OSS",
+          "rules": [
+            {
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "fullDescription": {
+                "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using parameterized queries with `sql.Query`:\n```\nrows, err := db.Query(\"SELECT * FROM users WHERE userName = ?\", userName)\nif err != nil {\n    return nil, err\n}\ndefer rows.Close()\nfor rows.Next() {\n  // ... process rows\n}\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+              },
+              "help": {
+                "markdown": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using parameterized queries with `sql.Query`:\n```\nrows, err := db.Query(\"SELECT * FROM users WHERE userName = ?\", userName)\nif err != nil {\n    return nil, err\n}\ndefer rows.Close()\nfor rows.Next() {\n  // ... process rows\n}\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n\n\n<b>References:</b>\n - [Semgrep Rule](https://semgrep.dev/r/gitlab.gosec.G202-1)\n",
+                "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using parameterized queries with `sql.Query`:\n```\nrows, err := db.Query(\"SELECT * FROM users WHERE userName = ?\", userName)\nif err != nil {\n    return nil, err\n}\ndefer rows.Close()\nfor rows.Next() {\n  // ... process rows\n}\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+              },
+              "helpUri": "https://semgrep.dev/r/gitlab.gosec.G202-1",
+              "id": "tmp.gitlab.gosec.G202-1",
+              "name": "tmp.gitlab.gosec.G202-1",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "High",
+                "tags": [
+                  "CWE-89",
+                  "OWASP-A03:2021-Injection",
+                  "OWASP-A05:2025-Injection",
+                  "OWASP-A1:2017-Injection",
+                  "security"
+                ]
+              },
+              "shortDescription": {
+                "text": "Improper neutralization of special elements used in an SQL command ('SQL Injection')"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "fullDescription": {
+                "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+              },
+              "help": {
+                "markdown": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n\n\n<b>References:</b>\n - [Semgrep Rule](https://semgrep.dev/r/gitlab.bandit.B608)\n",
+                "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+              },
+              "helpUri": "https://semgrep.dev/r/gitlab.bandit.B608",
+              "id": "tmp.gitlab.bandit.B608",
+              "name": "tmp.gitlab.bandit.B608",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "High",
+                "tags": [
+                  "CWE-89",
+                  "OWASP-A03:2021-Injection",
+                  "OWASP-A05:2025-Injection",
+                  "OWASP-A1:2017-Injection",
+                  "security"
+                ]
+              },
+              "shortDescription": {
+                "text": "Improper neutralization of special elements used in an SQL Command ('SQL Injection')"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "fullDescription": {
+                "text": "subprocess call - check for execution of untrusted input\n"
+              },
+              "help": {
+                "markdown": "subprocess call - check for execution of untrusted input\n\n\n<b>References:</b>\n - [Semgrep Rule](https://semgrep.dev/r/gitlab.python_exec_rule-subprocess-call-array)\n",
+                "text": "subprocess call - check for execution of untrusted input\n"
+              },
+              "helpUri": "https://semgrep.dev/r/gitlab.python_exec_rule-subprocess-call-array",
+              "id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+              "name": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "High",
+                "tags": [
+                  "CWE-78",
+                  "OWASP-A03:2021-Injection",
+                  "OWASP-A05:2025-Injection",
+                  "OWASP-A1:2017-Injection",
+                  "security"
+                ]
+              },
+              "shortDescription": {
+                "text": "Improper neutralization of special elements used in an OS Command ('OS Command Injection')"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "fullDescription": {
+                "text": "Python possesses many mechanisms to invoke an external executable. However,\ndoing so may present a security issue if appropriate care is not taken to\nsanitize any user provided or variable input. This plugin test is part of a\nfamily of tests built to check for process spawning and warn appropriately.\nSpecifically, this test looks for the spawning of a subprocess without the\nuse of a command shell. This type of subprocess invocation is not\nvulnerable to shell injection attacks, but care should still be taken to\nensure validity of input.\n"
+              },
+              "help": {
+                "markdown": "Python possesses many mechanisms to invoke an external executable. However,\ndoing so may present a security issue if appropriate care is not taken to\nsanitize any user provided or variable input. This plugin test is part of a\nfamily of tests built to check for process spawning and warn appropriately.\nSpecifically, this test looks for the spawning of a subprocess without the\nuse of a command shell. This type of subprocess invocation is not\nvulnerable to shell injection attacks, but care should still be taken to\nensure validity of input.\n\n\n<b>References:</b>\n - [Semgrep Rule](https://semgrep.dev/r/gitlab.bandit.B603)\n",
+                "text": "Python possesses many mechanisms to invoke an external executable. However,\ndoing so may present a security issue if appropriate care is not taken to\nsanitize any user provided or variable input. This plugin test is part of a\nfamily of tests built to check for process spawning and warn appropriately.\nSpecifically, this test looks for the spawning of a subprocess without the\nuse of a command shell. This type of subprocess invocation is not\nvulnerable to shell injection attacks, but care should still be taken to\nensure validity of input.\n"
+              },
+              "helpUri": "https://semgrep.dev/r/gitlab.bandit.B603",
+              "id": "tmp.gitlab.bandit.B603",
+              "name": "tmp.gitlab.bandit.B603",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "High",
+                "tags": [
+                  "CWE-78",
+                  "OWASP-A03:2021-Injection",
+                  "OWASP-A05:2025-Injection",
+                  "OWASP-A1:2017-Injection",
+                  "security"
+                ]
+              },
+              "shortDescription": {
+                "text": "Improper neutralization of special elements used in an OS Command ('OS Command Injection')"
+              }
+            }
+          ],
+          "semanticVersion": "1.80.0"
+        }
+      },
+      "results": [
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "0383404afa4c8f58ef3f1b434e3102547ff489fbe161f74560594aa62040b62127dbf4b83d6413613fc13b3fe31c5d6674bad1e2d5e5b4b201df14ff88507fd7_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/architecture_inventory.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 14,
+                  "endLine": 55,
+                  "snippet": {
+                    "text": "            await db.execute(\n                text(\"SELECT p.id::text AS publication_id, p.source_revision, p.artifact_manifest \" + scope_from + scope_where + \" LIMIT 2\"), scope\n            )"
+                  },
+                  "startColumn": 19,
+                  "startLine": 53
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "The publication query combines fixed SELECT/LIMIT text with scope_from and scope_where. Its sole production caller is read_product_map, which passes the literal-only MAP_SCOPE_FROM and MAP_SCOPE_WHERE constants. Tenant, Product and asset values use the separate scope mapping. Neither HTTP input nor database values select SQL fragments.",
+              "sources": {
+                "modules/gateway/src/knowledge/architecture_inventory.py": "a86a387e6c0ca8e0e9e83178b906590380d7413d0aa560f1d9cedf029f1e2dc3",
+                "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "0383404afa4c8f58ef3f1b434e3102547ff489fbe161f74560594aa62040b62127dbf4b83d6413613fc13b3fe31c5d6674bad1e2d5e5b4b201df14ff88507fd7_1"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/architecture_inventory.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 14,
+                  "endLine": 74,
+                  "snippet": {
+                    "text": "            await db.execute(\n                text(\"\"\"SELECT r.record_id, r.payload->>'file' AS file, r.native_ref, r.evidence_refs\n        FROM understanding_records r WHERE r.publication_id=CAST(:publication AS uuid)\n        AND r.kind='entity' AND r.kind!='annotation' AND (r.kind='edge' AND r.relation_type='calls')=false\n        AND (CASE WHEN r.payload->>'type'='file' THEN 0 ELSE 1 END)=0\n        ORDER BY r.payload->>'file',r.record_id LIMIT :file_limit\"\"\"),\n                scoped,\n            )"
+                  },
+                  "startColumn": 19,
+                  "startLine": 67
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "This file-list SELECT is a complete literal statement. The prior qualified publication ID is bound through :publication and the fixed bounded limit through :file_limit. It has no dynamic SQL identifier, fragment or interpolated data value. The source caller and publication-selection predicates are retained in the dependency binding.",
+              "sources": {
+                "modules/gateway/src/knowledge/architecture_inventory.py": "a86a387e6c0ca8e0e9e83178b906590380d7413d0aa560f1d9cedf029f1e2dc3",
+                "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "0383404afa4c8f58ef3f1b434e3102547ff489fbe161f74560594aa62040b62127dbf4b83d6413613fc13b3fe31c5d6674bad1e2d5e5b4b201df14ff88507fd7_2"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/architecture_inventory.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 14,
+                  "endLine": 130,
+                  "snippet": {
+                    "text": "            await db.execute(\n                text(\n                    map_rows\n                    + \"\"\" AND p.id=CAST(:publication AS uuid)\n        AND r.kind='entity' AND r.record_id=ANY(CAST(:ids AS text[])) ORDER BY r.record_id\"\"\"\n                ),\n                {**scoped, \"ids\": [e[\"record_id\"] for e in entries]},\n            )"
+                  },
+                  "startColumn": 19,
+                  "startLine": 123
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "map_rows is the literal-only MAP_ROWS constant supplied by the sole production caller in read_product_map. The appended publication/entity/record-ID/order predicates are literal. The selected publication UUID and record IDs from the validated inventory enter :publication and :ids parameters; no file name or record ID enters SQL text.",
+              "sources": {
+                "modules/gateway/src/knowledge/architecture_inventory.py": "a86a387e6c0ca8e0e9e83178b906590380d7413d0aa560f1d9cedf029f1e2dc3",
+                "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "df7014232649b0d817d363ae2af3c757158fcda1befaaa5572d1d1ec5237a5855f08b1923207982452587ac762988fe3a77177c25505b201c322b65697b1dbb4_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/guide_routes.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 130,
+                  "endLine": 53,
+                  "snippet": {
+                    "text": "        result = await context_db.execute(text(query + cursor + \" ORDER BY p.id, r.record_id LIMIT 1001\" + row_lock), parameters)"
+                  },
+                  "startColumn": 24,
+                  "startLine": 53
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "read_guides initializes a literal SELECT and appends only fixed optional source/role/objective predicates, a fixed pagination predicate, fixed ordering/limit, and either a fixed FOR SHARE OF p, asset clause or empty text. Tenant, Product, guide/source IDs, role/objective and pagination cursor are separately bound values. Query construction, cursor selection and lock selection are unchanged from the prior review; the file change adds asset_id/source_url to the returned guide.",
+              "sources": {
+                "modules/gateway/src/knowledge/guide_routes.py": "2361299d90382e22045ea7b3640b56de9ab26cd491004eeef2d10fb2aa0ce0f5"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "3489933f4adb7c576a139cdf76a665933c923d352d188d7da5b39d3819fbf00629c14ac66c0362977b0e62fa392ea2dc29db9f66bd9492c3b2e7bc83bb1dd8c9_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/index_request_routes.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 18,
+                  "endLine": 122,
+                  "snippet": {
+                    "text": "                await context_db.execute(\n                    text(query),\n                    {\n                        \"tenant\": tenant_id,\n                        \"product\": product_id,\n                        \"source\": source.source_id,\n                    },\n                )"
+                  },
+                  "startColumn": 23,
+                  "startLine": 115
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "require_sources chooses one of two literal source predicates from configured kind: a binding-id equality or asset UUID equality. Tenant, Product and source ID are named parameters passed separately to execute. Its complete function AST is unchanged from the prior review; an operation retry timeout change elsewhere shifts its line.",
+              "sources": {
+                "modules/gateway/src/knowledge/index_request_routes.py": "ba3038a68f0b16862d0c311beec71bd2e3bff017c781ee534395b7096e552097"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "4dab10e40ffa7cb02342f66e9960651960dcea75332d617ec487a62eb01255cf490ebe5c51b48f859bdba204b3970883e9c42406a98470856b1a43de245b30d4_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/product_explain.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 6,
+                  "endLine": 107,
+                  "snippet": {
+                    "text": "    rows = await context_db.execute(\n        text(\n            \"\"\"SELECT p.asset_id::text AS asset_id, p.source_revision,\n            r.record_id, r.kind, r.native_ref, r.payload, r.evidence_refs, r.coverage,\n            asset.product_source, p.binding_generation\n            FROM understanding_publications p\n            JOIN understanding_records r ON r.publication_id=p.id AND r.kind IN ('item','entity')\n            JOIN knowledge_assets asset ON asset.id=p.asset_id AND asset.tenant_id=p.tenant_id\n                AND asset.product_id=p.product_id AND asset.ingestion_attempt_id=p.attempt_id\n                AND asset.status IN ('complete','partial')\n                AND asset.metadata->'context_plan'->>'source_revision'=p.source_revision\n            WHERE p.tenant_id=:tenant AND p.product_id=:product AND p.state='current'\n                AND p.producer!='documentation' AND p.asset_id=ANY(CAST(:assets AS uuid[]))\n            ORDER BY p.asset_id, r.record_id LIMIT 1001\"\"\"\n            + (\" FOR SHARE OF p, asset\" if lock else \"\")\n        ),\n        {\"tenant\": actor.org_id, \"product\": product_id, \"assets\": asset_ids},\n    )"
+                  },
+                  "startColumn": 18,
+                  "startLine": 90
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "The SELECT, joins, tenant/Product/current-publication/source-array predicates and limit are literal. lock selects only a fixed FOR SHARE OF p, asset suffix or empty text. Tenant, Product and asset UUID array are separately bound. The complete function AST is unchanged from the prior review; ranking/output/search-fallback changes elsewhere expire the full-file binding.",
+              "sources": {
+                "modules/gateway/src/knowledge/product_explain.py": "cbf7cbceccd69e59a2af9803e5f771b842d84ee0e1ecbb443da870420bab9b06"
+              },
+              "reviewed_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "01e88da941ce66824e67c495a9d47836601fb64e65c686fa17f9d29dfa6845eb068ed70572f65ea7efa580c3e8c22d0371cc6e4156e68dc9499ca8e833c5d4e8_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/product_explain.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 6,
+                  "endLine": 222,
+                  "snippet": {
+                    "text": "    rows = await gateway_db.execute(\n        text(\n            \"\"\"SELECT publication_id FROM l5_service_publications\n            WHERE tenant_id=:tenant AND destination='product-context' AND state='published'\n                AND payload->'scope'->>'product_id'=:product\n            ORDER BY publication_id LIMIT 51\"\"\"\n            + (\" FOR SHARE\" if lock else \"\")\n        ),\n        {\"tenant\": actor.org_id, \"product\": product_id},\n    )"
+                  },
+                  "startColumn": 18,
+                  "startLine": 213
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "The service-publication SELECT, destination/state/Product predicates and limit are literal. lock selects only a fixed FOR SHARE suffix or empty text. Tenant and Product are separately bound. The complete function AST is unchanged from the prior review; file-level review expiry does not establish a new injection path.",
+              "sources": {
+                "modules/gateway/src/knowledge/product_explain.py": "cbf7cbceccd69e59a2af9803e5f771b842d84ee0e1ecbb443da870420bab9b06"
+              },
+              "reviewed_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "f415aff7341273460381c032b4ad7e35537c8b0c51d424ed6df1055f7a40e29144c8d52b81493f2761b52f17fba376c534e8e783e913dd628ae1cfa844db56f8_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/product_map.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 14,
+                  "endLine": 151,
+                  "snippet": {
+                    "text": "            await db.execute(\n                text(\"SELECT p.id::text AS publication_id \" + MAP_SCOPE_FROM + MAP_SCOPE_WHERE + \" LIMIT 2\"),\n                scope,\n            )"
+                  },
+                  "startColumn": 19,
+                  "startLine": 148
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "The current-publication query joins a fixed SELECT and LIMIT 2 to literal-only MAP_SCOPE_FROM and MAP_SCOPE_WHERE. Tenant, Product and asset are separately bound. The prequery enforces exactly one current qualified publication before selecting records. Splitting MAP_ROWS into these constants preserves the prior row query after whitespace normalization.",
+              "sources": {
+                "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "b087f8e657749fe76e54b5673f280d4c9cdf590fe8a75592c5b84022fdbc702859b2670d7fc3951715c5608f355f589cf75191a03cd1a2ec544116a460f7d4ed_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/product_map.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 14,
+                  "endLine": 178,
+                  "snippet": {
+                    "text": "            await db.execute(\n                text(\n                    MAP_ROWS\n                    + directory_filter\n                    + \"\"\"\n        AND p.id=CAST(:publication AS uuid)\n        ORDER BY (r.kind='edge' AND r.relation_type='calls') DESC NULLS LAST,\n          CASE WHEN r.payload->>'type'='file' THEN 0 ELSE 1 END,\n          r.payload->>'file', r.record_id LIMIT :record_limit\"\"\"\n                ),\n                {**scope, \"record_limit\": MAX_UNDERSTANDING_RECORDS + 1},\n            )"
+                  },
+                  "startColumn": 19,
+                  "startLine": 167
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "MAP_ROWS is assembled entirely from module-owned literal constants. directory_filter is either empty or the single fixed starts_with predicate. The caller-provided directory contributes only to the separately bound directory_prefix value. Publication ID and record limit are also parameters. Ordering and all current Product/publication joins and predicates remain fixed.",
+              "sources": {
+                "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "b087f8e657749fe76e54b5673f280d4c9cdf590fe8a75592c5b84022fdbc702859b2670d7fc3951715c5608f355f589cf75191a03cd1a2ec544116a460f7d4ed_1"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/product_map.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 14,
+                  "endLine": 206,
+                  "snippet": {
+                    "text": "            await db.execute(\n                text(\n                    MAP_ROWS\n                    + \"\"\"\n        AND p.id=CAST(:publication AS uuid) AND r.kind='entity'\n        AND r.record_id=ANY(CAST(:ids AS text[])) ORDER BY r.record_id\"\"\"\n                ),\n                {**scope, \"publication\": rows[0][\"publication_id\"], \"ids\": ids},\n            )"
+                  },
+                  "startColumn": 19,
+                  "startLine": 198
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "The endpoint lookup appends only a fixed publication/entity/record-ID/order clause to literal-only MAP_ROWS. Publication UUID and selected record IDs are separately bound as :publication and :ids; graph content cannot alter the SQL text. The original tenant/Product/asset/current-publication predicates remain in MAP_ROWS.",
+              "sources": {
+                "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "b087f8e657749fe76e54b5673f280d4c9cdf590fe8a75592c5b84022fdbc702859b2670d7fc3951715c5608f355f589cf75191a03cd1a2ec544116a460f7d4ed_2"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/product_map.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 18,
+                  "endLine": 228,
+                  "snippet": {
+                    "text": "                await db.execute(\n                    text(\n                        MAP_ROWS\n                        + \"\"\" AND p.id=CAST(:publication AS uuid)\n            AND r.kind='entity' AND r.payload->>'type'='file'\n            AND r.payload->>'file'=ANY(CAST(:files AS text[])) ORDER BY r.record_id LIMIT :file_limit\"\"\"\n                    ),\n                    {\n                        **scope,\n                        \"files\": sorted({row[\"payload\"].get(\"file\") for row in nodes if row[\"payload\"].get(\"file\")}),\n                        \"file_limit\": max_nodes - len(nodes),\n                    },\n                )"
+                  },
+                  "startColumn": 23,
+                  "startLine": 216
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to, or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using `PreparedStatement` queries:\n```\nimport sqlite3\n\n# Create a new database (in memory)\ncon = sqlite3.connect(\":memory:\")\n# Get a cursor from the connection\ncur = con.cursor()\n# Create a tuple of the value to be used in the parameterized query\nparams = ('user-input',)\n# execute the statement, passing in the params for the value\ncur.execute(\"select name from sqlite_master where name = ?\", params)\n# work with the result\nresult = cur.fetchall()\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "The directory file lookup appends a fixed publication/entity/file-type/file-array/order/limit clause to literal-only MAP_ROWS. File paths from selected node payloads, selected publication and remaining limit are bound through :files, :publication and :file_limit. A malicious file or record name remains data and cannot choose an SQL identifier or predicate.",
+              "sources": {
+                "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B608"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "d049e6d7de157d6b90278a2248f3d3bc9a3b8961ba8bcccd5bfe5d9d000d98768175b25eaa9100b88e18289c098238742381f9227bc6941b19384a8ced3558c8_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/domain_query.go",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 60,
+                  "endLine": 92,
+                  "snippet": {
+                    "text": "\trows, err := transaction.QueryContext(ctx, query, args...)"
+                  },
+                  "startColumn": 15,
+                  "startLine": 92
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using parameterized queries with `sql.Query`:\n```\nrows, err := db.Query(\"SELECT * FROM users WHERE userName = ?\", userName)\nif err != nil {\n    return nil, err\n}\ndefer rows.Close()\nfor rows.Next() {\n  // ... process rows\n}\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "No injectable SQL data flow identified at this occurrence. queryCollectedDomain validates flags, reader/authority, source membership, time range, cell/tenant/project bindings and source authority before a read-only repeatable-read transaction. filters contains a repeated literal Tool/ConnectionID/Scope predicate. Only integer placeholder indices (first=4+index*3) enter fmt.Sprintf; strings.Join uses the literal OR separator. QueryContext receives query and args separately. Cell, tenant, project and every source Tool/ConnectionID/Scope are bound arguments; no supplied value becomes SQL text. The entire validation/authority/transaction/query/argument block through the QueryContext error check is byte-identical to the prior review. The only file delta broadens the later per-feed source-coverage filter from repository.deployments.v1 to any nonempty FeedMode, after query execution. It does not change SQL construction or argument binding. Authority is rechecked after reading. Existing fake-driver tests inspect bound source arguments and reject scope interpolation; inspected, not executed in this review.",
+              "sources": {
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/domain_query.go": "e6999b1629e0177cfb6c3dd8cf8f483dee8de044579e0cfd7043182ff0a33163"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.gosec.G202-1"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "49efe607f5e7c457210ba30016b4ed6aeb3d22ac651ea04b41df1c588bd36788705587cb5ea8aabb2929afe4d83770625e4fb36178998ed6654141a3a4f55e24_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 107,
+                  "endLine": 912,
+                  "snippet": {
+                    "text": "\t\tif _, err := transaction.ExecContext(ctx, \"DELETE FROM public.\"+rawTable+\" WHERE params = $1\", identity); err != nil {"
+                  },
+                  "startColumn": 16,
+                  "startLine": 912
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using parameterized queries with `sql.Query`:\n```\nrows, err := db.Query(\"SELECT * FROM users WHERE userName = ?\", userName)\nif err != nil {\n    return nil, err\n}\ndefer rows.Close()\nfor rows.Next() {\n  // ... process rows\n}\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "No injectable SQL data flow identified at this occurrence. The complete persist function is byte-identical to the prior review. Both identifiers come exclusively from five literal tool/kind switch arms: github:repository->_raw_github_scopes/repos, github:issue->_raw_github_api_issues/issues, github:pull_request->_raw_github_api_pull_requests/pull_requests, jira:board->_raw_jira_api_boards/boards, jira:issue->_raw_jira_api_issues/issues. Unknown keys return ErrMapping before SQL; there is no fallback identifier derived from supplied data. The key hash remains a bound identity parameter. Raw DELETE and domain DELETE bind identity; raw INSERT binds identity/native bytes/serialized key; domain INSERT binds identity/raw-table value/raw ID. The issue INSERT is also literal SQL with bound fields. Changes elsewhere in runtime.go concern collection/paging/diagnostics and do not modify persist. No runtime test was executed as part of this review.",
+              "sources": {
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "6c3e0093f02e3b066c142c55c0f6c2a522b0e058202a0aca66f5271635e33e9c"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.gosec.G202-1"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "ee159babea6d52be22f8e3a15ba03a42afcd64c8adceaf0773970292d1a752305c66e7f0391a70d89f56d1d64edf15105e89c59a6fe775b9f89e5945553edfde_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 106,
+                  "endLine": 915,
+                  "snippet": {
+                    "text": "\t\tif _, err := transaction.ExecContext(ctx, \"DELETE FROM public.\"+domainTable+\" WHERE id = $1\", identity); err != nil {"
+                  },
+                  "startColumn": 16,
+                  "startLine": 915
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using parameterized queries with `sql.Query`:\n```\nrows, err := db.Query(\"SELECT * FROM users WHERE userName = ?\", userName)\nif err != nil {\n    return nil, err\n}\ndefer rows.Close()\nfor rows.Next() {\n  // ... process rows\n}\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "No injectable SQL data flow identified at this occurrence. The complete persist function is byte-identical to the prior review. Both identifiers come exclusively from five literal tool/kind switch arms: github:repository->_raw_github_scopes/repos, github:issue->_raw_github_api_issues/issues, github:pull_request->_raw_github_api_pull_requests/pull_requests, jira:board->_raw_jira_api_boards/boards, jira:issue->_raw_jira_api_issues/issues. Unknown keys return ErrMapping before SQL; there is no fallback identifier derived from supplied data. The key hash remains a bound identity parameter. Raw DELETE and domain DELETE bind identity; raw INSERT binds identity/native bytes/serialized key; domain INSERT binds identity/raw-table value/raw ID. The issue INSERT is also literal SQL with bound fields. Changes elsewhere in runtime.go concern collection/paging/diagnostics and do not modify persist. No runtime test was executed as part of this review.",
+              "sources": {
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "6c3e0093f02e3b066c142c55c0f6c2a522b0e058202a0aca66f5271635e33e9c"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.gosec.G202-1"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "7810174117da5d4e91348d78f96213efccd669d54d738b99d3be608d736503391ad574b129b183d32c5189e593a8753c24a78401deb0d807fad204e7dbf471b8_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 193,
+                  "endLine": 922,
+                  "snippet": {
+                    "text": "\t\tif err := transaction.QueryRowContext(ctx, \"INSERT INTO public.\"+rawTable+\" (params, data, input, created_at) VALUES ($1, $2, $3::json, now()) RETURNING id\", identity, item.NativeBytes, key).Scan(&rawID); err != nil {"
+                  },
+                  "startColumn": 13,
+                  "startLine": 922
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using parameterized queries with `sql.Query`:\n```\nrows, err := db.Query(\"SELECT * FROM users WHERE userName = ?\", userName)\nif err != nil {\n    return nil, err\n}\ndefer rows.Close()\nfor rows.Next() {\n  // ... process rows\n}\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "No injectable SQL data flow identified at this occurrence. The complete persist function is byte-identical to the prior review. Both identifiers come exclusively from five literal tool/kind switch arms: github:repository->_raw_github_scopes/repos, github:issue->_raw_github_api_issues/issues, github:pull_request->_raw_github_api_pull_requests/pull_requests, jira:board->_raw_jira_api_boards/boards, jira:issue->_raw_jira_api_issues/issues. Unknown keys return ErrMapping before SQL; there is no fallback identifier derived from supplied data. The key hash remains a bound identity parameter. Raw DELETE and domain DELETE bind identity; raw INSERT binds identity/native bytes/serialized key; domain INSERT binds identity/raw-table value/raw ID. The issue INSERT is also literal SQL with bound fields. Changes elsewhere in runtime.go concern collection/paging/diagnostics and do not modify persist. No runtime test was executed as part of this review.",
+              "sources": {
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "6c3e0093f02e3b066c142c55c0f6c2a522b0e058202a0aca66f5271635e33e9c"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.gosec.G202-1"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "ee159babea6d52be22f8e3a15ba03a42afcd64c8adceaf0773970292d1a752305c66e7f0391a70d89f56d1d64edf15105e89c59a6fe775b9f89e5945553edfde_1"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 166,
+                  "endLine": 934,
+                  "snippet": {
+                    "text": "\t\t\tif _, err := transaction.ExecContext(ctx, \"INSERT INTO public.\"+domainTable+\" (id, _raw_data_table, _raw_data_id) VALUES ($1, $2, $3)\", identity, rawTable, rawID); err != nil {"
+                  },
+                  "startColumn": 17,
+                  "startLine": 934
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using parameterized queries with `sql.Query`:\n```\nrows, err := db.Query(\"SELECT * FROM users WHERE userName = ?\", userName)\nif err != nil {\n    return nil, err\n}\ndefer rows.Close()\nfor rows.Next() {\n  // ... process rows\n}\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "No injectable SQL data flow identified at this occurrence. The complete persist function is byte-identical to the prior review. Both identifiers come exclusively from five literal tool/kind switch arms: github:repository->_raw_github_scopes/repos, github:issue->_raw_github_api_issues/issues, github:pull_request->_raw_github_api_pull_requests/pull_requests, jira:board->_raw_jira_api_boards/boards, jira:issue->_raw_jira_api_issues/issues. Unknown keys return ErrMapping before SQL; there is no fallback identifier derived from supplied data. The key hash remains a bound identity parameter. Raw DELETE and domain DELETE bind identity; raw INSERT binds identity/native bytes/serialized key; domain INSERT binds identity/raw-table value/raw ID. The issue INSERT is also literal SQL with bound fields. Changes elsewhere in runtime.go concern collection/paging/diagnostics and do not modify persist. No runtime test was executed as part of this review.",
+              "sources": {
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "6c3e0093f02e3b066c142c55c0f6c2a522b0e058202a0aca66f5271635e33e9c"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.gosec.G202-1"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "37b871d776253efa39167c30bb63a9d8fcc07ec24c7649f44fb4c943babaf292df00bc5abe32a77333fa3c75f282e96ffda3696b0e9a7dfa985b90a10462c456_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/story_postgres_test.go",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 117,
+                  "endLine": 202,
+                  "snippet": {
+                    "text": "\t\t\t\tif err := reader.QueryRowContext(t.Context(), \"SELECT data FROM public.\"+observation.RawDataOrigin.RawDataTable+\n\t\t\t\t\t\" WHERE id = $1 AND params = $2\", observation.RawDataOrigin.RawDataId, observation.RawDataOrigin.RawDataParams).Scan(&actual); err != nil ||"
+                  },
+                  "startColumn": 15,
+                  "startLine": 201
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL Injection is a critical vulnerability that can lead to data or system compromise. By\ndynamically generating SQL query strings, user input may be able to influence the logic of\nthe SQL statement. This could lead to an adversary accessing information they should\nnot have access to or in some circumstances, being able to execute OS functionality or code.\n\nReplace all dynamically generated SQL queries with parameterized queries. In situations where\ndynamic queries must be created, never use direct user input, but instead use a map or\ndictionary of valid values and resolve them using a user supplied key.\n\nFor example, some database drivers do not allow parameterized queries for `>` or `<` comparison\noperators. In these cases, do not use a user supplied `>` or `<` value, but rather have the\nuser\nsupply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<`\nvalues to be used in the construction of the dynamic query. The same goes for other queries\nwhere\ncolumn or table names are required but cannot be parameterized.\n\nExample using parameterized queries with `sql.Query`:\n```\nrows, err := db.Query(\"SELECT * FROM users WHERE userName = ?\", userName)\nif err != nil {\n    return nil, err\n}\ndefer rows.Close()\nfor rows.Next() {\n  // ... process rows\n}\n```\n\nFor more information on SQL Injection see OWASP:\nhttps://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "No injectable SQL data flow identified within this fixed local fixture. The entire test file is byte-identical to the prior review. TestPostgresStoryProviderToAdmissionFixture uses literal github/gitlab tools and fixed httptest payloads. stageSpec chooses each raw table from a closed literal tool/story-kind mapping. stageAndProcessNativeRowsWithParents assigns origins[row.record.Key].RawDataTable=row.table after INSERT. collectAndProcessStory now delegates to collectAndProcessStoryWindow with empty cursor and refresh=false; the same story/tool guard, VerifyStoryRevisions, staging call, key/source/kind/revision/native-byte checks and generated-origin assignment remain. Staging failures still return; traceError preserves nonnil failure. PrepareIncrementalItems preserves the selected original item after identity/revision/native-digest checks. PrepareSourceBatch copies RawDataOrigin and seals the item. ExportAuthorizedPage/loadSealedPage/LoadSealedBatch/MapPreparedObservations validate sealed content and source membership, then copy RawDataOrigin. The fixture does not edit the origin before QueryRowContext. Only the locally derived RawDataTable is concatenated; RawDataId and RawDataParams remain $1,$2 parameters. Changed checkpoint/seal dependencies add bounded error diagnostics without changing this origin flow or seal query arguments. RawDataTable is not a general identifier sanitizer. This conclusion does not cover an arbitrary local operator rewriting and re-sealing database contents. The disposable PostgreSQL fixture was inspected, not executed.",
+              "sources": {
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/batch.go": "edadae49ba24f6f76dad896141d51e4e85d3877646705c89f40d8de78eeea5d8",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export.go": "9093f9c1bb112a908e43d467bb0eafca49eedd2205dea69f45ed6615b0a8d9e2",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export_authority.go": "6b8e6eb9f5e81f2faec229a7cee98fc609b9ca77f75990df7ecf1e9ca5b46532",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/incremental_checkpoint.go": "ae7b86691374814ce856c92413713470e51ec33063b3af33c30f9fdfff9e4af6",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/observation.go": "e46747ec7f02039518d4bc2cfea6d458f5e0f62de2579edbf140785d5bc18e88",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/seal.go": "25a10af0feabfa5c338fa5df1c56a394c61fa116263c366b4ffd9439681733e0",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/sealed_readback.go": "395d7e6256cf1d24a19f17f085104fb98cf349a7e39d0107242685441a288ea9",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/diagnostics.go": "2b6762712047dda39334eb4b939545a1cd8fe6c36a2432292b25c34f3f95d85c",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_collection.go": "f37247951f6d01b15f4e8a0eaae6f658ec2221906ba1483bb4310db6cf36e2b4",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_staging.go": "ae8b9558d4e9c8fd20e417e4a26136a5b5ec8b5a028d134f262b1af6d9890545",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "6c3e0093f02e3b066c142c55c0f6c2a522b0e058202a0aca66f5271635e33e9c",
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/story_postgres_test.go": "2093fa10d2f609fc6418bf3ffd04d1af016fd480db470fcca9d5eae1ba68e5df"
+              },
+              "reviewed_revision": "8f02b690043520d73e9300f87d2d65fb40015cee",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.gosec.G202-1"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "d3e2beb1011cfa24e35e8248e0d525ed4fa0100e0782b92749a65d328c77e94c12e96faa1a05b393bf7d9a68248ee6d6c76cb111621f2dfe8a4e38abd523aa21_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "platform/scripts/deploy-checkpoints.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 65,
+                  "endLine": 20,
+                  "snippet": {
+                    "text": "    diff = subprocess.check_output(['git', '-C', str(root), 'diff', 'HEAD', '--',\n                                    '.', ':!environments', ':!*.tfvars',\n                                    ':!.adp-deploy-state.json'])"
+                  },
+                  "startColumn": 12,
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "Python possesses many mechanisms to invoke an external executable. However,\ndoing so may present a security issue if appropriate care is not taken to\nsanitize any user provided or variable input. This plugin test is part of a\nfamily of tests built to check for process spawning and warn appropriately.\nSpecifically, this test looks for the spawning of a subprocess without the\nuse of a command shell. This type of subprocess invocation is not\nvulnerable to shell injection attacks, but care should still be taken to\nensure validity of input.\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "The CLI invokes fixed git -C <operator-selected root> diff HEAD -- with fixed pathspecs as an argv list, without shell evaluation. The only variable is the single -C path argument; environment/configuration file bytes are hashed afterward and never become executable command text. The complete fingerprint function and command argv are unchanged from the prior review; the sole file change adds worker-door to PHASES. This is a trusted local deployment-operator boundary, not a sandbox for hostile PATH, environment, Git configuration, external diff/textconv helpers or a hostile checkout.",
+              "sources": {
+                "platform/scripts/deploy-checkpoints.py": "1f2e9ae15fc20cb01e893a6ec2af5215d6399835b69bb6a589b7a4223dc4ebba"
+              },
+              "reviewed_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.bandit.B603"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "158dd793be75f0c6db78a4c99859e68ea18473a93b259acea882b3ce3592d16370165a34703622c952d16bdbaa20556f6603c47fc85c9bca40c8c8121842ccb0_0"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "platform/scripts/deploy-checkpoints.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 65,
+                  "endLine": 20,
+                  "snippet": {
+                    "text": "    diff = subprocess.check_output(['git', '-C', str(root), 'diff', 'HEAD', '--',\n                                    '.', ':!environments', ':!*.tfvars',\n                                    ':!.adp-deploy-state.json'])"
+                  },
+                  "startColumn": 12,
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "subprocess call - check for execution of untrusted input\n"
+          },
+          "properties": {
+            "review": {
+              "disposition": "reviewed_no_vulnerability_at_this_sink",
+              "justification": "The CLI invokes fixed git -C <operator-selected root> diff HEAD -- with fixed pathspecs as an argv list, without shell evaluation. The only variable is the single -C path argument; environment/configuration file bytes are hashed afterward and never become executable command text. The complete fingerprint function and command argv are unchanged from the prior review; the sole file change adds worker-door to PHASES. This is a trusted local deployment-operator boundary, not a sandbox for hostile PATH, environment, Git configuration, external diff/textconv helpers or a hostile checkout.",
+              "sources": {
+                "platform/scripts/deploy-checkpoints.py": "1f2e9ae15fc20cb01e893a6ec2af5215d6399835b69bb6a589b7a4223dc4ebba"
+              },
+              "reviewed_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
+              "evidence": [
+                "docs/security/reviews/2026-11-28-semgrep-source-review.json"
+              ],
+              "evidence_sha256": "86a7d32cf9ac0fde2f21acad42c36b8d222a1468b8801e8a3787d9518fbdac30"
+            }
+          },
+          "ruleId": "tmp.gitlab.python_exec_rule-subprocess-call-array"
+        }
+      ]
     }
   ]
 }

@@ -3,11 +3,15 @@
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import fakeredis._basefakesocket
 import fakeredis.aioredis
 import pytest
+from fastapi import HTTPException
 
+from src.orchestration import read_cache
 from src.orchestration.read_cache import FlowReadCache
 
 
@@ -23,14 +27,27 @@ async def read(cache, load, *, org="org-one", revision="revision-one", parameter
     return await cache.get(org_id=org, revision=revision, operation="list", parameters=parameters or [], load=load)
 
 
-async def test_hundred_readers_across_twelve_replicas_share_one_projection(caches, monkeypatch):
-    # Healthy in-memory protocol checks must not become Redis-outage checks
-    # when an overloaded CI worker crosses the production I/O deadline.
-    async def healthy_redis(operation):
-        return await operation
+@pytest.fixture
+def protocol_clock(monkeypatch):
+    # Advance protocol time explicitly. CI scheduling must not expire Redis
+    # leases/cache entries or trigger unrelated I/O, admission or load limits.
+    position = SimpleNamespace(now=1000.0)
+    clock = SimpleNamespace(time=lambda: position.now, monotonic=lambda: position.now)
+    monkeypatch.setattr(read_cache, "time", clock)
+    monkeypatch.setattr(fakeredis._basefakesocket, "time", clock)
+    monkeypatch.setattr(
+        read_cache,
+        "asyncio",
+        SimpleNamespace(
+            timeout=lambda _: asyncio.timeout(None),
+            sleep=asyncio.sleep,
+            Semaphore=asyncio.Semaphore,
+        ),
+    )
+    return position
 
-    for cache in caches:
-        monkeypatch.setattr(cache, "_redis", healthy_redis)
+
+async def test_hundred_readers_across_twelve_replicas_share_one_projection(caches, protocol_clock):
     calls = 0
 
     async def load():
@@ -39,9 +56,49 @@ async def test_hundred_readers_across_twelve_replicas_share_one_projection(cache
         await asyncio.sleep(0.03)
         return {"flows": [{"id": "one", "status": "running"}]}
 
-    results = await asyncio.gather(*(read(caches[i % 12], load) for i in range(100)))
+    # Retain a test-level hang guard while the protocol clock is controlled.
+    async with asyncio.timeout(10):
+        results = await asyncio.gather(*(read(caches[i % 12], load) for i in range(100)))
     assert all(result == results[0] for result in results)
     assert calls == 1
+
+
+async def test_refresh_wait_deadline_does_not_duplicate_load_or_release_owner_lease(caches, protocol_clock, monkeypatch):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def load():
+        entered.set()
+        await release.wait()
+        return {"flows": ["shared"]}
+
+    async def deadline_sleep(_delay):
+        protocol_clock.now += read_cache.WAIT_SECONDS
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(read_cache.asyncio, "sleep", deadline_sleep)
+    owner = asyncio.create_task(read(caches[0], load))
+    try:
+        async with asyncio.timeout(10):
+            await entered.wait()
+            leases = await caches[0].client.keys("*:refresh")
+            assert len(leases) == 1
+            token = await caches[0].client.get(leases[0])
+            duplicate = AsyncMock()
+            with pytest.raises(HTTPException) as error:
+                await read(caches[1], duplicate)
+            assert error.value.status_code == 503
+            assert error.value.detail == "Flow summary refresh busy"
+            assert error.value.headers == {"Retry-After": "1"}
+            duplicate.assert_not_awaited()
+            assert await caches[0].client.get(leases[0]) == token
+            release.set()
+            assert await owner == {"flows": ["shared"]}
+            assert await caches[0].client.keys("*:refresh") == []
+    finally:
+        if not owner.done():
+            owner.cancel()
+        await asyncio.gather(owner, return_exceptions=True)
 
 
 async def test_changed_revision_tenant_filters_and_database_cannot_reuse_data(caches):

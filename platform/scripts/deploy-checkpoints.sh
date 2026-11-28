@@ -23,6 +23,9 @@ deploy_checkpoint_init() {
   options+=":${PRODUCT_PROFILE_MODE:-preserve}"
   options+=":${PRODUCT_ONBOARDING_MODE:-preserve}"
   options+=":${GITLAB_MODE:-off}"
+  # State serial/hash changes after a successful apply. Bind stable ownership
+  # and selection here; the Door stage verifies a fresh state hash before use.
+  options+=":${INCLUDE_WORKER_DOOR:-false}:${WORKER_DOOR_MODE:-off}:${WORKER_DOOR_LINEAGE:--}"
   deploy_checkpoint init --root "$ROOT_DIR" --account "$ACCOUNT_ID" --region "$AWS_REGION" \
     --environment "$ENVIRONMENT" --source "$(git -C "$ROOT_DIR" rev-parse HEAD)" \
     --options "$options" "${flags[@]}" || fail "Cannot initialize deployment checkpoints"

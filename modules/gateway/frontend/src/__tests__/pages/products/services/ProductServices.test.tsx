@@ -88,6 +88,7 @@ describe('Security configuration', () => {
   });
 
   it('keeps advanced controls collapsed and mounted without losing edits when reopened', async () => {
+    const user = userEvent.setup();
     render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
     await screen.findByText('Secure collaboration tools');
     const monitoring = screen.getByText('Monitoring preferences');
@@ -96,22 +97,23 @@ describe('Security configuration', () => {
     const request = screen.getByLabelText('Request ID');
     expect(interval).not.toBeVisible();
     expect(request).not.toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: 'Advanced settings', exact: true }));
-    await userEvent.click(monitoring);
+    await user.click(screen.getByRole('button', { name: 'Advanced settings', exact: true }));
+    await user.click(monitoring);
     expect(interval).toBeVisible();
-    await userEvent.clear(interval);
-    await userEvent.type(interval, '120');
-    await userEvent.click(monitoring);
-    await userEvent.click(verification);
+    await user.clear(interval);
+    await user.type(interval, '120');
+    await user.click(monitoring);
+    await user.click(verification);
     expect(screen.getByText(/it does not authorize Security assessments/)).toBeVisible();
-    await userEvent.type(request, 'request-one');
-    await userEvent.click(verification);
+    await user.click(request);
+    await user.paste('request-one');
+    await user.click(verification);
     expect(request).not.toBeVisible();
-    await userEvent.click(verification);
+    await user.click(verification);
     expect(request).toHaveValue('request-one');
-    await userEvent.click(screen.getByRole('button', { name: 'Close Advanced Security settings' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Advanced settings', exact: true }));
-    await userEvent.click(monitoring);
+    await user.click(screen.getByRole('button', { name: 'Close Advanced Security settings' }));
+    await user.click(screen.getByRole('button', { name: 'Advanced settings', exact: true }));
+    await user.click(monitoring);
     expect(interval).toBeVisible();
     expect(interval).toHaveValue(120);
     expect(saveSecurityConfiguration).not.toHaveBeenCalled();
@@ -194,17 +196,20 @@ describe('Security configuration', () => {
   });
 
   it('shows inherited fields and saves explicit choices without starting a scan', async () => {
+    const user = userEvent.setup();
     vi.mocked(saveSecurityConfiguration).mockResolvedValue({ value: { ...configuration.value, revision: 3 }, etag: '"new"' } as never);
     render(<SecurityConfiguration productId="product-one" projectId="project-one" />);
     expect(await screen.findByText('Secure collaboration tools')).toBeInTheDocument();
     expect(screen.getByText('Confidential')).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText('AWS account'), '1');
-    await userEvent.type(screen.getByLabelText('AWS region'), 'us-west-2');
-    await userEvent.click(screen.getByRole('button', { name: 'Advanced settings', exact: true }));
-    await userEvent.clear(screen.getByLabelText('Why use these Security settings?'));
-    await userEvent.type(screen.getByLabelText('Why use these Security settings?'), 'Select the verified AWS connection and region');
-    await userEvent.click(screen.getByRole('button', { name: 'Done', exact: true }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
+    await user.selectOptions(screen.getByLabelText('AWS account'), '1');
+    // These fields supply the saved payload; per-key rendering is not under test.
+    await user.click(screen.getByLabelText('AWS region'));
+    await user.paste('us-west-2');
+    await user.click(screen.getByRole('button', { name: 'Advanced settings', exact: true }));
+    await user.clear(screen.getByLabelText('Why use these Security settings?'));
+    await user.paste('Select the verified AWS connection and region');
+    await user.click(screen.getByRole('button', { name: 'Done', exact: true }));
+    await user.click(screen.getByRole('button', { name: 'Save setup' }));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ capabilities: ['threat_model'], region: 'us-west-2', connection_ref: options.connections[1], overrides: expect.arrayContaining([expect.objectContaining({ field: 'region', reason: 'Select the verified AWS connection and region' }), expect.objectContaining({ field: 'connection_ref' })]) }), '"old"', undefined, undefined));
     expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2]).not.toHaveProperty('source_refs');
     expect(await screen.findByText(/Security setup saved/)).toBeInTheDocument();
@@ -407,6 +412,7 @@ describe('Security configuration', () => {
   });
 
   it.each([403, 404])('clears the entire workspace after reconciliation returns %s until an explicit fresh read', async (status) => {
+    const user = userEvent.setup();
     provideResultRun();
     const unknown = { operation_id: 'operation-one', action: 'create', state: 'outcome_unknown', revision: 1, gaps: [] };
     const result = { result_id: 'result-one', run_id: 'run-one', scope: configuration.value.scope, finding_count: 93,
@@ -422,18 +428,19 @@ describe('Security configuration', () => {
     vi.mocked(getSecurityBindingOperation).mockResolvedValue(unknown as never);
     vi.mocked(reconcileSecurityBindingOperation).mockRejectedValue({ status });
     render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
-    await userEvent.click(screen.getByRole('link', { name: 'Results' }));
+    await user.click(screen.getByRole('link', { name: 'Results' }));
     await screen.findByRole('option', { name: /run-one/ });
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Run', exact: true }), 'run-one');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Run', exact: true }), 'run-one');
     await screen.findByText(/Reported finding count: 93/);
     const panels = ['Security configuration', 'Security bindings', 'Security results'];
     for (const panel of panels) expect(document.querySelector(`[aria-label="${panel}"]`)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('link', { name: 'Setup' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Connect workspace' }));
-    await userEvent.selectOptions(screen.getByLabelText('Connection method'), 'create');
-    await userEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
-    await userEvent.type(await screen.findByLabelText('Reason to reconcile'), 'Check original operation');
-    await userEvent.click(screen.getByRole('button', { name: 'Reconcile original operation' }));
+    await user.click(screen.getByRole('link', { name: 'Setup' }));
+    await user.click(screen.getByRole('button', { name: 'Connect workspace' }));
+    await user.selectOptions(screen.getByLabelText('Connection method'), 'create');
+    await user.click(screen.getByRole('button', { name: 'Create workspace' }));
+    await user.click(await screen.findByLabelText('Reason to reconcile'));
+    await user.paste('Check original operation');
+    await user.click(screen.getByRole('button', { name: 'Reconcile original operation' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Previously shown details have been removed');
     for (const panel of panels) {
       expect(screen.queryByRole('region', { name: panel })).not.toBeInTheDocument();
@@ -441,7 +448,7 @@ describe('Security configuration', () => {
     expect(screen.queryByText(/Reported finding count:|operation operation-one/)).not.toBeInTheDocument();
     expect(getSecurityConfiguration).toHaveBeenCalledTimes(1);
     vi.mocked(listSecurityResults).mockResolvedValue({ items: [] });
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh Security access' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh Security access' }));
     await screen.findByText('Secure collaboration tools');
     expect(getSecurityConfiguration).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(/Reported finding count:|operation operation-one/)).not.toBeInTheDocument();

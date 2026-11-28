@@ -40,6 +40,7 @@ set -euo pipefail
 #   --gitlab-plan-only      Save GitLab plans without applying (requires --gitlab-only)
 #   --gitlab-config FILE    Private JSON sizing, DNS and backup options
 #   --dev-box-config FILE   Private JSON Dev Box target, network, model and limits
+#   --include-worker-door  Include the installed stored-content Door in --update --dev-box-only
 #
 # The script automatically rewrites environments/*.tfvars to match the target
 # region and account. Works with any AWS region (us-east-1, us-west-2, eu-west-1, etc.)
@@ -72,6 +73,7 @@ GITLAB_MODE="${ADP_GITLAB:-}"
 GITLAB_ONLY=false
 GITLAB_PLAN_ONLY=false
 DEV_BOX_ONLY=false
+INCLUDE_WORKER_DOOR=false
 GITLAB_CORE_OPTIONS=false
 PRODUCT_PROFILE_MODE=""
 PRODUCT_ONBOARDING_MODE=""
@@ -118,6 +120,7 @@ while [[ $# -gt 0 ]]; do
       [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--dev-box requires on or off" >&2; exit 2; }
       GITLAB_CORE_OPTIONS=true; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --dev-box-only)  DEV_BOX_ONLY=true; EXTRA_ARGS+=("$1"); shift ;;
+    --include-worker-door) INCLUDE_WORKER_DOOR=true; EXTRA_ARGS+=("$1"); shift ;;
     --dev-box-config)
       [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--dev-box-config requires a private JSON file" >&2; exit 2; }
       DEV_BOX_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$2") || exit 2
@@ -151,6 +154,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [ "$INCLUDE_WORKER_DOOR" = true ] && { [ "$UPDATE_MODE" = false ] || [ "$SKIP_AGENTS" = true ] || [ "$AGENT_FACTORY_ONLY" = true ] || [ "$GITLAB_ONLY" = true ]; }; then
+  echo "--include-worker-door requires --update with full or --dev-box-only scope" >&2; exit 2
+fi
 if [ "$PRODUCT_ONBOARDING_MODE" = on ] && [ "$PRODUCT_PROFILE_MODE" = off ]; then
   echo "Guided Product onboarding requires Product profiles; --product-onboarding on conflicts with --product-profile off" >&2; exit 2
 fi

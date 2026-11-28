@@ -7,6 +7,8 @@ import subprocess
 
 import pytest
 
+from image_source_fixtures import SOURCE as IMAGE_SOURCE, git, source_repo
+
 ROOT = Path(__file__).resolve().parents[4]
 MODULE = ROOT / 'modules/user-services/dev-box'
 ACCOUNT = '111122223333'
@@ -25,10 +27,14 @@ with open(os.environ['FIXTURE_LOG'], 'a') as stream:
     stream.write(json.dumps([name, *args]) + '\n')
 def flag(key): return args[args.index(key) + 1]
 prefix = '/adp/dev/dev-box/'
-if name == 'git': print('a' * 40)
+if name == 'git':
+    if 'archive' in args:
+        sys.stdout.buffer.write(Path(os.environ['FIXTURE_ARCHIVE']).read_bytes())
+    else: print('a' * 40)
 elif name == 'kubectl': print('arn:aws:iam::111122223333:role/gateway')
 elif name == 'terraform':
     if '/infra/platform' not in args[0]: sys.exit(73)
+    if 'show' in args: print('{"resource_changes": []}')
     if 'apply' in args:
         state.update({prefix+'kms-key-arn': 'arn:aws:kms:us-east-1:111122223333:key/'+'a'*36,
                       prefix+'ssm-endpoint-security-group-id': 'sg-0123456789abcdef0'})
@@ -38,7 +44,9 @@ elif args[:2] == ['ssm', 'get-parameter']:
     if value is None: sys.exit(255)
     print(value)
 elif args[0] == 'dynamodb': print('[]' if '--output' in args and flag('--output') == 'json' else 'None')
-elif args[:2] == ['ec2', 'describe-images']: print(json.dumps(state.get('image_tags', [])))
+elif args[:2] == ['ec2', 'describe-images']:
+    print(json.dumps({'Images': [{'ImageId': 'ami-0123456789abcdef0', 'OwnerId': '111122223333',
+                                 'State': 'available', 'Public': False, 'Tags': state.get('image_tags', [])}]}))
 elif args[0] == 'ec2': print('[]')
 elif args[0] == 'eks': print('https://oidc.eks.us-east-1.amazonaws.com/id/ABC')
 elif args[0] == 'rds': print('db-ABC')
@@ -68,9 +76,15 @@ if '--pin' in args:
 
 @pytest.fixture
 def stage(tmp_path):
+    source = source_repo(tmp_path / 'guest-source')
+    source_sha = git(source, 'rev-parse', 'HEAD')
+    archive = tmp_path / 'guest-source.tar'
+    git(source, 'archive', '--format=tar', f'--output={archive}', source_sha)
+    digest = IMAGE_SOURCE.archived_fingerprint(source, source_sha)
     scripts = tmp_path / 'modules/user-services/dev-box/scripts'
     scripts.mkdir(parents=True)
     shutil.copy(MODULE / 'scripts/deploy-dev-box.sh', scripts)
+    shutil.copy(MODULE / 'scripts/image_source.py', scripts)
     # The stage invokes bash: execute the Python fake at the same script boundary.
     pipeline = scripts / 'pipeline.py'
     pipeline.write_text(PIPELINE)
@@ -94,17 +108,35 @@ def stage(tmp_path):
     state, log = tmp_path / 'state.json', tmp_path / 'calls.jsonl'
     state.write_text('{}')
     env = {key: value for key, value in os.environ.items() if not key.startswith('ADP_')}
-    env.update(PATH=f'{binaries}:{os.environ["PATH"]}', FIXTURE_STATE=str(state), FIXTURE_LOG=str(log))
+    env.update(PATH=f'{binaries}:{os.environ["PATH"]}', FIXTURE_STATE=str(state), FIXTURE_LOG=str(log),
+               FIXTURE_ARCHIVE=str(archive))
 
     class Stage:
         def run(self, *args):
             return subprocess.run(['bash', str(scripts / 'deploy-dev-box.sh'), '--env', 'dev', '--region', 'us-east-1', *args],
                                   env=env, capture_output=True, text=True)
 
+        def run_from_full_update(self):
+            launcher = (ROOT / 'platform/scripts/deploy-all.sh').read_text()
+            block = 'if deploy_phase_begin dev-box; then' + launcher.split('if deploy_phase_begin dev-box; then', 1)[1]
+            block = block.split('\nrefresh_credentials', 1)[0]
+            setup = ('set -eu\ndeploy_phase_begin() { return 0; }; deploy_phase_complete() { :; }; '
+                     'step() { :; }; refresh_credentials() { :; }; ok() { :; }; fail() { echo "$1"; exit 79; }\n')
+            return subprocess.run(['bash', '-c', setup + block], capture_output=True, text=True,
+                                  env={**env, 'DEV_BOX_MODE': 'on', 'UPDATE_MODE': 'true', 'CONFIRM_DESTRUCTIVE': 'false',
+                                       'ROOT_DIR': str(tmp_path), 'ENVIRONMENT': 'dev', 'AWS_REGION': 'us-east-1'})
+
         def published(self, profile='r1'):
-            state.write_text(json.dumps({PREFIX+key: value for key, value in {
+            values = {PREFIX+key: value for key, value in {
                 'image-id': AMI, 'image-revision': 'base-crew-'+profile if profile else 'base-r1',
-                'image-source-revision': SOURCE, 'profile-revision': profile}.items()}))
+                'image-source-revision': SOURCE, 'profile-revision': profile}.items()}
+            tags = {'adp:component': 'dev-box', 'adp:environment': 'dev', 'adp:image-builder': 'adp-dev-dev-box-image',
+                    'adp:image-revision': values[PREFIX+'image-revision'], 'adp:source-revision': SOURCE,
+                    IMAGE_SOURCE.TAG: digest}
+            if profile:
+                tags['adp:profile-revision'] = profile
+            values['image_tags'] = [{'Key': key, 'Value': value} for key, value in tags.items()]
+            state.write_text(json.dumps(values))
 
         def configure_through_launcher(self):
             # Exercise the real top-level --update --dev-box-only config route.
@@ -167,6 +199,23 @@ def test_explicit_rebuild_and_cli_model_use_pipeline(stage):
     assert result.returncode == 73, result.stderr + result.stdout
     pipeline, = [call for call in stage.calls if call[0] == 'crew-release']
     assert '--pin' in pipeline and pipeline[pipeline.index('--crew-model-id')+1] == 'new-model'
+
+
+@pytest.mark.parametrize('changed,skip', [(False, False), (True, False), (True, True)])
+def test_normal_update_delivers_changed_guest_source_and_reuses_unchanged_ami(stage, changed, skip):
+    stage.published()
+    if changed:
+        values = json.loads(stage.state.read_text())
+        next(tag for tag in values['image_tags'] if tag['Key'] == IMAGE_SOURCE.TAG)['Value'] = 'd'*64
+        stage.state.write_text(json.dumps(values))
+    stage.configure_through_launcher()
+    result = stage.run('--update', '--skip-image') if skip else stage.run_from_full_update()
+    assert result.returncode == (73 if skip else 79), result.stderr + result.stdout
+    pipeline, = [call for call in stage.calls if call[0] == 'crew-release']
+    assert ('--pin' in pipeline) == (changed and not skip)
+    assert ('--skip-image' in pipeline) == (not changed or skip)
+    reads = [call for call in stage.calls if call[:3] == ['aws', 'ec2', 'describe-images']]
+    assert bool(reads) is not skip
 
 
 def test_build_failure_prevents_foundation(stage):
@@ -233,7 +282,8 @@ def base_with_stale_profile(stage, extra_tags=None):
     stage.published()
     values = json.loads(stage.state.read_text())
     values[PREFIX+'image-revision'] = 'base-r1'
-    tags = {'adp:component': 'dev-box', 'adp:image-revision': 'base-r1', 'adp:source-revision': SOURCE}
+    tags = {'adp:component': 'dev-box', 'adp:environment': 'dev', 'adp:image-builder': 'adp-dev-dev-box-image',
+            'adp:image-revision': 'base-r1', 'adp:source-revision': SOURCE}
     tags.update(extra_tags or {})
     values['image_tags'] = [{'Key': key, 'Value': value} for key, value in tags.items()]
     stage.state.write_text(json.dumps(values))
@@ -257,8 +307,9 @@ def test_verified_base_ami_with_stale_ssm_profile_is_rebuilt(stage):
 def test_inconsistent_base_tags_do_not_trigger_automatic_rebuild(stage, tags):
     base_with_stale_profile(stage, tags)
     result = stage.run()
-    assert result.returncode == 2 and 'base-image tags disagree' in result.stderr
+    assert result.returncode == 2 and 'published AMI ownership or source check failed' in result.stderr
     assert not any(call[0] == 'crew-release' for call in stage.calls)
+    assert not any(call[0] == 'terraform' and '/infra/platform' not in call[1] for call in stage.calls)
 
 
 @pytest.mark.parametrize('skip,mode', [('false', 'false'), ('true', 'auto'), ('true', 'true')])

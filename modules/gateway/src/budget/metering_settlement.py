@@ -35,6 +35,13 @@ def _matches_usage(existing: UsageLog, attempt: MeteringAttempt, decision: dict,
         and existing.output_tokens == usage["output_tokens"]
         and existing.pricing_decision is not None
         and rfc8785.dumps(existing.pricing_decision) == rfc8785.dumps(decision)
+        and (
+            not attempt.attribution_snapshot.get("host_run_id")
+            or (
+                existing.agent_run_id == attempt.attribution_snapshot["host_run_id"]
+                and existing.root_human_id == attempt.attribution_snapshot.get("root_user_id")
+            )
+        )
     )
 
 
@@ -145,6 +152,16 @@ async def settle_metering_receipt(
                 raise MeteringAdmissionError("Project attribution tenant mismatch")
             entities.append(("project", project_scope.project_id))
             project_keys = [project_target(row.tenant_id, project_scope.project_id).key()]
+        host_run_id = attribution.get("host_run_id")
+        if host_run_id is not None and (
+            not isinstance(host_run_id, str)
+            or not host_run_id
+            or attribution.get("account_type") != "service"
+            or not attribution.get("root_user_id")
+            or ("root_user", attribution["root_user_id"]) not in entities
+            or (project_scope is not None and project_scope.run_id != host_run_id)
+        ):
+            raise MeteringAdmissionError("verified host settlement attribution is inconsistent")
         tokens = sum(
             payload["usage"][key] for key in ("uncached_input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
         )
@@ -209,6 +226,9 @@ async def settle_metering_receipt(
             )
             context._project_attribution = project_scope
             context._budget_request_timestamp = completed
+            if host_run_id is not None:
+                context._crew_root_human_id = attribution["root_user_id"]
+                context._crew_root_run_id = host_run_id
             await UsageService(session).log_request(
                 context=context,
                 model=row.model_id,
@@ -218,7 +238,7 @@ async def settle_metering_receipt(
                 latency_ms=final["latency_ms"],
                 status_code=200,
                 request_id=row.request_id,
-                agent_run_id=project_scope.run_id if project_scope else None,
+                agent_run_id=host_run_id or (project_scope.run_id if project_scope else None),
                 cache_read_input_tokens=final["usage"].get("cache_read_input_tokens"),
                 cache_creation_input_tokens=final["usage"].get("cache_creation_input_tokens"),
                 provider_request_id=final.get("provider_request_id"),

@@ -14,6 +14,7 @@ from src.shared.redis_client import create_redis_client
 LEASE_SECONDS = 45
 RENEW_SECONDS = 10
 REDIS_TIMEOUT_SECONDS = 2
+CONNECTION_RETRY_SECONDS = 0.05
 # The Kiro Crew dashboard is a code-split SPA: a browser fetches ~28 chunks at once
 # over HTTP/2 on first load, on top of its SSE/websocket streams, so a cap of 20
 # refused a normal first load (dev, 2026-10-20, #8223).
@@ -94,19 +95,29 @@ class CrewConnectionRegistry:
         async with asyncio.timeout(REDIS_TIMEOUT_SECONDS):
             return await self.client.eval(script, 1, key, *args)
 
-    async def acquire(self, tenant_id: str, user_id: str) -> CrewConnectionLease:
+    async def acquire(self, tenant_id: str, user_id: str, *, wait_seconds: float = 0) -> CrewConnectionLease:
         owner = hashlib.sha256(f"{tenant_id}\0{user_id}".encode()).hexdigest()
         key = f"crew-proxy:{self.namespace}:{owner}"
         token = uuid.uuid4().hex
-        started = time.monotonic()
+        deadline = time.monotonic() + wait_seconds
         try:
-            result = await self.evaluate(_ACQUIRE, key, token, LEASE_SECONDS, self.limit)
-        except Exception as exc:
+            while True:
+                started = time.monotonic()
+                try:
+                    result = await self.evaluate(_ACQUIRE, key, token, LEASE_SECONDS, self.limit)
+                except Exception as exc:
+                    raise CrewConnectionUnavailableError from exc
+                if result == 1:
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise CrewConnectionLimitError
+                await asyncio.sleep(min(CONNECTION_RETRY_SECONDS, remaining))
+        except BaseException:
+            # Waiting requests own no lease; release their Redis client even if
+            # the request is cancelled before another connection becomes free.
             await self.client.aclose()
-            raise CrewConnectionUnavailableError from exc
-        if result != 1:
-            await self.client.aclose()
-            raise CrewConnectionLimitError
+            raise
         lease = CrewConnectionLease(self, key, token, started + LEASE_SECONDS)
         if lease.remaining() <= 0:
             await lease.release()

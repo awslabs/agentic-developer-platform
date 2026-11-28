@@ -279,6 +279,23 @@ class AgentModelIdentityMiddleware:
             await self.app(scope, receive, send)
             return
         context = scope.get("state", {}).get("token_context")
+        if context is not None and context.auth_source == "iam" and context.account_type == "service" and context.requires_host_identity:
+            from src.crew.model_identity import bind_host_model_identity
+            from src.proxy.bedrock_principal import BedrockRoutingIdentityError
+
+            try:
+                await bind_host_model_identity(Request(scope), context)
+            except HTTPException as exc:
+                await JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)(scope, receive, send)
+                return
+            except BedrockRoutingIdentityError as exc:
+                await JSONResponse({"error": "host_model_identity_refused"}, status_code=exc.status_code)(scope, receive, send)
+                return
+            except Exception:
+                await JSONResponse({"error": "host_model_identity_unavailable"}, status_code=503)(scope, receive, send)
+                return
+            await self.app(scope, receive, send)
+            return
         if context is not None and context.auth_source == "iam" and context.agent_registry_id == "scaledjob-worker":
             await self._shared_worker(scope, receive, send, context)
             return

@@ -24,6 +24,13 @@ variable "source_revision" {
 }
 
 variable "image_revision" { type = string }
+variable "guest_source_sha256" {
+  type = string
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.guest_source_sha256))
+    error_message = "Supply the verified complete guest source fingerprint."
+  }
+}
 variable "region" { type = string }
 variable "subnet_id" { type = string }
 variable "build_instance_profile" { type = string }
@@ -102,6 +109,7 @@ source "amazon-ebs" "dev_box" {
     "adp:component"       = "dev-box"
     "adp:source-revision" = var.source_revision
     "adp:image-revision"  = var.image_revision
+    "adp:guest-source-sha256" = var.guest_source_sha256
   })
 }
 
@@ -121,11 +129,45 @@ build {
   }
   provisioner "shell" {
     inline = [
+      "sudo cloud-init status --wait",
       "sudo bash /tmp/adp-prepare-ssh.sh",
       "sudo install -d -m 0755 -o root -g root /opt/adp/crew",
       "sudo install -m 0700 -o root -g root /tmp/adp-publish-shell-model.py /opt/adp/crew/publish_shell_model.py",
       "sudo bash /tmp/adp-prepare-shell.sh",
       "rm -f /tmp/adp-prepare-ssh.sh /tmp/adp-prepare-shell.sh /tmp/adp-publish-shell-model.py",
+    ]
+  }
+  # Amazon plugin 1.3.10 cannot reliably recover an SSM tunnel after a guest
+  # reboot. Restart only sshd, then close this provisioner's verified SSH
+  # session; Packer reconnects with its own key through the live SSM tunnel.
+  provisioner "file" {
+    source      = "${path.root}/reconnect_ssh.py"
+    destination = "/tmp/adp-reconnect-ssh.py"
+  }
+  provisioner "shell" {
+    expect_disconnect = true
+    inline = [
+      "sudo python3 /tmp/adp-reconnect-ssh.py restart --connection \"$SSH_CONNECTION\"",
+    ]
+  }
+  provisioner "shell" {
+    inline_shebang = "/bin/sh -eu"
+    inline = [
+      "sudo python3 /tmp/adp-reconnect-ssh.py verify --connection \"$SSH_CONNECTION\"",
+      "sudo rm -f /tmp/adp-reconnect-ssh.py",
+      "sudo cloud-init status --wait",
+    ]
+  }
+  # Seal only after the new connection has proved the active hardened daemon.
+  provisioner "file" {
+    source      = "${path.root}/seal_image.py"
+    destination = "/tmp/adp-seal-image.py"
+  }
+  provisioner "shell" {
+    inline = [
+      # This is the last guest work; do not reboot after clearing launch keys.
+      "sudo python3 /tmp/adp-seal-image.py",
+      "sudo rm -f /tmp/adp-seal-image.py",
     ]
   }
   post-processor "manifest" {

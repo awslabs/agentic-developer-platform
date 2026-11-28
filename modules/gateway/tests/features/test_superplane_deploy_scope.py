@@ -90,6 +90,7 @@ case "$1 $2" in
     esac ;;
   "ssm get-parameter")
     case "$*" in
+      # The Tools resolver reads each binding with the deployment role's GetParameter permission.
       */tools/target-role-arn*|*/tools/caller-role-arn*|*/tools/assertion-signing-key-arn*)
         echo "An error occurred (ParameterNotFound) when calling GetParameter" >&2
         exit 254

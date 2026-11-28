@@ -310,12 +310,27 @@ def test_facade_first_release_verifies_provider_without_later_targets_ssm_output
     for manifest in (tmp_path / "rendered").glob("*.yaml"):
         document = yaml.safe_load(manifest.read_text())
         if document["kind"] == "Deployment":
-            pod = document["spec"]["template"]["spec"]
+            template = document["spec"]["template"]
         elif document["kind"] == "CronJob":
-            pod = document["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+            template = document["spec"]["jobTemplate"]["spec"]["template"]
         else:
             continue
+        # A cluster-wide instrumentation default must not inject language init
+        # containers that restricted PodSecurity rejects on either workload.
+        for metadata in (document["metadata"], template["metadata"]):
+            for prefix in ("cloudwatch.aws.amazon.com/auto-annotate-", "instrumentation.opentelemetry.io/inject-"):
+                for runtime in ("java", "python", "dotnet", "nodejs"):
+                    assert metadata.get("annotations", {}).get(prefix + runtime) == "false", (manifest.name, runtime)
+        pod = template["spec"]
+        assert not pod.get("initContainers")
         for container in pod["containers"]:
+            security = pod["securityContext"] | container["securityContext"]
+            assert security["runAsNonRoot"] is True
+            assert security["runAsUser"] == 65532
+            assert security["seccompProfile"] == {"type": "RuntimeDefault"}
+            assert security["allowPrivilegeEscalation"] is False
+            assert security["readOnlyRootFilesystem"] is True
+            assert security["capabilities"]["drop"] == ["ALL"]
             for entry in container.get("env", []):
                 if "value" in entry:
                     assert isinstance(entry["value"], str), (manifest.name, entry["name"])

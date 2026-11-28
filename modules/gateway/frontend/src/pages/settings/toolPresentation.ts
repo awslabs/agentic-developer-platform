@@ -20,9 +20,9 @@ const families: Record<string, { title: string; description: string; connection?
 const tools: Record<string, [string, string]> = {
   'websearch.search': ['Web Search', 'Find relevant web pages and source links.'],
   'websearch.answer': ['Web Answer', 'Get an answer grounded in public web sources, with citations.'],
-  'browser.start': ['Open browser', 'Start a browser session for a task.'],
-  'browser.inspect': ['Inspect page', 'Read the current page and its interactive elements.'],
-  'browser.step': ['Interact with page', 'Navigate, click and enter information in a browser session.'],
+  'browser.start': ['Open browser', 'Open a website and capture its initial view.'],
+  'browser.inspect': ['Inspect page', 'Read the latest captured page view and available actions.'],
+  'browser.step': ['Interact with page', 'Follow links, navigate, scroll or wait for content, then capture a new view.'],
   'browser.close': ['Close browser', 'Finish a browser session and release its resources.'],
   'code_interpreter.start': ['Start sandbox', 'Create an isolated environment for running code.'],
   'code_interpreter.execute': ['Run code', 'Execute code inside an existing sandbox.'],

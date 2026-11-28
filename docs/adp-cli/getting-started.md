@@ -298,6 +298,20 @@ for its bundled Node.js runtime. Model requests through the ADP proxy's
 ADP identity. Setup selects `sonnet45`; use `--model` or `model.default` in the
 Hermes configuration to choose another model exposed by your ADP deployment.
 
+## Browser tool access
+
+Browser needs the deployment’s tools service and separate organization permissions.
+Check your current access with `adp tools status --access --json`.
+
+`browser.start`, `browser.inspect` and `browser.close` let you open, inspect and
+close a session. Following links, scrolling or waiting for content also requires
+`browser.step` (Interact with page). An administrator enables it in Tool access;
+team restrictions, cost limits and your consent in Settings → Tools still apply.
+
+The initial view may show a loading screen. Inspect reads the last captured view;
+an enabled wait action captures a later view. Browser does not support text entry
+or form submission. Close the session when finished.
+
 ## Dev Box SSH prerequisites
 
 The Settings → Dev Box page shows your box's SSH alias and these commands; it

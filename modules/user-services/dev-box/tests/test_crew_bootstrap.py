@@ -80,6 +80,7 @@ def test_bootstrap_installs_the_same_root_only_helpers_as_the_crew_image(script)
     packer = PACKER.read_text()
     installs = re.findall(r'"sudo install -m (0[0-7]{3}) -o root -g root /tmp/adp-[a-z-]+\.py (/opt/adp/crew/([a-z_]+\.py))"', packer)
     assert len(installs) == 6, installs
+    assert {name for _, _, name in installs} == set(HELPERS) - {"install_crew.py"}
     for mode, destination, name in installs:
         assert f'install -m {mode} -o root -g root "$WORK/adp/{name}" {destination}' in script, name
     assert "openssl version >/dev/null" in script
@@ -87,7 +88,7 @@ def test_bootstrap_installs_the_same_root_only_helpers_as_the_crew_image(script)
     assert len(helper_lines) == 6
 
 
-def test_terraform_pins_exactly_the_helpers_the_crew_image_ships():
+def test_terraform_pins_exactly_the_helpers_the_crew_bootstrap_uses():
     terraform = TERRAFORM.read_text()
     pinned = dict(re.findall(r'"([a-z_]+\.py)"\s+= filesha256\("\$\{path\.module\}/(\S+)"\)', terraform))
     assert set(pinned) == set(HELPERS)
@@ -95,7 +96,9 @@ def test_terraform_pins_exactly_the_helpers_the_crew_image_ships():
         assert (MODULE_DIR / "infra" / relative).resolve().is_file(), relative
         assert relative.endswith("/" + name)
     packer_sources = set(re.findall(r'source\s+= "\$\{path\.root\}/(?:\.\./)*[^"]*?([a-z_]+\.py)"', PACKER.read_text()))
-    assert packer_sources == set(HELPERS)
+    # The installer and six installed helpers are shared with first-boot bootstrap.
+    # Packer also uploads its build-only sealer, which must never become a bootstrap pin.
+    assert packer_sources == set(HELPERS) | {"seal_image.py"}
     assert 'user_data = local.crew_bootstrap_user_data' in (MODULE_DIR / "infra" / "main.tf").read_text()
     assert 'crew_user_data_bootstrap ? base64encode(templatefile("${path.module}/crew-bootstrap.sh.tftpl"' in terraform
     assert '"arn:aws:s3:::${local.crew_bootstrap_bucket}/dev-box/image-inputs/*"' in terraform

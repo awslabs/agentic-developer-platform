@@ -76,7 +76,15 @@ async def test_a_ready_host_run_is_activated_with_the_exact_binding():
 async def test_a_run_another_path_already_activated_counts_as_success():
     store = FakeStore(
         activation=CrewRunConflictError("prepared Crew host run changed"),
-        current={"status": "active"},
+        current={
+            "status": "active", "kind": "crew", "executor_scope": "session",
+            "tenant_id": BOX.org_id, "user_id": BOX.user_id, "root_human_id": BOX.user_id,
+            "session_id": BOX.id, "lease_generation": BOX.machine_generation,
+            "target_kind": "ec2-instance", "target_ref": INSTANCE.provider_instance_id,
+            "deployment_id": BOX.deployment_id,
+            "host_role_arn": "arn:aws:iam::123456789012:role/adp-dev-box-guest-x",
+            "lease_expires_at": 4_000_000_000,
+        },
     )
     assert (
         await activate_attested_run(store, box=BOX, instance=INSTANCE, run_id=RUN)
@@ -137,3 +145,24 @@ async def test_without_a_guest_role_or_run_nothing_is_attempted():
         is False
     )
     assert store.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [
+    {"user_id": "other"}, {"root_human_id": "other"}, {"session_id": "other-box"},
+    {"lease_generation": 61}, {"target_ref": "i-other"}, {"deployment_id": "other"},
+    {"host_role_arn": "arn:aws:iam::123456789012:role/other"}, {"lease_expires_at": 1},
+    {"status": "revoked"},
+])
+async def test_an_active_or_revoked_run_with_changed_binding_is_never_accepted(change):
+    row = {
+        "status": "active", "kind": "crew", "executor_scope": "session",
+        "tenant_id": BOX.org_id, "user_id": BOX.user_id, "root_human_id": BOX.user_id,
+        "session_id": BOX.id, "lease_generation": BOX.machine_generation,
+        "target_kind": "ec2-instance", "target_ref": INSTANCE.provider_instance_id,
+        "deployment_id": BOX.deployment_id,
+        "host_role_arn": "arn:aws:iam::123456789012:role/adp-dev-box-guest-x",
+        "lease_expires_at": 4_000_000_000, **change,
+    }
+    store = FakeStore(activation=CrewRunConflictError("binding changed"), current=row)
+    assert not await activate_attested_run(store, box=BOX, instance=INSTANCE, run_id=RUN)

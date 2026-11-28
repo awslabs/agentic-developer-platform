@@ -20,6 +20,11 @@ from tests.cloud_desktop.test_routes import client, context, create
 pytest_plugins = ("tests.cloud_desktop.test_routes",)
 
 
+@pytest.fixture(autouse=True)
+def checkpoints_enabled(monkeypatch):
+    monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", "true")
+
+
 async def running_box(database, *, profile="crew"):
     http = client(database, context("alice-sub"))
     accepted = create(http, profile=profile).json()
@@ -101,6 +106,20 @@ async def test_a_fresh_verified_capture_reads_healthy(database):
     assert health["last_attempt_outcome"] == "verified" and health["archive_size"] == 10 * 1024 * 1024
     assert health["last_verified_at"] is not None
     assert http.get("/cloud-desktops").json()["items"][0]["crew_checkpoint"]["state"] == "healthy"
+
+
+@pytest.mark.asyncio
+async def test_disabled_capability_preserves_verified_and_failed_history(database, monkeypatch):
+    http, box_id, operation_id = await running_box(database)
+    await verified_capture(database, box_id, captured_at=datetime.now(UTC) - timedelta(days=2))
+    await pre_stop_event(database, box_id, operation_id, "failed", detail="CheckpointRefused: previous storage failure")
+    before = http.get(f"/cloud-desktops/{box_id}").json()["crew_checkpoint"]
+    assert before["state"] == "failing"
+    monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", "false")
+    disabled = http.get(f"/cloud-desktops/{box_id}").json()["crew_checkpoint"]
+    assert disabled == {**before, "state": "disabled"}
+    monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", "true")
+    assert http.get(f"/cloud-desktops/{box_id}").json()["crew_checkpoint"] == before
 
 
 @pytest.mark.asyncio

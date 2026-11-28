@@ -20,6 +20,7 @@ from data the gateway already holds:
 Advisory only. Nothing here blocks a stop, a start or a replace.
 """
 
+import os
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -30,7 +31,7 @@ from src.shared.models.dev_box import DevBoxEvent
 EVENT_PREFIX = "pre_stop_checkpoint_"
 #: The timer captures every 15 minutes; four missed windows on a running box is a real failure, not a hiccup.
 STALE_AFTER = timedelta(hours=1)
-STATES = ("healthy", "failing", "stale", "never", "unknown")
+STATES = ("disabled", "healthy", "failing", "stale", "never", "unknown")
 
 
 def _aware(value):
@@ -80,7 +81,10 @@ async def checkpoint_health(db, box, *, now=None) -> dict | None:
     verified_at = _aware(verified.verified_at) if verified is not None else None
     last_attempt = events[0] if events else None
     stale = captured_at is None or now - captured_at > STALE_AFTER
-    if consecutive_failures:
+    # Preserve all historical evidence below; the current capability is not a failed capture.
+    if os.environ.get("ADP_CREW_CHECKPOINTS_ENABLED") != "true":
+        state = "disabled"
+    elif consecutive_failures:
         state = "failing"
     elif captured_at is None:
         state = "never" if box.observed_state == "running" else "unknown"

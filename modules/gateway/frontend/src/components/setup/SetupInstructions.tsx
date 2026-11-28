@@ -790,9 +790,26 @@ ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)" codex`}
             <CodeSnippet>{'adp tools status --access --json'}</CodeSnippet>
             <p>
               Review any reported reasons. If tools are unavailable or disabled, ask your
-              administrator to check service installation and organization permissions. Review
-              your consent in <strong>Settings → Tools</strong>.
+              administrator to check service installation and organization permissions.
+              Administrators can enable tools and set a maximum cost per call in{' '}
+              <a href="/admin/tools" className="underline">Tool access</a>.
+              Team restrictions still apply. Review your consent in{' '}
+              <a href="/settings/tools" className="underline">Settings → Tools</a>.
             </p>
+            <p>
+              Browser permissions are separate. Open browser, Inspect page and Close browser do
+              not include Interact with page (<code className={CODE}>browser.step</code>), which
+              is needed to follow links, scroll or wait for content. Administrators enable each
+              permission in <a href="/admin/tools" className="underline">Tool access</a>;
+              team restrictions and your consent still apply.
+            </p>
+            <p>
+              Browser captures an initial view that may still show a loading screen. Inspect page
+              reads the last captured view. Use an enabled wait action to capture a later view
+              before inspecting again.
+            </p>
+            <p>Check your available budget before making a tool call:</p>
+            <CodeSnippet>{'adp budget me --period monthly --json'}</CodeSnippet>
             <p>
               Check registration with <code className={CODE}>claude mcp list</code> or{' '}
               <code className={CODE}>codex mcp list</code>, then ask your configured client:
@@ -801,6 +818,11 @@ ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)" codex`}
             <p>
               Confirm the expected tool names appear. An empty listing or connection error means
               live tools have not been verified, even when the server is registered.
+            </p>
+            <p>
+              This checks tool discovery. To verify a tool works, make a call within your
+              configured cost limit and check its result. After using Browser, close the session
+              and confirm it has closed.
             </p>
           </div>
         </Card>

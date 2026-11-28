@@ -160,6 +160,38 @@ def test_facade_confirms_undispatched_browser_cleanup_and_preserves_original(gat
     assert calls == []
 
 
+def test_native_owner_cleanup_accepts_bound_pre_start_failure_after_restart(gateway):
+    from agentcore_tools.browser_runtime.errors import BrowserBrokerError
+
+    authority, browser, queue, consumer, calls = gateway
+
+    def fail(*args):
+        calls.append("local_start")
+        raise BrowserBrokerError("driver unavailable", browser_start_unattempted=True)
+
+    consumer.gateway_consumer.dispatch.request = fail
+    client = TestClient(create_app(gateway=authority, agentcore=Provider()))
+    start = post(client, START, {"url": "https://example.com"}, FIRST)
+    assert start.status_code == 202
+    consume(queue, consumer)
+    restarted = TestClient(create_app(gateway=authority, agentcore=Provider()))
+    receipt = recover(restarted, start.json(), START).json()
+    assert receipt["status"] == "confirmed" and receipt["result_status"] == "error"
+    assert receipt["result"]["result"]["isError"] is True
+    execution_id = start.json()["execution_id"]
+    path = f"/agent/tools/executions/{execution_id}/close"
+    authority.owner = "foreign"
+    assert restarted.post(path, params={"tool": START}, headers=HEADERS).status_code == 404
+    authority.owner = "user-one"
+    closed = restarted.post(path, params={"tool": START}, headers=HEADERS)
+    assert closed.status_code == 200 and closed.json()["cleanup_status"] == "confirmed"
+    assert restarted.post(path, params={"tool": START}, headers=HEADERS).json() == closed.json()
+    row = boto3.client("dynamodb", region_name="us-east-1").get_item(TableName="facade-executions",
+        Key={"execution_id": {"S": execution_id}}, ConsistentRead=True)["Item"]
+    assert row["state"]["S"] == "closed" and row["cleanup_evidence"]["S"] == "provider_start_unattempted"
+    assert calls == ["local_start"]
+
+
 def test_facade_fifo_browser_restart_evidence_and_owned_close(gateway):
     authority, browser, queue, consumer, calls = gateway
     client = TestClient(create_app(gateway=authority, agentcore=Provider()))
