@@ -18,8 +18,16 @@ SPEC.loader.exec_module(door)
 build, common = door.build, door.common
 require, private_json = door.require, door.private_json
 INFRA = door.CONTEXT / "terraform"
-UNSELECTED_CHECKS = {"module.product_context_storage.var." + name
-                     for name in ("alias_prefix", "managed_product_keys", "upload_origins")}
+# All four current variable validations outside images_build's dependency
+# graph. Storage inputs belong to the unselected storage module; parser-node
+# inputs feed only the optional Kubernetes NodeClass/NodePool. Targeted plans retain
+# these check declarations without expanding instances. This is not permission
+# to ignore other checks, or to select any of their consumers.
+UNSELECTED_CHECKS = {
+    **{"module.product_context_storage.var." + name: ("module.product_context_storage", name)
+       for name in ("alias_prefix", "managed_product_keys", "upload_origins")},
+    "var.product_parser_nodes": (None, "product_parser_nodes"),
+}
 
 
 def plan_contract(document, *, account, region, environment, role_arn):
@@ -27,17 +35,24 @@ def plan_contract(document, *, account, region, environment, role_arn):
     # incomplete globally; the exact original three-resource boundary is the
     # completeness contract for this stage, never a general targeting escape.
     require(document.get("errored") is False and not document.get("deferred_changes"), "Builder plan is errored or deferred")
+    rows = [row for row in document.get("resource_changes", []) if row.get("mode", "managed") == "managed"]
+    require(len(rows) == 3 and {row["address"] for row in rows} == build.ADDRESSES, "Builder plan escapes its exact original module addresses")
     unselected_checks = []
     for row in document.get("checks", []):
         address = row.get("address", {}).get("to_display")
+        instances = row.get("instances", [])
+        require(isinstance(instances, list), "Builder plan has malformed check instances")
         if row.get("status") == "unknown" and address in UNSELECTED_CHECKS:
-            # Terraform records these unrelated variable validations even
-            # though this fixed module target cannot evaluate their inputs.
+            check_module, check_name = UNSELECTED_CHECKS[address]
+            expected = {"kind": "var", "name": check_name, "to_display": address}
+            if check_module is not None:
+                expected["module"] = check_module
+            require(row["address"] == expected and not instances,
+                    "Builder unknown check is not a pruned unselected variable")
             unselected_checks.append(address)
         else:
-            require(row.get("status") == "pass", "Builder plan has an unresolved or failed selected check")
-    rows = [row for row in document.get("resource_changes", []) if row.get("mode", "managed") == "managed"]
-    require(len(rows) == 3 and {row["address"] for row in rows} == build.ADDRESSES, "Builder plan escapes its exact original module addresses")
+            require(row.get("status") == "pass" and all(isinstance(item, dict) and item.get("status") == "pass" for item in instances),
+                    "Builder plan has an unresolved or failed selected check")
     name = f"adp-{environment}-agent-context-context-mcp"
     changes = []
     for row in rows:

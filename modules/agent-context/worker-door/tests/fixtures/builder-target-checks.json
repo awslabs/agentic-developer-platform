@@ -1,0 +1,73 @@
+[
+  {
+    "address": {
+      "kind": "var",
+      "module": "module.images_build",
+      "name": "codebuild_service_role_arns",
+      "to_display": "module.images_build.var.codebuild_service_role_arns"
+    },
+    "instances": [
+      {
+        "address": {
+          "module": "module.images_build",
+          "to_display": "module.images_build.var.codebuild_service_role_arns"
+        },
+        "status": "pass"
+      }
+    ],
+    "status": "pass"
+  },
+  {
+    "address": {
+      "kind": "var",
+      "module": "module.images_build",
+      "name": "image_names",
+      "to_display": "module.images_build.var.image_names"
+    },
+    "instances": [
+      {
+        "address": {
+          "module": "module.images_build",
+          "to_display": "module.images_build.var.image_names"
+        },
+        "status": "pass"
+      }
+    ],
+    "status": "pass"
+  },
+  {
+    "address": {
+      "kind": "var",
+      "module": "module.product_context_storage",
+      "name": "alias_prefix",
+      "to_display": "module.product_context_storage.var.alias_prefix"
+    },
+    "status": "unknown"
+  },
+  {
+    "address": {
+      "kind": "var",
+      "module": "module.product_context_storage",
+      "name": "managed_product_keys",
+      "to_display": "module.product_context_storage.var.managed_product_keys"
+    },
+    "status": "unknown"
+  },
+  {
+    "address": {
+      "kind": "var",
+      "module": "module.product_context_storage",
+      "name": "upload_origins",
+      "to_display": "module.product_context_storage.var.upload_origins"
+    },
+    "status": "unknown"
+  },
+  {
+    "address": {
+      "kind": "var",
+      "name": "product_parser_nodes",
+      "to_display": "var.product_parser_nodes"
+    },
+    "status": "unknown"
+  }
+]

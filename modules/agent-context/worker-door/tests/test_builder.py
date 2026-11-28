@@ -48,18 +48,71 @@ def test_actual_full_root_selected_plan_has_only_original_three_resources(plans)
 
 def test_named_target_records_only_known_unselected_unknown_variable_checks(plans):
     plan = copy.deepcopy(plans[0])
-    plan["checks"] = [{"address": {"to_display": name}, "status": "unknown"} for name in module.UNSELECTED_CHECKS]
-    plan["checks"].append({"address": {"to_display": "module.images_build.var.image_names"}, "status": "pass"})
-    assert contract(plan)["unselected_unknown_checks"] == sorted(module.UNSELECTED_CHECKS)
+    # Terraform 1.14.6's real retained-builder preview: two passing selected
+    # checks and four unexpanded unknowns, including the root parser variable.
+    # Keep the native address/instances shape instead of a to_display-only mock.
+    plan["checks"] = json.loads((Path(__file__).parent / "fixtures/builder-target-checks.json").read_text())
+    plan["complete"] = False
+    assert contract(plan)["unselected_unknown_checks"] == [
+        "module.product_context_storage.var.alias_prefix",
+        "module.product_context_storage.var.managed_product_keys",
+        "module.product_context_storage.var.upload_origins",
+        "var.product_parser_nodes",
+    ]
 
 
 @pytest.mark.parametrize("address,status", [("module.images_build.var.image_names", "unknown"),
+    ("module.images_build.var.codebuild_service_role_arns", "unknown"), ("var.image_names", "unknown"),
     ("module.images_build.var.image_names", "fail"), ("module.other.var.future_dependency", "unknown"),
-    ("module.product_context_storage.var.alias_prefix", "fail")])
+    ("module.product_context_storage.var.alias_prefix", "fail"), ("var.product_parser_nodes", "fail"),
+    ("var.future_parser_setting", "unknown")])
 def test_unexpected_or_failed_plan_checks_still_block(plans, address, status):
     plan = copy.deepcopy(plans[0])
     plan["checks"] = [{"address": {"to_display": address}, "status": status}]
     with pytest.raises(module.common.InstallError, match="check"):
+        contract(plan)
+
+
+@pytest.mark.parametrize("defect", ["kind", "name", "module", "display", "instances", "selected_instance"])
+def test_target_unknown_exception_requires_native_pruned_check_shape(plans, defect):
+    plan = copy.deepcopy(plans[0])
+    checks = json.loads((Path(__file__).parent / "fixtures/builder-target-checks.json").read_text())
+    parser = next(row for row in checks if row["address"]["to_display"] == "var.product_parser_nodes")
+    if defect == "kind":
+        parser["address"]["kind"] = "resource"
+    elif defect == "name":
+        parser["address"]["name"] = "image_names"
+    elif defect == "module":
+        parser["address"]["module"] = "module.images_build"
+    elif defect == "display":
+        parser["address"]["to_display"] = "module.images_build.var.product_parser_nodes"
+    elif defect == "instances":
+        parser["instances"] = [{"address": {"to_display": "var.product_parser_nodes"}, "status": "unknown"}]
+    else:
+        checks[0]["instances"][0]["status"] = "unknown"
+    plan["checks"] = checks
+    with pytest.raises(module.common.InstallError, match="check"):
+        contract(plan)
+
+
+@pytest.mark.parametrize("consumer", ["kubernetes_manifest.product_parser_nodeclass[0]",
+    "kubernetes_manifest.product_parser_nodepool[0]", "module.product_context_storage[0].aws_iam_role.product_session"])
+def test_pruned_checks_do_not_admit_their_unselected_consumers(plans, consumer):
+    plan = copy.deepcopy(plans[0])
+    plan["checks"] = json.loads((Path(__file__).parent / "fixtures/builder-target-checks.json").read_text())
+    plan["resource_changes"].append({"address": consumer, "mode": "managed", "change": {"actions": ["no-op"]}})
+    with pytest.raises(module.common.InstallError, match="exact original module addresses"):
+        contract(plan)
+
+
+@pytest.mark.parametrize("instances", [None, {}, False, 0, ""])
+@pytest.mark.parametrize("check_index", [0, -1])
+def test_falsey_nonlist_instances_cannot_hide_selected_or_pruned_checks(plans, instances, check_index):
+    plan = copy.deepcopy(plans[0])
+    checks = json.loads((Path(__file__).parent / "fixtures/builder-target-checks.json").read_text())
+    checks[check_index]["instances"] = instances
+    plan["checks"] = checks
+    with pytest.raises(module.common.InstallError, match="malformed check instances"):
         contract(plan)
 
 
