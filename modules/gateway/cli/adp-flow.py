@@ -3121,7 +3121,7 @@ def recover_node(args, api):
         if not isinstance(body, dict) or set(body) - allowed:
             raise CliError("Recovery request contains unsupported fields.", "usage_error", 1)
         if (
-            not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", str(body.get("repo", "")))
+            not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", str(body.get("repo", "")))
             or type(body.get("pr_number")) is not int
             or body["pr_number"] < 1
             or not isinstance(body.get("reason"), str)

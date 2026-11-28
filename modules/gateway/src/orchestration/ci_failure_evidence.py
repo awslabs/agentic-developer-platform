@@ -19,7 +19,7 @@ TAIL_BYTES = 256 * 1024
 RUN_LINK = re.compile(r"/actions/runs/([1-9][0-9]*)/job/([1-9][0-9]*)\Z")
 ESCAPES = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 SIGNED_URL = re.compile(r"https?://[^\s\"'<>?]+\?[^\s\"'<>]+", re.IGNORECASE)
-AUTH_HEADER = re.compile(r"""\b(?:Authorization|Proxy-Authorization)["']?\s*[:=]\s*[^\r\n]+""", re.IGNORECASE)
+AUTH_HEADER = re.compile(r"""\b(?:Authorization|Proxy-Authorization|PRIVATE-TOKEN|JOB-TOKEN)["']?\s*[:=]\s*[^\r\n]+""", re.IGNORECASE)
 SECRET_ENV = re.compile(r"(?:SECRET|TOKEN|PASSWORD|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|DATABASE_URL|REDIS_URL)", re.IGNORECASE)
 FAILURE_TEXT = re.compile(r"\b(?:FAIL(?:ED|URES?)?|ERRORS?)\b|\berror(?:\[[^\]\r\n]{1,40}\])?:")
 EXCEPTION_TEXT = re.compile(r"\bTraceback\b|\b\w*(?:Error|Exception):")

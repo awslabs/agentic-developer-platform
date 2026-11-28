@@ -580,7 +580,7 @@ class RecoverBindingRequest(BaseModel):
 
     provider_repository_id: int | None = Field(default=None, gt=0)
     provider_pr_node_id: str | None = Field(default=None, min_length=1, max_length=255)
-    repo: str = Field(min_length=3, max_length=255, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    repo: str = Field(min_length=3, max_length=255, pattern=r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
     pr_number: int = Field(gt=0)
     head_sha: str | None = Field(default=None, min_length=7, max_length=64, pattern=r"^[0-9a-fA-F]+$")
     reason: str = Field(min_length=10, max_length=2000)
