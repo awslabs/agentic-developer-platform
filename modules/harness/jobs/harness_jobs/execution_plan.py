@@ -52,6 +52,7 @@ class PlanProgress(Enum):
     PREFIX = "prefix"
     UNKNOWN = "unknown"
     RESOLVED_FAILURE = "resolved_failure"
+    RESOLVED_CANCELLATION = "resolved_cancellation"
     # All submitted effects have known outcomes, including failure/absence.
     # Missing steps are not completed; inventory must independently establish
     # ownership and absence before release. Never a continuation or success.
@@ -129,6 +130,11 @@ async def confirmed_plan_progress(connection, operation_id):
     if any(stored_outcome(call["outcome"]) != "succeeded" for call in calls):
         return PlanProgress.UNKNOWN
     if {call["idempotency_key"] for call in calls} != set(keys[: len(calls)]):
+        # Original teardown can complete after cancellation skips setup steps.
+        # Every submitted descriptor/outcome was checked above; omitted steps
+        # remain unexecuted and this is never permission to resume or succeed.
+        if row["cancel_requested_at"] is not None:
+            return PlanProgress.RESOLVED_CANCELLATION
         return PlanProgress.UNKNOWN
     return PlanProgress.COMPLETE if len(calls) == len(steps) else PlanProgress.PREFIX
 
@@ -143,7 +149,7 @@ async def allocation_finalization_ready(connection, lease) -> bool:
     progress = await confirmed_plan_progress(connection, lease.operation_id)
     if progress in (PlanProgress.COMPLETE, PlanProgress.RESOLVED_FAILURE):
         return True
-    if progress is not PlanProgress.PREFIX:
+    if progress not in (PlanProgress.PREFIX, PlanProgress.RESOLVED_CANCELLATION):
         return False
     return bool(
         await connection.fetchval(

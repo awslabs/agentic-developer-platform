@@ -252,7 +252,9 @@ async def test_owner_resolves_interrupted_failed_prejoin_step(
 
 @pytest.mark.parametrize("nebius_run", ["aws-native"], indirect=True)
 @pytest.mark.parametrize("receipt", [True, False, "earlier"])
-@pytest.mark.parametrize("cancelled_prefix", [False, True, "unfinished-finalize"])
+@pytest.mark.parametrize(
+    "cancelled_prefix", [False, True, "unfinished-finalize", "partial-teardown"]
+)
 async def test_joined_history_uses_real_operator_gateway_receipt(
     nebius_run, monkeypatch, receipt, cancelled_prefix
 ):
@@ -263,7 +265,7 @@ async def test_joined_history_uses_real_operator_gateway_receipt(
     async with c.sessions.kw["bind"].begin() as connection:
         await connection.run_sync(ControllerWorkloadSubmission.__table__.create)
     await c.invoke("launch")
-    for i in range(2):
+    for i in range(1 if cancelled_prefix == "partial-teardown" else 2):
         for action in (
             "wireguard-node",
             "wireguard-gateway",
@@ -271,26 +273,29 @@ async def test_joined_history_uses_real_operator_gateway_receipt(
             "finalize-node",
         ):
             await c.invoke(f"{action}-{i}")
-    if cancelled_prefix == "unfinished-finalize":
-        # Simulate interruption after provider completion, before outcome commit.
-        async with c.connections.connect() as connection:
-            await connection.execute(
-                "UPDATE harness_provider_call_intent SET stage='intended',outcome=NULL "
-                "WHERE operation_id=$1 AND operation_kind='finalize-node-1'",
-                c.operation_id,
-            )
-    c.down_status = "FAILED"
+    c.down_status = "SUCCEEDED" if cancelled_prefix == "partial-teardown" else "FAILED"
     monkeypatch.setattr(
         nebius_execution,
         "reconcile_failed_step",
         AsyncMock(return_value=(False, False)),
     )
-    if cancelled_prefix:
+    if cancelled_prefix and cancelled_prefix != "partial-teardown":
         # The operator removed compute after setup stopped. No synthetic down
         # call may be inserted to turn the confirmed prefix into a complete plan.
         c.cloud.exists = False
     else:
         await c.invoke("down")
+    if cancelled_prefix in {"unfinished-finalize", "partial-teardown"}:
+        # Simulate interruption after provider completion, before outcome commit.
+        async with c.connections.connect() as connection:
+            await connection.execute(
+                "UPDATE harness_provider_call_intent SET stage='intended',outcome=NULL "
+                "WHERE operation_id=$1 AND operation_kind=$2",
+                c.operation_id,
+                "finalize-node-0"
+                if cancelled_prefix == "partial-teardown"
+                else "finalize-node-1",
+            )
     c.kube.nodes.clear()
     c.cloud.activations.clear()
     c.cloud.managed.clear()
@@ -312,7 +317,7 @@ async def test_joined_history_uses_real_operator_gateway_receipt(
             hybrid=json.loads(request.parameters["registered_hybrid"])
         )
     commands = []
-    for i in range(2):
+    for i in range(1 if cancelled_prefix == "partial-teardown" else 2):
         original_id = meta["steps"][f"wireguard-gateway-{i}"]["request_id"]
         c.cloud.commands[original_id]["ExecutionEndDateTime"] = "2026-01-02T12:00:00Z"
         command, _ = gateway_command(

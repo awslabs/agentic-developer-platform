@@ -8,7 +8,6 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import pytest
-from harness_jobs.execution_plan import PlanProgress
 from harness_jobs.identity import OperationRefused
 from harness_jobs.inventory import ResourceObservation, ResourcePresence
 from superplane_executor import inventory
@@ -47,8 +46,8 @@ def finalization(monkeypatch):
     )
     monkeypatch.setattr(
         inventory,
-        "confirmed_plan_progress",
-        AsyncMock(return_value=PlanProgress.COMPLETE),
+        "allocation_finalization_ready",
+        AsyncMock(return_value=True),
     )
     finalizer = object.__new__(inventory.Finalizer)
     finalizer.provider = NS(execution_pool=NS(acquire=acquire))

@@ -1353,6 +1353,7 @@ async def _check_all_plan_steps_succeeded(connection, operation_id, calls):
     return {
         PlanProgress.COMPLETE: OperationState.SUCCEEDED,
         PlanProgress.RESOLVED_FAILURE: OperationState.FAILED,
+        PlanProgress.RESOLVED_CANCELLATION: OperationState.UNKNOWN,
         PlanProgress.PREFIX: _PLAN_PREFIX,
         PlanProgress.UNKNOWN: OperationState.UNKNOWN,
     }[progress]
