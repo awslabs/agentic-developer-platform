@@ -178,14 +178,16 @@ print(os.environ.get('CALLER_ACCOUNT', '123456789012'))
 
     def test_full_install_and_update_resolve_product_dependency_before_checkpoints(self):
         scenarios = [
-            (False, [], "false", "on"),
-            (False, ["--product-profile", "off"], "false", None),
-            (True, [], "false", None),
-            (True, [], "true", ""),
-            (True, ["--product-profile", "on"], "false", "on"),
+            (False, [], "false", "on", "NoSuchKey"),
+            (False, ["--product-profile", "off"], "false", None, "NoSuchKey"),
+            (True, [], "false", None, "NoSuchKey"),
+            (True, [], "true", "", "NoSuchKey"),
+            (True, ["--product-profile", "on"], "false", "on", "NoSuchKey"),
+            (True, [], "true", "", "AccessDenied"),
         ]
-        for update, options, live, expected in scenarios:
-            with self.subTest(update=update, options=options, live=live), tempfile.TemporaryDirectory() as temporary:
+        for update, options, live, expected, door_error in scenarios:
+            with self.subTest(update=update, options=options, live=live, door_error=door_error), \
+                    tempfile.TemporaryDirectory() as temporary:
                 directory = Path(temporary)
                 script, env = self.fixture(directory)
                 scripts = script.parent
@@ -193,7 +195,22 @@ print(os.environ.get('CALLER_ACCOUNT', '123456789012'))
                              "upgrade-scope.sh", "gateway-alb-vars.sh"):
                     shutil.copy(ROOT / "platform/scripts" / name, scripts / name)
                 (scripts / "preflight-check.sh").write_text("exit 0\n")
+                # Run real Door discovery; only its AWS transport is synthetic.
+                (scripts / "upgrade-worker-door.py").write_text(f'''import json, os, runpy
+from types import SimpleNamespace
+from unittest.mock import patch
+from botocore.exceptions import ClientError
+def get_object(**kwargs):
+    with open(os.environ['EVENTS'], 'a') as f: f.write(json.dumps(['door-read', kwargs]) + '\\n')
+    raise ClientError({{'Error': {{'Code': os.environ['DOOR_ERROR']}}}}, 'GetObject')
+def client(service, **kwargs):
+    assert service == 's3'
+    return SimpleNamespace(get_object=get_object)
+with patch('boto3.Session', return_value=SimpleNamespace(client=client)):
+    runpy.run_path({str(ROOT / 'platform/scripts/upgrade-worker-door.py')!r}, run_name='__main__')
+''')
                 (scripts / "deploy-checkpoints.sh").write_text('''deploy_checkpoint_init() {
+  printf '["checkpoint"]\\n' >> "$EVENTS"
   printf '%s' "$PRODUCT_PROFILE_MODE" > "$MODE_CAPTURE"
   exit 43
 }
@@ -212,16 +229,31 @@ else:
     raise SystemExit('unexpected cloud operation')
 ''')
                 capture = directory / "product-mode"
-                env.update(MODE_CAPTURE=str(capture), PRODUCT_LIVE=live)
+                env.update(MODE_CAPTURE=str(capture), PRODUCT_LIVE=live, DOOR_ERROR=door_error)
                 result = subprocess.run(["bash", str(script), "--gitlab", "on", "--dev-box", "off",
                                          *(["--update"] if update else []), *options],
                                         env=env, text=True, capture_output=True)
+                event_path = Path(env["EVENTS"])
+                events = [json.loads(line) for line in event_path.read_text().splitlines()] if event_path.exists() else []
+                door_reads = [event for event in events if event[0] == "door-read"]
+                self.assertEqual(door_reads, [["door-read", {
+                    "Bucket": "adp-terraform-state-123456789012",
+                    "Key": "dev/modules/worker-door/terraform.tfstate",
+                    "ExpectedBucketOwner": "123456789012",
+                }]] if update and expected is not None else [])
                 if expected is None:
                     self.assertFalse(capture.exists(), result.stdout + result.stderr)
                     self.assertIn("Product", result.stdout + result.stderr)
+                elif door_error == "AccessDenied":
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertFalse(capture.exists())
+                    self.assertIn("GetObject AccessDenied", result.stdout + result.stderr)
                 else:
                     self.assertEqual(result.returncode, 43, result.stdout + result.stderr)
                     self.assertEqual(capture.read_text(), expected)
+                    self.assertEqual(events[-1], ["checkpoint"])
+                    if update:
+                        self.assertEqual(events[-2][0], "door-read")
 
     def test_checkpoint_requires_frontend_and_product_before_gitlab(self):
         with tempfile.TemporaryDirectory() as temporary:
