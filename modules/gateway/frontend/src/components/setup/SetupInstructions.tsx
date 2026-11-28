@@ -796,6 +796,18 @@ ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)" codex`}
               Team restrictions still apply. Review your consent in{' '}
               <a href="/settings/tools" className="underline">Settings → Tools</a>.
             </p>
+            <p>
+              Browser permissions are separate. Open browser, Inspect page and Close browser do
+              not include Interact with page (<code className={CODE}>browser.step</code>), which
+              is needed to follow links, scroll or wait for content. Administrators enable each
+              permission in <a href="/admin/tools" className="underline">Tool access</a>;
+              team restrictions and your consent still apply.
+            </p>
+            <p>
+              Browser captures an initial view that may still show a loading screen. Inspect page
+              reads the last captured view. Use an enabled wait action to capture a later view
+              before inspecting again.
+            </p>
             <p>Check your available budget before making a tool call:</p>
             <CodeSnippet>{'adp budget me --period monthly --json'}</CodeSnippet>
             <p>
