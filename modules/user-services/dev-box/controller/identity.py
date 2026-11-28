@@ -626,7 +626,9 @@ def host_binding_expiry(box, now):
     lease_end = box.lease_expires_at
     if lease_end is not None:
         lease_end = lease_end.replace(tzinfo=lease_end.tzinfo or UTC)
-    if lease_end is None or lease_end <= now + timedelta(minutes=1):
+    if lease_end is not None and lease_end <= now:
+        raise ValueError("Dev Box admitted lease has expired")
+    if lease_end is None:
         lease_end = now + HOST_BINDING_FALLBACK
     return lease_end
 

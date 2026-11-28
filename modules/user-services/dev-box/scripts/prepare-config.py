@@ -25,6 +25,7 @@ FOUNDATION = {
     'snapshot_retention_count': int, 'snapshot_max_gb_per_owner': int,
 }
 OPTIONAL_FOUNDATION = {
+    'lease_mode': r'(?:fixed|inactivity)',
     'max_live_boxes': int,
     'dashboard_enabled': bool, 'private_subnet_ids': [SUBNET],
     'allowed_sizes': [SIZE], 'fallback_sizes': [SIZE], 'instance_hour_rates_usd': {SIZE: RATE},

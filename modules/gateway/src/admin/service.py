@@ -965,6 +965,7 @@ class AdminService:
             snapshot_gb_hour_rate_usd=policy.snapshot_gb_hour_rate_usd,
             max_lease_minutes=policy.max_lease_minutes,
             idle_stop_minutes=policy.idle_stop_minutes,
+            lease_mode=policy.lease_mode,
             budget_usd=policy.budget_usd,
         )
 

@@ -85,6 +85,26 @@ def _old_lease_replaceable(store, prior: dict, old_lease, box, run_id: str, now:
     return old_run is None or old_run.get("status") not in ("active", "provisioning")
 
 
+def _write_host_mirror(table, owner, prior, lease):
+    """Publish only over the exact state that passed the ownership/fencing read."""
+    conditions = ["attribute_not_exists(PK)"]
+    values = {}
+    if prior is not None:
+        conditions = ["attribute_exists(PK)", "tenantId = :tenant", "ownerUserId = :user"]
+        values = {":tenant": owner.tenant_id, ":user": owner.user_id}
+        for field, token in (("crewLease", ":old"), ("crewLeaseState", ":state")):
+            if field in prior:
+                conditions.append(f"{field} = {token}")
+                values[token] = prior[field]
+            else:
+                conditions.append(f"attribute_not_exists({field})")
+    table.put_item(
+        Item={**_mirror_key(owner), "tenantId": owner.tenant_id, "ownerUserId": owner.user_id, "crewLeaseState": "ready", "crewLease": lease},
+        ConditionExpression=" AND ".join(conditions),
+        **({"ExpressionAttributeValues": values} if values else {}),
+    )
+
+
 async def publish_host_lease(session_factory, table, owner, deployment_id: str, now: int) -> None:
     async with session_factory.begin() as session:
         box = await session.scalar(
@@ -228,29 +248,7 @@ async def publish_host_lease(session_factory, table, owner, deployment_id: str, 
                 raise CrewLeaseFencedError("lease_fenced") from None
         if prior is None or prior.get("crewLeaseState") != "ready" or old_lease != lease:
             try:
-                await asyncio.to_thread(
-                    table.put_item,
-                    Item={**key, "tenantId": owner.tenant_id, "ownerUserId": owner.user_id, "crewLeaseState": "ready", "crewLease": lease},
-                    # The read above decided the old lease is replaceable; the write still demands that
-                    # nothing changed the mirror in between (same old lease, or none after a fence).
-                    ConditionExpression=(
-                        "attribute_not_exists(PK) OR (tenantId = :tenant AND ownerUserId = :user "
-                        "AND (crewLease = :old OR attribute_not_exists(crewLease)))"
-                        if replaceable
-                        else "attribute_not_exists(PK) OR (tenantId = :tenant AND ownerUserId = :user "
-                        "AND crewLease = :old AND (crewLease.expires_at <= :now OR "
-                        "crewLeaseState = :provisioning))"
-                    ),
-                    # DynamoDB rejects a value the expression does not use (ValidationException), so
-                    # each branch carries exactly its own values (#8223 cause 43: every GET /crew/target
-                    # was a 500 once the replaceable branch dropped :now/:provisioning).
-                    ExpressionAttributeValues={
-                        ":tenant": owner.tenant_id,
-                        ":user": owner.user_id,
-                        ":old": old_lease or {},
-                        **({} if replaceable else {":now": now, ":provisioning": "provisioning"}),
-                    },
-                )
+                await asyncio.to_thread(_write_host_mirror, table, owner, prior, lease)
             except ClientError as error:
                 if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
                     raise CrewLeaseFencedError("lease_fenced") from None

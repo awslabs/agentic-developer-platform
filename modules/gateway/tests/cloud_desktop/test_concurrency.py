@@ -103,3 +103,83 @@ async def test_concurrent_setup_never_exceeds_one_live_slot(pg_url, monkeypatch)
             assert await db.scalar(select(func.count(DevBox.id))) == 1
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_inactivity_reservations_share_one_deployment_budget_across_tenants(pg_url, monkeypatch):
+    """Two individually affordable 30-minute admissions must not reserve the same dollars."""
+    from fastapi import HTTPException
+
+    from src.cloud_desktop.capacity import check_capacity
+    from src.cloud_desktop.policy import policy_for_update
+
+    upgrade(pg_url, "head")
+    for name, value in {"LIVE_BOXES": "100", "RUNNING_BOXES": "100", "STORAGE_GB": "10000", "RUNNING_HOURS": "400", "BUDGET_USD": "0.19"}.items():
+        monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_" + name, value)
+    engine = create_async_engine(to_async_url(pg_url))
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with factory() as db:
+            db.add(DevBoxTemplate(id="template", name="assistant", revision="r1", profile="crew", instance_size="small", disk_gb=30, approved=True))
+            for org in ("one", "two"):
+                db.add(Organization(id=org, name=org))
+                await db.flush()
+                db.add(User(id=org, org_id=org, team_id="team", email=f"{org}@example.test"))
+                db.add(
+                    DevBoxPolicy(
+                        id=org,
+                        org_id=org,
+                        deployment_id="dev",
+                        enabled=True,
+                        allowed_sizes=["small"],
+                        max_live_boxes=100,
+                        max_running_boxes=100,
+                        max_storage_gb=10000,
+                        max_disk_gb=30,
+                        max_running_hours=400,
+                        budget_usd=Decimal("100"),
+                        max_lease_minutes=30,
+                        idle_stop_minutes=4320,
+                        lease_mode="inactivity",
+                        instance_hour_rate_usd=Decimal("0.1"),
+                        disk_gb_hour_rate_usd=Decimal("0.0001"),
+                        snapshot_gb_hour_rate_usd=Decimal("0.0001"),
+                    )
+                )
+            await db.commit()
+
+        async def admit(org):
+            async with factory() as db:
+                policy = await policy_for_update(db, org, "dev")
+                now = datetime.now(UTC)
+                try:
+                    await check_capacity(db, policy, "dev", new_box=True, requested_disk_gb=30, now=now)
+                except HTTPException as error:
+                    await db.rollback()
+                    return error.status_code
+                # The other transaction attempts admission while this reservation is uncommitted.
+                await asyncio.sleep(0.05)
+                db.add(
+                    DevBox(
+                        id=org,
+                        user_id=org,
+                        org_id=org,
+                        deployment_id="dev",
+                        template_id="template",
+                        template_revision="r1",
+                        profile="crew",
+                        status="requested",
+                        desired_state="running",
+                        observed_state="unknown",
+                        machine_generation=1,
+                        lease_expires_at=now + timedelta(minutes=30),
+                    )
+                )
+                await db.commit()
+                return 202
+
+        assert sorted(await asyncio.gather(admit("one"), admit("two"))) == [202, 403]
+        async with factory() as db:
+            assert await db.scalar(select(func.count(DevBox.id))) == 1
+    finally:
+        await engine.dispose()

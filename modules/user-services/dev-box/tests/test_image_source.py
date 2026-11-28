@@ -62,6 +62,7 @@ def test_committed_archive_matches_extracted_source_and_ignores_dates_and_privat
 
 @pytest.mark.parametrize("path", [
     f"{SOURCE.MODULE}/image/restore_crew_host.py",
+    f"{SOURCE.MODULE}/image/renew_crew_lease.py",
     f"{SOURCE.MODULE}/image/crew-bundle.pins",
     f"{SOURCE.MODULE}/image/buildspec.yml",
     f"{SOURCE.MODULE}/scripts/build-crew-bundle.sh",

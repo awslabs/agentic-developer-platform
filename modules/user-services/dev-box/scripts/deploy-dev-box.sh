@@ -320,7 +320,7 @@ fi
 # pins their digests from the same files, infra/crew_bootstrap.tf).
 CREW_BUNDLE_URI=""; CREW_MANIFEST_URI=""; CREW_SOURCE_REVISION=""
 CREW_HELPERS=(image/install_crew.py image/write_enrollment.py image/write_host_certificate.py image/verify_crew_ready.py
-  image/restore_crew_host.py image/checkpoint_crew_host.py
+  image/restore_crew_host.py image/checkpoint_crew_host.py image/renew_crew_lease.py
   ../../agent-factory/agent/scripts/crew_checkpoint.py)
 if [ "$CREW_BOOTSTRAP" = user-data ]; then
   [ -n "$CREW_BUNDLE_SHA" ] || CREW_BUNDLE_SHA=$(ssm_or_empty "$SSM_PREFIX/crew-bundle-sha256")
@@ -421,6 +421,23 @@ FOUNDATION_ARGS=(-var-file="$FOUNDATION_TFVARS" -var "account_id=$ACCOUNT_ID" -v
 # environment's SSM pin when no explicit config or CLI model was supplied.
 [ -z "$CREW_MODEL_ID" ] || FOUNDATION_ARGS+=(-var "crew_model_id=$CREW_MODEL_ID")
 FOUNDATION_ARGS+=(-var "run_table_kms_key_arn=$RUN_TABLE_KMS_KEY_ARN")
+# New installs use inactivity leases. Omitted mode on an existing installation
+# preserves its published choice; legacy installations retain their fixed lease.
+LEASE_MODE=$(tfvar "$FOUNDATION_TFVARS" lease_mode)
+if [ -z "$LEASE_MODE" ]; then
+  LEASE_MODE=$(ssm_or_empty "$SSM_PREFIX/lease-mode")
+  if [ -z "$LEASE_MODE" ]; then
+    if [ -n "$(ssm_or_empty "$SSM_PREFIX/deployment-id")" ]; then LEASE_MODE=fixed; else LEASE_MODE=inactivity; fi
+  fi
+fi
+[[ "$LEASE_MODE" = fixed || "$LEASE_MODE" = inactivity ]] || inputs_missing "lease_mode must be fixed or inactivity"
+FOUNDATION_ARGS+=(-var "lease_mode=$LEASE_MODE")
+# Bare Terraform retains legacy fixed-mode timeouts. The canonical inactivity
+# path supplies a short authorization window and 72h grace only when omitted.
+if [ "$LEASE_MODE" = inactivity ]; then
+  [ -n "$(tfvar "$FOUNDATION_TFVARS" max_lease_minutes)" ] || FOUNDATION_ARGS+=(-var "max_lease_minutes=30")
+  [ -n "$(tfvar "$FOUNDATION_TFVARS" idle_stop_minutes)" ] || FOUNDATION_ARGS+=(-var "idle_stop_minutes=4320")
+fi
 if [ -z "$(tfvar "$FOUNDATION_TFVARS" controller_principal_arn)" ] && [ -z "$(tfvar "$FOUNDATION_TFVARS" eks_oidc_provider_arn)" ]; then
   OIDC_ISSUER=$(aws eks describe-cluster --name "adp-${ENVIRONMENT}-eks-cluster" --query 'cluster.identity.oidc.issuer' --output text 2>/dev/null || true)
   [ -n "$OIDC_ISSUER" ] && [ "$OIDC_ISSUER" != "None" ] || inputs_missing "cannot resolve the EKS OIDC issuer for adp-${ENVIRONMENT}-eks-cluster; set eks_oidc_provider_arn in $FOUNDATION_TFVARS"
