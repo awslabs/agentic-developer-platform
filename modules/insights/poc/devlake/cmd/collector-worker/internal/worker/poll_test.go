@@ -181,13 +181,13 @@ func TestPollRunsStoredWorkAndDoesNotOpenCellWhileIdle(test *testing.T) {
 func TestDisabledPickupWaitsWithoutProviderReads(test *testing.T) {
 	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
 	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "false")
-	requests := 0
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		requests++
+		count := requests.Add(1)
 		if request.URL.Path != "/internal/v1/collection-jobs/pickup" {
 			test.Errorf("disabled worker entered provider route: %s", request.URL.Path)
 		}
-		if requests == 1 {
+		if count == 1 {
 			response.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = response.Write([]byte(`{"detail":{"code":"feature_disabled"}}`))
 		} else {
@@ -203,14 +203,14 @@ func TestDisabledPickupWaitsWithoutProviderReads(test *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(test.Context(), 10*time.Millisecond)
 	defer cancel()
-	if err := Poll(ctx, config, gateway, open, time.Millisecond); err != nil || requests != 0 {
-		test.Fatalf("locally disabled pickup used gateway: %v, %d requests", err, requests)
+	if err := Poll(ctx, config, gateway, open, time.Millisecond); err != nil || requests.Load() != 0 {
+		test.Fatalf("locally disabled pickup used gateway: %v, %d requests", err, requests.Load())
 	}
 	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
 	ctx, cancel = context.WithTimeout(test.Context(), 30*time.Millisecond)
 	defer cancel()
-	if err := Poll(ctx, config, gateway, open, time.Millisecond); err != nil || requests < 2 {
-		test.Fatalf("remote disable did not wait for re-enable: %v, %d requests", err, requests)
+	if err := Poll(ctx, config, gateway, open, time.Millisecond); err != nil || requests.Load() < 2 {
+		test.Fatalf("remote disable did not wait for re-enable: %v, %d requests", err, requests.Load())
 	}
 }
 

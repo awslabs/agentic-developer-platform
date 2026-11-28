@@ -132,11 +132,14 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		return result, err
 	}
 	sealedDurably := false
+	finishContext := ctx
 	defer func() {
 		if returned != nil && !sealedDurably {
-			_ = gateway.Finish(ctx, "failed", Result{})
+			_ = gateway.Finish(finishContext, "failed", Result{})
 		}
 	}()
+	ctx, stopLease, cleanupLease := gateway.collectionLease(ctx)
+	defer cleanupLease()
 	if len(job.Sources) < 1 || len(job.Sources) > 20 || open == nil {
 		return result, ErrWork
 	}
@@ -201,6 +204,9 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		}
 		if origin != gateway.Claim.AttemptID {
 			result.BatchAttemptID = origin
+		}
+		if err := stopLease(); err != nil {
+			return result, err
 		}
 		if err := gateway.Finish(ctx, "succeeded", result); err != nil {
 			return result, err
@@ -364,6 +370,9 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		}
 	}
 	result = Result{BatchID: batchID, ContentDigest: sealed, Items: len(items), ContinuationCursor: result.ContinuationCursor}
+	if err := stopLease(); err != nil {
+		return result, err
+	}
 	if err := gateway.Finish(ctx, "succeeded", result); err != nil {
 		return result, err
 	}

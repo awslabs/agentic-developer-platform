@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
@@ -28,6 +29,7 @@ import (
 var ErrWork = errors.New("collection_work_unavailable")
 
 type Gateway struct {
+	pageLeaseMu         sync.Mutex
 	URL                 string
 	Client              *http.Client
 	Sign                func(*http.Request, []byte) error
@@ -444,9 +446,8 @@ func (gateway *Gateway) CurrentSource(ctx context.Context, source collection.Sou
 	if !exists {
 		return collection.CurrentSource{}, ErrWork
 	}
-	var renewed map[string]any
 	if expected.Purpose != "export" {
-		if err := gateway.call(ctx, "POST", gateway.JobPath+"/renew", gateway.lease(), &renewed); err != nil {
+		if err := gateway.renewLease(ctx, gateway.JobPath+"/renew", gateway.lease()); err != nil {
 			return collection.CurrentSource{}, err
 		}
 	}
@@ -572,6 +573,10 @@ func (gateway *Gateway) StoryPage(ctx context.Context, source collection.Source,
 }
 
 func (gateway *Gateway) page(ctx context.Context, source collection.Source, kind string, page, limit int, parent *StoryParent, deploymentID string) (Page, error) {
+	// The broker compares the context before and after reading the provider.
+	// A lease renewal changes its expiry; defer renewal until that read ends.
+	gateway.pageLeaseMu.Lock()
+	defer gateway.pageLeaseMu.Unlock()
 	current, exists := gateway.Contexts[source]
 	if !exists || current.Handle == "" || kind == "" || page < 1 || limit < 1 || limit > gateway.Claim.PageSize {
 		return Page{}, ErrWork
