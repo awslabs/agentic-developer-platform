@@ -47,6 +47,8 @@ def host(tmp_path):
     (root / "crew-host.json").write_text(json.dumps(authority))
     (root / "crew-model.json").write_text(json.dumps({"run_id": scope["run_id"], "lease_generation": 2}))
     (root / "crew-checkpoints.json").write_text(json.dumps({"run_id": scope["run_id"], "lease_generation": 2, "enabled": True}))
+    for path in (trust / "client-ca.pem", root / "crew-host.json", root / "crew-model.json", root / "crew-checkpoints.json"):
+        path.chmod(0o600)
     archive_stream = io.BytesIO()
     with tarfile.open(fileobj=archive_stream, mode="w") as archive:
         content = b"verified Crew state"
@@ -152,6 +154,7 @@ def test_verified_exact_version_writes_root_owned_scope_and_starts_services(host
     assert (root / "crew-ready").stat().st_mode & 0o777 == 0o640
     profile = root / "profile.json"
     profile.write_text(json.dumps({"revision": scope["profile_revision"]}))
+    profile.chmod(0o600)
     expected = {field: value for field, value in scope.items() if field != "run_id"}
     expected["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
     def active(*_args, **_kwargs):
@@ -231,6 +234,7 @@ def test_fresh_first_host_starts_on_an_empty_owner_home_without_a_grant(host):
     assert ready["restore_manifest_version"] == 0 and ready["lease_generation"] == 2
     profile = root / "profile.json"
     profile.write_text(json.dumps({"revision": scope["profile_revision"]}))
+    profile.chmod(0o600)
     expected = {field: value for field, value in scope.items() if field != "run_id"}
     expected["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
 
@@ -404,6 +408,7 @@ def test_same_box_restart_resumes_the_provisioned_home_for_the_new_run(host):
     assert ready["run_id"] == "resumed-run" and ready["lease_generation"] == 2
     profile = root / "profile.json"
     profile.write_text(json.dumps({"revision": scope["profile_revision"]}))
+    profile.chmod(0o600)
     expected = {field: value for field, value in resumed.items() if field != "run_id"}
     expected["run_id_sha256"] = hashlib.sha256(b"resumed-run").hexdigest()
     assert VERIFY.verify(expected, root=root, profile=profile, uid=os.getuid(), run=lambda *_a, **_k: SimpleNamespace(returncode=0))

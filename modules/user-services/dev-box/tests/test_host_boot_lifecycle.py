@@ -70,6 +70,9 @@ def test_checkpoint_free_boots_keep_owner_data_and_replace_run_authority(host, t
         private_text(root / "crew-model.json", json.dumps({
             "run_id": current["run_id"], "lease_generation": current["lease_generation"], "model_id": "approved-model",
         }))
+        private_text(root / "crew-checkpoints.json", json.dumps({
+            "run_id": current["run_id"], "lease_generation": current["lease_generation"], "enabled": False,
+        }))
         private_text(profile, json.dumps({"revision": current["profile_revision"]}))
 
     def no_checkpoint_fetch(*args, **kwargs):
@@ -122,7 +125,10 @@ def test_checkpoint_free_boots_keep_owner_data_and_replace_run_authority(host, t
     assert owner_file.read_text() == "owner work must survive both boots"
     assert (shared / "coach.py").read_text() == "print('retained checkout')"
     assert configured == [home, home]
-    assert len(service_calls) == 8
+    assert service_calls == [
+        ["systemctl", "start", "adp-crew.service"],
+        ["systemctl", "start", "adp-crew-host.service"],
+    ] * 2
 
     with pytest.raises(ValueError):
         SHELL.publish(payload, root=root, directory=runtime, owner_uid=os.getuid(), owner_gid=os.getgid(), trusted_uid=os.getuid(), home=owner_home)

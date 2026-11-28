@@ -126,7 +126,7 @@ def host(tmp_path):
                                                        "gateway_execute_arn": GATEWAY_ARN, "model_id": "example-model"}))
     (root / "crew-ready").write_text("{}")
     (root / "crew-checkpoints.json").write_text(json.dumps({"run_id": authority["run_id"], "lease_generation": 3, "enabled": True}))
-    for path in (root / "crew-host.json", root / "crew-model.json", root / "crew-ready"):
+    for path in (root / "crew-host.json", root / "crew-model.json", root / "crew-ready", root / "crew-checkpoints.json"):
         path.chmod(0o600)
     return root, home
 
@@ -207,6 +207,7 @@ def test_enabled_checkpoint_never_converts_gateway_failures_to_disabled(host, co
 
 def test_capture_from_owner_home_includes_codex_metadata_but_not_rollout(host, tmp_path):
     owner = tmp_path / "ec2-user"
+    owner.mkdir(mode=0o700)
     codex = owner / ".codex"
     codex.mkdir(parents=True, mode=0o700)
     codex.chmod(0o700)

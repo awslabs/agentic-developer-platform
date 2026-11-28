@@ -82,6 +82,12 @@ def main():
             authority["gateway_fingerprint"] = hashlib.sha256(restore.ssl.PEM_cert_to_DER_cert(certificate)).hexdigest()
             (root / "crew-host.json").write_text(json.dumps(authority))
             (root / "crew-model.json").write_text(json.dumps({"run_id": current["run_id"], "lease_generation": current["lease_generation"]}))
+            (root / "crew-checkpoints.json").write_text(json.dumps({
+                "run_id": current["run_id"], "lease_generation": current["lease_generation"], "enabled": False,
+            }))
+            for path in (root / "crew-host" / "client-ca.pem", root / "crew-host.json",
+                         root / "crew-model.json", root / "crew-checkpoints.json"):
+                path.chmod(0o600)
 
         common = dict(home=home, root=root, uid=0, agent_uid=AGENT, agent_gid=CREW, run=lambda *a, **k: None)
         trust(scope)
