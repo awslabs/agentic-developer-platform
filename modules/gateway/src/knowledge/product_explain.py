@@ -364,7 +364,7 @@ def _retrieval_terms(value):
     return terms
 
 
-def _rank_claims(claims, question=""):
+def _rank_claims(claims, question="", *, covered=()):
     words = set(_retrieval_terms(question)) - {
         "a",
         "an",
@@ -397,19 +397,44 @@ def _rank_claims(claims, question=""):
         "would",
         "become",
     }
+    # These words describe the requested activity, rather than its subject.
+    # "Guide generation tests" must not rank every unrelated test above guides.
+    intent = {"change", "test", "cover", "behavior", "work"}
+    topics = words - intent
 
     # Distinctive terms beat ubiquitous Product vocabulary; length normalization
     # prevents a long overview winning simply by mentioning more query words.
     documents = [_retrieval_terms(claim["text"]) for claim in claims]
     titles = [set(_retrieval_terms(claim.get("_retrieval_title", ""))) for claim in claims]
-    frequencies = Counter(term for terms, title in zip(documents, titles) for term in set(terms) | title)
-    weights = {term: math.log(1 + (len(claims) - count + 0.5) / (count + 0.5)) for term, count in frequencies.items()}
-    average_length = sum(map(len, documents)) / max(1, len(documents)) or 1
+    # Thousands of terse symbol/file records must not change which guide
+    # passages answer the question. Normalize within each evidence kind.
+    corpora = {}
+    for claim, terms, title in zip(claims, documents, titles):
+        corpus = corpora.setdefault(claim["kind"], {"count": 0, "length": 0, "frequencies": Counter()})
+        corpus["count"] += 1
+        corpus["length"] += len(terms)
+        corpus["frequencies"].update(set(terms) | title)
+    for corpus in corpora.values():
+        corpus["weights"] = {term: math.log(1 + (corpus["count"] - count + 0.5) / (count + 0.5)) for term, count in corpus["frequencies"].items()}
     scores = {}
     for claim, terms, title in zip(claims, documents, titles):
+        corpus = corpora[claim["kind"]]
+        weights = corpus["weights"]
+        average_length = corpus["length"] / corpus["count"] or 1
         counts = Counter(terms)
         length_penalty = 1.2 * (0.25 + 0.75 * len(terms) / average_length)
-        scores[id(claim)] = sum(weights.get(term, 0) * (2.2 * counts[term] / (counts[term] + length_penalty) + 2 * (term in title)) for term in words)
+        score = sum(
+            weights.get(term, 0)
+            * (2.2 * counts[term] / (counts[term] + length_penalty) + 2 * (term in title))
+            * (0.1 if topics and term in intent else 1)
+            * (0.3 if term in covered else 1)
+            for term in words
+        )
+        if topics and not topics.intersection(counts.keys() | title):
+            score = 0
+        if "test" in title and "test" not in words:
+            score *= 0.25
+        scores[id(claim)] = score
 
     def relevance(claim):
         return scores[id(claim)]
@@ -432,16 +457,40 @@ def _bound_claims(claims, body, model_token_limit):
     selected = []
     used_bytes = 0
     omissions = {"items": 0, "tokens": 0}
-    for claim in _rank_claims(claims, body.question):
-        claim = {key: value for key, value in claim.items() if key != "_retrieval_title"}
-        size = len(json.dumps(claim, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+    remaining = list(claims)
+    source_order = {id(claim): index for index, claim in enumerate(claims)}
+    selected_order = {}
+    covered = set()
+    source_counts = Counter()
+    while remaining:
         if len(selected) >= body.max_items:
-            omissions["items"] += 1
-        elif used_bytes + size > maximum:
-            omissions["tokens"] += 1
-        else:
+            omissions["items"] += len(remaining)
+            break
+        ranked = _rank_claims(remaining, body.question, covered=covered)
+        # Retain fair source rounds while giving uncovered parts of a compound
+        # question room. Only selected claims affect coverage, never a claim
+        # that was skipped because its immutable citation envelope did not fit.
+        ranked.sort(key=lambda claim: source_counts[claim["source_id"]])
+        for candidate in ranked:
+            claim = {key: value for key, value in candidate.items() if key != "_retrieval_title"}
+            size = len(json.dumps(claim, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+            remaining.remove(candidate)
+            if used_bytes + size > maximum:
+                omissions["tokens"] += 1
+                continue
             selected.append(claim)
+            selected_order[id(claim)] = source_order[id(candidate)]
             used_bytes += size
+            source_counts[claim["source_id"]] += 1
+            covered.update(_retrieval_terms(candidate["text"] + " " + candidate.get("_retrieval_title", "")))
+            break
+    # Read the chosen guide passages in their documented workflow order while
+    # retaining the selection's slots for other sources and evidence kinds.
+    guides = {}
+    for claim in sorted(selected, key=lambda item: selected_order[id(item)]):
+        if claim["kind"] == "guide":
+            guides.setdefault(claim["source_id"], deque()).append(claim)
+    selected = [guides[claim["source_id"]].popleft() if claim["kind"] == "guide" else claim for claim in selected]
     return selected, {
         "truncated": bool(sum(omissions.values())),
         "omitted_at_least": omissions,

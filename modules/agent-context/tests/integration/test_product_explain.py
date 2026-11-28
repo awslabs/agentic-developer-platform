@@ -565,9 +565,11 @@ def test_guide_heading_selects_calculation_and_persistence_before_raw_excerpts()
     other = {**base, "source_id": "a-research", "text": "Twenty-five years of progress. Learner experience and instructional guidance."}
     body = product_explain.ExplainRequest(question="How does learner progress become mastery and readiness, and where is it saved?", max_items=3)
     chosen, _ = product_explain._bound_claims([raw, other, persistence, calculation], body, 8192)
-    assert [claim["text"] for claim in chosen] == [calculation["text"], other["text"], persistence["text"]]
+    # Selection still excludes the raw match; passages from the same guide
+    # retain their original source order in the fair source slots.
+    assert [claim["text"] for claim in chosen] == [persistence["text"], other["text"], calculation["text"]]
     assert all("_retrieval_title" not in claim for claim in chosen)
-    assert chosen[0]["evidence"] == calculation["evidence"]
+    assert chosen[2]["evidence"] == calculation["evidence"]
 
 
 @pytest.mark.asyncio
@@ -616,3 +618,48 @@ def test_action_inflections_find_access_workflow_without_rewriting_evidence():
     body = product_explain.ExplainRequest(question="How do clients retrieve Product data and enforce access?", max_items=1)
     chosen, _ = product_explain._bound_claims([overview, access], body, 8192)
     assert chosen == [{key: value for key, value in access.items() if key != "_retrieval_title"}]
+
+
+def test_workflow_subject_beats_unrelated_test_headings():
+    base = {"source_id": "repository", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v", "start": 0, "end": 90}], "coverage": {}}
+    implementation = {**base, "text": "Guide generation uses publish_guide in guide_adapters.py with frozen source citations."}
+    relevant_tests = {**base, "_retrieval_title": "Representative Tests",
+                      "text": "Guide generation tests assert snapshot identity and citation freshness in test_product_guides.py."}
+    unrelated_tests = {**base, "_retrieval_title": "Representative Tests",
+                      "text": "Task submission tests cover retries. Change the accepted plan tests when task behavior changes."}
+    body = product_explain.ExplainRequest(question="Where would I change guide generation and which tests cover it?", max_items=2)
+    chosen, _ = product_explain._bound_claims([implementation, unrelated_tests, relevant_tests], body, 8192)
+    assert [claim["text"] for claim in chosen] == [implementation["text"], relevant_tests["text"]]
+    assert all(claim["evidence"] == base["evidence"] for claim in chosen)
+
+
+def test_compound_question_keeps_retrieval_alongside_ingestion():
+    base = {"source_id": "repository", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v", "start": 0, "end": 90}], "coverage": {}}
+    ingestion = {**base, "_retrieval_title": "Ingestion and guide generation",
+                 "text": "Repository ingestion clones the pinned source and runs guide generation."}
+    duplicate = {**base, "_retrieval_title": "Guide generation",
+                 "text": "Guide generation consumes the repository ingestion snapshot."}
+    retrieval = {**base, "_retrieval_title": "Retrieval",
+                 "text": "Retrieval selects current citations through the Gateway and scoped vector search through the Door."}
+    body = product_explain.ExplainRequest(question="How does repository ingestion become guide generation and retrieval?", max_items=2)
+    chosen, _ = product_explain._bound_claims([ingestion, duplicate, retrieval], body, 8192)
+    assert [claim["text"] for claim in chosen] == [ingestion["text"], retrieval["text"]]
+
+
+def test_guide_selection_survives_arrival_of_structural_records():
+    base = {"source_id": "repository", "kind": "guide", "native_revision": "r", "analyzed_revision": "r",
+            "evidence": [{"version_id": "v", "start": 0, "end": 90}], "coverage": {}}
+    guides = [{**base, "text": "Repository ingestion converts registered sources into searchable Product Knowledge."},
+              {**base, "text": "Product search retrieves current indexed artifacts with scoped authority."},
+              {**base, "text": "The legacy global repository path has different storage."}]
+    raw = [{**base, "kind": "repository", "text": f"Source file modules/product/entry_{index}.py"} for index in range(1000)]
+    body = product_explain.ExplainRequest(question="How does a repository become searchable Product Knowledge?", max_items=2)
+    expected, _ = product_explain._bound_claims(guides, body, 8192)
+    selected, _ = product_explain._bound_claims(raw + guides, body, 8192)
+    assert selected == expected
+    assert [claim["text"] for claim in selected] == [guide["text"] for guide in guides[:2]]
+    body = product_explain.ExplainRequest(question="Where is entry_917?", max_items=1)
+    selected, _ = product_explain._bound_claims(raw + guides, body, 8192)
+    assert selected == [raw[917]]
