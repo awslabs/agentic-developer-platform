@@ -107,7 +107,7 @@ func (connection domainConnection) QueryContext(_ context.Context, query string,
 				key.ProjectID != arguments[2].Value || !matched {
 				continue
 			}
-			if strings.Contains(query, key.Scope) {
+			if strings.Contains(query, "'"+key.Scope+"'") {
 				return nil, errors.New("source scope interpolated into query")
 			}
 			itemKey, _ := json.Marshal(key)

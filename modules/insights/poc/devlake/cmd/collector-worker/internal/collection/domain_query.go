@@ -80,15 +80,34 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 		filters = append(filters, fmt.Sprintf("(item.item_key::jsonb->>'Tool' = $%d AND item.item_key::jsonb->>'ConnectionID' = $%d AND item.item_key::jsonb->>'Scope' = $%d)", first, first+1, first+2))
 		args = append(args, source.Tool, source.ConnectionID, source.Scope)
 	}
-	// A manifest contains every item digest and can be large. The reader below
-	// validates it once per batch; return it on that batch's first row only.
-	query := `SELECT manifest.batch_id::text, manifest.generation, manifest.item_count,
+	// Read complete batches that contribute a latest item. Superseded snapshots
+	// remain retained, but must not consume the bounded current-domain read.
+	// Group by source keys so another feed cannot supersede this feed's items.
+	// Retain generation ties and full selected batches for integrity validation.
+	query := `WITH scoped_manifests AS MATERIALIZED (
+		SELECT manifest.*, convert_from(manifest.manifest_payload, 'UTF8')::jsonb->'SourceKeys' AS source_keys
+		FROM devlake_meta.collection_batch_manifests AS manifest WHERE manifest.cell_id = $1
+	), scoped_items AS MATERIALIZED (
+		SELECT manifest.batch_id, manifest.generation, manifest.source_keys, item.item_key
+		FROM scoped_manifests AS manifest
+		LEFT JOIN devlake_meta.collection_batch_items AS item ON item.batch_id = manifest.batch_id
+		WHERE item.item_key IS NULL OR (item.item_key::jsonb->>'TenantID' = $2
+		AND item.item_key::jsonb->>'ProjectID' = $3 AND item.item_key::jsonb->>'CellID' = $1
+		AND (` + strings.Join(filters, " OR ") + `))
+	), ranked_items AS (
+		SELECT batch_id, generation, max(generation) OVER (PARTITION BY source_keys, item_key) AS newest
+		FROM scoped_items
+	), selected_batches AS (
+		SELECT DISTINCT batch_id FROM ranked_items WHERE generation = newest
+	)
+	SELECT manifest.batch_id::text, manifest.generation, manifest.item_count,
 		CASE WHEN row_number() OVER (PARTITION BY manifest.batch_id ORDER BY item.item_key) = 1
 		THEN manifest.manifest_payload END, manifest.content_digest, coalesce(item.item_key, ''), item.item_payload,
 		item.native_payload, item.normalized_payload, item.payload_digest
 		FROM devlake_meta.collection_batch_manifests AS manifest
 		LEFT JOIN devlake_meta.collection_batch_items AS item ON item.batch_id = manifest.batch_id
-		WHERE manifest.cell_id = $1 AND (manifest.item_count = 0 OR (item.item_key::jsonb->>'TenantID' = $2
+		WHERE manifest.cell_id = $1 AND manifest.batch_id IN (SELECT batch_id FROM selected_batches)
+		AND (manifest.item_count = 0 OR (item.item_key::jsonb->>'TenantID' = $2
 		AND item.item_key::jsonb->>'ProjectID' = $3 AND item.item_key::jsonb->>'CellID' = $1
 		AND (` + strings.Join(filters, " OR ") + `)))
 		ORDER BY manifest.generation DESC, item.item_key LIMIT 100001`
