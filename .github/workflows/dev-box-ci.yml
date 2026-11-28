@@ -87,6 +87,10 @@ jobs:
           # tests/cloud_desktop shadows that suite's own `database` fixture (every host-enrollment
           # fixture then answers 403). Same env, separate interpreter; new suites should also avoid the name.
           env -u AWS_PROFILE -u AWS_CONFIG_FILE -u AWS_DEFAULT_PROFILE -u AWS_SHARED_CREDENTIALS_FILE AWS_EC2_METADATA_DISABLED=true AWS_ACCESS_KEY_ID=offline-test AWS_SECRET_ACCESS_KEY=offline-test PYTHONPATH=modules/gateway:modules/user-services/dev-box:. python -m pytest -q modules/user-services/dev-box/tests/test_controller_checkpoint.py modules/user-services/dev-box/tests/test_controller_resume.py modules/user-services/dev-box/tests/test_controller_generation_pins.py modules/user-services/dev-box/tests/test_controller_dashboard_origin.py modules/user-services/dev-box/tests/test_controller_run_activation.py
+      - name: Verify guest work activity without live services
+        run: |
+          ruff check modules/agent-factory/agent/host/adp-work-activity modules/user-services/dev-box/tests/test_work_activity.py
+          python -m pytest -q modules/user-services/dev-box/tests/test_work_activity.py
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.9.8'

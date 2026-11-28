@@ -157,6 +157,38 @@ if [ "$(id -un)" = ec2-user ]; then
     command codex -c 'model_provider="adp-shell"' -c "model=\"$ANTHROPIC_MODEL\"" \
       -c "model_providers.adp-shell.base_url=\"${ANTHROPIC_BASE_URL}/v1\"" "$@"
   }
+  # Commands update activity; an open shell/tmux pane does not. Preserve an
+  # existing DEBUG trap instead of replacing the owner's shell customization.
+  if [[ $- == *i* ]] && [ -x /opt/adp/crew/current/host/adp-work-activity ] && [ -z "${_adp_work_state:-}" ]; then
+    _adp_work_state=
+    _adp_work_original_prompt=("${PROMPT_COMMAND[@]}")
+    _adp_work_armed=0
+    _adp_work_before_prompt() {
+      local status=$?
+      _adp_work_armed=0
+      [ -n "$_adp_work_state" ] || return "$status"
+      /opt/adp/crew/current/host/adp-work-activity shell-event "$_adp_work_state" stop $(jobs -pr)
+      return "$status"
+    }
+    _adp_work_arm() { local status=$?; [ -z "$_adp_work_state" ] || _adp_work_armed=1; return "$status"; }
+    _adp_work_before_command() {
+      [ "$_adp_work_armed" = 1 ] || return 0
+      case "$BASH_COMMAND" in _adp_work_before_prompt|_adp_work_arm) return 0;; esac
+      _adp_work_armed=0
+      /opt/adp/crew/current/host/adp-work-activity shell-event "$_adp_work_state" start
+    }
+    _adp_work_install() {
+      local shell_pid=$BASHPID
+      _adp_work_state=$(/opt/adp/crew/current/host/adp-work-activity shell-init "$shell_pid")
+      if [ -n "$_adp_work_state" ]; then
+        PROMPT_COMMAND=(_adp_work_before_prompt "${_adp_work_original_prompt[@]}" _adp_work_arm)
+        trap '_adp_work_before_command' DEBUG
+      fi
+    }
+    # A sourced file temporarily hides its caller's DEBUG trap. Inspect it at
+    # the actual prompt, after the caller's trap has been restored.
+    PROMPT_COMMAND=('if [ -z "$(trap -p DEBUG)" ]; then _adp_work_install; fi' "${_adp_work_original_prompt[@]}" _adp_work_arm)
+  fi
 fi
 PROFILE
 chmod 0644 /etc/profile.d/adp-dev-box-tools.sh

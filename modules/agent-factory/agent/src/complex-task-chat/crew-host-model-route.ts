@@ -27,6 +27,31 @@ export type CrewHostRouteOptions = {
  */
 export const TOOLS_TOKEN_REFRESH_MARGIN_SECONDS = 20;
 
+/** Real host work outside model HTTP calls uses the same generation-bound activity proof. */
+export async function reportCrewHostActivity(options: CrewHostRouteOptions, busy: boolean, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  const url = approvedHostRoute(options);
+  const path = `${url.pathname.replace(/\/$/, '')}/agent/crew/model-token/refresh`;
+  const send = async (body: string, token?: string) => {
+    const credentials = await options.credentials();
+    if (!credentials.sessionToken || options.currentRun() !== options.runId) throw new Error('Current Crew host identity unavailable');
+    const signer = new SignatureV4({ credentials, region: options.region, service: 'execute-api', sha256: Hash.bind(null, 'sha256') });
+    const signed = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname, path, body,
+      headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId,
+        ...(token ? { 'x-adp-crew-model-token': token } : {}) } });
+    if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+    const response = await (options.send ?? fetch)(`${url.origin}${path}`, { method: 'POST', redirect: 'error',
+      signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])]), headers: signed.headers, body });
+    await response.body?.cancel();
+    if (response.status !== 204) throw new CrewHostModelRouteError(response.status);
+    if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+  };
+  if (!(await deliveredTokenIsFresh(options))) await retryOnce(() => send('{}'));
+  const token = await options.modelToken();
+  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) throw new Error('Current Crew host identity unavailable');
+  await retryOnce(() => send(JSON.stringify({ busy, consolidation_complete: false }), token));
+}
+
 /** True while the token the gateway last pushed is good for the margin; an unreadable expiry is not fresh. */
 async function deliveredTokenIsFresh(options: CrewHostRouteOptions): Promise<boolean> {
   let expiresAt: number | undefined;

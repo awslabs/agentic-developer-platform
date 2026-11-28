@@ -1042,6 +1042,39 @@ is 0700. Finally, stop/start the box, reconnect, and confirm the old `sleep`
 process is gone. This is a live procedure, not a result established by the
 offline image tests. Do not share transcripts containing private box identifiers.
 
+### Activity from owner commands and agent turns
+
+The guest bundle's `claude` and `codex` wrappers install managed lifecycle hooks
+alongside the owner's existing hooks and settings. A submitted turn, tool work
+or active subagent reports activity through the existing authenticated host
+route every 30 seconds, including gaps between model requests. Completion,
+failure, interruption and permission waits retire the corresponding active
+scope. Crew uses the same Claude wrapper through its ACP backend; the Crew
+service and an idle CLI prompt do not report work just because they exist.
+
+The wrapper becomes the native CLI with `exec`, preserving its PID, process
+group, terminal, standard streams and exit status. Its separate observer is
+bound to that PID and start time and exits when the client exits. Hooks store
+only activity flags and hashed session identifiers in a private temporary
+directory; prompts, commands and credentials are not recorded there. Existing
+managed credentials are used without a separate login or token replacement.
+
+Owner interactive Bash shells mark command starts and observe CPU and I/O
+changes in the command's owned process tree, including background jobs after
+the prompt returns. An open terminal, sleeping process or idle server does not
+send recurring activity. A silent wait for remote work with no local progress
+does not itself count as activity; native agent turns have their own explicit
+work signal. Process progress is not a detector of useful work or stalled jobs.
+An existing custom DEBUG trap is preserved, in which case automatic Bash
+command tracking is not installed. Agent lifecycle hooks still work.
+
+These marks feed the deployment's inactivity policy. They do not bypass its
+infrastructure budget, running-hours limits, owner/generation checks or explicit
+stop/release operations. The host scope reader also accepts an atomic,
+root-owned lease-renewal receipt only for the exact current identity and base
+lease; a credential refresh alone is not activity. These guest changes require
+a new verified bundle and image through the canonical release build.
+
 ### GitHub as the owner: `gh` and `git` on the box (#8555)
 
 A box has no GitHub credential of its own. The owner connects GitHub once in

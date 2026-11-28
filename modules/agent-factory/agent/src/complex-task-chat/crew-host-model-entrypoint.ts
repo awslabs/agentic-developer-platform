@@ -255,7 +255,7 @@ export async function startCrewHostModel(options: {
       PATH: `/opt/adp/crew/current/host:${CREW_HOST_ADP_DIR}:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin`,
       ADP_CREW_TOOLS_URL: adapter.baseUrl, ADP_CREW_TOOLS_TOKEN: adapter.secret, ADP_CREW_RUN_ID: initial.runId,
       CLAUDE_AGENT_ACP_BIN: '/opt/adp/crew/current/clients/node_modules/.bin/claude-agent-acp',
-      CLAUDE_CODE_EXECUTABLE: '/opt/adp/crew/current/clients/node_modules/.bin/claude',
+      CLAUDE_CODE_EXECUTABLE: '/opt/adp/crew/current/host/claude',
       ANTHROPIC_BASE_URL: adapter.baseUrl, ANTHROPIC_API_KEY: adapter.secret, ANTHROPIC_MODEL: initial.modelId,
       // #9628: the Codex provider written into ~/.codex/config.toml names this variable (env_key).
       OPENAI_API_KEY: adapter.secret,
