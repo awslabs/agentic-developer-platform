@@ -848,11 +848,16 @@ async def gitlab_collection_page(binding, credential, secrets, kind, page, limit
             payload = validate_story_issues(payload, "gitlab", binding.native_id, limit)
             complete = not next_page
         if kind in ("pipeline", "pipeline_detail"):
+            params = {"page": page, "per_page": limit, "scope": "all"}
+            if kind == "pipeline_detail" and window:
+                # Filter before offset pagination so newer runs cannot shift a
+                # saved continuation. Keep pre-cutoff rows for reconciliation.
+                params["updated_before"] = window["until"]
             payload, paging = await bounded_read(
                 client,
                 base + "/projects/" + binding.native_id + "/pipelines",
                 headers=headers,
-                params={"page": page, "per_page": limit, "scope": "all"},
+                params=params,
             )
             pipelines = json.loads(payload)
             next_page = paging.get("x-next-page")
@@ -987,6 +992,9 @@ async def native_gitlab_collection_page(binding, connection, kind, page, limit, 
         elif kind != "repository":
             suffix = "/issues" if kind == "story_issue" else "/deployments" if kind == "deployment" else "/pipelines"
             params = {"page": page, "per_page": limit}
+            if kind == "pipeline_detail" and window:
+                # Match the collector's saved upper bound before pagination.
+                params["updated_before"] = window["until"]
             if kind == "story_issue":
                 params.update(scope="all", order_by="updated_at", sort="asc")
                 if window:
