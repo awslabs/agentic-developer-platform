@@ -65,7 +65,7 @@ def workload_refs(document):
     }
 
 
-async def resource_options(db, *, tenant_id, project_id, owner_id, settings, binding_id=None, admitted_at=None):
+async def resource_options(db, *, tenant_id, project_id, owner_id, settings, binding_id=None, admitted_at=None, diagnostic_actions=None):
     """Only exact readbacks under this owner's unchanged Product environment."""
     from src.auth.l5_devops_resource_scope import current_resource_environment
 
@@ -144,11 +144,21 @@ async def resource_options(db, *, tenant_id, project_id, owner_id, settings, bin
             or resource["account_id"] != binding.provider_identity.get("account_id")
         ):
             continue
+        if diagnostic_actions is not None:
+            effective = policy["document"]["resource_observation"]["effective_scope"]["policy_snapshot"]["selected_resources"]
+            if any(not effective.get(action) for action in diagnostic_actions):
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "diagnostic_read_scope_missing",
+                        "message": "The verified workload reader does not support every selected review action.",
+                    },
+                )
         result.append({"binding_id": binding.binding_id, "native_readiness": policy["native_readiness"], **refs})
     return result
 
 
-async def require_workload_refs(db, *, tenant_id, project_id, owner_id, settings, binding_id=None, admitted_at=None):
+async def require_workload_refs(db, *, tenant_id, project_id, owner_id, settings, binding_id=None, admitted_at=None, diagnostic_actions=None):
     selected = settings.get("devops") or {}
     from l5_services.devops_configuration import _references
 
@@ -156,7 +166,8 @@ async def require_workload_refs(db, *, tenant_id, project_id, owner_id, settings
     if not requested:
         return []
     options = await resource_options(
-        db, tenant_id=tenant_id, project_id=project_id, owner_id=owner_id, settings=settings, binding_id=binding_id, admitted_at=admitted_at
+        db, tenant_id=tenant_id, project_id=project_id, owner_id=owner_id, settings=settings, binding_id=binding_id, admitted_at=admitted_at,
+        diagnostic_actions=diagnostic_actions,
     )
     allowed = [ref for option in options for ref in option["resource_refs"] + option["telemetry_refs"]]
     if any(ref not in allowed for ref in requested):

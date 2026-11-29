@@ -14,7 +14,9 @@ from copy import deepcopy
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 
-READ_TOOLS = frozenset({
+# ADP's definition.tools field is the selected AWS action scope. Native custom
+# agent metadata uses MCP tool identifiers, not IAM actions (see the adapter).
+DIAGNOSTIC_READ_ACTIONS = frozenset({
     "ecs:DescribeServices", "ecs:DescribeTaskDefinition", "ecs:DescribeTasks",
     "ecs:DescribeClusters", "ecs:ListTasks", "ecs:ListTagsForResource",
     "lambda:GetFunctionConfiguration", "lambda:ListTags",
@@ -35,7 +37,8 @@ class OperationalReviewDefinition(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
     policy_markdown: str = Field(min_length=20, max_length=20000)
     resource_arns: Annotated[list[str], Field(min_length=1, max_length=20)]
-    tools: Annotated[list[str], Field(min_length=1, max_length=20)]
+    tools: Annotated[list[str], Field(min_length=1, max_length=20,
+        description="AWS diagnostic actions required from the verified reader; not native MCP tool identifiers")]
 
     @field_validator("resource_arns", "tools")
     @classmethod
@@ -47,7 +50,7 @@ class OperationalReviewDefinition(BaseModel):
     @field_validator("tools")
     @classmethod
     def diagnostic_reads(cls, values):
-        if not set(values) <= READ_TOOLS:
+        if not set(values) <= DIAGNOSTIC_READ_ACTIONS:
             raise ValueError("operational reviews support only approved diagnostic reads")
         return values
 
@@ -78,6 +81,7 @@ def scheduled_expression(at: datetime, now: datetime, *, admission=True) -> str:
 def review_prompt(definition, scope, review_id):
     selected = OperationalReviewDefinition.model_validate(definition)
     resources = "\n".join(f"- {arn}" for arn in selected.resource_arns)
+    actions = "\n".join(f"- {action}" for action in selected.tools)
     prompt = f"""# {selected.name}
 
 ## Goal
@@ -85,11 +89,16 @@ Review the selected deployed workload against its explicit operational policies.
 
 ## Scope
 ADP review {review_id}; Product {scope['product_id']}; Project {scope['project_id']}.
-Inspect only these selected resources and their directly referenced ECS task definitions:
+Inspect only these selected resources:
 {resources}
 
+Use the built-in use_aws tool only for these approved diagnostic AWS actions:
+{actions}
+These action names are the review scope, not tool identifiers. The associated
+diagnostic reader role independently enforces its installed action/resource scope.
+
 ## Approach
-1. Use the assigned AWS diagnostic tools to read each selected resource's current configuration.
+1. Use use_aws with the approved actions to read each selected resource's current configuration.
 2. Evaluate every policy below against those current API responses. Record the API, resource ARN,
    observed value, expected value, and observation time. Do not infer a pass from missing access.
 3. Before recording a deviation, look for an existing improvement with this review ID,

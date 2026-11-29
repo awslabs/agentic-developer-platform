@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 import json
 
-from l5_services.devops.operational_reviews import canonical_digest, scheduled_expression
+from l5_services.devops.operational_reviews import OperationalReviewDefinition, canonical_digest, scheduled_expression
 from l5_services.devops.results import evidence_bytes
 
 
@@ -40,7 +40,12 @@ class OperationalReviewAdapter:
 
     @staticmethod
     def metadata(review):
-        return {"name": review.name, "tools": review.definition["tools"], "skills": [], "memory_stores": []}
+        # AWS's operational-review sample assigns the built-in use_aws MCP
+        # tool. IAM action strings may be accepted as Asset metadata but do not
+        # identify runtime tools. Keep their separate scope in the definition
+        # and prompt; the verified reader policy is the permission boundary.
+        OperationalReviewDefinition.model_validate(review.definition)
+        return {"name": review.name, "tools": ["use_aws"], "skills": [], "memory_stores": []}
 
     def asset(self, review, asset_id=None):
         self.check_space()

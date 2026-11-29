@@ -45,8 +45,9 @@ def test_dated_cron_cannot_repeat_or_cross_utc_by_accident():
 
 def test_mutating_tools_and_foreign_resources_are_rejected():
     definition = review().definition
-    with pytest.raises(ValueError):
-        OperationalReviewDefinition.model_validate({**definition, "tools": ["ecs:UpdateService"]})
+    for unapproved in ("ecs:UpdateService", "use_aws", "use_kubectl"):
+        with pytest.raises(ValueError):
+            OperationalReviewDefinition.model_validate({**definition, "tools": [unapproved]})
     identity = {"account_id": "123456789012", "region": "us-east-1"}
     validate_resources(definition, identity, [RESOURCE])
     with pytest.raises(ValueError):
@@ -74,7 +75,9 @@ def test_native_create_uses_documented_asset_shape_and_verifies_prompt():
     selected = review()
     client = boto3.client("devops-agent", region_name="us-east-1", aws_access_key_id="test", aws_secret_access_key="test")
     adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
-    metadata = adapter.metadata(selected)
+    metadata = {"name": selected.name, "tools": ["use_aws"], "skills": [], "memory_stores": []}
+    assert "- ecs:DescribeServices" in selected.prompt and RESOURCE in selected.prompt
+    assert "directly referenced ECS task definitions" not in selected.prompt
     asset = {"assetId": selected.native_asset_ref["asset_id"], "assetType": "custom_agent", "metadata": metadata,
              "version": 1, "createdAt": NOW, "updatedAt": NOW}
     stub = Stubber(client)
@@ -103,9 +106,10 @@ def test_accepted_asset_does_not_allow_changed_tools_or_prompt():
     client.get_asset_file.return_value = {"file": {"path": "AGENT.md", "content": {"text": "altered prompt"}}}
     with pytest.raises(ReviewContractError, match="prompt"):
         adapter.asset(selected)
-    client.get_asset.return_value["asset"]["metadata"]["tools"] = ["ecs:UpdateService"]
-    with pytest.raises(ReviewContractError, match="definition"):
-        adapter.asset(selected)
+    for wrong_tools in (["ecs:DescribeServices"], ["use_aws", "use_kubectl"]):
+        client.get_asset.return_value["asset"]["metadata"]["tools"] = wrong_tools
+        with pytest.raises(ReviewContractError, match="definition"):
+            adapter.asset(selected)
     client.create_trigger.assert_not_called()
 
 

@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from l5_services.api.configuration import view
 from l5_services.models import AssessmentResult, Binding, Finding, Run, Work
 from l5_services.models.devops_operational_review import DevopsOperationalReview
@@ -120,13 +121,14 @@ async def review_fixture(test_client, db_session, consent_fixture, l5_owner, mon
         binding=binding,
         resource=resource,
         adapter=native_adapter,
+        verified_refs=refs,
         publisher=publisher,
         parent=parent,
         root=path + "/bindings/" + binding.binding_id + "/operational-reviews",
     )
 
 
-async def create(client, fixture, *, key="operational_review_create_01"):
+async def create(client, fixture, *, key="operational_review_create_01", actions=("ecs:DescribeServices",)):
     return await client.post(
         fixture.root,
         json={
@@ -134,7 +136,7 @@ async def create(client, fixture, *, key="operational_review_create_01"):
             "name": "availability",
             "policy_markdown": "AV-1: The service must have at least two desired tasks.",
             "resource_arns": [fixture.resource["record_id"]],
-            "tools": ["ecs:DescribeServices"],
+            "tools": list(actions),
         },
         headers={"If-Match": '"' + fixture.version.hash + '"', "Idempotency-Key": key},
     )
@@ -224,6 +226,25 @@ async def test_revocation_rejects_mounted_create_before_any_native_effect(test_c
     assert response.status_code == 403, response.text
     fixture.adapter.create.assert_not_called()
     assert await db_session.scalar(select(func.count()).select_from(DevopsOperationalReview)) == 0
+
+
+async def test_review_requires_selected_actions_in_verified_reader_before_creation(test_client, db_session, review_fixture):
+    fixture = review_fixture
+
+    async def selected_reader(*args, diagnostic_actions=None, **kwargs):
+        if diagnostic_actions and diagnostic_actions != ["ecs:DescribeServices"]:
+            raise HTTPException(409, detail={"code": "diagnostic_read_scope_missing"})
+        return [fixture.resource]
+
+    fixture.verified_refs.side_effect = selected_reader
+    response = await create(test_client, fixture, actions=("ecs:DescribeServices", "ecs:DescribeTaskDefinition"))
+    assert response.status_code == 409 and "diagnostic_read_scope_missing" in response.text
+    fixture.adapter.create.assert_not_called()
+    assert await db_session.scalar(select(func.count()).select_from(DevopsOperationalReview)) == 0
+    response = await create(test_client, fixture)
+    assert response.status_code == 200, response.text
+    assert fixture.verified_refs.call_args.kwargs["diagnostic_actions"] == ["ecs:DescribeServices"]
+    assert fixture.adapter.create.call_count == 1
 
 
 async def test_unknown_create_is_durable_and_same_key_does_not_replay(test_client, db_session, review_fixture):

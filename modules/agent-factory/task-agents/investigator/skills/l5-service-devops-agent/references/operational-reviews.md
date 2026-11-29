@@ -12,6 +12,8 @@ Grounding:
 - [Custom agent outputs](https://docs.aws.amazon.com/devopsagent/latest/userguide/custom-agents-custom-agent-outputs.html).
 - [Asset API](https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-managing-assets.html).
 - [CloudFormation example, Part 3](https://docs.aws.amazon.com/devopsagent/latest/userguide/getting-started-with-aws-devops-agent-getting-started-with-aws-devops-agent-using-aws-cloudformation.html).
+- [AWS service-team operational-review sample](https://github.com/aws/tools-for-devops-agent/tree/main/custom-agents/aws-operation-review).
+- [AWS service-team Asset template and MCP tool identifiers](https://github.com/aws/tools-for-devops-agent/blob/main/custom-agents/dx-resilience-auditor/assets-template.yaml).
 
 ## Discover the scope and policy
 
@@ -35,7 +37,18 @@ Creating a definition requires the current ETag, revision, idempotency key,
 owner consent and explicit read-only configuration. The definition records
 name, policy Markdown, exact resource ARNs and approved AWS diagnostic actions.
 Native `CreateAsset` stores `assetType=custom_agent`, an `AGENT.md` prompt and
-metadata with the tool action strings. Verify the returned asset ID, version,
+metadata with `tools=["use_aws"]`. ADP's definition `tools` field contains AWS
+actions (for example `ecs:DescribeServices`), separately from native MCP tool
+identifiers. Each selected action must exist in the binding's verified reader
+scope; the prompt retains the selected action/resource restriction and IAM
+continues to enforce installed permissions. No Kubernetes tool is added for
+this AWS API review.
+
+The Asset guide includes IAM-action examples for `metadata.tools`, while the
+creation guide and AWS service-team examples assign MCP tool names. The service
+team's template warns that incorrect tool identifiers can be accepted by the API
+but fail to bind at runtime. Follow the tool-name contract, and qualify actual
+execution before declaring acceptance. Verify the returned asset ID, version,
 metadata and exact prompt before scheduling.
 
 `POST /{review_id}/runs` admits one dated UTC schedule and its USD allowance.

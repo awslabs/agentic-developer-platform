@@ -227,7 +227,13 @@ class OperationalReviewService:
         if body.configuration_revision != version.revision or if_match != f'"{version.hash}"':
             raise error("stale_revision", "Refresh this configuration before setting up a review.", 412)
         refs = await require_workload_refs(
-            self.db, tenant_id=binding.tenant_id, project_id=project_id, owner_id=config.owner_id, settings=version.settings, binding_id=binding_id
+            self.db,
+            tenant_id=binding.tenant_id,
+            project_id=project_id,
+            owner_id=config.owner_id,
+            settings=version.settings,
+            binding_id=binding_id,
+            diagnostic_actions=body.tools,
         )
         try:
             validate_resources(body.model_dump(), binding.provider_identity, [ref["record_id"] for ref in refs])
