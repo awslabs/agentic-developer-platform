@@ -70,6 +70,7 @@ AWS documentation and examples checked 2026-11-28:
 - [Webhook guide](https://docs.aws.amazon.com/devopsagent/latest/userguide/configuring-integrations-and-knowledge-invoking-devops-agent-through-webhook.html).
 - [Incident procedure and AWS alarm samples](references/incident-response.md).
 - [Code Change Risk Analysis](references/release-readiness.md).
+- [Custom SRE operational reviews and bounded schedules](references/operational-reviews.md).
 - [Standalone Release testing and retirement conflict](references/release-verification.md).
 - [Task-owned setup and native gates](references/task-setup.md).
 
