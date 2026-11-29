@@ -324,6 +324,13 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		}
 		items = append(items, prepared...)
 		checkpoints = append(checkpoints, checkpoint)
+		// A checkpoint proves collection, not publication. Seal every currently
+		// authorized observation in a partial feed batch, including unchanged
+		// records retained by a previous collector that deferred publication.
+		if gateway.Claim.SourceRefresh && continuation != "" &&
+			(source.FeedMode == "pipeline.runs.v1" || source.FeedMode == "repository.deployments.v1") {
+			items = completedRefreshItems(items, nil, current, normalized)
+		}
 		if gateway.Claim.SourceRefresh && continuation == "" && (pipelineSelection(job.Sources) || jiraSnapshotSelection(job.Sources)) {
 			history, readErr := collection.ReadCollectedDomainHistory(ctx, reader, job.Sources, gateway, job.Cutoff.UTC(), now)
 			if readErr != nil {

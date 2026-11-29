@@ -587,3 +587,18 @@ func TestCompletedRefreshPrefersCurrentOriginForUnchangedRecord(t *testing.T) {
 		t.Fatal("unchanged record reused stale origin")
 	}
 }
+
+func TestPartialRefreshIncludesUnchangedAuthorizedObservations(t *testing.T) {
+	key := collection.NativeKey{Tool: "github", Kind: "deployment_observation", NativeID: "91:101"}
+	item := collection.BatchItem{Key: key, Revision: "unchanged", NativeConnectionID: 2}
+	current := collection.Reconciled{Allowed: []collection.NativeRecord{{Key: key}}}
+	got := completedRefreshItems(nil, nil, current, map[collection.NativeKey]collection.BatchItem{key: item})
+	if len(got) != 1 || got[0].Revision != item.Revision || got[0].NativeConnectionID != 2 {
+		t.Fatal("partial batch lost unchanged observation or its current authority")
+	}
+	current.Allowed = nil
+	current.Exclusions = []collection.Exclusion{{Key: key}}
+	if got := completedRefreshItems(nil, nil, current, map[collection.NativeKey]collection.BatchItem{key: item}); len(got) != 0 {
+		t.Fatal("partial batch included excluded observation")
+	}
+}

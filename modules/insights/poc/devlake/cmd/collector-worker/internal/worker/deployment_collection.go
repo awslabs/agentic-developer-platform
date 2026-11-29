@@ -210,7 +210,10 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 		}{ids, listed.Complete})
 		fingerprint := sha256.Sum256(identity)
 		listDigest := hex.EncodeToString(fingerprint[:])
-		if position.ListDigest != "" && position.ListDigest != listDigest {
+		// New deployments may be prepended between bounded reads. Resume at the
+		// same validated native identity when it remains on this page; never
+		// guess a replacement if the anchor disappeared.
+		if position.ListDigest != "" && position.ListDigest != listDigest && !seen[position.AfterID] {
 			return result, nil, "", traceError("deployment_page_187", collection.ErrIncomplete)
 		}
 		found := position.AfterID == ""
