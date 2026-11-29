@@ -49,7 +49,8 @@ async def capture_connection(db, binding, *, actor=None, grant=None):
         from src.products.source_snapshots import _aware
 
         if (
-            grant.service_id != worker_id("security")
+            not (grant.service_id == worker_id("security")
+                 or grant.service_id == worker_id("devops") and getattr(grant, "capabilities", None) == ["release_readiness"])
             or grant.revoked_at is not None
             or _aware(grant.expires_at) <= utcnow()
             or not {"source:read", "source:pin"} <= set(grant.operations or [])

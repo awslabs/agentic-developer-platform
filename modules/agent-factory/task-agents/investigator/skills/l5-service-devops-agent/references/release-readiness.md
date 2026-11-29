@@ -1,6 +1,6 @@
 # Release readiness: Code Change Risk Analysis
 
-Capability guide rechecked against AWS on 2026-11-23. The pinned sample below
+Capability guide rechecked against AWS on 2026-11-29. The pinned sample below
 establishes only the particular API behavior described, not all console fields.
 
 AWS renamed release readiness code review to **Code Change Risk Analysis**.
@@ -116,6 +116,33 @@ reviews used `aws-devops-agent/release-readiness-review`. A green status alone
 does not prove a complete review: AWS says failed, canceled and timed-out reviews
 can pass the status with a manual-review comment. Read the task and full report.
 
+## ADP on-demand merge-request review
+
+The explicit `code_review` run selection uses the AWS-published merge-request
+transport, separately from historical raw-description release reviews. Select
+an open MR with exact base and candidate commits and its requested review depth.
+The backend checks the current target branch's `.aws-code-review.yaml`, the
+native repository association and the independent verification-testing switch.
+The candidate does not need to be deployed first. The existing investigation
+setup and any alarm source remain independently selected.
+
+For managed GitLab, AWS's [GitLabDetails][gitlab-api] `targetUrl` accepts only
+an HTTPS origin. A portal served under a relative path needs its deployment's
+verified root integration endpoint. Do not strip the portal path or invent a
+hostname. Registration uses a dedicated Product repository credential; do not
+export the user's temporary OAuth token or reuse an ADP developer credential.
+Registration and association are journaled original writes. On uncertain
+outcome, reconcile the original operation; do not issue another create.
+
+A completed `release_analysis_report` is retained in ADP with its native task,
+execution, requested comparison, depth policy and findings. The published sample
+does not establish the complete consumed-source or executed-test schema. Until
+that schema is qualified from native evidence, ADP retains a partial result and
+must not claim the candidate passed verification or is safe to merge. A provider
+`Standard Deployment` recommendation and a green source-control status are not
+substitutes for the actual test report. Preserve failed/risky and fixed-head
+reviews as separate runs of the same selected source change.
+
 ## Map into today's ADP setup contract
 
 For a capability card, separate the source change from review policy. Repository,
@@ -138,3 +165,5 @@ qualification; it is not a field for the user to fill or an AWS subscription gat
 [gitlab]: https://docs.aws.amazon.com/devopsagent/latest/userguide/connecting-to-cicd-pipelines-connecting-gitlab.html
 [create]: https://docs.aws.amazon.com/devopsagent/latest/APIReference/API_CreateBacklogTask.html
 [sample]: https://github.com/aws-samples/aws-transform-custom-samples/blob/e96bc8bf01ad3ab08c0aa6a007dad9ec662fad65/client-side-skills/devops-agent-release-readiness-code-review/scripts/run_release_readiness_review.sh
+
+[gitlab-api]: https://docs.aws.amazon.com/devopsagent/latest/APIReference/API_GitLabDetails.html

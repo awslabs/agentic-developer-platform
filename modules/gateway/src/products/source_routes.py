@@ -680,7 +680,7 @@ def source_ref_authorized(grant, binding, reference):
         and reference in grant.sources
         and reference in scope.get("sources", [])
         and binding.kind == "repository"
-        and binding.provider == "github"
+        and binding.provider in {"github", "gitlab"}
         and isinstance(reference, dict)
         and set(reference) == set(current)
         and reference.get("record_type") == "repository_commit"

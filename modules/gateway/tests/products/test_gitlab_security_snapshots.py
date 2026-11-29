@@ -204,7 +204,8 @@ async def test_snapshot_resolution_rejects_absent_expired_and_wrong_service_gran
     assert await snapshots.capture_connection(None, binding, grant=grant) is None
 
 
-async def test_delegated_capture_requires_current_parent_and_exact_source(source, monkeypatch):
+@pytest.mark.parametrize("service,capabilities", [("security", ["code_vulnerabilities"]), ("devops", ["release_readiness"])])
+async def test_delegated_capture_requires_current_parent_and_exact_source(source, monkeypatch, service, capabilities):
     binding, connection, request, _ = source
     from src.l5_service_identity import worker_id
 
@@ -222,7 +223,8 @@ async def test_delegated_capture_requires_current_parent_and_exact_source(source
     monkeypatch.setattr("src.shared.identity.product_scope.current_l5_parent", parent)
     monkeypatch.setattr("src.products.source_routes.connection_access", owner_connection)
     grant = SimpleNamespace(
-        service_id=worker_id("security"),
+        service_id=worker_id(service),
+        capabilities=capabilities,
         revoked_at=None,
         expires_at=utcnow() + timedelta(hours=1),
         operations=["source:read", "source:pin"],
@@ -245,6 +247,34 @@ async def test_delegated_capture_requires_current_parent_and_exact_source(source
     grant.revoked_at = utcnow()
     assert await snapshots.capture_connection(None, binding, grant=grant) is None
     assert current["owners"] == ["consenting-owner"]
+
+
+async def test_gitlab_capture_rejects_broader_devops_capability_grant(source):
+    from src.l5_service_identity import worker_id
+
+    binding, _, _, _ = source
+    for capabilities in (["investigation"], ["release_readiness", "investigation"], []):
+        grant = SimpleNamespace(service_id=worker_id("devops"), capabilities=capabilities)
+        assert await snapshots.capture_connection(None, binding, grant=grant) is None
+
+
+def test_gitlab_base_capture_requires_exact_consented_base_and_current_head(source):
+    from src.l5_service_identity import worker_id
+    from src.products.source_routes import source_ref_authorized
+
+    binding, _, request, _ = source
+    head = request.source_ref.model_dump()
+    base = {**head, "record_revision": "b" * 40}
+    grant = SimpleNamespace(tenant_id=binding.tenant_id, project_id=binding.project_id,
+                            service_id=worker_id("devops"), capabilities=["release_readiness"],
+                            sources=[base, head], execution_scope={"sources": [base, head]})
+    assert source_ref_authorized(grant, binding, base)
+    assert not source_ref_authorized(grant, binding, {**base, "record_revision": "c" * 40})
+    grant.execution_scope = {"sources": [head]}
+    assert not source_ref_authorized(grant, binding, base)
+    grant.execution_scope = {"sources": [base, head]}
+    binding.observed = {"source_revision": "d" * 40}
+    assert not source_ref_authorized(grant, binding, base)
 
 
 async def test_managed_document_binding_checks_native_content_and_revoked_home(managed_source_setup, test_client, db_session, source_member):  # noqa: F811

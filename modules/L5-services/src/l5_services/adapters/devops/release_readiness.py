@@ -59,6 +59,10 @@ def _description(run, manifest, attempt):
     if (attempt.run_id != run.run_id or attempt.input_hash != manifest_hash
             or attempt.idempotency_token != expected_token):
         raise ValueError("release attempt does not match sealed source")
+    if run.input["devops_input"].get("code_review") is not None:
+        from l5_services.devops.code_risk import description
+
+        return description(run.admission["release_eligibility"]["code_review"])
     description = json.dumps({
         "run_id": run.run_id, "scope": run.admission["scope"],
         "repository_ref": manifest["repository_ref"],
@@ -74,16 +78,19 @@ def _description(run, manifest, attempt):
 
 
 def _reference(eligibility):
-    return {"system": "github", "referenceId": eligibility["reference_id"],
+    return {"system": (eligibility.get("code_review") or {}).get("provider", "github"), "referenceId": eligibility["reference_id"],
             "referenceUrl": eligibility["reference_url"], "associationId": eligibility["association_id"]}
 
 
 def _outcome(run, space_id, task, description, reference):
     if (task.get("agentSpaceId") != space_id or task.get("taskType") != "RELEASE_READINESS_REVIEW"
             or task.get("description") != description or task.get("reference") != reference
-            or not task.get("taskId") or not task.get("executionId")):
+            or run.input["devops_input"].get("code_review") is not None
+            and task.get("title") != f"ADP code change review {run.run_id}"
+            or not task.get("taskId") or not task.get("executionId")
+            and run.input["devops_input"].get("code_review") is None):
         return AdapterOutcome("unknown")
-    execution_id = task["executionId"]
+    execution_id = task["taskId"] if run.input["devops_input"].get("code_review") is not None else task["executionId"]
     task_id = task["taskId"]
     if not all(isinstance(value, str) and 0 < len(value) <= 255 for value in (task_id, execution_id)):
         return AdapterOutcome("unknown")
@@ -98,8 +105,27 @@ class ReleaseReadinessAdapter:
         self.clock = clock or (lambda: datetime.now(UTC))
 
     async def submit(self, run, manifest, attempt, provider_session):
-        _selection(run, manifest, provider_session)
-        _description(run, manifest, attempt)
+        space_id, client, eligibility = _selection(run, manifest, provider_session)
+        description = _description(run, manifest, attempt)
+        if run.input["devops_input"].get("code_review") is not None:
+            # This is the explicit on-demand PR/MR transport documented by AWS.
+            # It makes no static-only or complete-provider-coverage claim.
+            association = (await asyncio.to_thread(client.get_association, agentSpaceId=space_id,
+                associationId=eligibility["association_id"])).get("association") or {}
+            selected = eligibility["native_association"]
+            if any(association.get(key) != selected.get(key) for key in
+                   ("agentSpaceId", "associationId", "serviceId", "configuration", "capabilities", "status")):
+                return AdapterOutcome("definitive_failure", observation={"code": "code_review_association_changed"})
+            reference = _reference(eligibility)
+            result = await asyncio.to_thread(client.create_backlog_task, agentSpaceId=space_id,
+                taskType="RELEASE_READINESS_REVIEW", title=f"ADP code change review {run.run_id}",
+                description=description, reference=reference, clientToken=attempt.idempotency_token)
+            task = result.get("task") or {}
+            if not task.get("taskId"):
+                return AdapterOutcome("unknown")
+            observed = (await asyncio.to_thread(client.get_backlog_task, agentSpaceId=space_id,
+                                                taskId=task["taskId"])).get("task") or {}
+            return _outcome(run, space_id, observed, description, reference)
         # Historical raw descriptions remain recoverable, but must never start
         # another task while original-base/static-report semantics are unknown.
         return AdapterOutcome("definitive_failure", observation={
@@ -117,7 +143,9 @@ class ReleaseReadinessAdapter:
             tasks = page.get("tasks")
             if not isinstance(tasks, list):
                 return AdapterOutcome("unknown")
-            matches.extend(task for task in tasks if task.get("description") == description)
+            matches.extend(task for task in tasks if task.get("description") == description
+                           and (run.input["devops_input"].get("code_review") is None
+                                or task.get("title") == f"ADP code change review {run.run_id}"))
             token = page.get("nextToken")
             if not token:
                 break
@@ -163,6 +191,8 @@ class ReleaseReadinessAdapter:
         client, task = await self._task(run, native_job_ref, attempt, provider_session)
         if task.get("status") != "COMPLETED":
             return AdapterOutcome("unknown", native_job_ref=native_job_ref)
+        if run.input["devops_input"].get("code_review") is not None:
+            return await self._collect_code_review(run, client, task, native_job_ref)
         token = None
         seen = set()
         summaries = []
@@ -229,6 +259,44 @@ class ReleaseReadinessAdapter:
                                       "finding_count": len(findings),
                                       "coverage": "unknown", "coverage_mode": "native_observation",
                                       "coverage_reason": QUALIFICATION_CODE, "manifest_ref": run.manifest["archive"]})
+
+    async def _collect_code_review(self, run, client, task, native_job_ref):
+        from l5_services.devops.code_risk import REPORT_TYPE, final_report, normalized_findings
+
+        execution = task.get("executionId")
+        if not isinstance(execution, str) or not execution:
+            return AdapterOutcome("unknown", native_job_ref=native_job_ref)
+        records, token, seen = [], None, set()
+        for _ in range(20):
+            response = await asyncio.to_thread(client.list_journal_records, agentSpaceId=task["agentSpaceId"],
+                executionId=execution, recordType=REPORT_TYPE, limit=100,
+                **({"nextToken": token} if token else {}))
+            page = response.get("records")
+            if not isinstance(page, list) or any(not isinstance(row, dict) for row in page):
+                return AdapterOutcome("unknown", native_job_ref=native_job_ref)
+            records.extend(page)
+            token = response.get("nextToken")
+            if not token:
+                break
+            if token in seen:
+                return AdapterOutcome("unknown", native_job_ref=native_job_ref)
+            seen.add(token)
+        else:
+            return AdapterOutcome("unknown", native_job_ref=native_job_ref)
+        observed = final_report(records, space_id=task["agentSpaceId"], execution_id=execution)
+        report = observed["report"]
+        findings = normalized_findings(report, repository_ref=run.manifest["repository_ref"])
+        return AdapterOutcome("completed", native_job_ref=native_job_ref, result={
+            "native_job_ref": native_job_ref, "native_task_id": task["taskId"], "native_execution_id": execution,
+            "rubric_version": "aws-code-risk-mr-v1", "findings": findings, "finding_count": len(findings),
+            "recommended_action": report["recommendedAction"], "native_report": observed,
+            "review_request": run.admission["release_eligibility"]["code_review"],
+            "coverage": "unknown", "coverage_mode": "code_change_review",
+            "coverage_reason": "code_review_source_and_test_report_unqualified",
+            "verification": {"status": "unqualified", "reason": "Executed tests and consumed revisions must be verified from native evidence."},
+            "cleanup": {"action": "retain_native_task", "outcome": "not_required"},
+            "manifest_ref": run.manifest["archive"],
+        })
 
     async def cancel(self, run, native_job_ref, attempt, provider_session):
         client, task = await self._task(run, native_job_ref, attempt, provider_session)

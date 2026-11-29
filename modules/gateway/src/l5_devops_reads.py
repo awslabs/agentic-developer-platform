@@ -133,3 +133,55 @@ def association_readback(native, space_id, reference, repository):
     ):
         raise unavailable("devops_association_unverified", "The repository association is not valid in the selected DevOps space.")
     return service, association
+
+
+@asynccontextmanager
+async def gitlab_source(backend, product_id, project_id, reference):
+    """Read the selected Product repository using the owner's normal OAuth path."""
+    from src.gitlab.managed_source import ManagedGitlabConnection, native_oauth, response_json, validate_repository
+    from src.products.gitlab_snapshots import location
+
+    if (not isinstance(reference, dict) or reference.get("tenant_id") != backend.actor.org_id
+            or reference.get("project_id") != project_id or reference.get("source_connection_id") != product_id
+            or reference.get("record_type") != "repository_commit"
+            or not re.fullmatch(r"[a-f0-9]{40}", str(reference.get("record_revision", "")))
+            or not re.fullmatch(r"[1-9][0-9]{0,19}", str(reference.get("record_id", "")))):
+        raise unavailable("devops_source_selection_invalid", "Select a Product GitLab repository at an immutable commit.")
+    rows = (await backend.db.scalars(select(ProductSourceBinding).where(
+        ProductSourceBinding.tenant_id == backend.actor.org_id,
+        ProductSourceBinding.project_id == project_id,
+        ProductSourceBinding.kind == "repository", ProductSourceBinding.provider == "gitlab",
+        ProductSourceBinding.native_id == reference["record_id"],
+        ProductSourceBinding.managed_gitlab_product_id == product_id,
+        ProductSourceBinding.unlinked_at.is_(None), ProductSourceBinding.status == "healthy",
+    ).execution_options(populate_existing=True))).all()
+    if len(rows) != 1:
+        raise unavailable("devops_source_access_denied", "Verify the selected Product GitLab repository.")
+    binding = rows[0]
+    selected = (binding.revision, binding.generation, binding.status, binding.desired, binding.observed)
+    if (binding.observed or {}).get("source_revision") != reference["record_revision"]:
+        raise unavailable("devops_source_changed", "Refresh the Product repository selection to the candidate commit.")
+    connection = await connection_access(backend.db, backend.actor, binding)
+    if not isinstance(connection, ManagedGitlabConnection):
+        raise unavailable("devops_source_access_denied", "Restore the owner's access to this Product repository.")
+    repository_id, _ = location(binding, connection)
+    async with asyncio.timeout(45), native_oauth(connection) as (client, headers):
+        base = connection.instance_url + "/api/v4/projects/" + repository_id
+        repository, _ = await response_json(client, "GET", base, headers=headers)
+        validate_repository(connection, repository)
+        if str(repository.get("id")) != repository_id:
+            raise unavailable("devops_source_changed", "The selected repository identity changed.")
+
+        async def read(path, *, params=None):
+            result, _ = await response_json(client, "GET", base + "/" + path, params=params or {}, headers=headers,
+                                             limit=1 << 20)
+            return result
+
+        commit = await read("repository/commits/" + reference["record_revision"])
+        if commit.get("id") != reference["record_revision"]:
+            raise unavailable("devops_source_changed", "GitLab did not return the selected candidate commit.")
+        yield repository, read, binding, connection
+        await backend.db.refresh(binding)
+        if (selected != (binding.revision, binding.generation, binding.status, binding.desired, binding.observed)
+                or await connection_access(backend.db, backend.actor, binding) != connection):
+            raise unavailable("devops_source_changed", "Source access changed during review admission.")

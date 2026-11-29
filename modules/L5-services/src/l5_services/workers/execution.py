@@ -819,6 +819,10 @@ class ExecutionService:
                             QUALIFICATION_CODE, QUALIFICATION_MESSAGE,
                         )
 
+                        if run.input["devops_input"].get("code_review") is not None:
+                            return {"state": "partial", "provider_state": "completed", "result": outcome.result,
+                                    "poll_error": {"code": outcome.result["coverage_reason"],
+                                                   "message": "Native report retained; consumed source and executed tests require qualification."}}
                         return {"state": "partial", "provider_state": "completed", "result": outcome.result,
                                 "poll_error": {"code": QUALIFICATION_CODE, "message": QUALIFICATION_MESSAGE}}
                     verification = (run.service_id == "devops"

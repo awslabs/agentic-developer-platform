@@ -1903,6 +1903,9 @@
             "disabled",
             "scoped_session"
           ]
+        },
+        "code_review": {
+          "$ref": "#/$defs/DevopsCodeReviewSettings"
         }
       },
       "required": [
@@ -3801,6 +3804,9 @@
         },
         "eligibility_ref": {
           "$ref": "#/$defs/RecordRef"
+        },
+        "code_review": {
+          "$ref": "#/$defs/DevopsCodeReviewRequest"
         }
       },
       "required": [
@@ -11573,6 +11579,75 @@
             }
           }
         }
+      ]
+    },
+    "DevopsCodeReviewRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "change_number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "review_depth": {
+          "enum": [
+            "static-analysis",
+            "verification-testing"
+          ]
+        }
+      },
+      "required": [
+        "change_number",
+        "review_depth"
+      ]
+    },
+    "DevopsCodeReviewSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "provider": {
+          "enum": [
+            "github",
+            "gitlab"
+          ]
+        },
+        "registration_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "association_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "native_endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "automatic_review": {
+          "const": false
+        },
+        "verification_testing": {
+          "type": "boolean"
+        },
+        "review_depth": {
+          "enum": [
+            "static-analysis",
+            "verification-testing"
+          ]
+        }
+      },
+      "required": [
+        "repository_ref",
+        "provider",
+        "registration_id",
+        "association_id",
+        "native_endpoint",
+        "automatic_review",
+        "verification_testing",
+        "review_depth"
       ]
     }
   }
