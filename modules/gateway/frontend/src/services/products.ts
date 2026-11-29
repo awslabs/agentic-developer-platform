@@ -379,7 +379,7 @@ export interface ProfileResource {
 }
 export interface ProfileEnvironment {
   id: string; name: string; environment_class: 'development' | 'test' | 'staging' | 'production' | 'other';
-  resource_id: string; deployment_target: string;
+  resource_id?: string | null; deployment_target: string;
 }
 export interface ProfileLink {
   id: string; label: string; provider: 'jira' | 'github' | 'gitlab'; url: string;
@@ -387,15 +387,26 @@ export interface ProfileLink {
 export interface DeliveryPipeline {
   id: string; name: string; repository_id: string; workflow_id: string;
   purpose: 'build' | 'test' | 'deployment' | 'promotion'; environment_id: string | null;
-  deployment_environment: string;
+  deployment_environment: string; component_id?: string | null; environment_source_id?: string | null;
 }
+export interface DeliveryComponent { id: string; name: string; repository_ids: string[] }
+export interface EnvironmentSource { id: string; repository_id: string; environment_id: string; native_id: string; name: string; url: string; target_resource_id?: string | null }
+export interface DiscoveredEnvironment { native_id: string; name: string; url: string; suggested_class: ProfileEnvironment['environment_class'] | null; observed_at: string }
+export const discoverRepositoryEnvironments = (productId: string, repositoryId: string, page = 1) =>
+  apiClient.get<{ schema_version: 'repository-environments/1.0'; repository_id: string; provider: 'github' | 'gitlab'; items: DiscoveredEnvironment[]; next_cursor: string | null }>(
+    `/v1/products/${encodeURIComponent(productId)}/profile/repositories/${encodeURIComponent(repositoryId)}/environments?page=${page}`);
+export const pipelineEnvironment = (profile: SharedProductProfile, pipeline: DeliveryPipeline) => pipeline.environment_source_id
+  ? profile.delivery?.environment_sources?.find(source => source.id === pipeline.environment_source_id)?.name ?? '' : pipeline.deployment_environment;
 export interface PromotionStage { environment_id: string; approval_required: boolean }
 export interface ProductDelivery {
   schema_version: 'product-delivery/1.0'; pipelines: DeliveryPipeline[]; promotion: PromotionStage[];
   artifact_strategy: 'same_artifact' | 'rebuild'; editable: boolean;
+  components?: DeliveryComponent[]; environment_sources?: EnvironmentSource[];
 }
 export interface DeliveryPatch {
   pipelines?: Record<string, Omit<DeliveryPipeline, 'id'> | null>;
+  components?: Record<string, Omit<DeliveryComponent, 'id'> | null>;
+  environment_sources?: Record<string, Omit<EnvironmentSource, 'id'> | null>;
   promotion?: PromotionStage[]; artifact_strategy?: ProductDelivery['artifact_strategy'];
 }
 export interface SharedProductProfile {

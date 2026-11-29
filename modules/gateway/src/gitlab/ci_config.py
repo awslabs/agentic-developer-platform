@@ -51,7 +51,7 @@ async def candidates(db, actor, product, resources, settings):
     for eid, environment in named.items():
         choices = []
         for binding, relationship in rows:
-            if (binding.provider, binding.kind, resource_id(binding)) != ("aws", "environment", environment["resource_id"]):
+            if (binding.provider, binding.kind, resource_id(binding)) != ("aws", "environment", environment.get("resource_id")):
                 continue
             if binding.status != "healthy":
                 continue

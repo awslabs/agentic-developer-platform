@@ -32,7 +32,7 @@ class NamedEnvironment(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=200)
     environment_class: Literal["development", "test", "staging", "production", "other"]
-    resource_id: ResourceID
+    resource_id: ResourceID | None = None
     deployment_target: str = Field(default="", max_length=512)
 
 
@@ -188,7 +188,7 @@ def environments(settings, resources):
                 }
     result.update(settings.get("environments", {}))
     allowed = {r["id"] for r in resources if r["kind"] in ("environment", "deployment_application")}
-    return {key: value for key, value in result.items() if value and value["resource_id"] in allowed}
+    return {key: value for key, value in result.items() if value and (not value.get("resource_id") or value["resource_id"] in allowed)}
 
 
 async def apply_patch(db, actor, product, patch):
@@ -217,7 +217,7 @@ async def apply_patch(db, actor, product, patch):
             raise HTTPException(404, detail={"code": "not_found"})
         if value is None and eid not in current_environments and settings.get("environments", {}).get(eid, "absent") is not None:
             raise HTTPException(404, detail={"code": "not_found"})
-        if value and by_id.get(value["resource_id"], {}).get("kind") not in ("environment", "deployment_application"):
+        if value and value.get("resource_id") and by_id.get(value["resource_id"], {}).get("kind") not in ("environment", "deployment_application"):
             raise HTTPException(422, detail={"code": "profile_environment_unavailable"})
         settings.setdefault("environments", {})[eid] = value
     named = environments(settings, resources)

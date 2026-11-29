@@ -69,3 +69,109 @@ def test_same_workflow_cannot_be_duplicated_for_same_target_but_can_target_anoth
     envs = {**ENVS, "staging": {"name": "Staging"}}
     apply(settings, {"pipelines": {"two": {**PIPELINE, "environment_id": "staging"}}}, RESOURCES, envs, envs)
     assert len(view(settings, RESOURCES, envs)["pipelines"]) == 2
+
+
+def graph():
+    second = "b" * 32
+    resources = RESOURCES + [{"id": second, "kind": "repository", "provider": "gitlab"}]
+    patch = DeliveryPatch.model_validate(
+        {
+            "components": {"web": {"name": "Frontend", "repository_ids": [REPO]}, "api": {"name": "Backend", "repository_ids": [second]}},
+            "environment_sources": {
+                "github-prod": {"repository_id": REPO, "environment_id": "prod", "native_id": "7", "name": "production"},
+                "gitlab-prod": {"repository_id": second, "environment_id": "prod", "native_id": "7", "name": "live"},
+            },
+            "pipelines": {
+                "web": {**PIPELINE, "component_id": "web", "environment_source_id": "github-prod"},
+                "api": {
+                    **PIPELINE,
+                    "repository_id": second,
+                    "workflow_id": ".gitlab-ci.yml",
+                    "component_id": "api",
+                    "environment_source_id": "gitlab-prod",
+                },
+            },
+        }
+    ).model_dump(exclude_unset=True)
+    settings = {}
+    apply(settings, patch, resources, ENVS, ENVS)
+    return settings, resources
+
+
+def test_multiple_provider_repositories_share_one_product_environment():
+    settings, resources = graph()
+    result = view(settings, resources, ENVS)
+    assert {row["environment_id"] for row in result["environment_sources"]} == {"prod"}
+    assert len(result["components"]) == len(result["pipelines"]) == 2
+    assert {row["native_id"] for row in result["environment_sources"]} == {"7"}  # IDs are repository-scoped.
+    assert result["editable"]
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"components": {"web": None}},
+        {"components": {"web": {"name": "Web", "repository_ids": ["b" * 32]}}},
+        {"environment_sources": {"github-prod": None}},
+        {"environment_sources": {"github-prod": {"repository_id": REPO, "environment_id": "stage", "native_id": "7", "name": "production"}}},
+        {"pipelines": {"web": {**PIPELINE, "component_id": "api"}}},
+        {"pipelines": {"web": {**PIPELINE, "environment_source_id": "gitlab-prod"}}},
+    ],
+)
+def test_graph_edits_cannot_leave_dangling_or_cross_repository_references(patch):
+    import copy
+
+    settings, resources = graph()
+    original = copy.deepcopy(settings)
+    with pytest.raises(HTTPException):
+        apply(settings, patch, resources, {**ENVS, "stage": {}}, {**ENVS, "stage": {}})
+    assert settings == original
+
+
+def test_atomic_removal_and_monorepo_components():
+    settings, resources = graph()
+    apply(settings, {"pipelines": {"web": None}, "components": {"web": None}, "environment_sources": {"github-prod": None}}, resources, ENVS, ENVS)
+    assert [row["id"] for row in view(settings, resources, ENVS)["components"]] == ["api"]
+    apply(settings, {"components": {"worker": {"name": "Worker", "repository_ids": ["b" * 32]}}}, resources, ENVS, ENVS)
+    assert len(view(settings, resources, ENVS)["components"]) == 2
+
+
+def test_redaction_preserves_product_environment_but_hides_provider_details():
+    settings, resources = graph()
+    result = view(settings, resources[:1], ENVS)
+    assert [row["id"] for row in result["components"]] == ["web"]
+    assert [row["id"] for row in result["environment_sources"]] == ["github-prod"]
+    assert [row["id"] for row in result["pipelines"]] == ["web"]
+    assert not result["editable"]
+    with pytest.raises(HTTPException):
+        apply(settings, {"components": {"web": None}}, resources[:1], ENVS, ENVS)
+    apply(settings, {}, resources[:1], ENVS, ENVS)
+    assert "api" in settings["delivery"]["pipelines"]
+
+
+def test_duplicate_native_environment_cannot_map_to_two_product_environments():
+    settings, resources = graph()
+    with pytest.raises(HTTPException) as error:
+        apply(
+            settings,
+            {"environment_sources": {"duplicate": {"repository_id": REPO, "environment_id": "stage", "native_id": "7", "name": "production"}}},
+            resources,
+            ENVS,
+            {**ENVS, "stage": {}},
+        )
+    assert error.value.detail["code"] == "delivery_environment_source_duplicate"
+
+
+def test_one_workflow_can_target_two_native_environments_in_shared_production():
+    settings, resources = graph()
+    apply(
+        settings,
+        {
+            "environment_sources": {"github-eu": {"repository_id": REPO, "environment_id": "prod", "native_id": "8", "name": "production-eu"}},
+            "pipelines": {"web-eu": {**PIPELINE, "component_id": "web", "environment_source_id": "github-eu"}},
+        },
+        resources,
+        ENVS,
+        ENVS,
+    )
+    assert len(view(settings, resources, ENVS)["pipelines"]) == 3

@@ -152,3 +152,67 @@ async def test_hidden_environment_cannot_be_removed_by_guessing_its_id(monkeypat
     with pytest.raises(HTTPException) as error:
         await apply_patch(None, None, product, {"environments": {"source-guessed": None}})
     assert error.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_logical_environment_without_account_and_repository_discovery_authority(
+    test_client, db_session, source_member, knowledge_store, monkeypatch
+):
+    path, selection = await setup_source(test_client, db_session, source_member)
+    product_id = path.split("/")[3]
+    shared = f"/v1/products/{product_id}/profile"
+    result = await test_client.patch(
+        shared,
+        json={"profile_configuration": {"environments": {"production": {"name": "Production", "environment_class": "production"}}}},
+        headers=mutation(1, "logical_environment_1234"),
+    )
+    assert result.status_code == 200, result.text
+    assert (await test_client.get(shared)).json()["environments"][0]["name"] == "Production"
+    bound = await test_client.post(path, json=selection, headers=mutation(2, "logical_environment_bind_1234"))
+    assert bound.status_code == 201, bound.text
+    profile = (await test_client.get(shared)).json()
+    rid = profile["resources"][0]["id"]
+    calls = []
+
+    async def discover(db, actor, binding, connection, secrets, page):
+        calls.append(binding.id)
+        return [{"native_id": "7", "name": "production", "url": "", "suggested_class": None, "observed_at": "2026-01-01T00:00:00Z"}], None
+
+    monkeypatch.setattr("src.products.environment_discovery.discover", discover)
+    endpoint = shared + f"/repositories/{rid}/environments"
+    read = await test_client.get(endpoint)
+    assert read.status_code == 200, read.text
+    assert read.json()["items"][0]["native_id"] == "7"
+    assert (await test_client.get(shared + "/repositories/" + "f" * 32 + "/environments")).status_code == 404
+    connection = await db_session.get(ChannelTenantMap, selection["connection_ref"]["id"])
+    connection.ownership_disputed = True
+    await db_session.commit()
+    assert (await test_client.get(endpoint)).status_code == 404
+    assert len(calls) == 1
+    assert (await test_client.get(shared)).json()["environments"][0]["name"] == "Production"
+
+
+@pytest.mark.asyncio
+async def test_discovery_refuses_connection_revoked_during_provider_read(test_client, db_session, source_member, knowledge_store, monkeypatch):
+    from sqlalchemy import update
+
+    path, selection = await setup_source(test_client, db_session, source_member)
+    product_id = path.split("/")[3]
+    bound = await test_client.post(path, json=selection, headers=mutation(1, "discovery_race_bind_1234"))
+    assert bound.status_code == 201
+    shared = f"/v1/products/{product_id}/profile"
+    rid = (await test_client.get(shared)).json()["resources"][0]["id"]
+
+    async def revoke(db, actor, binding, connection, secrets, page):
+        await db.execute(
+            update(ChannelTenantMap)
+            .where(ChannelTenantMap.id == connection.id)
+            .values(ownership_disputed=True)
+            .execution_options(synchronize_session=False)
+        )
+        return [{"native_id": "7", "name": "private-environment"}], None
+
+    monkeypatch.setattr("src.products.environment_discovery.discover", revoke)
+    result = await test_client.get(shared + f"/repositories/{rid}/environments")
+    assert result.status_code == 404
+    assert "private-environment" not in result.text
