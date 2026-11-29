@@ -126,6 +126,20 @@ class TaskAdmission:
         from src.agentauth.task_setup_policy import SETUP_PERSONAS
 
         setup_tools = frozenset()
+        publication_target = None
+        if "publication_repair" in submit.get("inputs", {}):
+            from fastapi import HTTPException
+
+            from src.l5_security_ci_repair import freeze_target
+
+            try:
+                publication_target = await freeze_target(
+                    caller=caller, submit=submit, idempotency_key=idempotency_key, frozen=repository_binding, db=db
+                )
+            except HTTPException as error:
+                raise TaskAdmissionError("publication_repair_unavailable", error.status_code) from None
+            except (ValueError, KeyError, TypeError):
+                raise TaskAdmissionError("publication_repair_unavailable", 409) from None
         setup_context = submit.get("inputs", {}).get("l5_setup")
         if submit["persona"] in SETUP_PERSONAS and isinstance(setup_context, dict) and setup_context.get("discovery"):
             from fastapi import HTTPException
@@ -398,6 +412,7 @@ class TaskAdmission:
             persona=submit["persona"],
             tool_grants=tool_grants,
             repository_binding=repository_binding,
+            publication_target=publication_target,
             harness=harness,
             request_payload=submit,
             task_board=task_board,

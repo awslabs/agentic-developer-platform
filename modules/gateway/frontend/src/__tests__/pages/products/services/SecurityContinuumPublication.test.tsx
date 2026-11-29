@@ -147,13 +147,14 @@ it.each([false, true])('restores and observes a recovery without browser mutatio
   const completed: SecurityRemediationReceipt = { ...recovering, auto_rescan: autoRescan, delivery_mode: 'pull_request',
     state: autoRescan ? 'rescan_pending' : 'pr_ready_unverified',
     publication: { provider: 'github', url: 'https://github.com/example/app/pull/42', number: 42, branch: 'repair',
-      head_revision: 'validated-head', validation_status: 'passed' },
+      head_revision: 'b'.repeat(40), validation_status: 'passed' },
+    ...(!autoRescan ? {ci: {state: 'passed' as const, head_revision: 'b'.repeat(40), reason_codes: []}} : {}),
     publication_ref_recovery: { ...recovering.publication_ref_recovery!, state: 'confirmed' },
     continuation: { ...recovering.continuation!, state: autoRescan ? 'waiting' : 'complete', stage: autoRescan ? 'waiting_scan' : 'complete' },
     ...(autoRescan ? { candidate_run_id: 'retained-verification', candidate_run_state: 'running' } : {}) };
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(completed);
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' })); });
-  expect(revealDetails(screen.getByText(autoRescan ? 'Verification scan in progress' : 'Pull request ready; security verification pending'))).toBeVisible();
+  expect(revealDetails(screen.getByText(autoRescan ? 'Verification scan in progress' : 'CI passed; pull request ready for review'))).toBeVisible();
   expect(revealDetails(screen.getByText('Recovery confirmed publication.'))).toBeVisible();
   expect(revealDetails(screen.getByText('Publication response: ref create; refused (HTTP 403).'))).toBeVisible();
   expect(screen.getByRole('link', { name: 'Open pull request #42' })).toHaveAttribute('href', 'https://github.com/example/app/pull/42');

@@ -541,3 +541,41 @@ AWS reference: [Continuum for code vulnerabilities general availability](https:/
 Initial scan behavior: [Triggering a scan](https://docs.aws.amazon.com/continuum/latest/userguide/cv-triggering-scan.html).
 
 A scope replan may seal up to 512 exact repository-prefix exclusions across the configuration, snapshot, admission and manifest contracts. This permits a narrow union of original and supplemental files in a large repository without expanding the scan to unrelated source. Existing file-count, content-byte and archive-byte bounds still apply.
+
+
+### Correct failed repository CI on an existing PR/MR
+
+A completed repair whose current PR/MR revision has failed required CI can use
+**Repair CI with ADP** on the results page. ADP admits at most one linked CI
+repair with the same developer persona. It restores the repaired source tree,
+keeps every finding and acceptance check, and requires fresh detached validation.
+The previous Task remains completed history; it is never reopened.
+
+The supported CLI equivalent is:
+
+```bash
+adp service remediation ci-repair --product "$PRODUCT_ID" --project "$PROJECT_ID" \
+  --service security --result-id "$RESULT_ID" --artifact-id "$PATCH_ID" \
+  --expected-task-id "$COMPLETED_TASK_ID" --expected-head "$FAILED_CI_COMMIT" \
+  --reason 'Reproduce and correct the failed test fixture without weakening assertions.' \
+  --idempotency-key "$CI_REPAIR_KEY" --wait-seconds 0 --json
+```
+
+Preparation uses the Product result's `continuum-patches/{artifact_id}/ci-repair`
+API and returns the ordinary artifact-upload and Task submission request. It
+checks current Product ownership, exact publication identity, real failed CI,
+and worker/validation cleanup. Existing consent, accounting and Task budgets
+still apply. Active or stopped native operations are not restarted.
+
+The host binds publication to the original PR/MR and appends once. It cannot
+create another request, force-push, change CI configuration or merge from the
+repair Task. An uncertain append remains unresolved and is never replayed.
+GitHub supplies an atomic expected-head check; GitLab checks the touched files
+and verifies the complete resulting tree and exact parent. A concurrent GitLab
+append therefore stops acceptance even if the write was received.
+
+This path requires verification rescan to be off, and no prior scan, amendment
+or attempted merge. Delivery mode is retained: PR-only delivery waits for CI;
+automatic merge still requires current CI and repository rules. Another failed
+CI repair remains visible for review. Original vulnerability findings are not
+marked cleared without a verification scan.

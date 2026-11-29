@@ -10,7 +10,8 @@ from src.agentauth.github_provider import ProviderUnavailableError
 from src.agentauth.task_gitlab_connection import merge_client
 from src.agentauth.task_gitlab_publication import assigned
 from src.agentauth.task_gitlab_source import SHA
-from src.agentauth.task_repository_publication import publication_url, task_publication_branch
+from src.agentauth.task_publication_target import observed_branch
+from src.agentauth.task_repository_publication import publication_url
 from src.agentauth.task_repository_scope import require
 from src.orchestration.gitlab_merge import GitlabMergeObserver
 from src.orchestration.merge_evidence import EvidenceUnavailableError, evaluate_observation, evaluate_required_checks
@@ -23,7 +24,7 @@ async def advance(
     phase = plan.get("publication_operation_id")
     require(publication.get("publication_operation_id") == phase)
     head, number = publication["head_revision"], publication["number"]
-    name = task_publication_branch(plan["task_id"], phase)
+    name = observed_branch(plan["task_id"], publication, plan["repository"], phase)
     require(publication.get("provider") == "gitlab" and publication.get("url") == publication_url(binding, number))
     method, claimed, ci = (prior or {}).get("method"), False, None
 

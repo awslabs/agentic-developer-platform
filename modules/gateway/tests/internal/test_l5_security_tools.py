@@ -459,7 +459,10 @@ def test_cli_discovers_and_calls_security_tools_without_run_id_authority(monkeyp
     assert len(listing["tools"]) == len(tools) + 5
     assert len({tool["name"] for tool in listing["tools"]}) == len(listing["tools"])
     assert {tool["name"] for tool in tools} <= {tool["name"] for tool in listing["tools"]}
-    assert next(tool for tool in listing["tools"] if tool["name"] == "l5___get_configuration")["outputSchema"]
+    original = next(tool for tool in tools if tool["name"] == "l5___get_configuration")
+    advertised = next(tool for tool in listing["tools"] if tool["name"] == "l5___get_configuration")
+    assert original["outputSchema"] and "outputSchema" not in advertised
+    assert advertised["inputSchema"] == original["inputSchema"]
     result = client.handle(
         {
             "method": "tools/call",
@@ -1007,8 +1010,44 @@ def test_cli_discovery_fits_full_facade_and_native_catalogue(monkeypatch):
     expected_names = {tool["name"] for tool in [*facade, *tools, *native, *client.LOCAL_TOOLS]}
     assert len(advertised) == len(listing["tools"]) == len(tools) + 27
     assert set(advertised) == expected_names
-    for tool in [*tools, *native, *client.LOCAL_TOOLS]:
+    for tool in tools:
+        # Only optional response-schema metadata is omitted by the eager CLI
+        # bridge. Direct discovery retains it; names, input validation,
+        # annotations and full tool-call results are unchanged.
+        assert "outputSchema" in tool
+        assert advertised[tool["name"]] == {key: value for key, value in tool.items() if key != "outputSchema"}
+    for tool in [*native, *client.LOCAL_TOOLS]:
         assert advertised[tool["name"]] == tool
     assert calls == ["/v1/l5/mcp/tools/list", "/agent/tools"]
     assert client.MAX_EAGER_MCP_SCHEMA_BYTES == 128 * 1024
     assert len(json.dumps(listing["tools"], ensure_ascii=True, separators=(",", ":")).encode()) <= 512 * 1024
+
+    # Discovery metadata must not turn into a result projection. Keep nested
+    # typed receipts, artifact-upload material and provider evidence intact.
+    payload = {
+        "http_status": 200,
+        "data": {
+            "state": "awaiting_artifacts",
+            "attempt_id": "retained-attempt",
+            "auto_rescan": False,
+            "task_request": {"inputs": {"publication_repair": {"attempt_id": "retained-attempt"}}},
+            "patch_upload": {"parts": [{"name": "board", "bytes": 123}]},
+            "publication": {"number": 1, "provider": "gitlab"},
+            "ci": {"state": "blocked"},
+        },
+    }
+    result = {"structuredContent": payload, "content": [{"type": "text", "text": json.dumps(payload)}]}
+    arguments = {"product_id": "product", "project_id": "project", "service_id": "security", "input": {"reason": "Fix CI"}}
+
+    def call(path, body):
+        assert path == "/v1/l5/mcp/tools/call"
+        assert body == {"tool": "l5___repair_continuum_ci", "arguments": arguments}
+        return result
+
+    monkeypatch.setattr(client, "gateway_request", call)
+    assert client.handle({"method": "tools/call", "params": {"name": "l5___repair_continuum_ci", "arguments": arguments}}) == result
+
+    oversized = {**tools[0], "inputSchema": {**tools[0]["inputSchema"], "description": "x" * (512 * 1024)}}
+    monkeypatch.setattr(client, "gateway_request", lambda path, body=None: {"tools": [oversized] if path == "/v1/l5/mcp/tools/list" else []})
+    with pytest.raises(client.ToolError, match="Unsupported eager tool capacity"):
+        client.handle({"method": "tools/list"})

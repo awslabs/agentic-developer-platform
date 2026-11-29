@@ -2541,6 +2541,21 @@ class GatewayConfigurationBackend:
 
             return await task_observation(self.actor, run, task_id, request, db=self.db, lock_sources=not remediation_read_only)
 
+        async def security_remediation_ci(run, receipt):
+            from src.l5_security_remediation import publication_ci
+
+            return await publication_ci(self.actor, run, receipt, db=self.db, lock_sources=not remediation_read_only)
+
+        async def security_remediation_ci_repair(run, receipt):
+            from src.l5_security_ci_repair import proof
+
+            return await proof(self.actor, run, receipt, db=self.db)
+
+        async def security_remediation_stop_ci_observer(run, receipt):
+            from src.l5_security_ci_repair import stop_ci_observer
+
+            return await stop_ci_observer(self, run, receipt)
+
         async def security_remediation_defaults(run):
             from src.l5_security_remediation import remediation_defaults
 
@@ -2578,6 +2593,9 @@ class GatewayConfigurationBackend:
             contribution_authority=self.contribution_authority if service_id in {"devops", "finops", "transform"} else None,
             service_id=service_id,
             security_remediation_task=security_remediation_task if service_id == "security" else None,
+            security_remediation_ci=security_remediation_ci if service_id == "security" else None,
+            security_remediation_ci_repair=security_remediation_ci_repair if service_id == "security" else None,
+            security_remediation_stop_ci_observer=security_remediation_stop_ci_observer if service_id == "security" else None,
             security_remediation_recovery=security_remediation_recovery if service_id == "security" else None,
             security_remediation_replan_policy=security_remediation_replan_policy if service_id == "security" else None,
             security_remediation_defaults=security_remediation_defaults if service_id == "security" else None,

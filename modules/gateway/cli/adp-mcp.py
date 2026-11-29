@@ -611,6 +611,12 @@ def handle(message):
         security_tools = [tool for tool in security_listing["tools"]
                           if isinstance(tool, dict) and isinstance(tool.get("name"), str)
                           and tool["name"].startswith("l5___")]
+        # MCP outputSchema is optional. The full versioned response contracts
+        # remain on direct L5 discovery; repeating them for every eager CLI tool
+        # exhausts the catalogue budget as operations are added. Keep all tool
+        # inputs/annotations and forward structured results without projection.
+        security_tools = [{key: value for key, value in tool.items() if key != "outputSchema"}
+                          for tool in security_tools]
         try:
             listing = gateway_request("/agent/tools")
         except GatewayHTTPError as error:

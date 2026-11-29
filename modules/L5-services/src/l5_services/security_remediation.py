@@ -23,10 +23,13 @@ from l5_services.continuum_review_context import encoded, review_constraints, re
 
 def public_receipt(receipt):
     """Keep internal configuration/CAS journal details off the client boundary."""
-    result = deepcopy({key: value for key, value in receipt.items() if key not in {"initiation_operation_id", "rescan_workflow", "merge_workflow", "merge_history", "task_board_request_sha256", "prepared_intent_correction", "prepared_intent"}})
+    result = deepcopy({key: value for key, value in receipt.items() if key not in {"initiation_operation_id", "rescan_workflow", "merge_workflow", "merge_history", "task_board_request_sha256", "prepared_intent_correction", "prepared_intent", "publication_target"}})
     payload = receipt.get("task_request", {}).get("inputs", {}).get("continuum_remediation", {})
     if payload.get("continuum_target_detail") is not None:
         result["continuum_target_detail"] = deepcopy(payload["continuum_target_detail"])
+    if receipt.get("publication_target"):
+        original = receipt["publication_target"]["publication"]
+        result["repair_publication"] = {key: original[key] for key in ("provider", "url", "number", "branch")}
     if receipt.get("prepared_intent"):
         result["prepared_intent"] = {key: deepcopy(value) for key, value in receipt["prepared_intent"].items()
                                      if key in {"revision", "operation_key", "request_digest", "reason", "original_receipt_sha256",
@@ -292,9 +295,11 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
                   candidate_run_id=None, refresh=False, persist=True, attempt_id=None, continue_work=False):
     _, run, _ = await selection(store, result_id, artifact_id)
     from l5_services.continuum_attempts import resolve_row
-    _, row, _ = await resolve_row(store.session, (run.tenant_id, result_id, artifact_id), store.actor_id,
+    _, row, rows = await resolve_row(store.session, (run.tenant_id, result_id, artifact_id), store.actor_id,
                                    attempt_id=attempt_id, write=persist)
     receipt = deepcopy(row.receipt)
+    if not persist and rows and row is not rows[-1] and any(child.receipt.get("attempt_kind") == "ci_repair" for child in rows):
+        return public_receipt({**receipt, "historical": True, "superseded_by_attempt_id": rows[-1].attempt_id})
     # A journaled merge may already have closed the PR. Only the merge endpoint
     # reconciles that exact provider operation; ordinary status never mutates it.
     pending_amendment = (receipt.get("publication_amendment") or {}).get("state") in {"prepared", "running", "unknown"}
@@ -398,6 +403,15 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
         receipt["rescan_readiness"] = await readiness_observation(store, run, readiness)
         if not receipt.get("candidate_run_id") and receipt.get("state") == "awaiting_rescan":
             receipt["state"] = "rescan_preparing"
+    if (task_id and receipt.get("publication") and receipt.get("delivery_mode", "pull_request") == "pull_request"
+            and not receipt.get("publication_amendment")):
+        # Publishing a validated tree does not establish provider CI success.
+        # Refresh even legacy completed continuations, without restarting them.
+        reader = getattr(store, "security_remediation_ci", None)
+        receipt["ci"] = await reader(run, receipt) if callable(reader) else {
+            "head_revision": receipt["publication"]["head_revision"],
+            "state": "blocked", "reason_codes": ["ci_observer_unavailable"],
+        }
     if persist:
         row.receipt, row.updated_at = receipt, store.clock()
         await store.session.commit()

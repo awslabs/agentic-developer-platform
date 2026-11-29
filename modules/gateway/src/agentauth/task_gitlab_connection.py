@@ -98,8 +98,9 @@ async def task_client(*, db, tenant, binding, reauthorize, provider_client=None)
 async def merge_client(*, db, tenant, binding, actor, reauthorize, provider_client=None):
     """Use the consenting owner's native permissions; never elevate the bot.
 
-    The merge caller supplies its authenticated owner after validating the retained
-    Task and Product auto-merge intent. Tokens are short-lived and revoked on exit.
+    Publication CI readers use ordinary Product read rights. Merge callers also
+    validate retained Task and Product auto-merge intent before any write. Tokens
+    are short-lived and revoked on exit.
     """
     from src.gitlab.managed_source import native_oauth, resolve, validate_repository
 

@@ -884,6 +884,9 @@ export interface SecurityRemediationCi {
 }
 export interface SecurityRemediationReceipt {
   continuum_target_detail?: SecurityContinuumTarget;
+  attempt_kind?: string;
+  ci_repair_available?: boolean;
+  repair_publication?: { provider: 'github' | 'gitlab'; url: string; number: number; branch: string };
   ci?: SecurityRemediationCi;
   publication_phase?: SecurityPublicationPhase;
   publication_recovery_available?: boolean;
@@ -919,6 +922,8 @@ export interface SecurityRemediationReceipt {
     error?: { code: string; message: string } };
 }
 export interface SecurityRemediationAttempt {
+  attempt_kind?: string;
+  ci_repair_available?: boolean;
   attempt_id: string | null;
   attempt_number: number;
   predecessor_task_id: string | null;
@@ -964,6 +969,17 @@ export const retryContinuumRemediation = (productId: string, projectId: string, 
     method: 'POST', body: { expected_predecessor_task_id: expectedPredecessorTaskId, reason }, headers: { 'Idempotency-Key': key },
   }).then(receipt => {
     if (!receipt.attempt_id || receipt.predecessor_task_id !== expectedPredecessorTaskId) throw new Error('The linked repair attempt was not confirmed');
+    return receipt;
+  });
+export const repairContinuumCi = (productId: string, projectId: string, resultId: string, artifactId: string,
+  expectedPredecessorTaskId: string, expectedHeadRevision: string, reason: string, key = `continuum-ci-repair-${expectedPredecessorTaskId}`) =>
+  apiClient.request<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/ci-repair`, {
+    method: 'POST', body: { expected_predecessor_task_id: expectedPredecessorTaskId, expected_head_revision: expectedHeadRevision, reason },
+    headers: { 'Idempotency-Key': key },
+  }).then(receipt => {
+    if (!receipt.attempt_id || receipt.predecessor_task_id !== expectedPredecessorTaskId || receipt.attempt_kind !== 'ci_repair') {
+      throw new Error('The CI repair attempt was not confirmed');
+    }
     return receipt;
   });
 export const getContinuumRemediationStatus = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>

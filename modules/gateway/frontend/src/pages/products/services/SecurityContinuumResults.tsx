@@ -7,7 +7,7 @@ import { SecurityBadge, securityLocationLabel } from './SecurityPresentation';
 import { getContinuumRemediationContext, getContinuumRemediationStatus, planContinuumRemediationRescan,
   prepareContinuumRemediation, startContinuumRemediationRescan, startContinuumRemediationTask,
   verifyContinuumRemediation, uploadContinuumPatchArtifacts, mergeContinuumRemediation,
-  getContinuumRemediationAttempts, retryContinuumRemediation, continueContinuumPublication,
+  getContinuumRemediationAttempts, retryContinuumRemediation, repairContinuumCi, continueContinuumPublication,
   type SecurityResult, type SecurityRemediationReceipt, type SecurityRemediationContext, type ContinuumArtifact,
   type SecurityRemediationAttempt, type SecurityRemediationAttempts, type SecurityFinding } from '@/services/l5Services';
 
@@ -77,7 +77,8 @@ function finished(receipt: SecurityRemediationReceipt) {
   const recovery = confirmedPublicationRefRecovery(receipt);
   if ('publication_ref_recovery' in receipt && (!recovery || recovery.state === 'unknown')) return true;
   if ('publication_phase' in receipt && (!phase || (!recovery && ['unknown', 'blocked'].includes(phase.state)))) return true;
-  return (receipt.delivery_mode !== 'auto_merge' && (receipt.fixed || (receipt.state === 'pr_ready_unverified' && !receipt.auto_rescan)))
+  return (receipt.delivery_mode !== 'auto_merge' && confirmedRemediationCi(receipt)?.state === 'passed'
+      && (receipt.fixed || (receipt.state === 'pr_ready_unverified' && !receipt.auto_rescan)))
     || receipt.state === 'findings_remain' || stopped.has(receipt.state)
     || (!phase && stopped.has(receipt.task_observation?.state ?? '')) || stopped.has(receipt.candidate_run_state ?? '')
     || stopped.has(receipt.rescan_readiness?.state ?? '');
@@ -126,14 +127,14 @@ function progress(receipt: SecurityRemediationReceipt, serverManaged = false) {
   if (ci?.state === 'pending' || continuation?.stage === 'waiting_ci') return 'Waiting for required CI checks';
   if (receipt.merge?.state === 'queued') return 'Waiting in the GitHub merge queue';
   if (receipt.merge?.state === 'waiting') return 'Waiting for GitHub checks before merging';
-  if (ci?.state === 'passed') return 'CI passed; preparing automatic merge';
+  if (ci?.state === 'passed') return receipt.delivery_mode === 'auto_merge' ? 'CI passed; preparing automatic merge' : 'CI passed; pull request ready for review';
   if (amendment?.state === 'confirmed' && receipt.delivery_mode === 'auto_merge'
     && continuation?.stage === 'waiting_merge') return 'CI correction published; preparing GitHub merge checks';
   if (recovery && ['queued', 'running'].includes(recovery.state)) return 'Recovering publication of the completed repair';
   if (phase && ['queued', 'running'].includes(phase.state)) return 'Publishing the completed repair';
   if (continuation?.stage === 'waiting_validation' && !phase) return 'Waiting for repository validation';
   if (receipt.delivery_mode === 'auto_merge' && (receipt.fixed || receipt.state === 'pr_ready_unverified')) return 'Checks passed; preparing automatic merge';
-  if (receipt.state === 'pr_ready_unverified') return 'Pull request ready; security verification pending';
+  if (receipt.state === 'pr_ready_unverified') return 'Pull request created; checking CI';
   if (receipt.candidate_run_id) return 'Verification scan in progress';
   if (receipt.state === 'rescan_preparing') return 'Checking provider readiness for the verification scan';
   if (receipt.publication || receipt.task_observation?.validated_commit) return receipt.auto_rescan
@@ -144,17 +145,18 @@ function progress(receipt: SecurityRemediationReceipt, serverManaged = false) {
   return 'Repair prepared';
 }
 function pullRequestUrl(receipt: SecurityRemediationReceipt): string | undefined {
-  const value = receipt.publication?.url ?? receipt.task_observation?.publication_url;
+  const published = receipt.publication ?? receipt.repair_publication;
+  const value = published?.url ?? receipt.task_observation?.publication_url;
   if (!value) return;
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password) return;
-    if (receipt.publication?.provider === 'gitlab') {
+    if (published?.provider === 'gitlab') {
       // The server verifies the Product-owned instance and native MR identity.
       // Support managed instances with a subpath, without accepting arbitrary URLs.
-      if (!url.search && !url.hash && Number.isInteger(receipt.publication.number) && receipt.publication.number > 0
+      if (!url.search && !url.hash && Number.isInteger(published.number) && published.number > 0
         && /^\/(?:[a-zA-Z0-9_.-]+\/){2,}-\/merge_requests\/[1-9][0-9]*$/.test(url.pathname)
-        && url.pathname.endsWith(`/merge_requests/${receipt.publication.number}`)) return url.href;
+        && url.pathname.endsWith(`/merge_requests/${published.number}`)) return url.href;
     } else if (url.hostname === 'github.com' && /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/.test(url.pathname)) return url.href;
   } catch { /* Show only a recognized provider's pull/merge request URL. */ }
 }
@@ -178,7 +180,8 @@ function remediationState(receipt: SecurityRemediationReceipt, serverManaged: bo
   if (continuation && continuation.state !== 'complete' && Date.parse(continuation.expires_at) <= Date.now()) return 'Needs attention';
   if (amendment && ['prepared', 'running'].includes(amendment.state)) return 'In progress';
   if (receipt.merge?.state === 'merged') return 'Completed';
-  if (receipt.delivery_mode !== 'auto_merge' && (receipt.fixed || receipt.state === 'pr_ready_unverified' && !receipt.auto_rescan)) return 'Ready for review';
+  if (receipt.delivery_mode !== 'auto_merge' && confirmedRemediationCi(receipt)?.state === 'passed'
+    && (receipt.fixed || receipt.state === 'pr_ready_unverified' && !receipt.auto_rescan)) return 'Ready for review';
   return 'In progress';
 }
 
@@ -187,7 +190,7 @@ async function currentRepair(scope: RepairScope) {
   const originalFallback = async (historyNotFound = false) => {
     try {
       const original = await getContinuumRemediationStatus(...scope);
-      return { receipt: { ...original, retry_allowed: false, retry_blocker: null },
+      return { receipt: { ...original, retry_allowed: false, retry_blocker: null, ci_repair_available: false },
         attempts: [] as SecurityRemediationAttempt[], historyConfirmed: false };
     } catch (error) {
       // Both native reads must report absence before a new repair is offered.
@@ -218,7 +221,7 @@ async function currentRepair(scope: RepairScope) {
       : await getContinuumRemediationStatus(...scope);
     if ((receipt.attempt_id ?? null) !== history.current_attempt_id) throw new Error('The repair attempt changed');
     const current = history.attempts.find(attempt => attempt.attempt_id === history.current_attempt_id);
-    return { receipt: { ...receipt, retry_allowed: current?.retry_allowed === true, retry_blocker: current?.retry_blocker ?? null },
+    return { receipt: { ...receipt, retry_allowed: current?.retry_allowed === true, retry_blocker: current?.retry_blocker ?? null, ci_repair_available: current?.ci_repair_available === true },
       attempts: history.attempts, historyConfirmed: true };
   } catch (error) {
     if (history.current_attempt_id) return originalFallback();
@@ -234,7 +237,7 @@ function RepairHistory({ attempts, currentAttemptId }: { attempts: SecurityRemed
   return <details aria-label="Repair attempt history">
     <summary>Earlier repair attempts</summary>
     <ol>{earlier.map(attempt => <li key={attempt.attempt_id ?? 'original'}>
-      <p>Attempt {attempt.attempt_number}: {attempt.state.replace(/_/g, ' ')}.</p>
+      <p>Attempt {attempt.attempt_number}{attempt.attempt_kind === 'ci_repair' ? ' (CI repair)' : ''}: {attempt.state.replace(/_/g, ' ')}.</p>
       {attempt.error && <p>{attempt.error.message} ({attempt.error.code})</p>}
       {attempt.task_id && <>
         <button type="button" aria-expanded={openTask === attempt.task_id}
@@ -289,9 +292,9 @@ function Patch({ productId, projectId, result, artifact, patches, findings, prod
   const publicationAmendment = receipt && confirmedPublicationAmendment(receipt);
   const currentMerge = receipt && (!hasPublicationAmendment(receipt) || publicationAmendment?.state === 'confirmed') ? receipt.merge : undefined;
   const canRecoverPublicationRef = Boolean(receipt && !hasPublicationAmendment(receipt) && publicationRefRecoveryAvailable(receipt));
-  const canRecheckCi = Boolean(receipt && deliveryMode === 'auto_merge' && currentMerge?.state === 'blocked'
+  const canRecheckCi = Boolean(receipt && (deliveryMode === 'pull_request' || currentMerge?.state === 'blocked')
     && confirmedRemediationCi(receipt)?.state === 'blocked');
-  const canContinueMerge = Boolean(receipt && (!hasPublicationAmendment(receipt) || canRecheckCi)
+  const canContinueMerge = Boolean(receipt && deliveryMode === 'auto_merge' && (!hasPublicationAmendment(receipt) || canRecheckCi)
     && (!('ci' in receipt) || confirmedRemediationCi(receipt)?.state === 'passed' || canRecheckCi));
 
   const hasReceipt = Boolean(receipt);
@@ -433,13 +436,17 @@ function Patch({ productId, projectId, result, artifact, patches, findings, prod
       }
     } finally { action.current = false; if (alive.current) setBusy(false); }
   }
-  async function retry() {
-    if (action.current || !ready || receipt?.retry_allowed !== true || !receipt.task_id || hasPublicationAmendment(receipt)) return;
+  async function retry(ciRepair = false) {
+    if (action.current || !ready || !receipt?.task_id || hasPublicationAmendment(receipt)
+      || (ciRepair ? receipt.ci_repair_available !== true || !receipt.publication : receipt.retry_allowed !== true)) return;
     action.current = true; setBusy(true); setError(''); setWatching(false);
     const predecessor = receipt;
     try {
-      const saved = await retryContinuumRemediation(...scope, predecessor.task_id!,
-        'Continue the repair with a task board using the retained scan evidence.');
+      const saved = ciRepair
+        ? await repairContinuumCi(...scope, predecessor.task_id!, predecessor.publication!.head_revision,
+          'Reproduce and correct the failed repository CI, preserving the existing fixes, findings and all required checks.')
+        : await retryContinuumRemediation(...scope, predecessor.task_id!,
+          'Continue the repair with a task board using the retained scan evidence.');
       if (!alive.current) return;
       setAttempts(previous => {
         if (previous.some(item => item.attempt_id === (predecessor.attempt_id ?? null))) return previous;
@@ -467,7 +474,7 @@ function Patch({ productId, projectId, result, artifact, patches, findings, prod
       setReceipt(saved); setAttempts(history);
       setReady(true);
       setSelectedIds(saved.patch_artifact_ids ?? [artifact.artifactId]);
-      if (finished(saved)) setWatching(false);
+      setWatching(!finished(saved));
     } catch {
       if (alive.current) {
         setReady(false);
@@ -490,6 +497,7 @@ function Patch({ productId, projectId, result, artifact, patches, findings, prod
   const criteria = receipt ? receipt.task_request.acceptance_criteria as string[] | undefined : context?.acceptance_criteria;
   const constraints = receipt ? receipt.review_constraints ?? [] : context?.review_constraints;
   const prUrl = receipt && pullRequestUrl(receipt);
+  const published = receipt?.publication ?? receipt?.repair_publication;
   const target = receipt ? receipt.continuum_target_detail : context?.continuum_target_detail;
   const repairChoices = <>
     {!loading && <p>Delivery: {deliveryMode === 'auto_merge' ? 'Automatically merge this Task’s pull request after CI passes.' : 'Create a PR for review.'}</p>}
@@ -515,7 +523,11 @@ function Patch({ productId, projectId, result, artifact, patches, findings, prod
       : 'Other repair history could not be confirmed. Refresh findings before starting a new repair.'}</p>}
     {receipt && <div>
       <p role="status">{progress(receipt, serverManaged)}</p>
-      {prUrl ? <div className="security-remediation-link"><a href={prUrl} target="_blank" rel="noopener noreferrer">Open {receipt.publication?.provider === 'gitlab' ? 'merge request' : 'pull request'}{receipt.publication?.number ? ` ${receipt.publication.provider === 'gitlab' ? '!' : '#'}${receipt.publication.number}` : ''}<span aria-hidden="true"> ↗</span></a>
+      {receipt.attempt_kind === 'ci_repair' && <p>{receipt.task_observation?.state === 'completed'
+        ? 'CI repair completed for the existing PR/MR. Current CI status is shown below.'
+        : 'CI repair: ADP is continuing the saved fixes for the existing PR/MR. Fresh validation is required.'}</p>}
+      {receipt.ci_repair_available && <button type="button" disabled={busy || !ready} onClick={() => void retry(true)}>Repair CI with ADP</button>}
+      {prUrl ? <div className="security-remediation-link"><a href={prUrl} target="_blank" rel="noopener noreferrer">Open {published?.provider === 'gitlab' ? 'merge request' : 'pull request'}{published?.number ? ` ${published.provider === 'gitlab' ? '!' : '#'}${published.number}` : ''}<span aria-hidden="true"> ↗</span></a>
         <span>{currentMerge?.state === 'merged' ? 'Merged' : confirmedRemediationCi(receipt)?.state === 'blocked' ? 'Created · CI needs attention' : 'Created'}</span></div>
         : <p className="product-muted">{receipt.publication ? 'PR/MR link could not be confirmed.' : 'A PR/MR has not been confirmed yet.'}</p>}
       <dl className="security-remediation-stages" aria-label="Remediation stages">
@@ -577,7 +589,7 @@ function Patch({ productId, projectId, result, artifact, patches, findings, prod
         : 'Repository checks passed. No verification rescan was requested; the vulnerabilities remain unverified.'}</p>}
       {currentMerge?.reason_codes.length ? <p>Merge: {currentMerge.reason_codes.map(reason => reason.replace(/_/g, ' ')).join(', ')}.</p> : null}
       {canRecheckCi && <button type="button" disabled={busy || !ready || (serverManaged && !continuation)}
-        onClick={() => void continueMerge()}>Recheck CI</button>}
+        onClick={() => void (deliveryMode === 'pull_request' ? refresh() : continueMerge())}>Recheck CI</button>}
       {canContinueMerge && !canRecheckCi && receipt.merge && ['blocked', 'outcome_unknown'].includes(receipt.merge.state) && <button type="button" disabled={busy || !ready || (serverManaged && !continuation)}
         onClick={() => void continueMerge()}>{receipt.merge.state === 'outcome_unknown' ? 'Reconcile merge outcome' : 'Continue automatic merge'}</button>}
       {currentMerge?.state === 'merged' && currentMerge.merge_commit && <p>Merged commit: {currentMerge.merge_commit}. Deployment status is tracked separately.</p>}

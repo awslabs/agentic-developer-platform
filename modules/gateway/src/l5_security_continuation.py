@@ -425,7 +425,21 @@ async def advance(backend, job):
             receipt = await rescan(backend, *args, **selector)
             return "waiting", "waiting_scan", None
         if receipt.get("delivery_mode") != "auto_merge":
-            return "complete", "complete", None
+            ci = receipt.get("ci") or {}
+            if ci.get("head_revision") != (receipt.get("publication") or {}).get("head_revision") or ci.get("state") not in {
+                "passed",
+                "pending",
+                "blocked",
+            }:
+                return "blocked", "waiting_ci", "remediation_ci_unconfirmed"
+            if ci["state"] == "passed":
+                return "complete", "complete", None
+            if aware(job.expires_at) <= datetime.now(UTC):
+                return "blocked", "waiting_ci", "remediation_continuation_expired"
+            # CI may be rerun by the repository owner. Keep observing this same
+            # head within the existing deadline; do not retry any provider job,
+            # repair Task, scan or publication. Failed CI remains visible.
+            return "waiting", "waiting_ci", next(iter(ci.get("reason_codes") or []), None)
         amendment = receipt.get("publication_amendment")
         if amendment and amendment.get("state") != "confirmed":
             # Finish the retained H scan first. A prepared or uncertain append

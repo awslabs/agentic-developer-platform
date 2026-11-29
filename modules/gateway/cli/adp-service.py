@@ -99,22 +99,25 @@ def parser():
     command(publication, "show", target="publication_id")
     command(publication, "retry", target="publication_id", input_file=True, key=True)
     remediation = groups.add_parser("remediation").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
-    for name in ("prepare", "start", "verify", "context", "status", "resume", "wait", "merge", "attempts", "retry", "replan"):
-        command(remediation, name, target="result_id", key=name in {"retry", "replan"})
+    for name in ("prepare", "start", "verify", "context", "status", "resume", "wait", "merge", "attempts", "retry", "replan", "ci-repair"):
+        command(remediation, name, target="result_id", key=name in {"retry", "replan", "ci-repair"})
         leaf = remediation.choices[name]
         leaf.add_argument("--artifact-id", required=True)
-        if name not in {"context", "attempts", "retry", "replan"}:
+        if name not in {"context", "attempts", "retry", "replan", "ci-repair"}:
             leaf.add_argument("--attempt-id", help="Select a linked repair attempt; omitted selects the original repair")
         if name == "replan":
             leaf.add_argument("--input", required=True, help="Owner-authorized scope amendment JSON")
-        if name == "retry":
-            leaf.add_argument("--expected-task-id", required=True, help="Failed predecessor Task to replace with a linked attempt")
-            leaf.add_argument("--reason", default="Retry repair with the retained findings and scope.")
+        if name == "ci-repair":
+            leaf.add_argument("--expected-head", required=True, help="Current failed CI revision on the existing PR/MR")
+        if name in {"retry", "ci-repair"}:
+            leaf.add_argument("--expected-task-id", required=True, help="Predecessor Task for the linked attempt")
+            leaf.add_argument("--reason", default=("Reproduce and correct the failed repository CI while retaining fixes and required checks."
+                                                  if name == "ci-repair" else "Retry repair with the retained findings and scope."))
         if name in {"prepare", "start", "verify"}:
             leaf.add_argument("--input", help="Optional advanced request JSON; saved Product settings are used when omitted")
         if name in {"prepare", "start"}:
             leaf.add_argument("--include-patch", action="append", default=[], help="Include another patch from the same scan")
-        if name in {"start", "resume", "wait", "retry", "replan"}:
+        if name in {"start", "resume", "wait", "retry", "replan", "ci-repair"}:
             leaf.add_argument("--wait-seconds", type=int, required=name == "wait",
                               help="Watch for up to 3600 seconds; defaults to 3600 with saved settings, 0 with --input")
             leaf.add_argument("--poll-seconds", type=int, default=5)
@@ -410,7 +413,8 @@ def remediation_continuation(receipt):
         if (not isinstance(value, dict) or value.get("schema") != "continuum-continuation/v1" or value.get("mode") != "server"
                 or not isinstance(value.get("operation_id"), str) or not value["operation_id"]
                 or value.get("state") not in {"queued", "running", "waiting", "unknown", "blocked", "complete"}
-                or value.get("stage") not in {"waiting_task", "waiting_validation", "waiting_publication", "waiting_scan", "waiting_ci", "waiting_merge", "complete"}
+                or value.get("stage") not in {
+                    "waiting_task", "waiting_validation", "waiting_publication", "waiting_scan", "waiting_ci", "waiting_merge", "complete"}
                 or "reason_code" not in value or value["reason_code"] is not None and not isinstance(value["reason_code"], str)):
             raise ValueError()
         for field in ("updated_at", "expires_at", "retry_at"):
@@ -888,7 +892,7 @@ def execute(args, client):
                 raise common.CliError("Linked replan was not confirmed. Reuse the same request and idempotency key.", "invalid_response", 5)
             client.select(saved["attempt_id"])
             return start_remediation(args, client, path, saved=saved)
-        if args.verb == "retry":
+        if args.verb in {"retry", "ci-repair"}:
             validate_remediation_wait(args)
             if not re.fullmatch(r"tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", args.expected_task_id):
                 raise common.CliError("Expected predecessor must be a Task ID.", "validation_error", 2)
@@ -896,8 +900,14 @@ def execute(args, client):
                 raise common.CliError("Retry reason must contain 1–1000 characters.", "validation_error", 2)
             if hasattr(client, "last_etag"):
                 common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
-            saved = client.request("POST", path + "/retry", {"expected_predecessor_task_id": args.expected_task_id, "reason": args.reason},
-                                   extra_headers=headers(args))
+            body = {"expected_predecessor_task_id": args.expected_task_id, "reason": args.reason}
+            if args.verb == "ci-repair":
+                if not re.fullmatch(r"[a-f0-9]{40}", args.expected_head):
+                    raise common.CliError("Expected head must be an immutable commit.", "validation_error", 2)
+                body["expected_head_revision"] = args.expected_head
+            saved = client.request("POST", path + "/" + args.verb, body, extra_headers=headers(args))
+            if args.verb == "ci-repair" and (not isinstance(saved, dict) or saved.get("attempt_kind") != "ci_repair"):
+                raise common.CliError("CI repair was not confirmed. Reuse the same request and idempotency key.", "invalid_response", 5)
             if not isinstance(saved, dict) or saved.get("predecessor_task_id") != args.expected_task_id or not saved.get("attempt_id"):
                 raise common.CliError("Linked retry was not confirmed. Reuse the same request and idempotency key.", "invalid_response", 5)
             client.select(saved["attempt_id"])

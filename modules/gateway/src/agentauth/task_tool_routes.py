@@ -119,6 +119,8 @@ def authorize_tool(repo, policies, identity, tool, *, cleanup=False, env=None):
     snapshot["version"] = int(task["version"])
     if not cleanup and "repository_binding" in grant:
         snapshot["repository_binding"] = grant["repository_binding"]
+    if not cleanup and "publication_target" in grant:
+        snapshot["publication_target"] = grant["publication_target"]
     return {
         "schema_version": "1.0",
         "identity": {

@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from src.agentauth.github_operation_service import installation_token
 from src.agentauth.github_operations import OperationRefusedError
 from src.agentauth.github_provider import GitHubProvider, ProviderUnavailableError
-from src.agentauth.task_repository_publication import task_publication_branch
+from src.agentauth.task_publication_target import observed_branch
 from src.agentauth.task_repository_source import SourceAssignment, authorize_source_connection
 from src.orchestration.merge_evidence import READ_PERMISSIONS, EvidenceUnavailableError, GitHubMergeObserver, evaluate_observation
 
@@ -96,7 +96,10 @@ async def advance(
             token=token,
             client=client,
             assignment=SourceAssignment(
-                binding["repository"], int(binding["repository_id"]), task_publication_branch(plan["task_id"], phase), binding["base_branch"]
+                binding["repository"],
+                int(binding["repository_id"]),
+                observed_branch(plan["task_id"], publication, plan["repository"], phase),
+                binding["base_branch"],
             ),
         ) as provider:
             path = f"/repos/{binding['repository']}/pulls/{number}"

@@ -977,6 +977,10 @@ def schemas():
         "expected_predecessor_task_id": {"type": "string", "pattern": r"^tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
         "reason": patterned_text(r"\S", 1000),
     })
+    definitions["ContinuumCiRepairInput"] = obj({
+        **definitions["ContinuumRemediationRetryInput"]["properties"],
+        "expected_head_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    })
     definitions["ContinuumPreparedIntentInput"] = obj({
         "expected_receipt_sha256": ref("Hash"), "expected_task_request_sha256": ref("Hash"),
         "reason": patterned_text(r"\S", 1000), "auto_rescan": {"type": "boolean"},
@@ -1014,8 +1018,9 @@ def schemas():
         "attempt_id": {"type": ["string", "null"], "format": "uuid"}, "attempt_number": {"type": "integer", "minimum": 1, "maximum": 32},
         "predecessor_task_id": {"type": ["string", "null"], "maxLength": 255}, "task_id": text(255), "state": text(64),
         "error": ref("ContinuumRetryBlocker"), "created_at": {"type": "string", "format": "date-time"},
+        "attempt_kind": enum("original", "retry", "replan", "ci_repair"), "ci_repair_available": {"type": "boolean"},
         "retry_allowed": {"type": "boolean"}, "retry_blocker": {"oneOf": [ref("ContinuumRetryBlocker"), {"type": "null"}]},
-    }, optional=("task_id", "error", "created_at"))
+    }, optional=("task_id", "error", "created_at", "attempt_kind", "ci_repair_available"))
     definitions["ContinuumRemediationAttempts"] = obj({
         "current_attempt_id": {"type": ["string", "null"], "format": "uuid"}, "attempts": array(ref("ContinuumRemediationAttempt"), 32),
     })
@@ -1062,11 +1067,19 @@ def schemas():
         "delivery_mode": enum("pull_request", "auto_merge"), "merge": ref("ContinuumMergeReceipt"),
         "candidate_run_id": ref("Id"), "candidate_run_state": text(64),
         "rescan_plan": ref("ContinuumRemediationRescanPlan"), "rescan_readiness": ref("ContinuumRemediationReadiness"),
-        "attempt_kind": enum("retry", "replan"), "scope_amendment_sha256": ref("Hash"),
+        "attempt_kind": enum("retry", "replan", "ci_repair"), "scope_amendment_sha256": ref("Hash"),
         "attempt_id": {"type": ["string", "null"], "format": "uuid"}, "attempt_number": {"type": "integer", "minimum": 1, "maximum": 32},
         "predecessor_task_id": {"type": ["string", "null"], "maxLength": 255},
     }, optional=("ci", "prepared_intent", "prepared_intent_correction", "continuation", "task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge", "attempt_id", "attempt_number", "predecessor_task_id", "attempt_kind", "scope_amendment_sha256"))
+    definitions["ContinuumRemediationPublication"]["properties"]["repair_target"] = {
+        "type": "object", "description": "Protected publication evidence."}
     definitions["ContinuumRemediationReceipt"]["properties"]["continuum_target_detail"] = ref("ContinuumTargetDetail")
+    definitions["ContinuumRemediationReceipt"]["properties"].update({
+        "repair_publication": obj({"provider": enum("github", "gitlab"), "url": text(2048),
+            "number": {"type": "integer", "minimum": 1}, "branch": text(255)}),
+        "historical": {"const": True}, "superseded_by_attempt_id": {"type": "string", "format": "uuid"},
+        "retained_checkpoint": {"type": "object"},
+    })
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
         "if": {"required": ["merge"]},
         "then": {"required": ["delivery_mode", "publication", "task_id"],
@@ -1134,6 +1147,7 @@ OPERATIONS = [
     ("revisePreparedContinuumIntent", "post", "/results/{result_id}/continuum-patches/{artifact_id}/prepared-intent", "ContinuumPreparedIntentInput", "ContinuumRemediationReceipt", "receipt", "-", "Revise prepared intent and retire the original Task key"),
     ("getContinuumRemediationAttempts", "get", "/results/{result_id}/continuum-patches/{artifact_id}/attempts", None, "ContinuumRemediationAttempts", "read", "remediation attempts", "Read linked repair history and native retry eligibility without starting work"),
     ("retryContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/retry", "ContinuumRemediationRetryInput", "ContinuumRemediationReceipt", "receipt", "remediation retry", "Prepare one linked successor from the original sealed evidence after proven native cleanup"),
+    ("repairContinuumCi", "post", "/results/{result_id}/continuum-patches/{artifact_id}/ci-repair", "ContinuumCiRepairInput", "ContinuumRemediationReceipt", "receipt", "remediation ci-repair", "Prepare one CI correction for the existing validated PR or MR with fresh checks and unchanged findings"),
     ("replanContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/replan", "ContinuumRemediationReplanInput", "ContinuumRemediationReceipt", "receipt", "remediation replan", "Prepare one owner-authorized scope amendment preserving original evidence, checks and scan allowance"),
     ("prepareContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan-plan", "Freeze one rescan of the validated published revision without starting native work"),
     ("startContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-start", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan", "Advance the authorized single rescan workflow; may incur paid provider work"),
@@ -1494,7 +1508,7 @@ def artifacts():
     matrix = [["operation_id", "method", "path", "input", "output", "effect", "UI", "CLI (adp service)", "MCP"]]
     prefix = "/v1/products/{product_id}/projects/{project_id}/services/{service_id}"
     for name, method, suffix, request, response, effect, cli, ui in OPERATIONS:
-        key_schema = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"} if name in {"retryContinuumRemediation", "replanContinuumRemediation", "revisePreparedContinuumIntent", "prepareContinuumTarget"} else text(255)
+        key_schema = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"} if name in {"retryContinuumRemediation", "replanContinuumRemediation", "repairContinuumCi", "revisePreparedContinuumIntent", "prepareContinuumTarget"} else text(255)
         path = prefix.rsplit("/", 1)[0] if name == "listServices" else prefix + suffix
         if name in {"listContinuumBranches", "prepareContinuumTarget"}:
             path = path.replace("{service_id}", "security")
@@ -1520,7 +1534,7 @@ def artifacts():
         status = "202" if effect in {"mutate", "binding"} else "200"
         operation = {"operationId": name, "summary": ui, "parameters": parameters, "x-effect": effect,
                      "responses": {status: {"description": "Durable accepted intent" if status == "202" else "Authorized result", "headers": {"ETag": {"schema": schema["$defs"]["ETag"], "description": "Opaque strong token copied verbatim into MCP etag. Required for Configuration, Binding, Triage and TriageList; triage history uses the current triage head, including its empty initial state."}}, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{response}"}}}}}}
-        if name in {"reconcileDevopsFindings", "getResultPublicationStatus", "listContinuumBranches", "prepareContinuumTarget"} or "ContinuumRemediation" in name:
+        if name in {"reconcileDevopsFindings", "getResultPublicationStatus", "listContinuumBranches", "prepareContinuumTarget", "repairContinuumCi"} or "ContinuumRemediation" in name:
             operation["responses"][status].pop("headers")
         if name == "saveConfiguration":
             operation["responses"]["201"] = operation["responses"]["200"]

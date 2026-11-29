@@ -95,6 +95,7 @@ def has_effect_intent(receipt):
         receipt.get(key) is not None
         for key in (
             "publication",
+            "publication_target",
             "publication_phase",
             "rescan_plan",
             "rescan_workflow",
@@ -242,6 +243,8 @@ def retry_material(receipt):
             request["instructions"] = task_instructions(receipt["auto_rescan"])
         from l5_services.continuum_replan import instructions
         instructions(request)
+        from l5_services.continuum_ci_repair import instructions as ci_instructions
+        ci_instructions(request)
         return request, patches, context
     except (KeyError, ValueError, TypeError):
         raise conflict("remediation_original_evidence_unconfirmed") from None
@@ -486,6 +489,15 @@ async def history(store, result_id, artifact_id):
                     if getattr(row, "created_at", None)
                     else {}
                 ),
+                "attempt_kind": receipt.get("attempt_kind", "original"),
+                "ci_repair_available": (row is (rows[-1] if rows else root)
+                    and not any(child.receipt.get("attempt_kind") == "ci_repair" for child in rows)
+                    and observation.get("state") == "completed" and receipt.get("auto_rescan") is False
+                    and bool(receipt.get("publication")) and not receipt.get("publication_phase")
+                    and not receipt.get("publication_amendment") and not (row.receipt.get("merge_workflow") or {}).get("attempted")
+                    and (receipt.get("ci") or {}).get("head_revision") == (receipt.get("publication") or {}).get("head_revision")
+                    and (receipt.get("ci") or {}).get("state") == "blocked"
+                    and "required_check_failed" in (receipt.get("ci") or {}).get("reason_codes", [])),
                 "retry_allowed": proof.get("allowed") is True,
                 "retry_blocker": proof.get("blocker"),
             }

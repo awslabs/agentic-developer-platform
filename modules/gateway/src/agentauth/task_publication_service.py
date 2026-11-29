@@ -25,7 +25,7 @@ from src.agentauth.task_publication_background import (
 )
 from src.agentauth.task_publication_diagnostics import failure_diagnostic
 from src.agentauth.task_repository_policy import TaskValidationCheck
-from src.agentauth.task_repository_publication import TaskChangeManifest, publication_url, task_publication_branch
+from src.agentauth.task_repository_publication import TaskChangeManifest, publication_url
 from src.agentauth.task_repository_scope import selected
 from src.tasks.records import payload_digest, task_ops_partition, task_partition
 from src.tasks.store import TaskStoreError, _serialize
@@ -105,6 +105,10 @@ class TaskPublicationService:
             "title": title,
             "body": body,
         }
+        if task.get("publication_target") is not None:
+            from src.agentauth.task_publication_target import validate_target
+
+            binding["publication_target"] = validate_target(task["publication_target"])
         return manifest.model_dump(), binding, payload_digest(binding)
 
     def fences(self, identity, task):
@@ -287,6 +291,8 @@ class TaskPublicationService:
             task = await run_in_threadpool(self.current, identity)
             if task["repository_binding"] != binding["repository_binding"]:
                 raise TaskStoreError("Task publication repository changed")
+            if task.get("publication_target") != binding.get("publication_target"):
+                raise TaskStoreError("Task publication destination changed")
 
         await reauthorize()
         result = await self.publisher(
@@ -297,6 +303,7 @@ class TaskPublicationService:
             title=binding["title"],
             body=binding["body"],
             reauthorize=reauthorize,
+            **({"repair_target": binding["publication_target"]} if binding.get("publication_target") else {}),
         )
         # Publication adapter is trusted, but malformed/misbound receipts must not
         # become durable completion evidence.
@@ -311,11 +318,15 @@ class TaskPublicationService:
             "state": "open",
             "draft": False,
         }
+        from src.agentauth.task_publication_target import publication_branch
+
         if (
             not isinstance(result, dict)
             or any(result.get(k) != v for k, v in expected.items())
             or not re.fullmatch(r"[a-f0-9]{40}", str(result.get("provider_head", "")))
-            or result.get("branch") != task_publication_branch(identity.task_id)
+            or result.get("branch") != publication_branch(identity.task_id, binding.get("publication_target"))
+            or result.get("repair_target") != binding.get("publication_target")
+            or (binding.get("publication_target") is not None and result.get("number") != binding["publication_target"]["publication"]["number"])
             or type(result.get("number")) is not int
             or result["number"] < 1
             or result.get("url") != publication_url(binding["repository_binding"]["binding"], result["number"])

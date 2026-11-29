@@ -254,7 +254,7 @@ class TaskGitHubPublication(GitHubProvider):
 
 
 async def publish_task_change(
-    *, db, tenant, task_id, frozen, manifest, title, body, reauthorize, provider_client=None, publication_operation_id=None
+    *, db, tenant, task_id, frozen, manifest, title, body, reauthorize, provider_client=None, publication_operation_id=None, repair_target=None
 ):
     validate_frozen_repository(frozen)
     binding = frozen["binding"]
@@ -266,6 +266,23 @@ async def publish_task_change(
         proposal.source_revision != binding["source_revision"] or any(not selected(change.path, binding["path_prefixes"]) for change in changes)
     ):
         raise OperationRefusedError("Task change exceeds its enrolled source scope")
+
+    if repair_target is not None:
+        from src.agentauth.task_repository_repair import publish
+
+        if publication_operation_id is not None:
+            raise OperationRefusedError("CI repair cannot reuse a publication phase")
+        return await publish(
+            db=db,
+            tenant=tenant,
+            task_id=task_id,
+            frozen=frozen,
+            manifest=proposal,
+            title=title,
+            reauthorize=reauthorize,
+            target=repair_target,
+            provider_client=provider_client,
+        )
 
     if binding["provider"] == "gitlab":
         from src.agentauth.task_gitlab_publication import publish
@@ -322,6 +339,14 @@ async def observe_task_change(*, db, tenant, task_id, frozen, receipt, reauthori
     """Fresh read-only completion observation, using no content-write credential."""
     validate_frozen_repository(frozen)
     binding = frozen["binding"]
+    if receipt.get("repair_target") is not None:
+        from src.agentauth.task_repository_repair import observe
+
+        if publication_operation_id is not None or receipt.get("publication_operation_id") is not None:
+            raise OperationRefusedError("CI repair cannot reuse a publication phase")
+        return await observe(
+            db=db, tenant=tenant, task_id=task_id, frozen=frozen, receipt=receipt, reauthorize=reauthorize, provider_client=provider_client
+        )
     if binding["provider"] == "gitlab":
         from src.agentauth.task_gitlab_publication import observe
 

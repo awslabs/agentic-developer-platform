@@ -29,7 +29,7 @@ class AttemptClient(Client):
 
     def request(self, method, path, body=None, **kwargs):
         parsed = urlsplit(path)
-        if parsed.path in {BASE + "/retry", BASE + "/replan"}:
+        if parsed.path in {BASE + "/retry", BASE + "/replan", BASE + "/ci-repair"}:
             assert not parsed.query
             self.calls.append((method, path, body, kwargs))
             return self.prepared
@@ -214,3 +214,22 @@ def test_replan_uses_returned_immutable_successor_for_one_task(tmp_path):
     submissions = [call for call in client.calls if call[1] == "/v1/tasks"]
     assert len(submissions) == 1 and submissions[0][2] == REVIEW["task_request"]
     assert result["detail"]["attempt_id"] == ATTEMPT
+
+
+def test_ci_repair_keeps_existing_request_target_and_runs_normal_task_upload():
+    client = AttemptClient(prepared={**REVIEW, "auto_rescan": False, "attempt_kind": "ci_repair"})
+    result = run(client, "ci-repair", *FLAGS, "--expected-head", "b" * 40)
+    assert result["status"] == "accepted"
+    method, path, body, kwargs = client.calls[0]
+    assert method == "POST" and path == BASE + "/ci-repair"
+    assert body["expected_predecessor_task_id"] == PREDECESSOR and body["expected_head_revision"] == "b" * 40
+    assert kwargs["extra_headers"]["Idempotency-Key"] == "retained-retry-key"
+    assert sum(path == "/v1/tasks" for _, path, _, _ in client.calls) == 1
+    assert not any(urlsplit(path).path.endswith(("/rescan-start", "/merge", "/retry")) for _, path, _, _ in client.calls)
+
+
+def test_ci_repair_rejects_wrong_kind_before_task_or_artifact_upload():
+    client = AttemptClient()
+    with pytest.raises(service.common.CliError):
+        run(client, "ci-repair", *FLAGS, "--expected-head", "b" * 40)
+    assert len(client.calls) == 1

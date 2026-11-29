@@ -85,3 +85,21 @@ async def test_existing_merge_is_read_back_without_another_write(remote, plan):
     result = await advance(remote, plan)
     assert result["state"] == "merged" and result["merge_commit"] == MERGE
     assert all(r.method == "GET" for r in remote.requests)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_ci_repair_keeps_original_mr_and_checks(remote, plan, failed):
+    from tests.agentauth.test_task_repository_ci_repair import CHILD, repaired_publication
+
+    plan["publication"] = repaired_publication(plan["repository"], TASK, plan["publication"])
+    plan["task_id"] = CHILD
+    if failed:
+        remote.jobs[0]["status"] = "failed"
+    result = await advance(remote, plan)
+    writes = [r for r in remote.requests if r.method == "PUT"]
+    assert len(writes) == (0 if failed else 1)
+    if not failed:
+        assert json.loads(writes[0].content)["sha"] == HEAD
+        assert result["ci"]["state"] == "passed"
+    else:
+        assert result["state"] == "blocked"

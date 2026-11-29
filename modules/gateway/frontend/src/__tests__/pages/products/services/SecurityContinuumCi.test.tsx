@@ -11,7 +11,7 @@ vi.mock('@/services/l5Services', () => ({
   getContinuumRemediationContext: vi.fn(), getContinuumRemediationStatus: vi.fn(), getContinuumRemediationAttempts: vi.fn(),
   prepareContinuumRemediation: vi.fn(), uploadContinuumPatchArtifacts: vi.fn(), startContinuumRemediationTask: vi.fn(),
   verifyContinuumRemediation: vi.fn(), planContinuumRemediationRescan: vi.fn(), startContinuumRemediationRescan: vi.fn(),
-  mergeContinuumRemediation: vi.fn(), retryContinuumRemediation: vi.fn(), continueContinuumPublication: vi.fn(),
+  mergeContinuumRemediation: vi.fn(), retryContinuumRemediation: vi.fn(), repairContinuumCi: vi.fn(), continueContinuumPublication: vi.fn(),
 }));
 
 const head = 'b'.repeat(40);
@@ -54,6 +54,37 @@ beforeEach(() => {
     acceptance_criteria: ['validation passes'], patch_artifact_ids: ['patch'], review_constraints: [], validation_checks: [] });
 });
 afterEach(() => vi.useRealTimers());
+
+it('keeps PR-only delivery in progress until current-head CI passes and never requests merge', async () => {
+  const saved: SecurityRemediationReceipt = { ...receipt(), delivery_mode: 'pull_request' };
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  vi.useFakeTimers();
+  await act(async () => { mount(); });
+  expect(screen.queryByText('Ready for review')).not.toBeInTheDocument();
+  expect(revealDetails(screen.getByText('Waiting for required CI checks'))).toBeVisible();
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved,
+    ci: { state: 'passed', head_revision: head, reason_codes: [] },
+    continuation: { ...saved.continuation!, state: 'complete', stage: 'complete' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(screen.getByText('Ready for review')).toBeVisible();
+  expect(revealDetails(screen.getByText('CI passed; pull request ready for review'))).toBeVisible();
+  expectNoMutations();
+});
+
+it('rechecks failed CI in PR-only mode with ordinary reads, retaining the Task and MR', async () => {
+  const saved: SecurityRemediationReceipt = { ...receipt(), delivery_mode: 'pull_request',
+    ci: { state: 'blocked', head_revision: head, reason_codes: ['failing_checks'] },
+    continuation: { ...receipt().continuation!, state: 'complete', stage: 'complete' } };
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  mount();
+  expect(revealDetails(await screen.findByText('CI failed or blocked; pull request remains open'))).toBeVisible();
+  expect(screen.queryByText('Ready for review')).not.toBeInTheDocument();
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved,
+    ci: { state: 'passed', head_revision: head, reason_codes: [] } });
+  fireEvent.click(screen.getByRole('button', { name: 'Recheck CI' }));
+  expect(await screen.findByText('Ready for review')).toBeVisible();
+  expectNoMutations();
+});
 
 it('keeps one repair Task and its periodic updates while CI gates automatic merge', async () => {
   mount();
@@ -124,4 +155,33 @@ it.each([false, true])('rejects CI for an earlier PR revision, amended=%s', asyn
   expect(revealDetails(await screen.findByText('CI status needs confirmation'))).toBeVisible();
   expect(screen.queryByText('Required CI checks passed for the current PR revision.')).not.toBeInTheDocument();
   expectNoMutations();
+});
+
+
+it('offers one CI repair through ordinary Task handoff and retains the existing MR', async () => {
+  const saved: SecurityRemediationReceipt = { ...receipt(), delivery_mode: 'pull_request',
+    ci: { state: 'blocked', head_revision: head, reason_codes: ['required_check_failed'] } };
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: null, attempts: [{
+    attempt_id: null, attempt_number: 1, predecessor_task_id: null, task_id: saved.task_id, state: saved.state,
+    retry_allowed: false, retry_blocker: null, ci_repair_available: true }] });
+  const child: SecurityRemediationReceipt = { state: 'reviewed', fixed: false, attempt_kind: 'ci_repair',
+    attempt_id: 'ci-repair-attempt', predecessor_task_id: saved.task_id, auto_rescan: false, delivery_mode: 'pull_request',
+    idempotency_key: 'ci-repair-task-key', task_request: { acceptance_criteria: ['frozen checks pass'] },
+    repair_publication: saved.publication };
+  vi.mocked(api.repairContinuumCi).mockResolvedValue(child);
+  vi.mocked(api.uploadContinuumPatchArtifacts).mockResolvedValue(child);
+  vi.mocked(api.startContinuumRemediationTask).mockResolvedValue({ task_id: 'ci-repair-task' });
+  vi.mocked(api.verifyContinuumRemediation).mockResolvedValue({ ...child, state: 'task_pending', task_id: 'ci-repair-task',
+    task_observation: { state: 'running' }, continuation: { ...saved.continuation!, state: 'waiting', stage: 'waiting_task' } });
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: 'Repair CI with ADP' }));
+  await waitFor(() => expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1));
+  expect(api.repairContinuumCi).toHaveBeenCalledWith('product', 'project', 'result', 'patch', 'developer-task', head, expect.any(String));
+  expect(await screen.findByText(/CI repair: ADP is continuing/)).toBeVisible();
+  expect(screen.getByRole('link', { name: /Open pull request/ })).toHaveAttribute('href', saved.publication!.url);
+  expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).toHaveBeenCalledWith(child);
 });

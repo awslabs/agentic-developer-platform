@@ -49,6 +49,10 @@ async def continuation(pg_url, monkeypatch):  # noqa: F811
     observation = {"state": "running"}
     owner = AsyncMock(return_value=(SimpleNamespace(configuration_id="configuration"), None))
     monkeypatch.setattr("src.auth.l5_owner_delegation._owner", owner)
+    # Load and patch the backend's imported alias before patching its source.
+    # Otherwise run() can first import it under this mock and leak the mocked
+    # publisher into later tests after monkeypatch restores only the source.
+    monkeypatch.setattr("src.l5_integration.service_publisher", lambda _: AsyncMock())
     monkeypatch.setattr("src.l5_queue_registry.publisher", lambda _: AsyncMock())
     monkeypatch.setattr(security_remediation, "selection", AsyncMock(return_value=(None, original, None)))
 
@@ -68,6 +72,7 @@ async def continuation(pg_url, monkeypatch):  # noqa: F811
                 actor_id=self.actor.user_id,
                 clock=lambda: datetime.now(UTC),
                 security_remediation_task=AsyncMock(side_effect=lambda *_: deepcopy(observation)),
+                security_remediation_ci=AsyncMock(return_value={"head_revision": HEAD, "state": "passed", "reason_codes": []}),
                 security_remediation_handoff=handoff,
                 security_remediation_continuation=decorate,
             )
@@ -197,6 +202,42 @@ async def test_same_task_delivery_reports_ci_and_merge_without_opted_out_scan(co
     )
     async with h.sessions() as db:
         assert await flow.advance(h.Backend(db), job) == expected
+    rescan.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "ci,expected",
+    [
+        ({"state": "passed", "head_revision": HEAD}, ("complete", "complete", None)),
+        ({"state": "pending", "head_revision": HEAD}, ("waiting", "waiting_ci", None)),
+        ({"state": "blocked", "head_revision": HEAD, "reason_codes": ["failing_checks"]}, ("waiting", "waiting_ci", "failing_checks")),
+        ({"state": "passed", "head_revision": "c" * 40}, ("blocked", "waiting_ci", "remediation_ci_unconfirmed")),
+        (None, ("blocked", "waiting_ci", "remediation_ci_unconfirmed")),
+    ],
+)
+async def test_pr_only_continuation_waits_for_current_head_ci_without_merge_or_scan(continuation, monkeypatch, ci, expected):
+    h = continuation
+    receipt = {
+        "task_observation": {"validated_commit": HEAD},
+        "delivery_mode": "pull_request",
+        "publication": {"head_revision": HEAD},
+        "ci": ci,
+        "auto_rescan": False,
+    }
+    monkeypatch.setattr(flow, "fence", AsyncMock())
+    monkeypatch.setattr(security_remediation, "inspect", AsyncMock(return_value=receipt))
+    merge, rescan = AsyncMock(), AsyncMock()
+    monkeypatch.setattr("src.l5_security_remediation_merge.start", merge)
+    monkeypatch.setattr("src.l5_security_remediation_rescan.start", rescan)
+    job = SimpleNamespace(
+        request={"result_id": "result", "artifact_id": "patch"},
+        product_id="product",
+        project_id="project",
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+    )
+    async with h.sessions() as db:
+        assert await flow.advance(h.Backend(db), job) == expected
+    merge.assert_not_awaited()
     rescan.assert_not_awaited()
 
 
@@ -479,7 +520,12 @@ async def test_lost_scan_reply_recovers_retained_run_instead_of_submitting_again
         assert kw["candidate_run_id"] == "original-candidate"
         # Candidate scope/result validation is separately exercised by the real
         # verification suite; here the driver must route the original identity.
-        return {"task_observation": {"validated_commit": HEAD}, "delivery_mode": "pull_request"}
+        return {
+            "task_observation": {"validated_commit": HEAD},
+            "delivery_mode": "pull_request",
+            "publication": {"head_revision": HEAD},
+            "ci": {"head_revision": HEAD, "state": "passed", "reason_codes": []},
+        }
 
     monkeypatch.setattr(security_remediation, "inspect", observed)
     await flow.run(h.sessions, await flow.claim(h.sessions), backend_factory=h.Backend)

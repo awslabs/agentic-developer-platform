@@ -416,3 +416,19 @@ async def test_passing_ci_completes_one_native_merge_for_the_repair_task(harness
     result = await harness.advance()
     assert result["state"] == "merged" and result["ci"]["state"] == "passed"
     assert len(harness.writes) == 1
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_ci_repair_keeps_original_pr_and_exact_head_merge_rules(harness, failed):
+    from tests.agentauth.test_task_repository_ci_repair import CHILD, repaired_publication
+
+    h = harness
+    h.plan["publication"]["url"] = "https://github.com/acme/app/pull/12"
+    h.plan["publication"] = repaired_publication(h.plan["repository"], TASK, h.plan["publication"])
+    h.plan["task_id"] = CHILD
+    if failed:
+        h.data["checks"]["check_runs"][0]["conclusion"] = "failure"
+    result = await h.advance()
+    assert result["state"] == ("blocked" if failed else "merged")
+    assert len(h.writes) == (0 if failed else 1)
+    assert h.plan["publication"]["number"] == 12

@@ -66,6 +66,38 @@ async def prepared(store):
     return await remediation.prepare(store, 'original','patch', {'repository_alias':'product-repo','acceptance_criteria':['vulnerability regression passes']})
 
 
+@pytest.mark.parametrize('ci_state', ['pending', 'blocked', 'passed'])
+async def test_pr_only_refresh_reads_current_ci_without_restarting_completed_work(store, ci_state):
+    from unittest.mock import AsyncMock
+    from l5_services.models.security_remediation import SecurityRemediation
+
+    await prepared(store)
+    publication = {'head_revision': COMMIT, 'number': 1, 'validation_status': 'passed'}
+    store.security_remediation_task = AsyncMock(return_value={
+        'state': 'completed', 'validated_commit': COMMIT, 'publication': publication})
+    store.security_remediation_ci = AsyncMock(return_value={
+        'head_revision': COMMIT, 'state': 'passed', 'reason_codes': []})
+    await remediation.inspect(store, 'original', 'patch', task_id=TASK)
+    row = await store.session.get(SecurityRemediation, ('tenant', 'original', 'patch'))
+    retained = deepcopy(row.receipt)
+    store.security_remediation_ci.return_value = {'head_revision': COMMIT, 'state': ci_state, 'reason_codes': []}
+    result = await remediation.inspect(store, 'original', 'patch', refresh=True, persist=False)
+    assert result['ci']['state'] == ci_state and result['ci']['head_revision'] == COMMIT
+    assert result['fixed'] is False and result['state'] == 'pr_ready_unverified'
+    assert row.receipt == retained
+    assert result['task_id'] == TASK and 'merge_workflow' not in result and 'candidate_run_id' not in result
+
+
+async def test_pr_only_ci_unavailable_does_not_retain_stale_success(store):
+    from unittest.mock import AsyncMock
+
+    await prepared(store)
+    store.security_remediation_task = AsyncMock(return_value={
+        'state': 'completed', 'validated_commit': COMMIT, 'publication': {'head_revision': COMMIT}})
+    result = await remediation.inspect(store, 'original', 'patch', task_id=TASK, persist=False)
+    assert result['ci'] == {'head_revision': COMMIT, 'state': 'blocked', 'reason_codes': ['ci_observer_unavailable']}
+
+
 async def test_branch_repair_receipt_retains_original_target_and_selected_base(store):
     run = store.runs['original']
     proof = {'target_id': '00000000-0000-5000-8000-000000000001', 'target_sha256': 'c' * 64}

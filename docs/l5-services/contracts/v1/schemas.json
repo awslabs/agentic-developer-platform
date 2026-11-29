@@ -9704,6 +9704,10 @@
         },
         "validation_status": {
           "const": "passed"
+        },
+        "repair_target": {
+          "type": "object",
+          "description": "Protected publication evidence."
         }
       },
       "required": [
@@ -10130,6 +10134,30 @@
         "reason"
       ]
     },
+    "ContinuumCiRepairInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_predecessor_task_id": {
+          "type": "string",
+          "pattern": "^tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "\\S"
+        },
+        "expected_head_revision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        }
+      },
+      "required": [
+        "expected_predecessor_task_id",
+        "reason",
+        "expected_head_revision"
+      ]
+    },
     "ContinuumPreparedIntentInput": {
       "type": "object",
       "additionalProperties": false,
@@ -10440,6 +10468,18 @@
         "created_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "attempt_kind": {
+          "type": "string",
+          "enum": [
+            "original",
+            "retry",
+            "replan",
+            "ci_repair"
+          ]
+        },
+        "ci_repair_available": {
+          "type": "boolean"
         },
         "retry_allowed": {
           "type": "boolean"
@@ -10817,7 +10857,8 @@
           "type": "string",
           "enum": [
             "retry",
-            "replan"
+            "replan",
+            "ci_repair"
           ]
         },
         "scope_amendment_sha256": {
@@ -10844,6 +10885,49 @@
         },
         "continuum_target_detail": {
           "$ref": "#/$defs/ContinuumTargetDetail"
+        },
+        "repair_publication": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "github",
+                "gitlab"
+              ]
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          },
+          "required": [
+            "provider",
+            "url",
+            "number",
+            "branch"
+          ]
+        },
+        "historical": {
+          "const": true
+        },
+        "superseded_by_attempt_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "retained_checkpoint": {
+          "type": "object"
         }
       },
       "required": [

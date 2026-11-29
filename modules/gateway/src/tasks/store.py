@@ -373,6 +373,7 @@ class AcceptanceRequest:
     harness: dict[str, Any] | None = None
     task_board: dict[str, Any] | None = None
     repository_binding: dict[str, Any] | None = None
+    publication_target: dict[str, Any] | None = None
     input_reference: dict[str, Any] | None = None
     artifact_ids: tuple[str, ...] = field(default_factory=tuple)
     budget_reservation: dict[str, Any] | None = None
@@ -678,6 +679,8 @@ class TaskStore:
         }
         if request.repository_binding is not None:
             run_grant["repository_binding"] = request.repository_binding
+        if request.publication_target is not None:
+            run_grant["publication_target"] = request.publication_target
         if request.harness is not None:
             run_grant["harness"] = request.harness
         if request.budget_reservation is not None:
@@ -1241,6 +1244,12 @@ class TaskStore:
             grant_values[":grant_repository_binding"] = grant["repository_binding"]
         else:
             grant_condition += " AND attribute_not_exists(#repository_binding)"
+        grant_names["#publication_target"] = "publication_target"
+        if "publication_target" in grant:
+            grant_condition += " AND #publication_target = :grant_publication_target"
+            grant_values[":grant_publication_target"] = grant["publication_target"]
+        else:
+            grant_condition += " AND attribute_not_exists(#publication_target)"
         grant_names["#harness"] = "harness"
         if "harness" in grant:
             grant_condition += " AND #harness = :grant_harness"
@@ -3756,6 +3765,8 @@ def _protected_grant_digest(grant: dict[str, Any]) -> str:
         fields += ("harness",)
     if "repository_binding" in grant:
         fields += ("repository_binding",)
+    if "publication_target" in grant:
+        fields += ("publication_target",)
     return payload_digest({field_name: grant[field_name] for field_name in fields})
 
 
@@ -3796,6 +3807,17 @@ def _validate_run_bindings(request: AcceptanceRequest) -> None:
             validate_frozen_repository(request.repository_binding)
         except (ValueError, TypeError):
             raise TaskStoreError("invalid frozen repository binding") from None
+    if request.publication_target is not None:
+        from src.agentauth.task_publication_target import publication_branch, validate_target
+        from src.agentauth.task_repository_policy import repository_digest
+
+        try:
+            target = validate_target(request.publication_target)
+            publication_branch(request.task_id, target)
+            if request.persona != "agent-task-gpt-developer" or target["repository_sha256"] != repository_digest(request.repository_binding):
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise TaskStoreError("invalid protected publication destination") from None
     if request.harness is not None:
         from src.agentauth.task_harness import TaskHarnessError, validate_harness
 

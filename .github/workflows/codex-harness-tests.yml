@@ -64,7 +64,9 @@ permissions:
 jobs:
   contracts:
     runs-on: arc-runner-org
-    timeout-minutes: 10
+    # Dependency setup plus the SDK/worker suites can reach ten minutes; keep
+    # bounded headroom for the final tests and cleanup without changing checks.
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: modules/agent-factory/codex-harness

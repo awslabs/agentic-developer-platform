@@ -56,7 +56,8 @@ def board_definition(documents, artifact_ids, acceptance_criteria):
     checkpoints = [
         {"artifact_id": identifier, "content_sha256": sha256(encoded(document)).hexdigest(), "pointer": "/retained_checkpoint/" + part}
         for document, identifier in zip(documents, artifact_ids, strict=True) if "retained_checkpoint" in document
-        for part in ("board", "validation", *(["uncommitted_work"] if document["retained_checkpoint"].get("uncommitted_work") else []))
+        for part in ("board", "validation", *(["uncommitted_work"] if document["retained_checkpoint"].get("uncommitted_work") else []),
+                     *(["ci"] if document["retained_checkpoint"].get("ci") else []))
     ]
     for document, artifact_id in zip(documents, artifact_ids, strict=True):
         digest = sha256(encoded(document)).hexdigest()

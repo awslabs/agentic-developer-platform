@@ -137,8 +137,13 @@ another entry on logout.
 
 The default for the custom gateway is eager, named-tool discovery; neither
 client's native schema deferral is assumed. The bridge checks the complete
-serialized MCP descriptor array against a 128 KiB limit and reports an
-unsupported-capacity error instead of silently dropping tools. Descriptor bytes
+serialized MCP descriptor array against a 128 KiB limit, with an additional
+384 KiB when L5 tools are installed, and reports an unsupported-capacity error
+instead of silently dropping tools. The CLI advertises every L5 tool with its
+complete input schema and annotations. It omits optional `outputSchema` metadata
+from the eager list; direct L5 discovery retains the full versioned response
+schemas. Tool calls still return their complete typed `structuredContent` and
+text results. This does not assume client schema deferral. Descriptor bytes
 are **not** model-facing schema bytes or token counts; actual client/model
 context costs must be measured in each installed client before claiming deferral.
 

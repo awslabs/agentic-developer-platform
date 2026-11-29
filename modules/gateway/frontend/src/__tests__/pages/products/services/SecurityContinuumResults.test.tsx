@@ -70,7 +70,7 @@ it.each([
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...receipt, task_id: 'task', state: 'pr_ready_unverified',
     auto_rescan: false, delivery_mode: 'pull_request', publication: { ...publication, provider: 'gitlab', url } });
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
-  await screen.findByText('Pull request ready; security verification pending');
+  await screen.findByText('Pull request created; checking CI');
   expect(screen.queryByRole('link', { name: /Open merge request/ })).not.toBeInTheDocument();
 });
 
@@ -486,9 +486,9 @@ it.each([false, undefined])('shows Task progress and finishes without a paid res
   expect(revealDetails(screen.getByText('Running regression tests for the proposed repair.'))).toBeVisible();
   expect(screen.queryByText('Fix verified by a complete scan')).not.toBeInTheDocument();
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({...receipt, task_id: 'task', publication,
-    auto_rescan: false, state: 'pr_ready_unverified'});
+    auto_rescan: false, state: 'pr_ready_unverified', ci: {state: 'passed', head_revision: publication.head_revision, reason_codes: []}});
   act(() => send({kind: 'event', cursor: 'task:2', event: {...update.event!, sequence: 2, type: 'task.completed', data: {}}}));
-  expect(revealDetails(await screen.findByText('Pull request ready; security verification pending'))).toBeVisible();
+  expect(revealDetails(await screen.findByText('CI passed; pull request ready for review'))).toBeVisible();
   expect(screen.getByRole('link', {name: 'Open pull request #42'})).toHaveAttribute('href', publication.url);
   expect(screen.queryByRole('button', {name: 'Continue repair'})).not.toBeInTheDocument();
   vi.useFakeTimers();

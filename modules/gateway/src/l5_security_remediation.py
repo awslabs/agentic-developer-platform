@@ -316,7 +316,8 @@ async def _task_evidence(actor, run, task_id, request, *, db, lock_sources=True)
         # commit. The confirmed publication maps their validated trees; comparing
         # the commit hashes would reject legitimate publications.
         from src.agentauth.task_publication_service import KEY as PUBLICATION_KEY
-        from src.agentauth.task_repository_publication import publication_url, task_publication_branch
+        from src.agentauth.task_publication_target import publication_branch
+        from src.agentauth.task_repository_publication import publication_url
 
         publication = repository._get(task_ops_partition(task_id), PUBLICATION_KEY) or {}
         identity_binding = {
@@ -352,7 +353,9 @@ async def _task_evidence(actor, run, task_id, request, *, db, lock_sources=True)
             or type(published.get("number")) is not int
             or published["number"] < 1
             or published.get("url") != publication_url(expected_repository, published["number"])
-            or published.get("branch") != task_publication_branch(task_id)
+            or published.get("branch") != publication_branch(task_id, grant.get("publication_target"))
+            or published.get("repair_target") != grant.get("publication_target")
+            or (publication.get("binding") or {}).get("publication_target") != grant.get("publication_target")
             or published.get("state") != "open"
             or published.get("draft") is not False
             or scoped_mismatch
@@ -373,6 +376,7 @@ async def _task_evidence(actor, run, task_id, request, *, db, lock_sources=True)
                 "branch": published["branch"],
                 "head_revision": proof["provider_head"],
                 "validation_status": "passed",
+                **({"repair_target": published["repair_target"]} if published.get("repair_target") else {}),
             },
         }
         return observed, grant["repository_binding"], published
@@ -430,6 +434,27 @@ async def task_observation(actor, run, task_id, request, *, db, with_repository=
         if fresh != published:
             raise HTTPException(409, detail={"code": "remediation_publication_changed"})
     return (observed, frozen) if with_repository else observed
+
+
+async def publication_ci(actor, run, receipt, *, db, lock_sources=True):
+    """Observe CI under current Product ownership without starting any operation."""
+    from src.agentauth.task_repository_ci import observe
+    from src.l5_security_publication import observation
+
+    observed, frozen = await observation(
+        actor, run, receipt["task_id"], receipt["task_request"], db=db, with_repository=True, lock_sources=lock_sources
+    )
+    if observed.get("publication") != receipt["publication"]:
+        raise HTTPException(409, detail={"code": "remediation_publication_changed"})
+    expected = await source_repository(db, actor, run, lock=lock_sources)
+
+    async def authorize():
+        if await source_repository(db, actor, run, lock=lock_sources) != expected:
+            raise HTTPException(403, detail={"code": "remediation_repository_changed"})
+
+    return await observe(
+        db=db, tenant=actor.org_id, task_id=receipt["task_id"], frozen=frozen, publication=receipt["publication"], authorize=authorize, actor=actor
+    )
 
 
 async def recovery_eligibility(actor, run, task_id, request, *, db, lock_sources=True):
