@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request as URLRequest
@@ -322,39 +323,6 @@ def deployment_router(gateway_url, sink, *, enabled, opener=urlopen):
                         )
                     ]
                     key = digest(json.dumps(identity, separators=(",", ":")).encode())
-                    session_id = digest(
-                        json.dumps(
-                            [tenant_id, scope["project_id"], actor["user_id"], key],
-                            separators=(",", ":"),
-                        ).encode()
-                    )
-                    prior = sink.upload_session(tenant_id, scope["project_id"], session_id)
-                    if prior:
-                        previous_session = prior[0]
-                        manifest = sink.upload_manifest(
-                            tenant_id, scope["project_id"], session_id
-                        )
-                        if manifest:
-                            item = manifest[0]["objects"][0]
-                            previous = sink.read_sealed_upload_object(
-                                previous_session, 0, item["size"]
-                            )
-                        else:
-                            item = previous_session["objects"][0]
-                            previous = sink.read_upload_object(
-                                previous_session, 0, item["size"]
-                            )
-                        if (
-                            previous is None
-                            or len(previous) != item["size"]
-                            or digest(previous) != item["sha256"]
-                            or previous
-                            != json.dumps(
-                                record, sort_keys=True, separators=(",", ":")
-                            ).encode()
-                            + b"\n"
-                        ):
-                            raise HTTPException(409, detail="conflicting_session")
                     data = (
                         json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
                         + b"\n"
@@ -376,9 +344,31 @@ def deployment_router(gateway_url, sink, *, enabled, opener=urlopen):
                             )
                         ],
                     )
-                    session = admission.create(
-                        authorization, actor, scope["project_id"], declaration
-                    )
+                    # Expired uploads remain terminal evidence. A fresh, currently
+                    # authorized attempt gets a distinct deterministic session;
+                    # committed receipts and revoked/quarantined uploads are reused
+                    # or rejected by the existing admission checks.
+                    for _ in range(8):
+                        session = admission.create(authorization, actor, scope["project_id"], declaration)
+                        session_id = session["session_id"]
+                        previous_session = sink.upload_session(tenant_id, scope["project_id"], session_id)[0]
+                        manifest = sink.upload_manifest(tenant_id, scope["project_id"], session_id)
+                        state = sink.upload_state(previous_session)
+                        if (manifest is None and state not in ("revoked", "quarantined")
+                                and (state == "expired" or admission.clock() >= datetime.fromisoformat(session["expires_at"]))):
+                            key = digest(json.dumps(["deployment-publication-retry/1", session_id,
+                                                     job_id, session["expires_at"]], separators=(",", ":")).encode())
+                            declaration = declaration.model_copy(update={"idempotency_key": key})
+                            continue
+                        break
+                    else:
+                        raise HTTPException(503, detail="publication_retry_limit")
+                    if manifest:
+                        item = manifest[0]["objects"][0]
+                        previous = sink.read_sealed_upload_object(previous_session, 0, item["size"])
+                        if (previous is None or len(previous) != item["size"]
+                                or digest(previous) != item["sha256"] or previous != data):
+                            raise HTTPException(409, detail="conflicting_session")
                     if (
                         sink.upload_manifest(
                             tenant_id, scope["project_id"], session["session_id"]

@@ -312,6 +312,42 @@ class DeploymentPublicationTest(unittest.TestCase):
         self.assertEqual(len(self.rows()["items"]), 1)
         self.assertEqual(self.rows()["items"][0]["history_count"], 3)
 
+    def test_expired_uncommitted_uploads_recover_without_rewriting_terminal_evidence(self):
+        admission = importlib.import_module("deployment_runtime").UploadSessions
+        original = admission.upload
+        saved = []
+        def expire(admitter, token, actor, project_id, session_id, index, data):
+            session = self.sink.upload_session(actor["org_id"], project_id, session_id)[0]
+            self.sink.set_upload_state(session, "expired")
+            saved.append(session)
+            return original(admitter, token, actor, project_id, session_id, index, data)
+        with patch.object(admission, "upload", new=expire):
+            self.assertEqual(self.publish(self.body()).status_code, 422)
+        self.assertTrue(saved)
+        first = self.publish(self.body())
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(self.publish(self.body()).json(), first.json())
+        self.assertEqual(self.rows()["items"][0]["history_count"], 2)
+        for session in saved:
+            self.assertEqual(self.sink.upload_state(session), "expired")
+            self.assertIsNone(self.sink.upload_manifest("tenant-a", "project-a", session["session_id"]))
+
+    def test_terminal_revocation_and_quarantine_do_not_receive_fresh_sessions(self):
+        admission = importlib.import_module("deployment_runtime").UploadSessions
+        original = admission.upload
+        for state, status in (("revoked", 403), ("quarantined", 422)):
+            with self.subTest(state=state):
+                self.setUp()
+                def reject(admitter, token, actor, project_id, session_id, index, data):
+                    session = self.sink.upload_session(actor["org_id"], project_id, session_id)[0]
+                    self.sink.set_upload_state(session, state)
+                    return original(admitter, token, actor, project_id, session_id, index, data)
+                with patch.object(admission, "upload", new=reject):
+                    self.assertEqual(self.publish(self.body()).status_code, status)
+                count = len(list(self.directory.rglob("uploads/sessions/*.json")))
+                self.assertEqual(self.publish(self.body()).status_code, status)
+                self.assertEqual(len(list(self.directory.rglob("uploads/sessions/*.json"))), count)
+
     def test_bounded_parallel_admissions_preserve_replay_digest(self):
         body = self.body(status_count=24)
         self.scope["receipt"]["items"] = 24
