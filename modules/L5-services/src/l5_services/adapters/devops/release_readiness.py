@@ -261,10 +261,31 @@ class ReleaseReadinessAdapter:
                                       "coverage_reason": QUALIFICATION_CODE, "manifest_ref": run.manifest["archive"]})
 
     async def _collect_code_review(self, run, client, task, native_job_ref):
-        from l5_services.devops.code_risk import REPORT_TYPE, final_report, normalized_findings
+        from l5_services.devops.code_risk import REPORT_TYPE, final_report, normalized_findings, review_execution
 
-        execution = task.get("executionId")
-        if not isinstance(execution, str) or not execution:
+        lookup = None
+        if task.get("executionId") in (None, ""):
+            # The published AWS flow resolves the execution by exact task ID.
+            # Retain every page so publication can verify a complete singleton.
+            lookup = {"agent_space_id": task["agentSpaceId"], "task_id": task["taskId"], "pages": []}
+            token, seen = None, set()
+            for _ in range(20):
+                response = await asyncio.to_thread(client.list_executions, agentSpaceId=task["agentSpaceId"],
+                    taskId=task["taskId"], limit=100, **({"nextToken": token} if token else {}))
+                if not isinstance(response, dict):
+                    return AdapterOutcome("unknown", native_job_ref=native_job_ref)
+                lookup["pages"].append(response)
+                token = response.get("nextToken")
+                if not token:
+                    break
+                if not isinstance(token, str) or len(token) > 2048 or token in seen:
+                    return AdapterOutcome("unknown", native_job_ref=native_job_ref)
+                seen.add(token)
+            else:
+                return AdapterOutcome("unknown", native_job_ref=native_job_ref)
+        try:
+            execution = review_execution(task, lookup)
+        except ValueError:
             return AdapterOutcome("unknown", native_job_ref=native_job_ref)
         records, token, seen = [], None, set()
         for _ in range(20):
@@ -288,6 +309,7 @@ class ReleaseReadinessAdapter:
         findings = normalized_findings(report, repository_ref=run.manifest["repository_ref"])
         collected = {
             "kind": "devops_code_risk_review", "task": task, "journal_records": records,
+            **({"execution_lookup": lookup} if lookup is not None else {}),
             "native_job_ref": native_job_ref, "native_task_id": task["taskId"], "native_execution_id": execution,
             "rubric_version": "aws-code-risk-mr-v1", "findings": findings, "finding_count": len(findings),
             "recommended_action": report["recommendedAction"], "native_report": observed,

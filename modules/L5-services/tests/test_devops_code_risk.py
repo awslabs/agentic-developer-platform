@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from l5_services.devops.code_risk import CONTRACT, branch_matches, description, effective_depth, final_report, validate_selection
+from l5_services.devops.code_risk import CONTRACT, branch_matches, description, effective_depth, final_report, review_execution, validate_selection
 from l5_services.devops.release_prerequisites import INDEXING_UNAVAILABLE, release_eligible
 from l5_services.adapters.devops.release_readiness import ReleaseReadinessAdapter
 
@@ -103,7 +103,8 @@ def test_report_is_bound_to_native_execution_and_never_upgraded_from_green_statu
                      space_id="space", execution_id="execution")
 
 
-async def test_native_submission_tracks_task_before_execution_is_assigned_and_retains_partial_report():
+@pytest.mark.parametrize("task_has_execution", [True, False])
+async def test_native_submission_tracks_task_before_execution_is_assigned_and_retains_partial_report(task_has_execution):
     *_, identity, run, attempt = context()
     calls = []
     task = {}
@@ -116,6 +117,13 @@ async def test_native_submission_tracks_task_before_execution_is_assigned_and_re
             return {"task": task}
         def get_backlog_task(self, **args):
             return {"task": task}
+        def list_executions(self, **args):
+            assert not task_has_execution
+            if "nextToken" not in args:
+                assert args == {"agentSpaceId": "space", "taskId": "task", "limit": 100}
+                return {"executions": [], "nextToken": "second-page"}
+            assert args == {"agentSpaceId": "space", "taskId": "task", "limit": 100, "nextToken": "second-page"}
+            return {"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": False}]}
         def list_journal_records(self, **args):
             assert args["recordType"] == "release_analysis_report"
             return {"records": [journal()]}
@@ -126,7 +134,7 @@ async def test_native_submission_tracks_task_before_execution_is_assigned_and_re
     assert accepted.classification == "accepted"
     assert accepted.native_job_ref["record_id"] == "task"
     assert len(calls) == 1
-    task.update(status="COMPLETED", executionId="execution")
+    task.update(status="COMPLETED", **({"executionId": "execution"} if task_has_execution else {}))
     result = await adapter.collect(run, accepted.native_job_ref, attempt, provider)
     assert result.result["native_execution_id"] == "execution"
     assert result.result["recommended_action"] == "BLOCK"
@@ -143,6 +151,43 @@ async def test_native_submission_tracks_task_before_execution_is_assigned_and_re
     assert len(findings) == 1 and findings[0].kind == "code_change_risk"
     assert findings[0].payload["evidence"] == [detail.payload["evidence_ref"]]
     assert detail.payload["native_execution_id"] == "execution"
+    if not task_has_execution:
+        assert "executionId" not in result.result["task"]  # Keep the original provider evidence intact.
+        proof = result.result["execution_lookup"]
+        proof["task_id"] = "another-task"
+        with pytest.raises(ValueError, match="differs from accepted native task"):
+            normalize_result(run, "result", 1, result.result, datetime.now(UTC))
+        proof["task_id"] = "task"
     result.result["review_request"] = {**result.result["review_request"], "head_revision": "d" * 40}
     with pytest.raises(ValueError, match="differs from accepted native task"):
         normalize_result(run, "result", 1, result.result, datetime.now(UTC))
+
+
+@pytest.mark.parametrize("pages", [
+    [{"executions": []}],
+    [{"executions": [{"agentSpaceId": "space", "executionId": value, "agentSubTask": False} for value in ("first", "second")]}],
+    [{"executions": [{"agentSpaceId": "foreign", "executionId": "execution", "agentSubTask": False}]}],
+    [{"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": True}]}],
+    [{"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": False, "parentExecutionId": "other"}]}],
+    [{"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": False}], "nextToken": "more"}],
+    [{"executions": []}, {"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": False}]}],
+])
+def test_optional_execution_lookup_never_collects_ambiguous_foreign_or_incomplete_evidence(pages):
+    task = {"agentSpaceId": "space", "taskId": "task"}
+    proof = {"agent_space_id": "space", "task_id": "task", "pages": pages}
+    with pytest.raises(ValueError, match="execution_unverified"):
+        review_execution(task, proof)
+
+
+async def test_execution_fallback_refuses_multiple_native_executions_before_fetching_any_report():
+    *_, identity, run, attempt = context()
+    class Native:
+        def list_executions(self, **args):
+            assert args["agentSpaceId"] == "space" and args["taskId"] == "task"
+            return {"executions": [{"agentSpaceId": "space", "executionId": value, "agentSubTask": False}
+                                    for value in ("first", "second")]}
+        def list_journal_records(self, **args):
+            pytest.fail("No report may be selected from ambiguous native executions")
+    result = await ReleaseReadinessAdapter()._collect_code_review(
+        run, Native(), {"agentSpaceId": "space", "taskId": "task", "status": "COMPLETED"}, {"record_id": "task"})
+    assert result.classification == "unknown" and result.result is None
