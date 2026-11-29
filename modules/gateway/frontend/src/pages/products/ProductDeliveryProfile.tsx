@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from '@/components/ui';
+import { ProviderIcon } from '@/components/ui/ProviderIcon';
+import { ProductDeliveryIcon } from './ProductDeliveryIcon';
 import { inspectProductPipelines, listSourceBindings, pipelineEnvironment, type DeliveryPipeline, type ProfileEnvironment, type PromotionStage, type SharedProductProfile, type SharedProfilePatch, type SourceResource } from '@/services/products';
 
 import { loadProductDeploymentEvidence, type DeploymentEvidence } from './productDeploymentEvidence';
@@ -91,10 +93,11 @@ export default function ProductDeliveryProfile({ productId, profile, disabled, o
   const sharedPipelines = delivery?.pipelines.filter(item => !item.environment_id) ?? [];
   function pipelineRow(item: DeliveryPipeline) {
     const observation = evidence?.rows[item.id];
+    const repository = repositories.find(repo => repo.id === item.repository_id);
     const ambiguous = !!item.component_id && delivery?.pipelines.some(other => other.id !== item.id && other.repository_id === item.repository_id && other.component_id !== item.component_id && pipelineEnvironment(profile, other) === pipelineEnvironment(profile, item));
     return <li key={item.id} className="product-delivery-pipeline">
-      <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><strong>{item.name}</strong><span className="product-delivery-purpose">{purposeLabels[item.purpose]}</span></div>
-        <p className="product-muted">{repositories.find(repo => repo.id === item.repository_id)?.label}</p>
+      <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><strong>{item.name}</strong><span className="product-delivery-purpose"><ProductDeliveryIcon kind={item.purpose} className="h-3.5 w-3.5 shrink-0" />{purposeLabels[item.purpose]}</span></div>
+        <p className="product-muted product-delivery-icon-label">{repository && <><ProviderIcon provider={repository.provider} className="h-4 w-4 shrink-0" /><span>{repository.provider === 'github' ? 'GitHub' : 'GitLab'} · {repository.label}</span></>}</p>
         {item.purpose === 'deployment' && !pipelineEnvironment(profile, item) && <p className="product-muted">Add the reported environment to use this pipeline in Insights.</p>}
         {evidence && item.purpose === 'deployment' && <p className="product-muted">{ambiguous ? 'Shared repository environment: component version cannot be identified separately.' : observation ? `Repository environment evidence (${pipelineEnvironment(profile, item)}): ${observation.status ?? 'Unknown status'} · Observed revision ${observation.source_commit?.slice(0, 12) || 'unknown'} · ${new Date(observation.event_time ?? observation.received_at).toLocaleString()}` : 'Deployment status and version unknown — no matching admitted evidence in this window.'}</p>}
         <details><summary>Details</summary><p>Workflow: {item.workflow_id}</p>{pipelineEnvironment(profile, item) && <p>Reported environment: {pipelineEnvironment(profile, item)}</p>}</details>
@@ -115,17 +118,17 @@ export default function ProductDeliveryProfile({ productId, profile, disabled, o
       <div className="product-delivery-groups">{environmentGroups.filter(group => group.always || environments.some(env => env.environment_class === group.type)).map(group => {
         const members = environments.filter(env => env.environment_class === group.type);
         return <section key={group.type} className="product-delivery-group" aria-label={`${group.label} environments`}>
-          <header><h4>{group.label} <span className="product-muted">({members.length})</span></h4><p className="product-muted">{group.hint}</p></header>
+          <header><h4 className="product-delivery-icon-label"><ProductDeliveryIcon kind={group.type} className="h-5 w-5 shrink-0" />{group.label} <span className="product-muted">({members.length})</span></h4><p className="product-muted">{group.hint}</p></header>
           {!members.length && <p className="product-muted product-delivery-empty">No {group.label.toLowerCase()} environments available.</p>}
           {members.map(env => {
             const target = profile.resources.find(resource => resource.id === env.resource_id);
             const pipelines = delivery?.pipelines.filter(item => item.environment_id === env.id) ?? [];
             return <section key={env.id} className="product-delivery-environment" aria-label={`${env.name} environment`}>
               <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><h5>{env.name}</h5>
-                <p className="product-muted">{target?.provider === 'aws' ? `${target.namespace} / ${target.native_id}` : target?.label}</p>
+                <p className="product-muted product-delivery-icon-label">{target && <><ProviderIcon provider={target.provider} className="h-4 w-4 shrink-0" /><span>{target.provider === 'aws' ? `AWS · ${target.namespace} / ${target.native_id}` : target.label}</span></>}</p>
                 {env.deployment_target && <p>{env.deployment_target}</p>}</div>
                 <Button variant="secondary" aria-label={`Edit environment ${env.name}`} disabled={disabled} onClick={() => onEditEnvironment({ ...env })}>Edit</Button></div>
-              {(delivery?.components ?? []).filter(component => pipelines.some(item => item.component_id === component.id)).map(component => <section key={component.id} aria-label={`${component.name} in ${env.name}`} className="product-delivery-component"><h6>{component.name}</h6><ul>{pipelines.filter(item => item.component_id === component.id).map(pipelineRow)}</ul></section>)}
+              {(delivery?.components ?? []).filter(component => pipelines.some(item => item.component_id === component.id)).map(component => <section key={component.id} aria-label={`${component.name} in ${env.name}`} className="product-delivery-component"><h6 className="product-delivery-icon-label"><ProductDeliveryIcon kind="component" />{component.name}</h6><ul>{pipelines.filter(item => item.component_id === component.id).map(pipelineRow)}</ul></section>)}
               <ul aria-label={`Pipelines for ${env.name}`}>{pipelines.filter(item => !item.component_id).map(pipelineRow)}</ul>
               <ProductEnvironmentSources {...mappingProps} environmentId={env.id} />
               {!pipelines.some(item => ['deployment', 'promotion'].includes(item.purpose)) && <p className="product-delivery-empty">{delivery?.editable === false ? 'Some pipeline settings are unavailable.' : 'No deployment pipeline selected'}</p>}
@@ -140,7 +143,7 @@ export default function ProductDeliveryProfile({ productId, profile, disabled, o
       {evidence?.limited && <p role="status">Some history is unavailable or exceeds this snapshot. Showing the evidence read so far.</p>}</div>}
     <ProductComponents {...mappingProps} />
     <section aria-label="Promotion order" className="space-y-3">
-      <div className="product-section-heading"><div><h3>Promotion order</h3><p className="product-muted">The path a release follows through your environments.</p></div>
+      <div className="product-section-heading"><div><h3 className="product-delivery-icon-label"><ProductDeliveryIcon kind="promotion" className="h-5 w-5 shrink-0" />Promotion order</h3><p className="product-muted">The path a release follows through your environments.</p></div>
         <Button variant="secondary" disabled={locked || !environments.length} onClick={() => { setPromotion((delivery?.promotion ?? []).map(stage => ({ ...stage }))); setStrategy(delivery?.artifact_strategy ?? 'same_artifact'); }}>Edit promotion order</Button></div>
       {!delivery?.promotion.length ? <p className="product-muted">No promotion order configured yet.</p> : <ol className="flex flex-wrap gap-3" aria-label="Release path">
         {delivery.promotion.map((stage, index) => <li key={stage.environment_id} className="rounded border p-3">

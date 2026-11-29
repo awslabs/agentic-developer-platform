@@ -169,7 +169,7 @@
 .product-delivery-pipeline { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--product-line); overflow-wrap: anywhere; }
 .product-delivery-pipeline:last-child { border-bottom: 0; }
 .product-delivery-pipeline strong { font-weight: 500; }
-.product-delivery-purpose { font-size: .75rem; line-height: 1.5; padding: 1px 7px; border: 1px solid var(--product-line); border-radius: 4px; }
+.product-delivery-purpose { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; line-height: 1.5; padding: 1px 7px; border: 1px solid var(--product-line); border-radius: 4px; }
 .product-delivery-pipeline details { font-size: .8rem; }
 .product-delivery-empty { font-size: .875rem; padding-top: 8px; }
 .product-delivery-group > .product-delivery-empty { padding: 16px; }
@@ -205,3 +205,6 @@
 .product-delivery-component { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--product-line); }
 .product-delivery-component h6, .product-repository-environments h6 { font-size: .875rem; font-weight: 600; }
 .product-repository-environments { margin-top: 12px; }
+
+.product-delivery-icon-label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.product-delivery-icon-label > span { min-width: 0; }

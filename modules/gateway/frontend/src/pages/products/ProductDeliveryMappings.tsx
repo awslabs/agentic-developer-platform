@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Modal } from '@/components/ui';
+import { ProviderIcon } from '@/components/ui/ProviderIcon';
+import { ProductDeliveryIcon } from './ProductDeliveryIcon';
 import { discoverRepositoryEnvironments, type DeliveryComponent, type DiscoveredEnvironment, type EnvironmentSource, type SharedProductProfile, type SharedProfilePatch } from '@/services/products';
 
 export type DeliveryMappingProps = { productId: string; profile: SharedProductProfile; disabled: boolean; onSave: (patch: SharedProfilePatch) => Promise<boolean>; message: string; retryWrite: boolean; saving: boolean; onRetry: () => Promise<boolean> };
@@ -58,7 +60,7 @@ export function ProductEnvironmentSources({ environmentId, ...props }: DeliveryM
     {!!connected.length && <details><summary>Repository environments ({connected.length})</summary><ul>{connected.map(source => {
       const repo = repositories.find(row => row.id === source.repository_id);
       const target = targets.find(row => row.id === source.target_resource_id);
-      return <li key={source.id} className="product-delivery-pipeline"><div className="min-w-0 flex-1"><strong>{source.name}</strong><p className="product-muted">{repo?.provider === 'github' ? 'GitHub' : 'GitLab'} · {repo?.label}</p>
+      return <li key={source.id} className="product-delivery-pipeline"><div className="min-w-0 flex-1"><strong>{source.name}</strong><p className="product-muted product-delivery-icon-label">{repo && <><ProviderIcon provider={repo.provider} className="h-4 w-4 shrink-0" /><span>{repo.provider === 'github' ? 'GitHub' : 'GitLab'} · {repo.label}</span></>}</p>
         {target && <p className="product-muted">{target.label}</p>}
         {source.url && <a href={source.url} target="_blank" rel="noopener noreferrer" className="product-text-button">Open application</a>}
       </div><Button variant="secondary" disabled={locked} aria-label={`Edit ${repo?.label} environment ${source.name}`} onClick={() => setEditing({ ...source })}>Edit</Button></li>;
@@ -97,7 +99,7 @@ export function ProductComponents({ profile, disabled, onSave, message, retryWri
   const locked = disabled || profile.delivery?.editable === false;
   return <details className="product-profile-more"><summary>Components {components.length ? `(${components.length})` : '(optional)'}</summary>
     <div className="product-section-heading"><p className="product-muted">Organize deployable parts such as Frontend, API or Worker. A repository can belong to more than one component.</p><Button variant="secondary" disabled={locked || !repositories.length} onClick={() => setEditing({ id: crypto.randomUUID(), name: '', repository_ids: [] })}>Add component</Button></div>
-    <ul>{components.map(component => <li key={component.id} className="product-delivery-pipeline"><div className="min-w-0 flex-1"><strong>{component.name}</strong><p className="product-muted">{component.repository_ids.map(id => repositories.find(repo => repo.id === id)?.label).join(', ')}</p></div><Button variant="secondary" disabled={locked} aria-label={`Edit component ${component.name}`} onClick={() => setEditing({ ...component })}>Edit</Button></li>)}</ul>
+    <ul>{components.map(component => <li key={component.id} className="product-delivery-pipeline"><div className="min-w-0 flex-1"><strong className="product-delivery-icon-label"><ProductDeliveryIcon kind="component" />{component.name}</strong><p className="product-muted">{component.repository_ids.map(id => repositories.find(repo => repo.id === id)?.label).join(', ')}</p></div><Button variant="secondary" disabled={locked} aria-label={`Edit component ${component.name}`} onClick={() => setEditing({ ...component })}>Edit</Button></li>)}</ul>
     <Modal isOpen={!!editing} onClose={() => { if (!disabled) setEditing(null); }} title="Component" size="md">
       {editing && <form className="product-workspace space-y-4" onSubmit={async event => { event.preventDefault(); const { id, ...value } = editing; if (await onSave({ delivery: { components: { [id]: value } } })) setEditing(null); }}>
         <label className="block">Component name<input className="product-profile-input" required maxLength={200} disabled={locked} value={editing.name} placeholder="e.g. Frontend or Backend API" onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
