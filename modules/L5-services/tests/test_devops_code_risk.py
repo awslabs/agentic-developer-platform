@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime
 from hashlib import sha256
 from types import SimpleNamespace
 
@@ -133,3 +134,15 @@ async def test_native_submission_tracks_task_before_execution_is_assigned_and_re
     assert result.result["verification"]["status"] == "unqualified"
     assert result.result["finding_count"] == 1
     assert result.result["findings"][0]["validation"] == "unverified"
+    from l5_services.findings import normalize_result
+
+    run.native_job_ref = accepted.native_job_ref
+    detail, findings = normalize_result(run, "result", 1, result.result, datetime.now(UTC))
+    assert detail.payload["evidence_ref"]["artifact_id"] == "readback-result"
+    assert detail.payload["code_review"]["verification"]["status"] == "unqualified"
+    assert len(findings) == 1 and findings[0].kind == "code_change_risk"
+    assert findings[0].payload["evidence"] == [detail.payload["evidence_ref"]]
+    assert detail.payload["native_execution_id"] == "execution"
+    result.result["review_request"] = {**result.result["review_request"], "head_revision": "d" * 40}
+    with pytest.raises(ValueError, match="differs from accepted native task"):
+        normalize_result(run, "result", 1, result.result, datetime.now(UTC))

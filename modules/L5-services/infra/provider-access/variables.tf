@@ -69,13 +69,14 @@ variable "finops" {
 variable "devops" {
   description = "Adopt selected existing native spaces, run finite investigations and open authenticated sessions."
   type = object({
-    agent_space_arns           = set(string)
-    knowledge_agent_space_arns = optional(set(string), [])
+    agent_space_arns             = set(string)
+    knowledge_agent_space_arns   = optional(set(string), [])
+    code_review_agent_space_arns = optional(set(string), [])
   })
   default = { agent_space_arns = [] }
   validation {
     condition = alltrue([
-      for space in setunion(var.devops.agent_space_arns, var.devops.knowledge_agent_space_arns) : can(regex("^arn:aws:aidevops:${var.aws_region}:${var.aws_account_id}:agentspace/[A-Za-z0-9_-]+$", space))
+      for space in setunion(var.devops.agent_space_arns, var.devops.knowledge_agent_space_arns, var.devops.code_review_agent_space_arns) : can(regex("^arn:aws:aidevops:${var.aws_region}:${var.aws_account_id}:agentspace/[A-Za-z0-9_-]+$", space))
     ])
     error_message = "DevOps spaces must belong to the selected account and region."
   }

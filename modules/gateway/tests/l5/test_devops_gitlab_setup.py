@@ -1,0 +1,192 @@
+"""Durable registration/association fences retain unknown outcomes without replay."""
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+from l5_services.devops.gitlab_provider import registration_spec, review_capabilities
+from l5_services.models.base import Base
+from l5_services.models.configuration import Configuration
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from src.l5_devops_gitlab_setup import GitlabSetup, journal, native_steps, setup_policy
+
+
+@pytest.fixture
+async def setup_case():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        config = Configuration(tenant_id="tenant", configuration_id="config", product_id="product", project_id="project",
+                               service_id="devops", relationship_revision="1", owner_id="owner", current_revision=1, handoff_state="linked")
+        db.add(config)
+        await db.commit()
+        version = SimpleNamespace(revision=1, settings={"visibility": "only_me"}, state="ready", gaps=[], inherited_fields=[], hash="hash")
+        binding = SimpleNamespace(binding_id="binding", generation=1)
+        ref = {"tenant_id": "tenant", "project_id": "project", "source_connection_id": "product", "record_type": "repository_commit",
+               "record_id": "31", "record_revision": "a" * 40}
+        body = GitlabSetup(configuration_revision=1, credential_revision=1, repository_ref=ref, acknowledge_credential_export=True)
+        spec = registration_spec({"tenant_id": "tenant", "product_id": "product", "project_id": "project", "binding_id": "binding"},
+                                 {"projectId": "31", "projectPath": "team/repo", "instanceIdentifier": "gitlab.example"},
+                                 "https://gitlab.example", "credential-revision-one")
+        backend = SimpleNamespace(db=db, actor=SimpleNamespace(user_id="owner"))
+        operation = await journal(backend, config, version, binding, body, "original-setup-key", spec)
+        native = Native(spec)
+        yield SimpleNamespace(db=db, backend=backend, config=config, version=version, binding=binding,
+                              body=body, spec=spec, operation=operation, native=native)
+    await engine.dispose()
+
+
+class Native:
+    def __init__(self, spec):
+        self.spec, self.registrations, self.associations = spec, [], []
+        self.writes, self.lose, self.tamper = [], None, False
+    def list_services(self, **kwargs):
+        return {"services": self.registrations}
+    def get_service(self, **kwargs):
+        return {"service": self.registrations[0], "tags": {"adp-provider-purpose": "devops-code-risk",
+                "adp-provider-fingerprint": "wrong" if self.tamper else self.spec["fingerprint"]}}
+    def register_service(self, **kwargs):
+        assert kwargs["serviceDetails"]["gitlab"]["tokenValue"] == "private-fixture-token"
+        self.writes.append("register")
+        self.registrations.append({"serviceId": "service", "serviceType": "gitlab", "name": kwargs["name"],
+                                   "additionalServiceDetails": {"gitlab": {"targetUrl": "https://gitlab.example", "tokenType": "personal"}}})
+        if self.lose == "register":
+            raise ConnectionError("lost response")
+        return {"serviceId": "service"}
+    def list_associations(self, **kwargs):
+        return {"associations": self.associations}
+    def associate_service(self, **kwargs):
+        self.writes.append("associate")
+        association = {**kwargs, "associationId": "association", "status": "valid"}
+        self.associations.append(association)
+        if self.lose == "associate":
+            raise ConnectionError("lost response")
+        return {"association": association}
+    def get_association(self, **kwargs):
+        return {"association": self.associations[0]}
+
+
+async def invoke(case, *, reconcile=False):
+    return await native_steps(case.db, case.operation, case.native, case.spec, "private-fixture-token", "space", case.body,
+                              reconcile_only=reconcile)
+
+
+async def test_original_setup_persists_safe_exact_selection_and_never_repeats_success(setup_case):
+    case = setup_case
+    result = await invoke(case)
+    assert result["state"] == "succeeded"
+    assert result["selection"]["registration_id"] == "service"
+    assert result["selection"]["association_id"] == "association"
+    assert result["selection"]["automatic_review"] is False
+    assert case.native.associations[0]["capabilities"] == review_capabilities(automatic_review=False, verification_testing=True)
+    assert "private-fixture-token" not in json.dumps(result)
+    await invoke(case)
+    assert case.native.writes == ["register", "associate"]
+
+
+async def test_registration_response_loss_reconciles_read_only_before_original_association(setup_case):
+    case = setup_case
+    case.native.lose = "register"
+    with pytest.raises(ConnectionError):
+        await invoke(case)
+    await case.db.refresh(case.operation)
+    assert case.operation.state == "registering"
+    recovered = await invoke(case, reconcile=True)
+    assert recovered["state"] == "registered" and case.native.writes == ["register"]
+    case.native.lose = None
+    assert (await invoke(case))["state"] == "succeeded"
+    assert case.native.writes == ["register", "associate"]
+
+
+async def test_association_response_loss_reconciles_without_new_native_writes(setup_case):
+    case = setup_case
+    case.native.lose = "associate"
+    with pytest.raises(ConnectionError):
+        await invoke(case)
+    assert case.operation.state == "associating"
+    assert (await invoke(case, reconcile=True))["state"] == "succeeded"
+    assert case.native.writes == ["register", "associate"]
+
+
+async def test_missing_unknown_registration_is_never_recreated(setup_case):
+    case = setup_case
+    case.native.lose = "register"
+    with pytest.raises(ConnectionError):
+        await invoke(case)
+    case.native.registrations.clear()
+    with pytest.raises(HTTPException) as error:
+        await invoke(case)
+    assert error.value.detail["code"] == "devops_gitlab_registration_outcome_unknown"
+    assert case.native.writes == ["register"]
+
+
+async def test_registration_scope_tag_tamper_prevents_association(setup_case):
+    case = setup_case
+    case.native.tamper = True
+    with pytest.raises(HTTPException) as error:
+        await invoke(case)
+    assert error.value.detail["code"] == "devops_gitlab_registration_readback_mismatch"
+    assert case.native.writes == ["register"]
+
+
+async def test_alternate_keys_resolve_same_journal_and_changed_setup_is_rejected(setup_case):
+    case = setup_case
+    duplicate = await journal(case.backend, case.config, case.version, case.binding, case.body, "different-setup-key", case.spec)
+    assert duplicate.operation_id == case.operation.operation_id
+    changed = case.body.model_copy(update={"verification_testing": False, "review_depth": "static-analysis"})
+    with pytest.raises(HTTPException) as error:
+        await journal(case.backend, case.config, case.version, case.binding, changed, "different-setup-key", case.spec)
+    assert error.value.detail["code"] == "devops_gitlab_setup_selection_changed"
+
+
+def test_read_only_reconciliation_policy_has_no_create_or_update_authority():
+    identity = {"account_id": "000000000000", "region": "us-east-1", "role_arn": "arn:aws:iam::000000000000:role/reader"}
+    binding = SimpleNamespace(provider_identity=identity, service_id="devops", tenant_id="tenant", project_id="project",
+        connection_ref={"source_connection_id": "aws"}, native_resource_ref={"record_id": "space", "record_type": "agent_space",
+        "tenant_id": "tenant", "project_id": "project", "source_connection_id": "aws"})
+    read = json.loads(setup_policy(binding, {"fingerprint": "f" * 64}, datetime.now(UTC) + timedelta(minutes=5), write=False))
+    actions = {action for statement in read["Statement"] for action in
+               ([statement["Action"]] if isinstance(statement["Action"], str) else statement["Action"])}
+    assert actions == {"aidevops:ListServices", "aidevops:GetService", "aidevops:ListAssociations", "aidevops:GetAssociation"}
+
+
+async def test_inspect_derives_base_and_depth_from_real_selected_mr(monkeypatch):
+    import base64
+    import hashlib
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+
+    from src import l5_devops_gitlab_setup as setup
+
+    ref = {"tenant_id": "tenant", "project_id": "project", "source_connection_id": "product", "record_type": "repository_commit",
+           "record_id": "31", "record_revision": "b" * 40}
+    mr = {"iid": 4, "state": "opened", "source_project_id": 31, "target_project_id": 31, "sha": "b" * 40,
+          "diff_refs": {"head_sha": "b" * 40, "base_sha": "a" * 40}, "target_branch": "main", "source_branch": "candidate",
+          "web_url": "https://canonical.example/gitlab/team/repo/-/merge_requests/4"}
+    raw = b"reviews:\n  default:\n    review_depth: verification-testing\n"
+    async def read(path, **kwargs):
+        if path == "merge_requests/4":
+            return mr
+        if path == "repository/branches/main":
+            return {"commit": {"id": "c" * 40}}
+        assert path == "repository/files/.aws-code-review.yaml" and kwargs == {"params": {"ref": "c" * 40}}
+        return {"file_path": ".aws-code-review.yaml", "commit_id": "c" * 40, "encoding": "base64", "size": len(raw),
+                "content": base64.b64encode(raw).decode(),
+                "blob_id": hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw, usedforsecurity=False).hexdigest()}
+    @asynccontextmanager
+    async def source(*args):
+        yield {"id": 31, "web_url": "https://canonical.example/gitlab/team/repo"}, read, object(), object()
+    service = SimpleNamespace(current=AsyncMock(return_value=(object(), SimpleNamespace(revision=1))), binding=AsyncMock())
+    monkeypatch.setattr(setup, "DevopsService", lambda _: service)
+    monkeypatch.setattr(setup, "gitlab_source", source)
+    body = setup.InspectChange(configuration_revision=1, repository_ref=ref, change_number=4)
+    result = await setup.inspect_change(object(), "product", "project", "binding", body)
+    assert result["base_revision"] == "a" * 40 and result["head_revision"] == "b" * 40
+    assert result["review_depth"] == "verification-testing"
+    mr["sha"] = "d" * 40
+    with pytest.raises(HTTPException) as error:
+        await setup.inspect_change(object(), "product", "project", "binding", body)
+    assert error.value.detail["code"] == "code_review_candidate_not_selected"

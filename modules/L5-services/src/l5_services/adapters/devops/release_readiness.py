@@ -286,7 +286,8 @@ class ReleaseReadinessAdapter:
         observed = final_report(records, space_id=task["agentSpaceId"], execution_id=execution)
         report = observed["report"]
         findings = normalized_findings(report, repository_ref=run.manifest["repository_ref"])
-        return AdapterOutcome("completed", native_job_ref=native_job_ref, result={
+        collected = {
+            "kind": "devops_code_risk_review", "task": task, "journal_records": records,
             "native_job_ref": native_job_ref, "native_task_id": task["taskId"], "native_execution_id": execution,
             "rubric_version": "aws-code-risk-mr-v1", "findings": findings, "finding_count": len(findings),
             "recommended_action": report["recommendedAction"], "native_report": observed,
@@ -296,7 +297,10 @@ class ReleaseReadinessAdapter:
             "verification": {"status": "unqualified", "reason": "Executed tests and consumed revisions must be verified from native evidence."},
             "cleanup": {"action": "retain_native_task", "outcome": "not_required"},
             "manifest_ref": run.manifest["archive"],
-        })
+        }
+        from l5_services.devops.results import evidence_bytes
+
+        return AdapterOutcome("completed", native_job_ref=native_job_ref, result=json.loads(evidence_bytes(collected)))
 
     async def cancel(self, run, native_job_ref, attempt, provider_session):
         client, task = await self._task(run, native_job_ref, attempt, provider_session)

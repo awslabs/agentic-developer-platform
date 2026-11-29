@@ -403,10 +403,13 @@ def schemas():
     definitions["DevopsInvestigationInput"] = obj({"kind": {"const": "investigation"},
                                                     "resource_refs": {**array(ref("RecordRef")), "minItems": 1},
                                                     "telemetry_refs": array(ref("RecordRef")), "question": text(4000)})
+    definitions["DevopsCodeReviewRequest"] = obj({"change_number": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+                                                  "review_depth": enum("static-analysis", "verification-testing")})
     definitions["DevopsReadinessInput"] = obj({"kind": {"const": "release_readiness"},
                                                 "repository_ref": ref("RecordRef"), "base_revision": ref("Revision"),
-                                                "head_revision": ref("Revision"), "eligibility_ref": ref("RecordRef")},
-                                               optional=("eligibility_ref",))
+                                                "head_revision": ref("Revision"), "eligibility_ref": ref("RecordRef"),
+                                                "code_review": ref("DevopsCodeReviewRequest")},
+                                               optional=("eligibility_ref", "code_review"))
     definitions["DevopsVerificationInput"] = obj({"kind": {"const": "release_verification"},
                                                    "source_ref": ref("RecordRef"), "deployment_ref": ref("RecordRef"),
                                                    "target_ref": ref("RecordRef"), "credential_ref": ref("RecordRef"),
@@ -595,7 +598,7 @@ def schemas():
     definitions["Manifest"]["required"].append("source_snapshot_ids")
     definitions["Reason"] = obj({"reason": text(1000)})
     definitions["Finding"] = obj({"finding_id": ref("Id"), "native_id": ref("Id"), "native_job_ref": ref("RecordRef"), "kind": enum("candidate_threat", "static_finding"), "claim": text(10000), "provider_severity": text(64), "validation": enum("candidate", "supported", "contradicted", "unverified"), "source_refs": array(ref("RecordRef")), "evidence": array(ref("ArtifactRef")), "locations": array(text(1024)), "assumptions": array(text(2000)), "mitigations": array(text(2000))})
-    definitions["Finding"]["properties"]["kind"] = enum("candidate_threat", "static_finding", "operational_finding")
+    definitions["Finding"]["properties"]["kind"] = enum("candidate_threat", "static_finding", "operational_finding", "code_change_risk")
     definitions["Finding"]["properties"]["devops"] = obj({
         "record_id": ref("Id"), "observed_at": ref("Instant"), "description": text(10000),
         "resolution_reason": text(10000), "resolution": text(128), "finding_type": text(128),
