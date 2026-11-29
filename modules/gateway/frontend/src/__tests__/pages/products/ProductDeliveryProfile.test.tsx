@@ -9,7 +9,7 @@ const profile = { resources: [{ id: 'repo', kind: 'repository', provider: 'githu
   delivery: { pipelines: [], promotion: [], artifact_strategy: 'same_artifact', editable: true },
 } as unknown as SharedProductProfile;
 const save = vi.fn();
-const props = { productId: 'product', profile, disabled: false, onSave: save, message: '', retryWrite: false, saving: false, onRetry: save };
+const props = { productId: 'product', profile, disabled: false, onEditEnvironment: vi.fn(), onSave: save, message: '', retryWrite: false, saving: false, onRetry: save };
 beforeEach(() => {
   vi.resetAllMocks(); save.mockResolvedValue(true);
   vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ id: 'binding', project_id: 'base', status: 'healthy', selection: {
@@ -20,6 +20,39 @@ beforeEach(() => {
   }] });
 });
 describe('Delivery & releases', () => {
+  it('groups by environment type and places pipelines under their targets even when accounts are shared', async () => {
+    const environments = [
+      { id: 'dev', name: 'Team sandbox', environment_class: 'development' as const, resource_id: 'account', deployment_target: '' },
+      { id: 'prod', name: 'Customer demo', environment_class: 'production' as const, resource_id: 'account', deployment_target: '' },
+      { id: 'stage', name: 'Preview', environment_class: 'staging' as const, resource_id: 'account', deployment_target: '' },
+      { id: 'dev2', name: 'Second sandbox', environment_class: 'development' as const, resource_id: 'account', deployment_target: '' },
+    ];
+    const pipeline = { repository_id: 'repo', workflow_id: '99', deployment_environment: '' };
+    render(<ProductDeliveryProfile {...props} profile={{ ...profile, environments, delivery: { ...profile.delivery!, pipelines: [
+      { ...pipeline, id: 'smoke', name: 'Customer checks', purpose: 'test', environment_id: 'prod' },
+      { ...pipeline, id: 'deploy', name: 'Ship sandbox', purpose: 'deployment', environment_id: 'dev' },
+      { ...pipeline, id: 'build', name: 'Package release', purpose: 'build', environment_id: null },
+    ] } }} />);
+    const production = within(screen.getByRole('region', { name: 'Production environments' }));
+    expect(production.getByText('Customer checks')).toBeVisible();
+    expect(production.getByText('Test')).toBeVisible();
+    expect(production.getByText('No deployment pipeline selected')).toBeVisible();
+    expect(production.queryByText('Ship sandbox')).not.toBeInTheDocument();
+    const dev = within(screen.getByRole('region', { name: 'Dev environments' }));
+    expect(dev.getByText('Ship sandbox')).toBeVisible();
+    expect(dev.getByText('Second sandbox')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Staging environments' })).getByText('Preview')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Test environments' })).getByText('No test environments available.')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Shared build and test pipelines' })).getByText('Package release')).toBeVisible();
+    await userEvent.click(production.getByRole('button', { name: 'Edit environment Customer demo' }));
+    expect(props.onEditEnvironment).toHaveBeenCalledWith(environments[1]);
+  });
+  it('keeps production visible when unconfigured without inventing staging or other environments', () => {
+    render(<ProductDeliveryProfile {...props} profile={{ ...profile, environments: [] }} />);
+    expect(within(screen.getByRole('region', { name: 'Production environments' })).getByText('No production environments available.')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Staging environments' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Other environments' })).not.toBeInTheDocument();
+  });
   it('discovers a workflow and saves a deployment mapping without dispatching it', async () => {
     render(<ProductDeliveryProfile {...props} />);
     await userEvent.click(screen.getByRole('button', { name: 'Add pipeline' }));
@@ -59,5 +92,7 @@ describe('Delivery & releases', () => {
     render(<ProductDeliveryProfile {...props} profile={{ ...profile, delivery: { ...profile.delivery!, editable: false } }} />);
     expect(screen.getByRole('button', { name: 'Add pipeline' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Edit promotion order' })).toBeDisabled();
+    expect(within(screen.getByRole('region', { name: 'Customer demo environment' })).getByText('Some pipeline settings are unavailable.')).toBeVisible();
+    expect(screen.queryByText('No deployment pipeline selected')).not.toBeInTheDocument();
   });
 });

@@ -228,15 +228,15 @@ export default function ProductProfileSections({ productId, projectId, revision,
     </section>
     <section id="product-environments" className="blueprint-card product-card space-y-3" aria-label="Delivery & releases">
       <div className="product-section-heading"><div><h2>Delivery &amp; releases</h2><p className="product-muted">Where your product runs, how it gets there and how releases move to production.</p></div>
-        <div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={disabled} onClick={event => openResource(event.currentTarget, 'aws')}>Add AWS account</Button>
-        {targets.length > 0 && <Button variant="secondary" disabled={disabled} onClick={() => setEnvironment({ id: crypto.randomUUID(), name: '', environment_class: 'development', resource_id: targets[0]?.id ?? '', deployment_target: '' })}>Add environment</Button>}</div></div>
-      <h3>Environments</h3>
-      <ProductAwsAccess key={productId} productId={productId} projectId={projectId} revision={revision + awsRevision} />
-      <ul>{profile?.environments.map(env => <li key={env.id} className="product-profile-resource"><ProviderIcon provider={targets.find(target => target.id === env.resource_id)?.provider ?? ''} />
-        <div className="min-w-0 flex-1"><strong>{env.name}</strong><p className="product-muted">{environmentClasses.find(([value]) => value === env.environment_class)?.[1]} · {targets.find(target => target.id === env.resource_id)?.label}</p>
-          {env.deployment_target && <p className="break-words">{env.deployment_target}</p>}</div><Button variant="secondary" disabled={disabled} onClick={() => setEnvironment({ ...env })}>Edit</Button></li>)}</ul>
-      {!profile?.environments.length && <p className="product-muted">No accessible environments configured yet. Multiple environments can share an account.</p>}{applicability('environments')}
-      {profile && <ProductDeliveryProfile productId={productId} profile={profile} disabled={disabled} onSave={save} message={message} retryWrite={retryWrite} saving={saving} onRetry={() => save(pending.current!.patch)} />}
+        <Button variant="secondary" disabled={disabled || !targets.length} onClick={() => setEnvironment({ id: crypto.randomUUID(), name: '', environment_class: 'development', resource_id: targets[0]?.id ?? '', deployment_target: '' })}>Add environment</Button></div>
+      {!targets.length && <p className="product-muted">Connect an account in AWS accounts &amp; access below to add your first environment.</p>}
+      {profile && <ProductDeliveryProfile productId={productId} profile={profile} disabled={disabled} onEditEnvironment={setEnvironment} onSave={save} message={message} retryWrite={retryWrite} saving={saving} onRetry={() => save(pending.current!.patch)} />}
+      <details className="product-profile-more"><summary>AWS accounts &amp; access</summary>
+        <div className="product-section-heading"><p className="product-muted">Manage connected accounts and access. Multiple environments can share an account.</p>
+          <Button variant="secondary" disabled={disabled} onClick={event => openResource(event.currentTarget, 'aws')}>Add AWS account</Button></div>
+        <ProductAwsAccess key={productId} productId={productId} projectId={projectId} revision={revision + awsRevision} />
+      </details>
+      {applicability('environments')}
     </section>
     <ProductGitlabCi configuration={profile?.gitlab_ci} disabled={disabled} onSave={environments => void save({ gitlab_ci: { environments } })} />
     <section id="product-backlog" className="blueprint-card product-card space-y-3" aria-label="Backlog">

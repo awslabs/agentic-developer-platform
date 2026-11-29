@@ -90,6 +90,8 @@ describe('Shared Product Profile', () => {
     expect(screen.getByText('Connections for base (github)')).toBeVisible();
     expect(screen.queryByRole('combobox', { name: 'Project using these connections' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.getByText('AWS accounts & access').closest('details')).not.toHaveAttribute('open');
+    await userEvent.click(screen.getByText('AWS accounts & access'));
     await userEvent.click(screen.getByRole('button', { name: 'Add AWS account' }));
     expect(screen.getByRole('dialog', { name: 'Add AWS account' })).toBeVisible();
     expect(screen.getByText('Connections for base (aws)')).toBeVisible();
@@ -99,6 +101,7 @@ describe('Shared Product Profile', () => {
     vi.mocked(getSharedProductProfile).mockResolvedValue({ ...fixture, can_edit: false });
     mount(); await screen.findByText('4 of 5 sections complete');
     expect(screen.getByRole('button', { name: 'Add repository' })).toBeDisabled();
+    await userEvent.click(screen.getByText('AWS accounts & access'));
     expect(screen.getByRole('button', { name: 'Add AWS account' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Add backlog link' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Add plan link' })).toBeDisabled();
