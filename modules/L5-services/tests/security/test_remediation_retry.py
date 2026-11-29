@@ -126,7 +126,8 @@ async def test_retry_transports_retained_checkpoint_and_historical_checks_withou
 
 
 @pytest.mark.parametrize("with_uncommitted_work", [False, True])
-async def test_shared_file_retry_fits_board_without_losing_findings_or_checkpoint(store, with_uncommitted_work):
+@pytest.mark.parametrize("long_titles", [False, True])
+async def test_shared_file_retry_fits_board_without_losing_findings_or_checkpoint(store, with_uncommitted_work, long_titles):
     from l5_services.continuum_task_board import MAX_BOARD
     from src.tasks.board import BoardDefinition
 
@@ -136,9 +137,12 @@ async def test_shared_file_retry_fits_board_without_losing_findings_or_checkpoin
     for index in range(19):
         selected, row = deepcopy(artifact), deepcopy(finding)
         selected.update(artifactId="patch" if index == 0 else f"patch-{index}", issue_id=f"issue-{index}")
-        patch = f"diff --git a/shared.py b/shared.py\n--- a/shared.py\n+++ b/shared.py\n@@ -1 +1 @@\n-unsafe\n+safe{index}\n"
+        path = "services/security-fixtures/application/shared.py" if long_titles else "shared.py"
+        patch = f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-unsafe\n+safe{index}\n"
         selected["body"]["patch"] = {"patch": patch, "patchSha256": sha256(patch.encode()).hexdigest()}
         row.update(finding_id=f"finding-{index}", claim=f"Original provider description for finding {index}.")
+        if long_titles:
+            row["claim"] = row["claim"].ljust(200, "x")
         row["continuum"]["issue_id"] = selected["issue_id"]
         artifacts.append(selected)
         findings.append(row)
@@ -147,6 +151,14 @@ async def test_shared_file_retry_fits_board_without_losing_findings_or_checkpoin
     body = {"repository_alias": "product-repo", "acceptance_criteria": ["All original checks pass without skips."],
             "review_constraints": ["Preserve complete original evidence."], "task_board": True,
             "patch_artifact_ids": [item["artifactId"] for item in artifacts]}
+    if long_titles:
+        body["acceptance_criteria"] = [
+            "All detached functional checks and syntax checks pass without skips. Preserve the application home, "
+            "login, authenticated search, anonymous profile, healthy default deployment and documented error behavior.",
+            "All detached security checks pass without skips: parameterized SQL, session ownership, anonymous PII "
+            "protection, safe uploads and serialization, private-destination rejection, bounded inert fetches, "
+            "escaped responses, generic errors, replaced secrets, verified database TLS, password hashing and debug disabled.",
+        ]
     _, saved = await failed(store, body)
     original_board = json.loads(saved["board_upload"]["content"])
     checkpoint = {"schema_version": "1.0", "predecessor_task_id": TASK,
@@ -174,10 +186,19 @@ async def test_shared_file_retry_fits_board_without_losing_findings_or_checkpoin
         item["continuum"]["issue_id"]: item["claim"] for item in findings}
     for index, item in enumerate(board["items"]):
         assert "shared.py" in item["description"]
-        assert {ref["pointer"] for ref in item["input_refs"]} == {
-            f"/items/{index}", "/owner_constraints", "/retained_checkpoint/board", "/retained_checkpoint/validation",
-            *(["/retained_checkpoint/uncommitted_work"] if with_uncommitted_work else []),
-        }
+        pointers = {ref["pointer"] for ref in item["input_refs"]}
+        if long_titles and with_uncommitted_work:
+            assert pointers == {f"/items/{index}", "/owner_constraints", "/retained_checkpoint"}
+            from src.tasks.board import selected_bytes
+            # The parent pointer retains every checkpoint field, including
+            # uncommitted edits, under the same immutable artifact digest.
+            assert json.loads(selected_bytes(ready["patch_upload"]["patch"].encode(),
+                                            "application/json", "/retained_checkpoint")) == checkpoint
+        else:
+            assert pointers == {
+                f"/items/{index}", "/owner_constraints", "/retained_checkpoint/board", "/retained_checkpoint/validation",
+                *(["/retained_checkpoint/uncommitted_work"] if with_uncommitted_work else []),
+            }
         assert all(ref["content_sha256"] == ready["patch_upload"]["parts"][0]["content_sha256"] for ref in item["input_refs"])
     assert await remediation.prepare(store, "original", "patch", {}, attempt_id=child["attempt_id"]) == ready
     row = await store.session.get(remediation.SecurityRemediation, ("tenant", "original", "patch"))

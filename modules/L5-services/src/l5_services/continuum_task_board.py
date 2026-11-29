@@ -106,6 +106,17 @@ def board_definition(documents, artifact_ids, acceptance_criteria):
                        "review their edits together: " + ", ".join(shared) + ".")
             if len(encoded(compact)) < len(encoded(item["description"])):
                 item["description"] = compact
+    if len(encoded(board)) > MAX_BOARD and checkpoints:
+        # Board, validation and uncommitted-work pointers share one immutable
+        # checkpoint. Link its parent once per item instead of repeating the
+        # artifact identity and digest for each child. All evidence remains
+        # selectable through ordinary JSON-pointer reads; existing boards that
+        # fit keep their original bytes and prepared upload identities.
+        parents = {}
+        for ref in checkpoints:
+            parents[(ref["artifact_id"], ref["content_sha256"])] = {**ref, "pointer": "/retained_checkpoint"}
+        for item in items:
+            item["input_refs"] = [ref for ref in item["input_refs"] if ref not in checkpoints] + list(parents.values())
     return board
 
 
