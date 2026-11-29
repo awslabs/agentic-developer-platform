@@ -24,7 +24,11 @@ async def setup_case():
         db.add(config)
         await db.commit()
         version = SimpleNamespace(revision=1, settings={"visibility": "only_me"}, state="ready", gaps=[], inherited_fields=[], hash="hash")
-        binding = SimpleNamespace(binding_id="binding", generation=1)
+        binding = SimpleNamespace(binding_id="binding", generation=1,
+            provider_identity={"account_id": "000000000000", "region": "us-east-1", "role_arn": "arn:aws:iam::000000000000:role/reader"},
+            service_id="devops", tenant_id="tenant", project_id="project", connection_ref={"source_connection_id": "aws"},
+            native_resource_ref={"record_id": "space", "record_type": "agent_space", "tenant_id": "tenant",
+                                 "project_id": "project", "source_connection_id": "aws"})
         ref = {"tenant_id": "tenant", "project_id": "project", "source_connection_id": "product", "record_type": "repository_commit",
                "record_id": "31", "record_revision": "a" * 40}
         body = GitlabSetup(configuration_revision=1, credential_revision=1, repository_ref=ref, acknowledge_credential_export=True)
@@ -190,3 +194,50 @@ async def test_inspect_derives_base_and_depth_from_real_selected_mr(monkeypatch)
     with pytest.raises(HTTPException) as error:
         await setup.inspect_change(object(), "product", "project", "binding", body)
     assert error.value.detail["code"] == "code_review_candidate_not_selected"
+
+
+@pytest.mark.parametrize("change,code", [("disabled", "configuration_disabled"), ("paused", "trigger_paused"),
+    ("trigger_pause", "trigger_paused"), ("stale", "stale_revision"), ("delegated", "not_found")])
+async def test_setup_write_preserves_native_gates(setup_case, change, code):
+    from src.l5_devops_gitlab_setup import require_setup_write
+
+    case = setup_case
+    actor = SimpleNamespace(account_type="human", auth_source="jwt", token_use="access")
+    case.version.settings = {"enabled": True, "devops": {}}
+    if change == "disabled":
+        case.version.settings["enabled"] = False
+    elif change == "paused":
+        case.version.settings["devops"]["paused"] = True
+    elif change == "trigger_pause":
+        case.version.settings["devops"]["trigger_policies"] = [{"capability": "release_readiness", "paused": True}]
+    elif change == "stale":
+        case.version.revision = 2
+    else:
+        actor.account_type = "service"
+    with pytest.raises(HTTPException) as error:
+        require_setup_write(actor, case.version, case.body)
+    assert error.value.detail["code"] == code
+
+
+async def test_read_only_reconcile_never_loads_expired_original_gitlab_credential(setup_case, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src import l5_devops_gitlab_setup as setup
+
+    case = setup_case
+    case.native.lose = "associate"
+    with pytest.raises(ConnectionError):
+        await invoke(case)
+    # Reading the retained operation remains possible after its source token
+    # expires or AWS rotates it. No token, source GET, or native write occurs.
+    credential = AsyncMock(side_effect=AssertionError("Must not reload original token"))
+    monkeypatch.setattr(setup, "credential_selection", credential)
+    service = SimpleNamespace(current=AsyncMock(return_value=(case.config, case.version)),
+        binding=AsyncMock(return_value=case.binding), selected_provider=AsyncMock(return_value=object()), native=lambda _: case.native)
+    monkeypatch.setattr(setup, "DevopsService", lambda _: service)
+    result = await setup.operate(case.backend, "product", "project", "binding", case.body, "original-setup-key", reconcile_only=True)
+    assert result["state"] == "succeeded" and case.native.writes == ["register", "associate"]
+    credential.assert_not_called()
+    policy = json.loads(service.selected_provider.call_args.kwargs["session_policy"])
+    assert all("RegisterService" not in str(statement["Action"]) and "AssociateService" not in str(statement["Action"])
+               for statement in policy["Statement"])

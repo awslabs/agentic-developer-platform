@@ -303,18 +303,42 @@ async def operate(backend, product_id, project_id, binding_id, body, key, *, rec
         raise HTTPException(422, detail={"code": "code_review_verification_disabled"})
     service = DevopsService(backend)
     configuration, version = await service.current(product_id, project_id)
-    if body.configuration_revision != version.revision:
-        raise unavailable("stale_revision", "Refresh the current setup before connecting a repository.")
     binding = await service.binding(configuration, version, binding_id)
-    reference = body.repository_ref.model_dump()
-    async with gitlab_source(backend, product_id, project_id, reference) as (project, _, _, connection):
-        repository, endpoint, credential_id, token = await credential_selection(
-            backend, product_id, reference, body.credential_revision, project, connection)
     scope = {"tenant_id": configuration.tenant_id, "product_id": product_id, "project_id": project_id, "binding_id": binding_id}
-    spec = native_gitlab.registration_spec(scope, repository, endpoint, credential_id)
-    operation = await journal(backend, configuration, version, binding, body, key, spec)
+    if reconcile_only:
+        # Reconciliation needs the retained non-secret identity and current AWS
+        # owner connection, never the original PAT (AWS can rotate that PAT).
+        intent = await backend.db.scalar(select(SetupIntent).where(
+            SetupIntent.tenant_id == configuration.tenant_id, SetupIntent.product_id == product_id,
+            SetupIntent.project_id == project_id, SetupIntent.service_id == "devops",
+            SetupIntent.actor_id == backend.actor.user_id, SetupIntent.idempotency_key == key))
+        request = {"action": "connect_gitlab_code_review", "binding_id": binding_id, **body.model_dump()}
+        if (intent is None or intent.request != request or intent.intent_hash != digest(request)
+                or intent.binding_generation != binding.generation or intent.scope != view(configuration, version)["scope"]
+                or intent.authorization.get("purpose") != "devops_gitlab_code_review"):
+            raise unavailable("devops_gitlab_setup_selection_changed", "Select the original setup journal under its current Product owner.")
+        spec = intent.authorization.get("spec") or {}
+        if spec.get("scope") != scope:
+            raise unavailable("devops_gitlab_setup_selection_changed", "The retained setup belongs to a different binding.")
+        operation = await backend.db.get(BindingOperation, (configuration.tenant_id, intent.operation_id), populate_existing=True)
+        if operation is None or operation.binding_id != binding_id or operation.action != "connect_gitlab_code_review":
+            raise unavailable("devops_gitlab_setup_journal_incomplete", "Restore the original setup operation journal.")
+        token = None
+    else:
+        require_setup_write(backend.actor, version, body)
+        reference = body.repository_ref.model_dump()
+        async with gitlab_source(backend, product_id, project_id, reference) as (project, _, _, connection):
+            repository, endpoint, credential_id, token = await credential_selection(
+                backend, product_id, reference, body.credential_revision, project, connection)
+        spec = native_gitlab.registration_spec(scope, repository, endpoint, credential_id)
+        operation = await journal(backend, configuration, version, binding, body, key, spec)
     provider = await service.selected_provider(binding, action_id=operation.operation_id,
         session_policy=setup_policy(binding, spec, datetime.now(UTC) + timedelta(minutes=5), write=not reconcile_only))
+    if not reconcile_only:
+        _, latest = await service.current(product_id, project_id)
+        require_setup_write(backend.actor, latest, body)
+        if latest.hash != version.hash:
+            raise unavailable("stale_revision", "The setup changed during provider verification.")
     try:
         return await native_steps(backend.db, operation, service.native(provider), spec, token,
                                   binding.native_resource_ref["record_id"], body, reconcile_only=reconcile_only)
@@ -324,7 +348,31 @@ async def operate(backend, product_id, project_id, binding_id, body, key, *, rec
         await backend.db.commit()
         # Never echo a provider exception/request: registration included a token.
         raise HTTPException(409, detail={"code": "devops_gitlab_native_setup_unconfirmed", "provider_code": code,
-                                         "operation_id": operation.operation_id, "state": operation.state}) from None
+                                         "operation_id": operation.operation_id, "state": operation.state,
+                                         **({"action": "aidevops:" + error.operation_name,
+                                             "request_id": error.response.get("ResponseMetadata", {}).get("RequestId"),
+                                             "role_arn": binding.provider_identity["role_arn"],
+                                             "account_id": binding.provider_identity["account_id"]}
+                                            if isinstance(error, ClientError) else {})}) from None
+
+
+def require_setup_write(actor, version, body):
+    from l5_services.devops.trigger_policy import require_new_work
+
+    # This direct, explicit Product-owner setup action is its own bounded
+    # consent (like Product-owned alarm creation); it cannot grant run authority.
+    # Delegated Tasks need their own typed setup consent before using this route.
+    if actor.account_type != "human" or actor.auth_source != "jwt" or actor.token_use != "access":
+        raise HTTPException(404, detail={"code": "not_found"})
+    if version.settings.get("enabled") is not True:
+        raise unavailable("configuration_disabled", "Enable the existing shared AWS setup before connecting a review repository.")
+    if body.configuration_revision != version.revision:
+        raise unavailable("stale_revision", "Refresh the current setup before connecting a repository.")
+    selected = (version.settings.get("devops") or {}).get("trigger_policies") or []
+    require_new_work(version.settings, {})
+    for trigger in selected:
+        if trigger.get("capability") == "release_readiness":
+            require_new_work(version.settings, trigger)
 
 
 def create_router(backend_dependency):
