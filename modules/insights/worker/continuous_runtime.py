@@ -162,6 +162,15 @@ class PolicyCollectionJobs:
             result = self.gateway.call("POST", "/internal/v1/collection-jobs/insights-admission",
                                        native_request["body"], headers={"Idempotency-Key": idempotency_key})
         except HTTPError as error:
+            if error.code == 409:
+                try:
+                    detail = json.loads(error.read()).get("detail", {})
+                except (ValueError, AttributeError):
+                    detail = {}
+                if isinstance(detail, dict) and detail.get("code") == "collection_already_active":
+                    # Another admitted job can finish; preserve this submission
+                    # for a bounded retry instead of permanently stopping it.
+                    raise HTTPError(error.url, 503, "collection_already_active", error.headers, None) from error
             if error.code in (403, 404, 409, 422):
                 raise NativeJobRejected("revoked" if error.code in (403, 404) else "invalid_grants") from error
             raise
