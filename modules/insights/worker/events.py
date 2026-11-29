@@ -20,6 +20,7 @@ from insights.pipelines.publisher import validate_source_bindings
 
 # Admission state and session metadata are counted separately from payloads.
 MAX_OBJECTS = 2000
+MAX_METADATA_OBJECTS = 5000
 MAX_BYTES = 64 * 1024 * 1024
 MAX_ROWS = 10000
 IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,255}\Z")
@@ -112,21 +113,28 @@ class EventReader:
         self.clock, self.deadline = clock, clock() + 25
         self.bytes = 0
         self.objects = 0
+        self.metadata_objects = 0
         self.rows = []
         self.received = {}
         self.activity_keys = {}
+        self.activities = {}
+        self.collapsed = {}
         self.allowed = {}
         self.io_lock = Lock()
 
     def budget(self):
         if self.clock() >= self.deadline:
             raise HTTPException(503, detail="reader_deadline")
-        if self.bytes > MAX_BYTES or self.objects > MAX_OBJECTS or len(self.rows) > MAX_ROWS:
+        if (self.bytes > MAX_BYTES or self.objects > MAX_OBJECTS
+                or self.metadata_objects > MAX_METADATA_OBJECTS or len(self.rows) > MAX_ROWS):
             raise HTTPException(429, detail="event_scan_limit")
 
-    def read_object(self, key, *, optional=False, maximum=2 * 1024 * 1024):
+    def read_object(self, key, *, optional=False, maximum=2 * 1024 * 1024, metadata=False):
         with self.io_lock:
-            self.objects += 1
+            if metadata:
+                self.metadata_objects += 1
+            else:
+                self.objects += 1
             self.budget()
             read_limit = min(maximum, MAX_BYTES - self.bytes)
         try:
@@ -226,25 +234,38 @@ class EventReader:
             row["story_ref"] = {"source_connection_id": source,
                                 "source_system": record["source_system"],
                                 "source_scope": scope, "native_number": number}
-        self.activity_keys[row["id"]] = activity_identity(record, row)
-        previous = self.received.get(row["id"])
+        identity, preference = activity_identity(record, row)
+        self.activity_keys[row["id"]] = identity, preference
+        # Collapse repeated provider observations before the retained-row budget.
+        # Keep types separate so explicit filters retain their existing meaning.
+        key = (kind, identity)
+        previous = self.activities.get(key)
+        seen = row["id"] in self.received
+        self.received[row["id"]] = True
         if previous is None:
-            self.received[row["id"]] = row
+            self.activities[key] = row
             self.rows.append(row)
-        elif row["received_at"] < previous["received_at"]:
-            previous.update(row)
+        else:
+            if not seen:
+                facet = (source, kind)
+                self.collapsed[facet] = self.collapsed.get(facet, 0) + 1
+            previous_preference = self.activity_keys[previous["id"]][1]
+            if (preference > previous_preference or (preference == previous_preference
+                    and (row["received_at"], row["id"]) < (previous["received_at"], previous["id"]))):
+                previous.clear()
+                previous.update(row)
         self.budget()
 
     def admissions(self):
         prefix = self.sink._upload_prefix(self.tenant, self.project)
         def load(item):
-            state = json.loads(self.read_object(item["Key"])[0])
+            state = json.loads(self.read_object(item["Key"], metadata=True)[0])
             if state.get("state") != "admitted":
                 return item, None, None
             admission = state["manifest"]["receipt"]["admission_id"]
             if not re.fullmatch(r"[0-9a-f]{64}", admission):
                 raise ValueError("invalid admission id")
-            session = json.loads(self.read_object(prefix + f"sessions/{admission}.json")[0])
+            session = json.loads(self.read_object(prefix + f"sessions/{admission}.json", metadata=True)[0])
             return item, state["manifest"], session
 
         def metadata():
@@ -252,8 +273,8 @@ class EventReader:
                      if not item.get("LastModified") or self.start <= item["LastModified"] <= self.end)
             # Bounded I/O overlaps; scope validation and authority checks remain
             # in the reader thread.
-            with ThreadPoolExecutor(max_workers=8) as executor:
-                while batch := list(islice(items, 8)):
+            with ThreadPoolExecutor(max_workers=16) as executor:
+                while batch := list(islice(items, 16)):
                     yield from executor.map(load, batch)
 
         admitted = []
@@ -335,7 +356,7 @@ class EventReader:
         prefix = self.sink._prefix(self.tenant, self.project)
         committed = set()
         for item in self.listed(prefix + "manifests/"):
-            manifest = json.loads(self.read_object(item["Key"])[0])
+            manifest = json.loads(self.read_object(item["Key"], metadata=True)[0])
             committed.update((manifest["source"], revision) for revision in manifest["facts"])
         for item in self.listed(prefix + "facts/"):
             if item.get("LastModified") and not self.start <= item["LastModified"] <= self.end:
@@ -367,7 +388,7 @@ class EventReader:
         def load(item):
             modified = item.get("LastModified")
             version = item["Key"][len(prefix):].split("/")[0]
-            content, metadata = self.read_object(item["Key"])
+            content, metadata = self.read_object(item["Key"], metadata=True)
             manifest = json.loads(content)
             if (not re.fullmatch(r"[0-9a-f]{64}", version) or hashlib.sha256(content).hexdigest() != version
                     or manifest["schema_version"] != "pipeline-history/1.0"
@@ -394,8 +415,8 @@ class EventReader:
         def batches():
             items = (item for item in self.listed(prefix) if item["Key"].endswith("/manifest.json")
                      and (not item.get("LastModified") or self.start <= item["LastModified"] <= self.end))
-            with ThreadPoolExecutor(max_workers=8) as executor:
-                while batch := list(islice(items, 8)):
+            with ThreadPoolExecutor(max_workers=16) as executor:
+                while batch := list(islice(items, 16)):
                     yield from executor.map(load, batch)
 
         for modified, version, declared, rows in batches():
@@ -472,7 +493,9 @@ class EventReader:
         return {"schema_version": "insights-events/1.0", "product_id": product_id, "project_id": project_id,
                 "snapshot_id": snapshot, "generated_at": datetime.now(UTC).isoformat(), "window": {"start": start, "end": end},
                 "items": page, "sources": sources, "event_types": kinds, "next_cursor": next_cursor,
-                "total_items": len(selected), "page_offset": position, "grouped_records": len(matching) - len(selected)}
+                "total_items": len(selected), "page_offset": position, "grouped_records": len(matching) - len(selected) + sum(
+                    count for (connection, kind), count in self.collapsed.items()
+                    if (source is None or connection == source) and (event_type is None or kind == event_type))}
 
 
 def events_router(authority, sink, *, enabled):

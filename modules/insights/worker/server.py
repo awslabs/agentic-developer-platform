@@ -7,6 +7,7 @@ from functools import lru_cache
 from urllib.request import urlopen
 
 import boto3
+from botocore.config import Config
 from fastapi import FastAPI
 
 from insights import results as results
@@ -29,7 +30,8 @@ app = FastAPI(title="Engineering Insights worker")
 
 @lru_cache(maxsize=1)
 def store():
-    return S3Admission(boto3.client("s3", region_name=os.environ["AWS_REGION"]),
+    return S3Admission(boto3.client("s3", region_name=os.environ["AWS_REGION"],
+                                   config=Config(max_pool_connections=32)),
                        os.environ["L5_INSIGHTS_EVIDENCE_BUCKET"],
                        os.environ["L5_INSIGHTS_EVIDENCE_KMS_KEY"])
 

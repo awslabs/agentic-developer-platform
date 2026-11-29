@@ -119,8 +119,9 @@ class EventTests(unittest.TestCase):
             records.append(self.record("connection", "pipeline_run", f"github:10:pipeline:125:{attempt}") | {
                 "source_system": "github", "source_scope": "10", "native_id": "125", "outcome": "success"})
         self.admit(records)
-        first = self.read(limit=3)
-        second = self.read(limit=3, cursor=first["next_cursor"])
+        with patch("insights.worker.events.MAX_ROWS", 6):
+            first = self.read(limit=3)
+            second = self.read(limit=3, cursor=first["next_cursor"])
         self.assertEqual(first["total_items"], 6)
         self.assertEqual(first["grouped_records"], 59)
         self.assertEqual(second["page_offset"], 3)
@@ -266,6 +267,24 @@ class EventTests(unittest.TestCase):
         with patch.object(self.storage, "get_object", read):
             self.assertEqual(len(self.read()["items"]), 2)
         with patch("insights.worker.events.MAX_OBJECTS", 1):
+            with self.assertRaises(HTTPException) as error:
+                self.read()
+            self.assertEqual(error.exception.status_code, 429)
+
+    def test_repeated_receipts_use_separate_bounded_metadata_budget(self):
+        for index in range(20):
+            self.admit([self.record("github", "issue", "same")], key=str(index))
+        reader = EventReader(self.sink, lambda source, scope: True, "secret")
+        with patch("insights.worker.events.MAX_OBJECTS", 1):
+            self.assertEqual(reader.read(**self.params)["total_items"], 1)
+        self.assertEqual(reader.objects, 1)
+        self.assertEqual(reader.metadata_objects, 40)
+        with patch("insights.worker.events.MAX_METADATA_OBJECTS", 39):
+            with self.assertRaises(HTTPException) as error:
+                self.read()
+            self.assertEqual(error.exception.status_code, 429)
+        # Metadata still consumes the shared byte budget.
+        with patch("insights.worker.events.MAX_BYTES", 1):
             with self.assertRaises(HTTPException) as error:
                 self.read()
             self.assertEqual(error.exception.status_code, 429)
