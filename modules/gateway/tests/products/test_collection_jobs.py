@@ -1334,7 +1334,8 @@ async def test_trusted_job_claim_context_renew_and_finish(test_client, db_sessio
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cursor_mode", ["initial", "legacy", "pinned"])
-async def test_refresh_publication_window_matches_completed_readback(test_client, db_session, two_sources, cursor_mode):
+@pytest.mark.parametrize("partial_mode", [None, "pipeline.runs.v1", "repository.deployments.v1"])
+async def test_refresh_publication_window_matches_completed_readback(test_client, db_session, two_sources, cursor_mode, partial_mode):
     pinned_end = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     cursor = {"kind": "workflow_run", "page": 3}
     if cursor_mode == "pinned":
@@ -1366,6 +1367,12 @@ async def test_refresh_publication_window_matches_completed_readback(test_client
     )
     assert exported.status_code == 201, exported.text
     receipt = {"batch_id": "12345678-1234-1234-1234-123456789abc", "content_digest": "a" * 64, "items": 1}
+    if partial_mode:
+        job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+        job.request = {**job.request, "pipeline_publication_required": True,
+                       "insights_admission": {"mode": partial_mode, "binding_generation": binding.generation}}
+        await db_session.commit()
+        receipt["continuation_cursor"] = json.dumps({"kind": "workflow_run", "page": 4, "until": claim["window_end"]})
     finished = await test_client.post(path + "/finish", json={**lease, "state": "succeeded", **receipt})
     assert finished.status_code == 200, finished.text
     readback = await test_client.get(selected["path"] + "/" + created["job_id"])
@@ -1373,6 +1380,14 @@ async def test_refresh_publication_window_matches_completed_readback(test_client
     backfill = readback.json()["backfill"]
     expected_end = pinned_end if cursor_mode == "pinned" else claim["window_end"]
     assert backfill["window_end"] == expected_end
+    if partial_mode:
+        assert backfill["complete"] is False
+        assert readback.json()["publication_required"] is True
+        assert readback.json()["publication_recovery"]["expired"] is False
+        pickup = await test_client.post("/internal/v1/collection-jobs/pickup", json={"cell_id": original.cell_id})
+        assert pickup.status_code == 200, pickup.text
+        assert pickup.json()["job"]["recovery"] is True
+        assert pickup.json()["job"]["receipt"] == receipt
     continuation = await test_client.post(path + "/export", json=lease)
     assert continuation.status_code == 200, continuation.text
     assert continuation.json()["window"] == [backfill["cutoff"], expected_end]
@@ -1381,8 +1396,15 @@ async def test_refresh_publication_window_matches_completed_readback(test_client
     assert authority.status_code == 200, authority.text
     assert authority.json()["window"] == {"start": backfill["cutoff"], "end": expected_end}
 
+    if partial_mode:
+        assert authority.json()["receipt"] == receipt
+        if partial_mode == "repository.deployments.v1":
+            assert authority.json()["deployment_coverage"]["complete"] is False
+        assert (await test_client.post(path + "/published", json={**lease, "dataset_version": "c" * 64})).status_code == 200
+        pickup = await test_client.post("/internal/v1/collection-jobs/pickup", json={"cell_id": original.cell_id})
+        assert pickup.json() == {"job": None}
     if cursor_mode == "pinned":
-        job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+        job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]), populate_existing=True)
         token_hash = job.request["publication_token_hash"]
         for invalid in ["{", "[]", '{"until":null}', '{"until":"2026-01-01T00:00:00"}', json.dumps({"until": "2099-01-01T00:00:00Z"})]:
             job.request = {**job.request, "continuation_cursor": invalid}

@@ -166,7 +166,11 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                     backfill = observed.get("backfill")
                     if not isinstance(backfill, dict) or type(backfill.get("complete")) is not bool:
                         raise ValueError("native completion readback unavailable")
-                    if backfill["complete"]:
+                    published = observed.get("published_version")
+                    batch_pending = observed.get("publication_required") is True and not (
+                        isinstance(published, str) and len(published) == 64 and
+                        all(character in "0123456789abcdef" for character in published))
+                    if backfill["complete"] or batch_pending:
                         prior = freshness(sink.client, sink.bucket, freshness_key, now,
                                           {"state": "started", "job_id": old["job_id"]}, observed)
                         if prior["handoff"] != "complete":

@@ -100,6 +100,25 @@ class SourceRefreshTest(unittest.TestCase):
         self.assertEqual(len(ledgers), 3)
         self.assertFalse(any(key.startswith("datasets/v2/slots/") for _, key in self.storage.objects))
 
+    def test_active_collection_retries_but_invalid_grants_stop(self):
+        from continuous_runtime import PolicyCollectionJobs
+        from insights.datasets.scheduler import NativeJobRejected
+        from unittest.mock import Mock
+
+        gateway = Mock()
+        native = PolicyCollectionJobs(gateway, {}, {})
+        for code in ("collection_already_active", "stale_source"):
+            gateway.call.side_effect = HTTPError("https://gateway.example", 409, "Conflict", {},
+                io.BytesIO(json.dumps({"detail": {"code": code}}).encode()))
+            if code == "collection_already_active":
+                with self.assertRaises(HTTPError) as raised:
+                    native.admit(native_request={"body": {}}, idempotency_key="slot-a")
+                self.assertEqual(raised.exception.code, 503)
+            else:
+                with self.assertRaises(NativeJobRejected) as raised:
+                    native.admit(native_request={"body": {}}, idempotency_key="slot-a")
+                self.assertEqual(raised.exception.reason, "invalid_grants")
+
     def test_mounted_continuous_tick_serializes_deployment_feed_and_recovers_cursor(self):
         self.enabled = True
         scope = {"tenant_id": "tenant-a", "project_id": "project-a", "product_id": "product-a",
@@ -117,6 +136,7 @@ class SourceRefreshTest(unittest.TestCase):
         self.authority.get = get
         admissions = []
         backfills = {}
+        published = {}
 
         def gateway_opener(request, timeout):
             self.assertEqual(timeout, 30)
@@ -136,7 +156,7 @@ class SourceRefreshTest(unittest.TestCase):
                 job_id = path.path.split("/")[-2]
                 response = {"job_id": job_id, "product_id": scope["product_id"], "project_id": scope["project_id"],
                             "state": self.authority.jobs[job_id], "created_at": (self.now - timedelta(minutes=3)).isoformat(),
-                            "backfill": backfills.get(job_id, {"complete": True}), "publication_required": True}
+                            "backfill": backfills.get(job_id, {"complete": True}), "publication_required": True, **published.get(job_id, {})}
             return io.BytesIO(json.dumps(response).encode())
 
         service = ServiceGateway("https://gateway.example", "us-east-1", opener=gateway_opener,
@@ -180,6 +200,11 @@ class SourceRefreshTest(unittest.TestCase):
             clock=lambda: self.now, opener=self.admit, service_gateway=service))
         client = TestClient(restarted)
         self.now += timedelta(minutes=1)
+        resumed = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.assertEqual(len(admissions), 3)
+        self.assertEqual(resumed.json()["feeds"][2]["reason"], "publication_pending")
+        published["service-job-3"] = {"published_version": "a" * 64}
         resumed = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
         self.assertEqual(resumed.status_code, 200, resumed.text)
         self.assertEqual(admissions[3][0]["mode"], "repository.deployments.v1")

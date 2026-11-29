@@ -561,7 +561,15 @@ async def pickup_job(body: PickupInput, request: Request, response: Response, db
                         ProductOperation.request["jira_publication_required"].as_boolean().is_(True),
                     ),
                     ProductOperation.request["published_version"].as_string().is_(None),
-                    ProductOperation.receipt["continuation_cursor"].as_string().is_(None),
+                    or_(
+                        ProductOperation.receipt["continuation_cursor"].as_string().is_(None),
+                        and_(
+                            ProductOperation.request["source_refresh"].as_boolean().is_(True),
+                            ProductOperation.request["insights_admission"]["mode"].as_string().in_(
+                                ("pipeline.runs.v1", "repository.deployments.v1")
+                            ),
+                        ),
+                    ),
                 ),
             ),
         )
@@ -989,7 +997,7 @@ async def observe_job(
             )
             if isinstance(job.request.get("published_version"), str):
                 result["published_version"] = job.request["published_version"]
-            elif result["publication_required"] and result["backfill"]["complete"]:
+            elif result["publication_required"]:
                 # Completed collection does not extend its publication authority.
                 # Consumers need this boundary to request fresh work instead of
                 # waiting forever for a job that pickup can no longer recover.
@@ -1329,13 +1337,20 @@ async def finish_job(tenant: str, job_id: str, body: FinishInput, request: Reque
             raise HTTPException(422, detail={"code": "sealed_digest_required"})
         await authorize_children(db, actor, job, children)
     await retire_job(db, job, children, body.state, body.content_digest)
-    if body.continuation_cursor is not None:
+    if body.continuation_cursor is not None and not incremental_batch_publication(job):
         job.request = {**job.request, "pipeline_publication_required": False, "story_publication_required": False, "jira_publication_required": False}
     job.receipt = receipt
     for child, _ in children:
         child.receipt = receipt
     await db.commit()
     return {"state": job.state}
+
+
+def incremental_batch_publication(job):
+    """Versioned run/deployment observations can publish before scan completion."""
+    return job.request.get("source_refresh") is True and job.request.get("insights_admission", {}).get("mode") in (
+        "pipeline.runs.v1", "repository.deployments.v1"
+    )
 
 
 @router.post("/internal/v1/collection-jobs/{tenant}/{job_id}/export", dependencies=[Depends(verify_internal_or_irsa)])
@@ -1347,7 +1362,7 @@ async def export_continuation(tenant: str, job_id: str, body: LeaseInput, reques
     receipt = job.receipt if isinstance(job.receipt, dict) else {}
     if (
         job.state != "succeeded"
-        or receipt.get("continuation_cursor") is not None
+        or (receipt.get("continuation_cursor") is not None and not incremental_batch_publication(job))
         or job.lease_owner != body.attempt_id
         or job.attempt_count != body.lease_fence
         or _aware(job.expires_at) <= now
