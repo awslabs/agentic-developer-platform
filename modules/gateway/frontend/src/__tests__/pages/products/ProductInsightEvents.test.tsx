@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ProductInsightEvents from '@/pages/products/ProductInsightEvents';
@@ -181,4 +181,39 @@ describe('Received Insights events', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Events are temporarily unavailable');
     expect(screen.queryByText(/No received events match/)).not.toBeInTheDocument();
   });
+  it('does not display the previous time window while a changed window is loading', async () => {
+    mount();
+    await screen.findByRole('table');
+    vi.mocked(getInsightEvents).mockImplementationOnce(() => new Promise(() => {}));
+    await userEvent.selectOptions(screen.getByLabelText('Collected'), '1');
+    expect(screen.getByText('Loading received events…')).toBeVisible();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('pauses automatic updates while inspecting activity and resumes on request', async () => {
+    vi.useFakeTimers();
+    mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    fireEvent.click(screen.getByLabelText('Auto-refresh activity'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(getInsightEvents).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByLabelText('Auto-refresh activity'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(getInsightEvents).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a connected source selectable after a filter returns no activity', async () => {
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ id: 'repo', status: 'healthy', selection: {
+      kind: 'repository', provider: 'github', namespace: 'team/repo', native_id: '42', connection_ref: { kind: 'github_installation', id: 'connected' },
+    } }] } as never);
+    mount();
+    await screen.findByRole('table');
+    vi.mocked(getInsightEvents).mockResolvedValueOnce({ ...response, items: [], sources: [], event_types: [] });
+    await userEvent.selectOptions(screen.getByLabelText('Source'), 'connected');
+    await screen.findByText(/No received events match/);
+    expect(screen.getByRole('option', { name: 'GitHub · team/repo' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(vi.mocked(getInsightEvents).mock.lastCall?.[4]).toBeUndefined());
+  });
+
 });
