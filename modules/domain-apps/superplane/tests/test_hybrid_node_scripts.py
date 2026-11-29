@@ -654,17 +654,30 @@ def test_single_gpu_without_nvswitch_does_not_install_fabric_manager(
 
 
 @pytest.mark.parametrize("installed", [True, False])
+@pytest.mark.parametrize("device_files", [True, False])
 def test_nvswitch_prepares_matching_package_and_service(
-    monkeypatch, tmp_path, installed
+    monkeypatch, tmp_path, installed, device_files
 ):
-    (tmp_path / "nvidia-nvswitch0").touch()
+    devices = tmp_path / "dev"
+    devices.mkdir()
+    driver = tmp_path / "pci-driver"
+    driver.mkdir()
+    if device_files:
+        (devices / "nvidia-nvswitch0").touch()
+    else:
+        # Real p5 images expose bound PCI switches before /dev entries exist.
+        pci_device = tmp_path / "0000:cf:00.0"
+        pci_device.mkdir()
+        (driver / pci_device.name).symlink_to(pci_device, target_is_directory=True)
     release = tmp_path / "os-release"
     release.write_text('ID=ubuntu\nVERSION_ID="22.04"\n')
     monkeypatch.setattr(
         node,
         "Path",
-        lambda p: tmp_path
+        lambda p: devices
         if p == "/dev"
+        else driver
+        if p == "/sys/bus/pci/drivers/nvidia-nvswitch"
         else release
         if p == "/etc/os-release"
         else Path(p),

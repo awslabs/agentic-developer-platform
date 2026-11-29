@@ -274,7 +274,12 @@ def managed_id():
 
 def fabric_manager():
     """Install the exact driver-matched NVIDIA package on NVSwitch hosts."""
-    if not list(Path("/dev").glob("nvidia-nvswitch[0-9]*")):
+    # AWS images can bind the NVSwitch PCI driver before its character devices
+    # exist. Fabric Manager startup creates those files; do not depend on them.
+    if not (
+        list(Path("/dev").glob("nvidia-nvswitch[0-9]*"))
+        or list(Path("/sys/bus/pci/drivers/nvidia-nvswitch").glob("????:??:??.?"))
+    ):
         return False
     versions = set(
         run(
