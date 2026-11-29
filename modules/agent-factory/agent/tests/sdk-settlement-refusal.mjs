@@ -17,6 +17,10 @@ const admissionProgress = {};
 vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/modelAdmissionProgress.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports: admissionProgress });
+const executionHeartbeat = {};
+vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/executionHeartbeat.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: executionHeartbeat, setTimeout, clearTimeout });
 const root = await mkdtemp(join(tmpdir(), 'adp-claude-settlement-'));
 const home = join(root, 'home');
 const workspace = join(root, 'workspace');
@@ -70,6 +74,7 @@ try {
       './lib/proxyPort': { proxyPort: () => '0' },
       './lib/responsesOutputBound': { responsesOutputDefault: () => 1, withResponsesOutputBound: (_path, body) => body },
       './lib/modelAdmissionProgress': admissionProgress,
+      './lib/executionHeartbeat': executionHeartbeat,
       './model-policy-runtime': {
         // This fixture exercises Claude Bedrock traffic without GitLab identity.
         ModelPolicyRefused: class extends Error {},
