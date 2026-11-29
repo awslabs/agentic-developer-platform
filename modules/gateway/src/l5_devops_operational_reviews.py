@@ -198,12 +198,17 @@ class OperationalReviewService:
         adapter = await self.adapter(binding, grant, review_id)
         try:
             observed = await run_in_threadpool(adapter.reconcile, row)
-            if observed is not None:
+            if observed is None:
+                row.state, row.last_error = "outcome_unknown", {
+                    "code": "native_review_asset_not_found",
+                    "message": "No exact native custom review was found. Creation has not been replayed.",
+                }
+            else:
                 if row.native_asset_ref is not None and row.native_asset_ref != observed:
                     raise ValueError("native custom agent changed after verified setup")
                 row.native_asset_ref, row.state, row.last_error = observed, "ready", None
         except Exception as exc:
-            row.last_error = failure(exc)
+            row.state, row.last_error = "outcome_unknown", failure(exc)
         await self.db.commit()
         return definition_view(row)
 

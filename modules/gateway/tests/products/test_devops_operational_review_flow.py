@@ -236,3 +236,33 @@ async def test_unknown_create_is_durable_and_same_key_does_not_replay(test_clien
     assert second.json()["review_id"] == first.json()["review_id"]
     assert fixture.adapter.create.call_count == 1
     assert await db_session.scalar(select(func.count()).select_from(DevopsOperationalReview)) == 1
+
+
+@pytest.mark.parametrize("readback", ["missing", "changed", "unavailable"])
+async def test_definition_reconciliation_requires_current_exact_native_asset_without_replay(test_client, review_fixture, readback):
+    fixture = review_fixture
+    first = await create(test_client, fixture)
+    assert first.status_code == 200 and first.json()["state"] == "ready"
+    original = first.json()["native_asset_ref"]
+    path = fixture.root + "/" + first.json()["review_id"] + "/reconcile"
+    if readback == "missing":
+        fixture.adapter.reconcile.return_value = None
+    elif readback == "changed":
+        fixture.adapter.reconcile.return_value = {**original, "version": original["version"] + 1}
+    else:
+        fixture.adapter.reconcile.side_effect = TimeoutError("native read unavailable")
+    response = await test_client.post(path)
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "outcome_unknown"
+    assert response.json()["native_asset_ref"] == original
+    assert response.json()["last_error"]["code"] == (
+        "native_review_asset_not_found" if readback == "missing" else "operational_review_readback_unverified"
+    )
+    fixture.adapter.reconcile.side_effect = None
+    fixture.adapter.reconcile.return_value = original
+    restored = await test_client.post(path)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["state"] == "ready" and restored.json()["last_error"] is None
+    assert restored.json()["native_asset_ref"] == original
+    fixture.adapter.create.assert_called_once()
+    fixture.adapter.create_trigger.assert_not_called()
