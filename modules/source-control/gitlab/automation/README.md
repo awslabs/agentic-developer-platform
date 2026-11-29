@@ -152,6 +152,39 @@ gives the complete command and owner API sequence. This advanced stage remains
 inert when the full installer later activates ordinary Product automation:
 an explicit credential-only Product request is preserved.
 
+For an already enrolled runtime that needs the native AWS DevOps credential
+reader configuration, use the separate maintenance mode after deploying the
+matching committed gateway and reconciler source:
+
+```bash
+python3 modules/source-control/gitlab/scripts/deploy-gitlab-automation.py \
+  --account "$ACCOUNT_ID" --env "$ENVIRONMENT" --region "$AWS_REGION" \
+  --work-dir /private/gitlab-native-credentials-refresh \
+  --refresh-native-credentials --plan-only
+```
+
+Review the private `native-credentials-refresh-preview.json` and complete
+original-backend Terraform plan, then run the same command without `--plan-only`.
+Every invocation generates a fresh plan. All six managed resources must be
+unchanged; no IAM, Terraform apply/import, worker activation or provider
+reconciliation pass occurs in this mode. The only permitted Terraform output
+delta is the exact addition of `ADP_GITLAB_NATIVE_CREDENTIAL_READERS` to the
+existing runtime output. It is reported as an output-only delta, not a zero-change
+plan. To reconcile that recorded output, use a separate fresh normal helper
+plan/apply with `--require-no-iam-changes` against the same original backend,
+then generate a new maintenance preview. Do not replay an older plan.
+
+The maintenance action adds only that missing key to the original
+`adp-gitlab-runtime` ConfigMap and rolls only `gitlab-home-reconciler`, using
+Kubernetes UID/resourceVersion checks and a deterministic rollout annotation.
+It refuses different readers, shadowing environment sources, uncommitted or
+unhealthy source, and changed ownership. Runtime readback confirms the exact
+reader pair, existing automation configuration, Product intent and worker pauses.
+Existing reconciler work continues under its saved owner intent; the installer
+does not create credentials, call a bot API, change Product settings or start a
+Task. A partial or uncertain patch requires a fresh preview; an already installed
+matching key and rollout converge without another mutation.
+
 After the full installer succeeds, create a repository in its GitLab home and
 initialize its default branch. Mention an allowed agent in a real issue;
 verify Product/Project attribution, activity, the resulting update and merge
