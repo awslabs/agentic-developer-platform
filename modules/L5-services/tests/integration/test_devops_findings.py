@@ -13,6 +13,7 @@ from sqlalchemy import select
 from l5_services.devops.results import normalize_investigation_result
 from l5_services.models.evidence import AssessmentResult
 from l5_services.models.finding import Finding
+from l5_services.models.result import ResultDetail
 from l5_services.models.run import Run
 from l5_services.models.work import Work
 from test_devops_results import native_scenario as native_scenario
@@ -43,6 +44,7 @@ def record(native_id="hypothesis-one", resolution="ruled_out", *, at=NOW, record
 
 
 @pytest.mark.parametrize("resolution,validation", [("ruled_out", "contradicted"), ("confirmed", "supported"),
+                                                   ("ruled_in_as_cause", "supported"), ("ruled_in", "unverified"),
                                                    ("investigating", "unverified"), (None, "candidate")])
 def test_provider_conclusions_keep_meaning_and_evidence(resolution, validation):
     run, raw = investigation()
@@ -59,6 +61,7 @@ def test_provider_conclusions_keep_meaning_and_evidence(resolution, validation):
     assert row.payload["source_refs"] == []
     assert row.payload["evidence"] == [detail.payload["evidence_ref"]]
     assert row.payload["devops"]["supporting_observations"] == ["observation-one"]
+    assert row.payload["devops"].get("resolution") == resolution
     Draft202012Validator({**SCHEMA, "$ref": "#/$defs/Finding"}).validate({"finding_id": row.finding_id, **row.payload})
 
 
@@ -173,7 +176,7 @@ async def test_repair_existing_reports_two_products_pagination_triage_and_idempo
         repeated = await client.post(root + "/findings/reconcile", json={"expected_revision": 1})
         assert repeated.status_code == 200 and repeated.json()["added_findings"] == 0
         result = (await client.get(root)).json()
-        assert result == {**before, "finding_count": 2, "findings_index_version": 1}
+        assert result == {**before, "finding_count": 2, "findings_index_version": 2}
         async with sessions() as session:
             assert (await session.get(AssessmentResult, ("tenant-one", result_id))).payload == raw
             run = await session.get(Run, ("tenant-one", "run-" + product))
@@ -199,3 +202,98 @@ async def test_newly_collected_index_is_available_without_reconciliation(native_
     root = f"/v1/products/product-one/projects/project-one/services/devops/results/{result_id}"
     assert (await client.get(root)).json()["finding_count"] == 2
     assert len((await client.get(root + "/findings")).json()["items"]) == 2
+
+
+@pytest.mark.parametrize("tampered", [False, True])
+async def test_v1_alias_upgrade_preserves_evidence_identity_and_triage(native_scenario, tampered):
+    sessions, _, _, client = native_scenario
+    result_id, _, _ = await seed_result(sessions, legacy=False)
+    from l5_services.devops.findings import previous_index_payload
+    async with sessions() as db:
+        raw = await db.get(AssessmentResult, ("tenant-one", result_id))
+        payload = deepcopy(raw.payload)
+        content = json.loads(payload["journal_records"][0]["content"])
+        content.update(finding_type="cause", resolution="ruled_in_as_cause")
+        payload["journal_records"][0]["content"] = json.dumps(content)
+        raw.payload = payload
+        run = await db.get(Run, ("tenant-one", "run-product-one"))
+        projected, rows = normalize_investigation_result(run, result_id, 1, payload, NOW)
+        detail = await db.get(ResultDetail, ("tenant-one", result_id))
+        detail.payload = {**projected.payload, "findings_index_version": 1}
+        old_detail = deepcopy(detail.payload)
+        ids = []
+        for expected in rows:
+            row = await db.get(Finding, ("tenant-one", expected.finding_id))
+            row.payload = previous_index_payload(expected.payload)
+            if expected.native_id == "one":
+                row.triage_revision = 7
+                if tampered:
+                    row.payload = {**row.payload, "claim": "changed outside retained evidence"}
+            ids.append(row.finding_id)
+        old_findings = {row.finding_id: deepcopy(row.payload) for row in (await db.scalars(select(Finding))).all()}
+        await db.commit()
+    root = f"/v1/products/product-one/projects/project-one/services/devops/results/{result_id}"
+    response = await client.post(root + "/findings/reconcile", json={"expected_revision": 1})
+    assert response.status_code == (409 if tampered else 200), response.text
+    async with sessions() as db:
+        assert (await db.get(AssessmentResult, ("tenant-one", result_id))).payload == payload
+        stored = (await db.scalars(select(Finding))).all()
+        assert {r.finding_id for r in stored} == set(ids)
+        changed = next(r for r in stored if r.native_id == "one")
+        assert changed.triage_revision == 7
+        if tampered:
+            assert {r.finding_id: r.payload for r in stored} == old_findings
+            assert (await client.get(root)).json() == old_detail
+        else:
+            assert response.json()["added_findings"] == 0 and response.json()["updated_findings"] == 1
+            assert changed.payload["validation"] == "supported"
+            assert changed.payload["devops"]["resolution"] == "ruled_in_as_cause"
+            assert (await client.get(root)).json() == {**old_detail, "findings_index_version": 2}
+    if not tampered:
+        repeated = await client.post(root + "/findings/reconcile", json={"expected_revision": 1})
+        assert repeated.status_code == 200 and repeated.json()["updated_findings"] == 0
+
+
+def test_root_cause_type_without_explicit_resolution_remains_unverified():
+    run, raw = investigation()
+    item = record(resolution=None)
+    content = json.loads(item["content"])
+    content["finding_type"] = "root_cause"
+    item["content"] = json.dumps(content)
+    raw["journal_records"] = [item]
+    assert normalize_investigation_result(run, "result", 1, raw, NOW)[1][0].payload["validation"] == "unverified"
+
+
+async def test_handoff_recovery_requires_explicit_boolean_in_reconcile_request(native_scenario):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from l5_services.api.results import create_results_router
+    from l5_services.findings import ResultStore
+
+    sessions, _, _, _ = native_scenario
+    result_id, _, _ = await seed_result(sessions)
+    calls = []
+    async with sessions() as db:
+        run = await db.get(Run, ("tenant-one", "run-product-one"))
+
+        class Backend:
+            async def result_store(self, *_):
+                return ResultStore(db, [run], actor_id="owner-one", clock=lambda: NOW)
+
+            async def devops_resume_reindexed_remediation(self, *args):
+                calls.append(args)
+                assert (await db.get(ResultDetail, ("tenant-one", result_id))).payload["findings_index_version"] == 2
+                return {"state": "queued", "operation_id": "original-operation"}
+
+        app = FastAPI()
+        app.include_router(create_results_router(lambda: Backend()), prefix="/v1/products/{product_id}/projects/{project_id}/services/{service_id}")
+        path = f"/v1/products/product-one/projects/project-one/services/devops/results/{result_id}/findings/reconcile"
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://offline.invalid") as client:
+            for body in ({"expected_revision": 1}, {"expected_revision": 1, "resume_remediation": False}):
+                assert (await client.post(path, json=body)).status_code == 200
+            assert not calls
+            assert (await client.post(path, json={"expected_revision": 1, "resume_remediation": "true"})).status_code == 422
+            response = await client.post(path, json={"expected_revision": 1, "resume_remediation": True})
+            assert response.status_code == 200, response.text
+            assert calls == [("product-one", "project-one", result_id)]
+            Draft202012Validator({**SCHEMA, "$ref": "#/$defs/FindingsReconcileReceipt"}).validate(response.json())

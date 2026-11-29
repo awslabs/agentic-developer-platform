@@ -8,14 +8,15 @@ export default function DevOpsFindings({ findings }: { findings: DevOpsFinding[]
     <ul className="space-y-4">{findings.map(item => <li key={item.finding_id}>
       {item.kind === 'operational_finding' ? <>
         <strong>{item.claim}</strong>
-        <p>{item.devops?.resolution === 'ruled_out' ? 'Ruled out by AWS'
-          : item.devops?.resolution === 'confirmed' ? 'Confirmed by AWS'
+        <p>{item.validation === 'contradicted' ? 'Ruled out by AWS'
+          : item.validation === 'supported' ? 'Confirmed by AWS'
             : `Not confirmed${item.devops?.resolution ? ` · AWS status: ${item.devops.resolution}` : ''}`}</p>
         {item.devops?.description && <p>{item.devops.description}</p>}
         {item.devops?.resolution_reason && <p>{item.devops.resolution_reason}</p>}
         <details><summary>Finding evidence</summary>
           <p>Native finding: {item.native_id}</p>
           <p>Journal record: {item.devops?.record_id}</p>
+          {item.devops?.resolution && <p>AWS status: {item.devops.resolution}</p>}
           {Boolean(item.devops?.supporting_observations.length) && <p>Supporting observations: {item.devops?.supporting_observations.join(', ')}</p>}
           <p>See the retained investigation report for the original evidence.</p>
         </details>

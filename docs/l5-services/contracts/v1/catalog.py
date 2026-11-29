@@ -584,11 +584,14 @@ def schemas():
         "if": {"properties": {"kind": {"const": "operational_finding"}}},
         "then": {"required": ["devops"]}, "else": {"not": {"required": ["devops"]}},
     }]
-    definitions["FindingsReconcileInput"] = obj({"expected_revision": ref("Version")})
+    definitions["FindingsReconcileInput"] = obj({
+        "expected_revision": ref("Version"), "resume_remediation": {"type": "boolean", "default": False},
+    }, optional=("resume_remediation",))
     definitions["FindingsReconcileReceipt"] = obj({
-        "result_id": ref("Id"), "revision": ref("Version"), "findings_index_version": {"const": 1},
+        "result_id": ref("Id"), "revision": ref("Version"), "findings_index_version": {"const": 2},
         "finding_count": {"type": "integer", "minimum": 0}, "added_findings": {"type": "integer", "minimum": 0},
-    })
+        "updated_findings": {"type": "integer", "minimum": 0}, "remediation": ref("DevopsRemediationStatus"),
+    }, optional=("remediation",))
     definitions["TriageInput"] = obj({"decision": enum("open", "accepted_risk", "false_positive", "resolved"), "reason": text(2000)})
     definitions["Triage"] = obj({"finding_id": ref("Id"), "revision": ref("Version"), "actor_id": ref("Id"), "observed_at": ref("Instant"), "decision": ref("TriageInput")})
     definitions["Cost"] = obj({"kind": enum("unknown", "estimated", "observed"), "currency": enum("USD"), "amount": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"}, "evidence_ref": ref("ArtifactRef")}, optional=("amount", "evidence_ref"))
@@ -665,7 +668,7 @@ def schemas():
         "revision": ref("Version"), "observed_at": ref("Instant"),
         "transform_result": ref("TransformResultDetail")})
     definitions["LegacyResult"] = definitions.pop("Result")
-    definitions["LegacyResult"]["properties"]["findings_index_version"] = {"type": "integer", "const": 1}
+    definitions["LegacyResult"]["properties"]["findings_index_version"] = {"type": "integer", "enum": [1, 2]}
     definitions["LegacyResult"]["allOf"].append(
         {"not": {"required": ["service_id"], "properties": {"service_id": {"enum": ["transform", "finops"]}}}})
     definitions["Result"] = {"oneOf": [ref("LegacyResult"), ref("TransformResult"), ref("FinopsResult")]}

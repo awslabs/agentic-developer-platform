@@ -11,7 +11,24 @@ from l5_services.models.evidence import AssessmentResult
 from l5_services.models.finding import Finding
 from l5_services.models.result import ResultDetail
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
+SUPPORTED_RESOLUTIONS = frozenset({"confirmed", "ruled_in_as_cause"})
+
+
+def supported_finding(payload):
+    """Recognize explicit AWS conclusions; never promote prose or unknown statuses."""
+    return (payload.get("validation") == "supported"
+            and payload.get("devops", {}).get("resolution") in SUPPORTED_RESOLUTIONS)
+
+
+def previous_index_payload(payload):
+    """Exact v1 projection, used only to verify a retained index before upgrading it."""
+    native = payload.get("devops", {})
+    resolution = native.get("resolution")
+    validation = {"ruled_out": "contradicted", "confirmed": "supported"}.get(resolution, "unverified")
+    if resolution is None and native.get("finding_type") == "hypothesis":
+        validation = "candidate"
+    return {**payload, "validation": validation}
 
 
 def _text(value, limit, *, optional=False):
@@ -73,7 +90,8 @@ def investigation_findings(run, result_id, collected, reference):
     for native_id, (_, record, content) in sorted(latest.items()):
         resolution = _text(content.get("resolution"), 128, optional=True)
         finding_type = _text(content.get("finding_type"), 128, optional=True)
-        validation = {"ruled_out": "contradicted", "confirmed": "supported"}.get(resolution, "unverified")
+        validation = ("supported" if resolution in SUPPORTED_RESOLUTIONS
+                      else "contradicted" if resolution == "ruled_out" else "unverified")
         if resolution is None and finding_type == "hypothesis":
             validation = "candidate"
         native = {"record_id": record["recordId"], "observed_at": record["createdAt"],
@@ -133,22 +151,32 @@ async def reconcile_findings(store, result_id, expected_revision):
         existing = (await store.session.scalars(select(Finding).where(
             Finding.tenant_id == run.tenant_id, Finding.result_id == result_id))).all()
         expected = {finding.finding_id: finding for finding in findings}
-        if any(row.finding_id not in expected or row.payload != expected[row.finding_id].payload
+        index_version = visible.get("findings_index_version")
+        if index_version not in {None, 1, INDEX_VERSION}:
+            raise ValueError("unsupported finding index version")
+        if any(row.finding_id not in expected
+               or row.payload != (previous_index_payload(expected[row.finding_id].payload)
+                                  if index_version in {None, 1} else expected[row.finding_id].payload)
                or row.kind != expected[row.finding_id].kind or row.native_id != expected[row.finding_id].native_id
                for row in existing):
             raise ValueError("existing finding index differs from retained evidence")
         if visible.get("finding_count") not in {0, len(findings)}:
             raise ValueError("existing finding count conflicts")
-        if visible.get("findings_index_version") not in {None, INDEX_VERSION}:
-            raise ValueError("unsupported finding index version")
     except (ValueError, KeyError, TypeError, AttributeError):
         await store.session.rollback()
         raise HTTPException(409, detail={"code": "findings_evidence_conflict"}) from None
     present = {row.finding_id for row in existing}
+    updated = 0
+    for row in existing:
+        payload = expected[row.finding_id].payload
+        if row.payload != payload:
+            row.payload = payload
+            updated += 1
     store.session.add_all(row for row in findings if row.finding_id not in present)
     # Result revision seals the native assessment. Index repair leaves the assessment,
     # artifact digest, run, costs, publications and existing triage decisions intact.
     detail.payload = {**visible, "finding_count": len(findings), "findings_index_version": INDEX_VERSION}
     await store.session.commit()
     return {"result_id": result_id, "revision": expected_revision, "finding_count": len(findings),
-            "findings_index_version": INDEX_VERSION, "added_findings": len(findings) - len(existing)}
+            "findings_index_version": INDEX_VERSION, "added_findings": len(findings) - len(existing),
+            "updated_findings": updated}

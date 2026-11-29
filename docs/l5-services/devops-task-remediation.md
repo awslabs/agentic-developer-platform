@@ -80,6 +80,23 @@ the existing exact-head merge adapter, then requires successful deployment and
 recovery jobs for the merge commit plus the unchanged incident alarm in `OK`.
 An investigation with no confirmed findings needs no remediation Task.
 
+AWS conclusions retain their original resolution text. ADP recognizes both
+`confirmed` and the native `ruled_in_as_cause` resolution as supported findings.
+An unresolved hypothesis, a root-cause title without an explicit resolution, or
+an unknown status does not authorize remediation.
+
+Older results can be reindexed from their sealed report using
+`POST /results/{result_id}/findings/reconcile` with `{"expected_revision": 1}`.
+The version-2 index changes only verified derived fields; finding IDs, native
+evidence, costs and triage remain intact. To continue an automatic handoff that
+previously ended with `no_confirmed_findings`, the Product owner may include
+`"resume_remediation": true`. This requeues that same untouched operation only
+when its original configuration and current owner still authorize it and no
+Task request has been prepared. Normal Task budget, admission, validation,
+publication and merge gates still apply. Repeated requests observe the same
+operation. This option never retries a failed Task or starts another AWS
+investigation.
+
 ## Execution bounds
 
 One Product operation belongs to each eligible investigation. It retains the

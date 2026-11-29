@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 
+from l5_services.devops.findings import supported_finding
 from l5_services.devops.mitigation import canonical, select_mitigation
 
 
@@ -14,8 +15,7 @@ def evidence(run, result_id, collected, findings, constraints):
             or collected.get("task", {}).get("agentSpaceId") != run.admission["native_space_ref"]["record_id"]):
         raise ValueError("completed scoped investigation required")
     mitigation = select_mitigation(collected)
-    confirmed = sorted((item for item in findings if item.get("validation") == "supported"
-                        and item.get("devops", {}).get("resolution") == "confirmed"), key=lambda item: item["finding_id"])
+    confirmed = sorted((item for item in findings if supported_finding(item)), key=lambda item: item["finding_id"])
     if not 1 <= len(confirmed) <= 32:
         raise ValueError("one to thirty-two confirmed findings required")
     if any(item.get("native_job_ref") != run.native_job_ref for item in confirmed):

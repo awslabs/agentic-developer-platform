@@ -35498,7 +35498,10 @@
                       },
                       "findings_index_version": {
                         "type": "integer",
-                        "const": 1
+                        "enum": [
+                          1,
+                          2
+                        ]
                       },
                       "continuum": {
                         "type": "object",
@@ -37740,7 +37743,10 @@
                 },
                 "findings_index_version": {
                   "type": "integer",
-                  "const": 1
+                  "enum": [
+                    1,
+                    2
+                  ]
                 },
                 "continuum": {
                   "type": "object",

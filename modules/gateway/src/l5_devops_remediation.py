@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
+from l5_services.devops.findings import supported_finding
 from l5_services.devops.mitigation import canonical
 from l5_services.devops.remediation import board, evidence, task_request
 from l5_services.models.configuration import ConfigurationVersion
@@ -194,15 +195,20 @@ async def leased(backend, job):
 
 
 async def authority(backend, job, *, effects=False):
-    from src.auth.l5_owner_delegation import _owner
-    from src.tasks.human_authority import require_current_owner
-
     # Lifecycle changes lock Product before cancelling operations. Use the same
     # lock order and hold these through each effect's final authority check.
     for model, identifier in ((Product, job.product_id), (Project, job.project_id)):
         if await backend.db.get(model, (job.tenant_id, identifier), with_for_update=True, populate_existing=True) is None:
             raise HTTPException(404, detail={"code": "not_found"})
     await leased(backend, job)
+    return await scope_authority(backend, job, effects=effects)
+
+
+async def scope_authority(backend, job, *, effects=False):
+    """Current owner/configuration fences, also used before repairing a skipped handoff."""
+    from src.auth.l5_owner_delegation import _owner
+    from src.tasks.human_authority import require_current_owner
+
     await require_current_owner(backend.db, tenant=job.tenant_id, principal="human:" + job.actor_id)
     configuration, current = await _owner(backend, job.product_id, job.project_id, "devops")
     run = await backend.db.get(Run, (job.tenant_id, job.request["run_id"]))
@@ -284,9 +290,7 @@ async def advance(backend, job, *, admission=None, artifacts=None):
         frozen, _ = await repository(backend, run, selected, effects=True)
         result = await backend.db.get(AssessmentResult, (job.tenant_id, job.request["result_id"]))
         findings = (await backend.db.scalars(select(Finding).where(Finding.tenant_id == job.tenant_id, Finding.result_id == result.result_id))).all()
-        if not any(
-            item.payload.get("validation") == "supported" and item.payload.get("devops", {}).get("resolution") == "confirmed" for item in findings
-        ):
+        if not any(supported_finding(item.payload) for item in findings):
             return {**saved, "stage": "not_required", "reason_code": "no_confirmed_findings"}, "complete"
         defaults = frozen["binding"]["remediation_defaults"]
         document = evidence(

@@ -175,12 +175,16 @@ def create_results_router(backend_dependency):
                                         body: dict, response: Response, backend=Depends(backend_dependency)):
         if service_id != "devops":
             raise HTTPException(404, detail={"code": "not_found"})
-        if set(body) != {"expected_revision"} or type(body["expected_revision"]) is not int or body["expected_revision"] < 1:
+        if (set(body) - {"expected_revision", "resume_remediation"} or "expected_revision" not in body
+                or type(body["expected_revision"]) is not int or body["expected_revision"] < 1
+                or "resume_remediation" in body and type(body["resume_remediation"]) is not bool):
             raise HTTPException(422, detail={"code": "validation_error"})
         from l5_services.devops.findings import reconcile_findings
 
         store = await scoped(backend, product_id, project_id, service_id)
         receipt = await reconcile_findings(store, result_id, body["expected_revision"])
+        if body.get("resume_remediation") is True:
+            receipt["remediation"] = await backend.devops_resume_reindexed_remediation(product_id, project_id, result_id)
         response.headers["Cache-Control"] = "no-store"
         return receipt
 

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.evidence import AssessmentResult
 from l5_services.models.finding import Finding
+from l5_services.models.result import ResultDetail
 from l5_services.models.run import Run
 from sqlalchemy import ForeignKeyConstraint, MetaData
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -29,7 +30,7 @@ TASK = "tsk_11111111-1111-4111-8111-111111111111"
 async def incident(pg_url, monkeypatch):  # noqa: F811
     engine = create_async_engine(to_async_url(pg_url))
     async with engine.begin() as connection:
-        for model in (Product, Project, ProductOperation, Configuration, ConfigurationVersion, Run, AssessmentResult, Finding):
+        for model in (Product, Project, ProductOperation, Configuration, ConfigurationVersion, Run, AssessmentResult, Finding, ResultDetail):
             table = model.__table__.to_metadata(MetaData())
             for constraint in list(table.constraints):
                 if isinstance(constraint, ForeignKeyConstraint):
@@ -125,6 +126,7 @@ async def incident(pg_url, monkeypatch):  # noqa: F811
             )
         )
         db.add(AssessmentResult(tenant_id="tenant", result_id="result", run_id="run", version=1, payload=payload))
+        db.add(ResultDetail(tenant_id="tenant", result_id="result", payload={"result_id": "result", "run_id": "run", "findings_index_version": 2}))
         for name, resolution in (("confirmed", "confirmed"), ("excluded", "ruled_out")):
             db.add(
                 Finding(
@@ -173,6 +175,14 @@ async def incident(pg_url, monkeypatch):  # noqa: F811
     class Backend:
         def __init__(self, db, actor, **_):
             self.db, self.actor = db, actor
+
+        async def result_store(self, *_):
+            run = await self.db.get(Run, ("tenant", "run"))
+
+            async def get(result_id):
+                return (await self.db.get(ResultDetail, ("tenant", result_id))).payload
+
+            return SimpleNamespace(get=get, runs={"run": run})
 
     contents, lookup, admitted, errors = {}, {}, [], []
 
@@ -232,6 +242,12 @@ async def incident(pg_url, monkeypatch):  # noqa: F811
             )
             await db.commit()
 
+    async def resume():
+        from src.l5_devops_findings_recovery import resume as recover
+
+        async with sessions() as db:
+            return await recover(Backend(db, SimpleNamespace(user_id=OWNER, org_id="tenant")), "product", "project", "result")
+
     yield SimpleNamespace(
         sessions=sessions,
         service=service,
@@ -243,6 +259,7 @@ async def incident(pg_url, monkeypatch):  # noqa: F811
         disable=disable,
         repository=repo_reader,
         observation=observation,
+        resume=resume,
     )
     await engine.dispose()
 
@@ -388,4 +405,71 @@ async def test_ruled_out_findings_complete_without_remediation_task(incident):
     await h.tick()
     assert (await h.job()).state == "complete"
     assert (await h.job()).receipt["stage"] == "not_required"
+    assert not h.admitted and not h.contents
+
+
+async def test_reindexed_native_alias_resumes_same_untouched_handoff_once(incident):
+    h = incident
+    async with h.sessions() as db:
+        finding = await db.get(Finding, ("tenant", "confirmed"))
+        finding.payload = {**finding.payload, "validation": "unverified", "devops": {"resolution": "ruled_in_as_cause"}}
+        await db.commit()
+    await flow.discover(h.sessions)
+    await h.tick()
+    before = await h.job()
+    assert before.state == "complete" and before.receipt["reason_code"] == "no_confirmed_findings"
+    with pytest.raises(HTTPException) as denied:
+        await h.resume()
+    assert denied.value.detail["code"] == "devops_no_supported_findings"
+    # The separate sealed-evidence index reconciliation is tested in L5. Here
+    # verify that only the upgraded, explicit conclusion can reopen a handoff.
+    async with h.sessions() as db:
+        finding = await db.get(Finding, ("tenant", "confirmed"))
+        finding.payload = {**finding.payload, "validation": "supported"}
+        await db.commit()
+    first = await h.resume()
+    assert first["operation_id"] == before.id and first["state"] == "queued"
+    assert (await h.resume())["operation_id"] == before.id
+    assert (await h.job()).expires_at == before.expires_at
+    for _ in range(3):
+        await h.tick()
+    assert len(h.admitted) == 1 and len(h.contents) == 2
+    assert (await h.resume())["task_id"] == TASK
+    document = json.loads(h.contents[h.admitted[0]["artifact_ids"][0]][1])
+    assert document["findings"][0]["devops"]["resolution"] == "ruled_in_as_cause"
+    assert len(document["findings"]) == 1
+
+
+@pytest.mark.parametrize("change", ["task", "blocked", "expired", "owner", "disabled", "old_index", "lease", "changed_receipt"])
+async def test_findings_recovery_preserves_existing_stops_and_effects(incident, change):
+    h = incident
+    await flow.discover(h.sessions)
+    async with h.sessions() as db:
+        job = await db.get(ProductOperation, ("tenant", flow.identifier("tenant", "run")))
+        job.state = "complete"
+        job.receipt = {"stage": "not_required", "reason_code": "no_confirmed_findings"}
+        if change == "task":
+            job.receipt = {**job.receipt, "task_request": {"submitted": "unknown"}}
+        elif change == "blocked":
+            job.state = "blocked"
+        elif change == "expired":
+            job.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        elif change == "owner":
+            (await db.get(Configuration, ("tenant", "config"))).owner_id = "new-owner"
+        elif change == "old_index":
+            result = await db.get(ResultDetail, ("tenant", "result"))
+            result.payload = {**result.payload, "findings_index_version": 1}
+        elif change == "lease":
+            job.state = "running"
+            job.lease_owner = "another-worker"
+            job.lease_until = datetime.now(UTC) + timedelta(minutes=1)
+        elif change == "changed_receipt":
+            job.receipt = {**job.receipt, "reason_code": "budget_exceeded"}
+        before = deepcopy(job.receipt)
+        await db.commit()
+    if change == "disabled":
+        await h.disable()
+    with pytest.raises(HTTPException):
+        await h.resume()
+    assert (await h.job()).receipt == before
     assert not h.admitted and not h.contents
