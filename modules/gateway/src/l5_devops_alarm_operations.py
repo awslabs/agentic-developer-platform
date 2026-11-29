@@ -128,8 +128,8 @@ async def operate(backend, product_id, project_id, binding_id, body, key, *, tes
             raise HTTPException(500, detail={"code": "alarm_persistence_failed"}) from None
     if intent.authorization["configuration_hash"] != version.hash:
         raise HTTPException(409, detail={"code": "alarm_operation_configuration_changed"})
-    manual = [t for t in version.settings["devops"]["trigger_policies"] if t["kind"] == "manual"]
-    if len(manual) != 1 or len(manual[0]["resource_refs"]) != 1:
+    manual = [t for t in version.settings["devops"]["trigger_policies"] if t.get("kind") == "manual" and t.get("capability") == "investigation"]
+    if len(manual) != 1 or len(manual[0].get("resource_refs", [])) != 1:
         raise HTTPException(409, detail={"code": "investigation_setup_required"})
     workload = manual[0]["resource_refs"][0]["record_id"]
     namespace, dimensions = workload_metrics(workload)
@@ -144,7 +144,8 @@ async def operate(backend, product_id, project_id, binding_id, body, key, *, tes
             (
                 t
                 for t in version.settings["devops"]["trigger_policies"]
-                if t.get("kind") == "native_event" and t.get("trigger_id") == source["trigger_id"] and t.get("enabled") is True
+                if t.get("kind") == "native_event" and t.get("capability") == "investigation"
+                and t.get("trigger_id") == source["trigger_id"] and t.get("enabled") is True
             ),
             None,
         )

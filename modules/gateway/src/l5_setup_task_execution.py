@@ -319,14 +319,18 @@ async def configure(scope, backend, journal):
     # Bind the owner's existing feature allowance at its current revision.
     # Budget approval and amount changes remain outside this Task tool.
     settings["limits"]["policy_ref"] = journal["plan"]["budget_ref"]
-    manual = next(t for t in settings["devops"]["trigger_policies"] if t["kind"] == "manual")
+    manual = [t for t in settings["devops"]["trigger_policies"] if t.get("kind") == "manual" and t.get("capability") == "investigation"]
+    if len(manual) != 1:
+        refuse("verified_investigation_workload_required")
+    manual = manual[0]
     if manual.get("paused") or manual.get("enabled") is not True:
         refuse("investigation_paused")
     sources = settings["devops"].setdefault("incident_sources", [])
     source = next((s for s in sources if s["alarm_arn"] == alarm), None)
     if source:
         trigger = next(
-            (t for t in settings["devops"]["trigger_policies"] if t.get("trigger_id") == source["trigger_id"] and t["kind"] == "native_event"), None
+            (t for t in settings["devops"]["trigger_policies"] if t.get("trigger_id") == source["trigger_id"]
+             and t.get("kind") == "native_event" and t.get("capability") == "investigation"), None
         )
         if trigger is None or trigger.get("paused") or trigger.get("enabled") is not True:
             refuse("alarm_source_paused")

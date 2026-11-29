@@ -11,7 +11,8 @@ vi.mock('@/services/l5Services', async original => ({ ...await original<typeof i
 vi.mock('@/pages/products/services/DevOpsReleaseSetup', () => ({ ReleaseForm: ({ children }: { children: React.ReactNode }) => <>{children}<p>ADP Agent setup progress</p></> }));
 const arn = 'arn:aws:cloudwatch:us-east-1:123456789012:alarm:adp-devops-errors';
 const environment = { record_id: 'environment', record_type: 'environment' };
-const manual = { trigger_id: 'manual', kind: 'manual', binding_id: 'binding', resource_refs: [{ record_id: 'arn:aws:lambda:us-east-1:123456789012:function:app' }], telemetry_refs: [] };
+const manual = { trigger_id: 'manual', kind: 'manual', capability: 'investigation', binding_id: 'binding', environment_ref: environment,
+  resource_refs: [{ record_id: 'arn:aws:lambda:us-east-1:123456789012:function:app' }], telemetry_refs: [] };
 const value = { configuration_id: 'config', revision: 1, hash: 'hash', settings: { enabled: true, source_refs: [environment],
   devops: { hosting_connection_ref: { record_id: 'connection' }, region: 'us-east-1', trigger_policies: [manual], incident_sources: [] } } } as unknown as DevOpsConfiguration;
 beforeEach(() => {
@@ -22,6 +23,27 @@ beforeEach(() => {
   vi.mocked(apiClient.requestWithOptionalEtag).mockResolvedValue({ value: { budget_amount_usd: '5', exposure_usd: '0', policy_ref: { record_id: 'product-allowance' } }, etag: 'budget' });
 });
 afterEach(cleanup);
+it('preserves code-review setup and uses the investigation environment when manual triggers and sources are reordered', async () => {
+  const repository = { record_id: 'repository', record_type: 'repository_commit' };
+  const release = { kind: 'manual', capability: 'release_readiness', trigger_id: 'review', binding_id: 'repository-binding', source_refs: [repository] };
+  const selected = { ...value, settings: { ...value.settings, source_refs: [repository, environment],
+    capabilities: ['release_readiness', 'prevention', 'investigation'],
+    devops: { ...value.settings.devops, code_review: { repository_ref: repository }, operational_review: { mode: 'read_only', schedule_mode: 'bounded_once' },
+      trigger_policies: [release, manual] } } } as unknown as DevOpsConfiguration;
+  render(<DevOpsIncidentSetup productId="p" projectId="j" tenantId="t" configuration={{ value: selected, etag: 'etag' }} onSaved={vi.fn()} onManageAccess={vi.fn()} />);
+  await userEvent.click(await screen.findByLabelText(/Application errors/));
+  expect(apiClient.get).toHaveBeenCalledWith('/v1/products/p/projects/j/services/devops/bindings/binding/alarms', expect.any(AbortSignal));
+  await userEvent.click(screen.getByLabelText('Automatically investigate selected alarms'));
+  await userEvent.click(screen.getByRole('button', { name: 'Save alarm routing' }));
+  await waitFor(() => expect(saveDevOpsConfiguration).toHaveBeenCalledOnce());
+  const saved = vi.mocked(saveDevOpsConfiguration).mock.calls[0][2];
+  expect(saved.capabilities).toEqual(selected.settings.capabilities);
+  expect(saved.devops?.code_review).toEqual(selected.settings.devops.code_review);
+  expect(saved.devops?.operational_review).toEqual(selected.settings.devops.operational_review);
+  expect(saved.devops?.trigger_policies).toEqual([release, manual, expect.objectContaining({ kind: 'native_event', capability: 'investigation',
+    binding_id: 'binding', environment_ref: environment, environment_refs: [environment] })]);
+  expect(saved.devops?.incident_sources).toEqual([expect.objectContaining({ source_ref: environment, environment_ref: environment })]);
+});
 it('creates a first allowance without an existing revision, using create-only preconditions', async () => {
   vi.mocked(apiClient.requestWithOptionalEtag).mockResolvedValue({ value: { budget_amount_usd: null, exposure_usd: '0', policy_ref: null }, etag: null });
   render(<DevOpsIncidentSetup productId="p" projectId="j" tenantId="t" configuration={{ value, etag: 'etag' }} onSaved={vi.fn()} onManageAccess={vi.fn()} />);

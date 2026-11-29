@@ -44,7 +44,7 @@ async def prepare_execution(backend, product_id, project_id, capability, request
         return await prepare_access(backend, configuration, version, binding, request, evidence)
     if request.resource_access is not None:
         raise HTTPException(422, detail={"code": "setup_access_requires_separate_mode"})
-    manual = [t for t in version.settings["devops"]["trigger_policies"] if t["kind"] == "manual"]
+    manual = [t for t in version.settings["devops"]["trigger_policies"] if t.get("kind") == "manual" and t.get("capability") == "investigation"]
     targets = [e for e in evidence if e["kind"] == "investigation_target"]
     if (
         version.settings.get("enabled") is not True

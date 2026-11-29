@@ -394,7 +394,8 @@ async def test_task_owner_uses_product_backend_without_fabricated_login(api_setu
     assert error.value.detail["code"] == "owner_revoked"
 
 
-async def test_generated_alarm_trigger_matches_manual_environment_contract(selected_alarm, monkeypatch):
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_generated_alarm_trigger_matches_manual_environment_contract(selected_alarm, monkeypatch, mixed):
     from l5_services.devops_configuration import validate_alarm_selections
     from l5_services.models.setup_draft import SetupDraft
 
@@ -404,7 +405,9 @@ async def test_generated_alarm_trigger_matches_manual_environment_contract(selec
     f = selected_alarm
     environment = {"record_id": "environment"}
     manual = {**f.manual, "environment_ref": environment}
-    f.version.settings = {"enabled": True, "devops": {"region": "us-east-1", "accounts": [{"account_id": ACCOUNT}], "trigger_policies": [manual]}}
+    release = {"kind": "manual", "capability": "release_readiness", "binding_id": "binding", "source_refs": [{"record_id": "repository"}]}
+    triggers = [release, manual] if mixed else [manual]
+    f.version.settings = {"enabled": True, "devops": {"region": "us-east-1", "accounts": [{"account_id": ACCOUNT}], "trigger_policies": triggers}}
     f.version.settings["limits"] = {"max_cost": "1.00", "policy_ref": {"record_id": "old-budget-reference"}}
     await f.backend.db.commit()
     draft = SetupDraft(
@@ -457,7 +460,8 @@ async def test_generated_alarm_trigger_matches_manual_environment_contract(selec
     await configure(scope, f.backend, journal)
     settings = f.backend.save.call_args.args[3]
     assert settings["limits"] == {"max_cost": "1.00", "policy_ref": {"record_id": "budget-fixture"}}
-    automatic = settings["devops"]["trigger_policies"][1:]
+    automatic = [trigger for trigger in settings["devops"]["trigger_policies"] if trigger["kind"] == "native_event"]
+    assert settings["devops"]["trigger_policies"][:-1] == triggers
     validate_alarm_selections(settings["devops"], manual, automatic, environment)
     assert automatic[0]["environment_refs"] == [environment]
     assert settings["devops"]["incident_sources"][0]["investigation_guidance"].endswith("Preserve this owner instruction.")

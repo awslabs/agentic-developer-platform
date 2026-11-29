@@ -155,10 +155,12 @@ async def verify_alarm_activation(backend, binding, settings, previous):
         return
     service = DevopsService(backend)
     await receiver_health(service, binding)
-    manual = next(t for t in settings["devops"]["trigger_policies"] if t["kind"] == "manual")
-    if len(manual["resource_refs"]) != 1:
+    manual = [t for t in settings["devops"]["trigger_policies"] if t.get("kind") == "manual" and t.get("capability") == "investigation"]
+    if len(manual) != 1 or len(manual[0].get("resource_refs", [])) != 1:
         raise HTTPException(409, detail={"code": "alarm_workload_ambiguous"})
-    alarms = await read_alarms(service, binding, manual["resource_refs"][0]["record_id"], names=[alarm_identity(s["alarm_arn"])[2] for s in sources])
+    alarms = await read_alarms(
+        service, binding, manual[0]["resource_refs"][0]["record_id"], names=[alarm_identity(s["alarm_arn"])[2] for s in sources]
+    )
     before = {s["source_id"]: s for s in previous.settings["devops"].get("incident_sources", [])}
     for source in sources:
         matches = [a for a in alarms if a["alarm_arn"] == source["alarm_arn"] and a["alarm_revision"] == source["alarm_revision"]]
@@ -211,7 +213,7 @@ def create_router(backend_dependency):
         service = DevopsService(backend)
         configuration, version = await service.current(product_id, project_id)
         binding = await service.binding(configuration, version, binding_id)
-        targets = [t for t in version.settings["devops"]["trigger_policies"] if t["kind"] == "manual"]
+        targets = [t for t in version.settings["devops"]["trigger_policies"] if t.get("kind") == "manual" and t.get("capability") == "investigation"]
         if len(targets) != 1 or len(targets[0].get("resource_refs", [])) != 1:
             raise HTTPException(409, detail={"code": "investigation_setup_required"})
         rows = await read_alarms(service, binding, targets[0]["resource_refs"][0]["record_id"])
