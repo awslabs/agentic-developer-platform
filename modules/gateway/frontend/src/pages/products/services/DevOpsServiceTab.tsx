@@ -5,6 +5,7 @@ import DevOpsReleaseSetup from './DevOpsReleaseSetup';
 import DevOpsIncidentSetup from './DevOpsIncidentSetup';
 import DevOpsAccessSummary from './DevOpsAccessSummary';
 import DevOpsCapabilityCard from './DevOpsCapabilityCard';
+import DevOpsOperationalSetup from './DevOpsOperationalSetup';
 import './devopsSetup.css';
 import { DevOpsBadge } from './DevOpsPresentation';
 import L5OwnerConsent from './L5OwnerConsent';
@@ -282,6 +283,9 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       tenantId={tenantId} configuration={configuration} onSaved={() => void load()} onSetupComplete={() => load(true, Boolean(hasEdits))} onManageAccess={() => setPanel('access')} />}
     {!loading && !revoked && !configuration && <DevOpsCapabilityCard capability="automatic_incident" status="Needs setup"><p>Save shared AWS setup and configure an investigation workload to connect alarms.</p></DevOpsCapabilityCard>}
     {!loading && !revoked && <DevOpsReleaseSetup productId={productId} projectId={projectId} tenantId={tenantId} />}
+    {!loading && !revoked && configuration && <DevOpsOperationalSetup productId={productId} projectId={projectId}
+      configuration={configuration} binding={operations?.workspace?.saved ?? null} refreshKey={accessRefresh}
+      onSaved={() => load(true)} onManageAccess={() => setPanel('access')} onViewRun={operations?.openRun} />}
       </div>
     </ServiceSection>
     <DevOpsSetupPanel title="Edit DevOps setup" open={panel === 'edit'} onClose={closePanel} busy={saving}>

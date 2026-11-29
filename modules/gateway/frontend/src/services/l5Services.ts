@@ -237,6 +237,12 @@ export interface DevOpsSettings {
     knowledge_policy: { source_refs: RecordReference[]; visibility: 'only_me' | 'product_team'; publish_results: boolean; refresh: 'manual' | 'on_change' };
     trigger_policies: unknown[];
     prevention_enabled: boolean;
+    code_review?: {
+      repository_ref: RecordReference; provider: 'github' | 'gitlab'; registration_id: string; association_id: string;
+      native_endpoint: string; automatic_review: false; verification_testing: boolean;
+      review_depth: 'static-analysis' | 'verification-testing';
+    };
+    operational_review?: { mode: 'read_only'; schedule_mode: 'bounded_once' };
     retention_days: number;
     browser_launch_policy: 'disabled' | 'scoped_session';
     [key: string]: unknown;

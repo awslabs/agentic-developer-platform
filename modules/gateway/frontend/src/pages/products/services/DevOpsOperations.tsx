@@ -29,6 +29,7 @@ export interface DevOpsOperationSections {
   workspace?: { saved: DevOpsBinding | null; nativeReady: boolean; busy: boolean; open: () => void; notice: string };
   runs: ReactNode; runHistory: ReactNode; viewLive?: ReactNode;
   results: ReactNode;
+  openRun?: (runId: string) => void;
 }
 interface Props {
   productId: string;
@@ -798,7 +799,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     </li>)}</ul>
     </>}
     {resultCursor && <button type="button" disabled={paging.results || loading} onClick={() => void loadMore('results')}>Load more DevOps results</button>}
-    {selectedResult && (!children || results.some(item => item.result_id === selectedResult && item.run_id === selectedRunId)) && <section className="devops-panel" aria-label={`Result ${selectedResult}${findings.length ? `: ${findings.length} findings` : ''}`}><h3>Investigation output</h3>
+    {selectedResult && (!children || results.some(item => item.result_id === selectedResult && item.run_id === selectedRunId)) && <section className="devops-panel" aria-label={`Result ${selectedResult}${findings.length ? `: ${findings.length} findings` : ''}`}><h3>Run output</h3>
       {findings.length > 0 && <p className="product-muted">{findings.length} findings in the selected report.</p>}
       {results.filter(item => item.result_id === selectedResult && item.evidence_ref).map(item =>
         <DevOpsInvestigationReport key={`${scope.tenant_id}:${productId}:${projectId}:${item.result_id}:${item.revision}`}
@@ -826,7 +827,8 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
         ? 'Workspace setup has an unfinished request. Review it before starting another setup.' : '') },
     runs: runControls, runHistory,
     viewLive: following ? <button type="button" onClick={() => { const run = runs.find(item => ['admitted', 'queued', 'submitting', 'running', 'collecting', 'outcome_unknown'].includes(item.state) || item.monitoring?.state === 'recovery_pending'); if (run) setSelectedRunId(run.run_id); navigate('results'); }}>View live run</button> : null,
-    results: resultReadback };
+    results: resultReadback,
+    openRun: (runId: string) => { setSelectedRunId(runId); navigate('results'); void refresh(); } };
   if (children) return children(sections);
   return <section aria-label="DevOps operations" className="devops-workspace devops-panel space-y-4">
     <h2>DevOps operations</h2>

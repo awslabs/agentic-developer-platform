@@ -230,6 +230,15 @@ def schemas():
     definitions["DevopsRemediationCI"] = obj({"head_revision": patterned_text("^[a-f0-9]{40}$", 40),
         "state": enum("pending", "passed", "blocked"), "reason_codes": array(text(128), 32),
         "observed_at": {"type": "string", "format": "date-time"}}, optional=("observed_at",))
+    definitions["DevopsCodeReviewSettings"] = obj({
+        "repository_ref": ref("RecordRef"), "provider": enum("github", "gitlab"),
+        "registration_id": text(255), "association_id": text(255), "native_endpoint": text(2048),
+        "automatic_review": {"const": False}, "verification_testing": {"type": "boolean"},
+        "review_depth": enum("static-analysis", "verification-testing"),
+    }, optional=("automatic_review",))
+    definitions["DevopsOperationalReviewSettings"] = obj({
+        "mode": {"const": "read_only"}, "schedule_mode": {"const": "bounded_once"},
+    })
     definitions["DevopsSettings"] = obj({"hosting_connection_ref": ref("RecordRef"), "region": text(64),
                                            "space_mode": enum("create", "adopt"), "existing_space_id": ref("Id"),
                                            "accounts": array(ref("DevopsAccount")), "integrations": array(ref("DevopsIntegration")),
@@ -238,10 +247,12 @@ def schemas():
                                            "trigger_policies": array(ref("DevopsTriggerPolicy"), 20),
                                            "incident_sources": array(ref("DevopsIncidentSource")),
                                            "remediation": ref("DevopsRemediationSettings"),
+                                           "code_review": ref("DevopsCodeReviewSettings"),
+                                           "operational_review": ref("DevopsOperationalReviewSettings"),
                                            "paused": {"type": "boolean"},
                                            "prevention_enabled": {"type": "boolean"}, "prevention_policy": ref("DevopsPreventionPolicy"),
                                            "retention_days": {"type": "integer", "minimum": 1, "maximum": 3650},
-                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id", "incident_sources", "paused", "prevention_policy", "remediation"))
+                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id", "incident_sources", "paused", "prevention_policy", "remediation", "code_review", "operational_review"))
     definitions["DevopsSettings"]["allOf"] = [
         {"if": {"properties": {"space_mode": {"const": "adopt"}}},
          "then": {"required": ["existing_space_id"]}, "else": {"not": {"required": ["existing_space_id"]}}},
