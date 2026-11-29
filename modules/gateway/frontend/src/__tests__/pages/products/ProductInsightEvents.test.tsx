@@ -74,6 +74,29 @@ describe('Received Insights events', () => {
     expect(getInsightEvents).toHaveBeenCalledWith('product', 'project', expect.any(String), expect.any(String), undefined, undefined, undefined, expect.any(AbortSignal));
   });
 
+  it('opens checkpoints from collection details and returns to activity with fresh pagination', async () => {
+    vi.mocked(getInsightEvents).mockImplementation(async (...args) => args[5] === 'delivery_coverage'
+      ? { ...response, items: [{ ...rows[0], event_type: 'delivery_coverage', title: 'Checkpoint evidence' }],
+        event_types: ['delivery_coverage'], total_items: 1 }
+      : { ...response, event_types: [...response.event_types, 'delivery_coverage'], total_items: 92, next_cursor: 'next' });
+    mount();
+    await screen.findByRole('table');
+    expect(screen.queryByRole('option', { name: 'Collection checkpoint' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View collection checkpoints', hidden: true })).not.toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Next events' }));
+    await waitFor(() => expect(vi.mocked(getInsightEvents).mock.lastCall?.[6]).toBe('next'));
+    await userEvent.click(screen.getByText('Collection details'));
+    await userEvent.click(screen.getByRole('button', { name: 'View collection checkpoints' }));
+    expect(await screen.findByRole('table', { name: 'Collection checkpoints' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Collection diagnostics' })).toBeVisible();
+    expect(screen.getByText('Showing 1–1 of 1 checkpoints')).toBeVisible();
+    expect(screen.queryByLabelText('Event type')).not.toBeInTheDocument();
+    expect(vi.mocked(getInsightEvents).mock.lastCall?.slice(5, 7)).toEqual(['delivery_coverage', undefined]);
+    await userEvent.click(screen.getByRole('button', { name: 'Back to activity' }));
+    expect(await screen.findByRole('table', { name: 'Events received by Insights' })).toBeVisible();
+    expect(vi.mocked(getInsightEvents).mock.lastCall?.slice(5, 7)).toEqual([undefined, undefined]);
+  });
+
   it('shows a readable pipeline outcome, commit and safe CI link', async () => {
     vi.mocked(getInsightEvents).mockResolvedValue({ ...response, items: [{ ...rows[0],
       event_type: 'pipeline_run', title: 'pipeline-record', record_id: 'pipeline-record', native_id: '125',

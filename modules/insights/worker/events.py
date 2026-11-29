@@ -477,9 +477,15 @@ class EventReader:
         # history when a caller explicitly asks for another event type.
         if event_type in (None, "cicd_pipelines"):
             self.pipelines()
-        sources = sorted({row["source_connection_id"] for row in self.rows})
-        kinds = sorted({row["event_type"] for row in self.rows})
-        matching = [row for row in self.rows if (source is None or row["source_connection_id"] == source)
+        # Coverage receipts describe collection health, not delivery activity.
+        # Select the view before facets, grouping and paging so checkpoints do
+        # not consume activity pages or inflate their totals. Explicit coverage
+        # reads retain the original receipts for collection diagnostics.
+        diagnostics = event_type == "delivery_coverage"
+        visible = [row for row in self.rows if (row["event_type"] == "delivery_coverage") == diagnostics]
+        sources = sorted({row["source_connection_id"] for row in visible})
+        kinds = sorted({row["event_type"] for row in visible})
+        matching = [row for row in visible if (source is None or row["source_connection_id"] == source)
                     and (event_type is None or row["event_type"] == event_type)]
         # Group before paging, otherwise collector-local IDs and changing raw
         # snapshot hashes can fill a page with copies of one provider activity.
@@ -518,7 +524,8 @@ class EventReader:
                 "items": page, "sources": sources, "event_types": kinds, "next_cursor": next_cursor,
                 "total_items": len(selected), "page_offset": position, "grouped_records": len(matching) - len(selected) + sum(
                     count for (connection, kind), count in self.collapsed.items()
-                    if (source is None or connection == source) and (event_type is None or kind == event_type))}
+                    if (kind == "delivery_coverage") == diagnostics
+                    and (source is None or connection == source) and (event_type is None or kind == event_type))}
 
 
 def events_router(authority, sink, *, enabled):
