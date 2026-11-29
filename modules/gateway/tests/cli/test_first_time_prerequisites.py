@@ -83,7 +83,7 @@ def test_tool_setup_uses_only_python_standard_library(run_adp, adp_home, path_wi
         assert settings["mcp_servers"]["adp-tools"]["args"][-1] == "mcp"
     else:
         settings = json.loads((adp_home / ".claude/settings.json").read_text())
-        assert settings["env"]["ANTHROPIC_BEDROCK_BASE_URL"] == "http://127.0.0.1:1/api"
+        assert settings["env"]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:1/api"
         assert json.loads((adp_home / ".claude.json").read_text())["mcpServers"]["adp-tools"]["args"][-1] == "mcp"
 
 

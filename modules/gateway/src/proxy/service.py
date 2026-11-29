@@ -545,12 +545,17 @@ class ProxyService(IProxyService):
 
         pricing_capture = pricing_capture or PricingCapture(request_id or str(uuid.uuid4()), request.model)
 
-        # Resolve model
-        bedrock_model_id = self._model_resolver.resolve_model(request.model)
+        # Claude Code's Anthropic and Bedrock transports use the same admitted
+        # caller's Smart Endpoint preference and model-access checks.
+        classified_model_id = await resolve_model_family_from_classification(
+            context, request.model, body=request.model_dump(mode="json", exclude_none=True)
+        )
+        bedrock_model_id = self._model_resolver.resolve_model(classified_model_id)
         self._model_resolver.check_model_access(bedrock_model_id, context)
 
         # Convert to Bedrock format
         bedrock_request = self._translator.anthropic_to_bedrock(request, anthropic_version, anthropic_beta)
+        bedrock_request = BedrockInvokeRequest(**drop_incompatible_legacy_thinking(bedrock_request.model_dump(exclude_none=True), bedrock_model_id))
 
         if request.stream:
             return self._stream_anthropic_response(bedrock_request, bedrock_model_id, request.model, context, pricing_capture=pricing_capture)

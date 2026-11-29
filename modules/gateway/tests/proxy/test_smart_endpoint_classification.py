@@ -1,4 +1,4 @@
-"""Smart Endpoint routing at the Bedrock invoke-model chokepoint."""
+"""Smart Endpoint routing for Bedrock and Anthropic Messages callers."""
 
 import asyncio
 import json
@@ -14,7 +14,8 @@ import pytest
 from jsonschema import validate
 
 from src.auth.agent_registry import agent_entry_to_token_context
-from src.proxy.model_resolver import DEFAULT_MODEL_ALIASES
+from src.proxy.model_resolver import DEFAULT_MODEL_ALIASES, ModelResolver
+from src.proxy.schemas import AnthropicMessagesRequest
 from src.proxy.service import (
     ADAPTIVE_THINKING_MODEL_IDS,
     ProxyService,
@@ -23,6 +24,7 @@ from src.proxy.service import (
 )
 from src.proxy.smart_endpoint_choice import CHOICE_SCHEMA, TIER_ALIASES
 from src.shared.config import get_settings
+from src.shared.exceptions import ModelNotAllowedError
 from src.shared.models.persona_models import ServicePrincipal, ServicePrincipalAlias
 from src.shared.models.smart_endpoint import SmartEndpointPreference
 
@@ -32,6 +34,28 @@ BODY = {
     "messages": [{"role": "user", "content": [{"type": "text", "text": "Refactor this module and add tests"}]}],
 }
 REQUESTED_MODEL = "claude-3.5-sonnet"
+
+
+@pytest.fixture(params=["bedrock", "anthropic", "anthropic_stream"])
+def invoke_api(request):
+    async def invoke(proxy, model, body, context):
+        if request.param == "bedrock":
+            dispatch = AsyncMock(return_value={"content": []})
+            proxy._invoke_bedrock_response = dispatch
+            await proxy.invoke_model(model, body, context)
+        else:
+            stream = request.param == "anthropic_stream"
+            dispatch = Mock() if stream else AsyncMock()
+            setattr(proxy, "_stream_anthropic_response" if stream else "_invoke_anthropic_response", dispatch)
+            message = AnthropicMessagesRequest.model_validate({**body, "model": model, "stream": stream})
+            original = message.model_dump(mode="json")
+            await proxy.messages(message, context)
+            assert message.model_dump(mode="json") == original
+            assert dispatch.call_args.args[2] == model
+        assert dispatch.call_args.args[-1] is context
+        return dispatch.call_args
+
+    return invoke
 
 
 @pytest.fixture
@@ -59,7 +83,9 @@ def von_response(tier):
 
 
 @pytest.mark.parametrize("tier", ["opus", "sonnet", "haiku"])
-async def test_enabled_classification_reaches_model_resolver(tier, monkeypatch, db_session_factory, mock_pool_service, token_context, von_contract):
+async def test_enabled_classification_reaches_model_resolver(
+    tier, monkeypatch, db_session_factory, mock_pool_service, token_context, von_contract, invoke_api
+):
     from src.proxy import service as service_module
 
     schema_path = Path(__file__).resolve().parents[3] / "smart-gateway/endpoint/eval/choice_schema.json"
@@ -86,13 +112,12 @@ async def test_enabled_classification_reaches_model_resolver(tier, monkeypatch, 
     monkeypatch.setattr(service_module.httpx, "AsyncClient", lambda **kwargs: async_client(transport=httpx.MockTransport(respond), **kwargs))
 
     proxy = ProxyService(pool_service=mock_pool_service)
-    proxy._invoke_bedrock_response = AsyncMock(return_value={"content": []})
     proxy._model_resolver.resolve_model = Mock(wraps=proxy._model_resolver.resolve_model)
 
-    await proxy.invoke_model(REQUESTED_MODEL, BODY, token_context)
+    dispatched = await invoke_api(proxy, REQUESTED_MODEL, BODY, token_context)
 
     proxy._model_resolver.resolve_model.assert_called_once_with(TIER_ALIASES[tier])
-    assert proxy._invoke_bedrock_response.await_args.args[1] == DEFAULT_MODEL_ALIASES[TIER_ALIASES[tier]]
+    assert dispatched.args[1] == DEFAULT_MODEL_ALIASES[TIER_ALIASES[tier]]
 
 
 @pytest.fixture
@@ -168,20 +193,19 @@ async def test_slow_von_keeps_requested_model_within_total_timeout(
         httpx.Response(200, text="bad json"),
     ],
 )
-async def test_von_failure_keeps_requested_model(response, monkeypatch, enabled_classification, mock_pool_service, token_context):
+async def test_von_failure_keeps_requested_model(response, monkeypatch, enabled_classification, mock_pool_service, token_context, invoke_api):
     service_module = enabled_classification
     async_client = httpx.AsyncClient
     monkeypatch.setattr(
         service_module.httpx, "AsyncClient", lambda **kwargs: async_client(transport=httpx.MockTransport(lambda request: response), **kwargs)
     )
     proxy = ProxyService(pool_service=mock_pool_service)
-    proxy._invoke_bedrock_response = AsyncMock(return_value={"content": []})
     proxy._model_resolver.resolve_model = Mock(wraps=proxy._model_resolver.resolve_model)
 
-    await proxy.invoke_model(REQUESTED_MODEL, BODY, token_context)
+    dispatched = await invoke_api(proxy, REQUESTED_MODEL, BODY, token_context)
 
     proxy._model_resolver.resolve_model.assert_called_once_with(REQUESTED_MODEL)
-    assert proxy._invoke_bedrock_response.await_args.args[1] == DEFAULT_MODEL_ALIASES[REQUESTED_MODEL]
+    assert dispatched.args[1] == DEFAULT_MODEL_ALIASES[REQUESTED_MODEL]
 
 
 @pytest.mark.parametrize(
@@ -197,7 +221,7 @@ async def test_von_failure_keeps_requested_model(response, monkeypatch, enabled_
     ],
 )
 async def test_both_toggles_and_preference_scope(
-    observed, preference_scope, expected_alias, monkeypatch, db_session_factory, mock_pool_service, token_context
+    observed, preference_scope, expected_alias, monkeypatch, db_session_factory, mock_pool_service, token_context, invoke_api
 ):
     from src.proxy import service as service_module
 
@@ -229,10 +253,9 @@ async def test_both_toggles_and_preference_scope(
     async_client = httpx.AsyncClient
     monkeypatch.setattr(service_module.httpx, "AsyncClient", lambda **kwargs: async_client(transport=httpx.MockTransport(respond), **kwargs))
     proxy = ProxyService(pool_service=mock_pool_service)
-    proxy._invoke_bedrock_response = AsyncMock(return_value={"content": []})
     proxy._model_resolver.resolve_model = Mock(wraps=proxy._model_resolver.resolve_model)
 
-    await proxy.invoke_model(REQUESTED_MODEL, BODY, token_context)
+    dispatched = await invoke_api(proxy, REQUESTED_MODEL, BODY, token_context)
 
     state.assert_awaited_once()
     if observed == "disabled":
@@ -241,7 +264,7 @@ async def test_both_toggles_and_preference_scope(
         caller.assert_awaited_once()
     assert consulted.call_count == (0 if expected_alias == REQUESTED_MODEL else 1)
     proxy._model_resolver.resolve_model.assert_called_once_with(expected_alias)
-    assert proxy._invoke_bedrock_response.await_args.args[1] == DEFAULT_MODEL_ALIASES[expected_alias]
+    assert dispatched.args[1] == DEFAULT_MODEL_ALIASES[expected_alias]
 
 
 async def test_preference_read_failure_skips_classification(monkeypatch, enabled_classification, mock_pool_service, token_context):
@@ -392,7 +415,7 @@ class TestDropIncompatibleLegacyThinking:
 
 
 async def test_tier_swap_to_adaptive_thinking_model_drops_legacy_thinking_block(
-    monkeypatch, enabled_classification, mock_pool_service, token_context
+    monkeypatch, enabled_classification, mock_pool_service, token_context, invoke_api
 ):
     """#9710-latency: a caller explicitly addressing claude-haiku-4-5 with a
     legacy thinking block built for haiku gets classified up to sonnet5 for a
@@ -405,16 +428,15 @@ async def test_tier_swap_to_adaptive_thinking_model_drops_legacy_thinking_block(
     sonnet_transport = httpx.MockTransport(lambda request: httpx.Response(200, json=von_response("sonnet")))
     monkeypatch.setattr(service_module.httpx, "AsyncClient", lambda **kwargs: async_client(transport=sonnet_transport, **kwargs))
     proxy = ProxyService(pool_service=mock_pool_service)
-    proxy._invoke_bedrock_response = AsyncMock(return_value={"content": []})
 
-    await proxy.invoke_model("claude-haiku-4-5", LEGACY_THINKING_BODY, token_context)
+    dispatched = await invoke_api(proxy, "claude-haiku-4-5", LEGACY_THINKING_BODY, token_context)
 
-    bedrock_request, bedrock_model_id = proxy._invoke_bedrock_response.await_args.args[:2]
+    bedrock_request, bedrock_model_id = dispatched.args[:2]
     assert bedrock_model_id == SONNET5_BEDROCK_ID
     assert "thinking" not in bedrock_request.model_extra
 
 
-async def test_no_swap_keeps_legacy_thinking_block(monkeypatch, enabled_classification, mock_pool_service, token_context):
+async def test_no_swap_keeps_legacy_thinking_block(monkeypatch, enabled_classification, mock_pool_service, token_context, invoke_api):
     """The same legacy thinking block is untouched when classification keeps
     the caller on a legacy-generation model (no tier swap happened here: von
     unavailable keeps the originally requested haiku, which is not in
@@ -422,13 +444,31 @@ async def test_no_swap_keeps_legacy_thinking_block(monkeypatch, enabled_classifi
     service_module = enabled_classification
     monkeypatch.setattr(service_module.httpx, "AsyncClient", Mock(side_effect=httpx.ConnectError("von unreachable")))
     proxy = ProxyService(pool_service=mock_pool_service)
-    proxy._invoke_bedrock_response = AsyncMock(return_value={"content": []})
 
-    await proxy.invoke_model("claude-haiku-4-5", LEGACY_THINKING_BODY, token_context)
+    dispatched = await invoke_api(proxy, "claude-haiku-4-5", LEGACY_THINKING_BODY, token_context)
 
-    bedrock_request, bedrock_model_id = proxy._invoke_bedrock_response.await_args.args[:2]
+    bedrock_request, bedrock_model_id = dispatched.args[:2]
     assert bedrock_model_id == HAIKU_BEDROCK_ID
     assert bedrock_request.model_extra["thinking"] == LEGACY_THINKING_BODY["thinking"]
+
+
+async def test_classification_cannot_select_a_model_outside_callers_policy(
+    monkeypatch, enabled_classification, mock_pool_service, token_context, invoke_api
+):
+    async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=von_response("sonnet")))
+    monkeypatch.setattr(enabled_classification.httpx, "AsyncClient", lambda **kwargs: async_client(transport=transport, **kwargs))
+    resolver = ModelResolver(allowed_models_config={token_context.org_id: [HAIKU_BEDROCK_ID]})
+    proxy = ProxyService(pool_service=mock_pool_service, model_resolver=resolver)
+
+    with pytest.raises(ModelNotAllowedError):
+        await invoke_api(proxy, "claude-haiku-4-5", BODY, token_context)
+
+    assert mock_pool_service.get_client_calls == 0
+    for name in ("_invoke_bedrock_response", "_invoke_anthropic_response", "_stream_anthropic_response"):
+        dispatch = getattr(proxy, name)
+        if isinstance(dispatch, Mock):
+            dispatch.assert_not_called()
 
 
 # A real logged request from this gateway's own chat-logging bucket

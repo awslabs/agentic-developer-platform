@@ -61,11 +61,24 @@ export function buildAnthropicSettings(baseUrl: string) {
   return {
     env: {
       ANTHROPIC_BASE_URL: baseUrl,
+      CLAUDE_CODE_USE_BEDROCK: '0',
+      CLAUDE_CODE_SKIP_BEDROCK_AUTH: '0',
+      CLAUDE_CODE_USE_VERTEX: '0',
+      CLAUDE_CODE_USE_FOUNDRY: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '0',
+      CLAUDE_CODE_USE_MANTLE: '0',
+      CLAUDE_CODE_USE_GATEWAY: '0',
+      CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '0',
+      CLAUDE_CODE_API_KEY_HELPER_TTL_MS: '300000',
+      ANTHROPIC_BEDROCK_BASE_URL: '',
+      ANTHROPIC_API_KEY: '',
+      ANTHROPIC_AUTH_TOKEN: '',
+      CLAUDE_CODE_OAUTH_TOKEN: '',
     },
     apiKeyHelper: ADP_API_KEY_HELPER,
-    // 55 min — matches `cmd_token`'s refresh-on-expiry behaviour. NOT the
-    // 300000 from the legacy cli/claude-settings.example.json (bg-auth.sh era).
-    apiKeyHelperTtlMs: 3300000,
+    // Retained for older clients; current Claude uses the env TTL above.
+    apiKeyHelperTtlMs: 300000,
     permissions: { allow: ['WebSearch', 'WebFetch'] },
     model: 'global.anthropic.claude-opus-4-6-v1',
   };
@@ -394,7 +407,6 @@ function RawScriptFallback({
 export function SetupInstructions() {
   const baseUrl = getGatewayBaseUrl();
   const anthropicSettings = JSON.stringify(buildAnthropicSettings(baseUrl), null, 2);
-  const bedrockSettings = JSON.stringify(buildBedrockSettings(baseUrl), null, 2);
   const codexConfigToml = buildCodexConfigToml();
 
   // --- Claude Code tab: one self-contained flow, numbered from 1 -------------
@@ -438,11 +450,11 @@ export function SetupInstructions() {
             <summary className={SUMMARY}>What it writes</summary>
             <div className="mt-2 space-y-2">
               <p>
-                The Bedrock env block plus the token helper. Base URL is this deployment's real
+                The Anthropic Messages API settings plus the renewable token helper. Base URL is this deployment's real
                 gateway URL (no <code className={CODE}>/v1</code> suffix — Claude Code appends the
                 API path itself):
               </p>
-              <CodeSnippet>{bedrockSettings}</CodeSnippet>
+              <CodeSnippet>{anthropicSettings}</CodeSnippet>
             </div>
           </details>
         </>

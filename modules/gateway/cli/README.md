@@ -658,7 +658,7 @@ Developer runs `claude`
     │   └─ Returns cached Cognito JWT (auto-refreshes if near expiry)
     │
     ├─ Claude Code sends request to gateway
-    │   URL: https://<CLOUDFRONT_DOMAIN>/api/bedrock/invoke-with-response-stream
+    │   URL: https://<CLOUDFRONT_DOMAIN>/api/v1/messages
     │   Auth: JWT in x-api-key header
     │
     ├─ CloudFront → strips /api prefix → ALB → EKS pods
@@ -702,38 +702,34 @@ bg-cognito-auth.sh logout
 
 Two formats are supported depending on how Claude Code talks to the gateway:
 
-### Option A: Bedrock format (recommended)
+### Anthropic Messages API (default)
 
-Uses `ANTHROPIC_BEDROCK_BASE_URL`. Claude Code sends Bedrock-format requests to `/bedrock/invoke-with-response-stream`.
+`adp claude setup` and `adp claude` use `ANTHROPIC_BASE_URL`. Claude sends
+requests to `/v1/messages`; the gateway still routes them to the configured
+Bedrock models. Existing model selections, permissions and hooks are preserved.
 
-```json
-{
-  "env": {
-    "AWS_REGION": "us-east-1",
-    "CLAUDE_CODE_USE_BEDROCK": "1",
-    "CLAUDE_CODE_SKIP_BEDROCK_AUTH": "1",
-    "ANTHROPIC_BEDROCK_BASE_URL": "https://<CLOUDFRONT_DOMAIN>/api"
-  },
-  "apiKeyHelper": "bash ~/bin/bg-cognito-auth.sh token",
-  "apiKeyHelperTtlMs": 3300000,
-  "model": "global.anthropic.claude-opus-4-6-v1"
-}
-```
+Claude Code 2.1.303 and 2.1.330 make interactive Bedrock startup probes without
+calling `apiKeyHelper` for their credentials. Messages mode avoids that client
+path and uses the renewable helper from the first request. Do not replace the
+helper with a static `ANTHROPIC_AUTH_TOKEN`: it expires during long sessions.
 
-### Option B: Anthropic API format
+To migrate an existing installation, run `adp update`, then `adp claude setup`
+and restart Claude. Setup clears stale transport credentials and disables the
+other provider modes. The helper cache stays within ADP's five-minute token
+refresh margin using `CLAUDE_CODE_API_KEY_HELPER_TTL_MS=300000`.
 
-Uses `ANTHROPIC_BASE_URL`. Claude Code sends standard Anthropic Messages API requests to `/v1/messages`.
+For a hand-installed helper, use
+[`examples/claude-settings-cognito.json`](examples/claude-settings-cognito.json)
+and replace the example URL and helper path. `adp claude` binds each launch to
+the selected deployment; bare `claude` uses the deployment last configured by
+`adp claude setup`.
 
-```json
-{
-  "env": {
-    "ANTHROPIC_BASE_URL": "https://<CLOUDFRONT_DOMAIN>/api"
-  },
-  "apiKeyHelper": "bash ~/bin/bg-cognito-auth.sh token",
-  "apiKeyHelperTtlMs": 3300000,
-  "model": "global.anthropic.claude-opus-4-6-v1"
-}
-```
+### Bedrock format (legacy)
+
+The gateway retains its Bedrock endpoints for other clients. The example in
+[`examples/claude-settings-bedrock-gateway.json`](examples/claude-settings-bedrock-gateway.json)
+is not the default Claude Code setup because of the unauthenticated startup
+probes described above.
 
 ## M2M / Agent Authentication
 
@@ -770,7 +766,7 @@ See `.github/workflows/gateway-agent-test.yml` for a complete working example.
 - Access tokens expire in 60 minutes
 - `bg-cognito-auth.sh token` auto-refreshes 5 minutes before expiry
 - Refresh tokens last 30 days
-- `apiKeyHelperTtlMs: 3300000` (55 min) ensures Claude Code calls the helper before expiry
+- `CLAUDE_CODE_API_KEY_HELPER_TTL_MS=300000` limits Claude Code’s helper cache to five minutes, within the token refresh margin
 
 ## Troubleshooting
 

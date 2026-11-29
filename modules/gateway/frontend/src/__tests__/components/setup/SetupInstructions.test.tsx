@@ -125,7 +125,7 @@ describe('SetupInstructions', () => {
     // default (Claude Code) tab — wrapped in the paste-ready heredoc command.
     const snippet = screen
       .getAllByText((_, el) => el?.tagName === 'PRE' && !!el.textContent?.includes('ANTHROPIC_BASE_URL'))
-      .at(0);
+      .find((el) => el.textContent?.startsWith("mkdir -p ~/.claude\n"));
     expect(snippet).toBeTruthy();
 
     const text = snippet!.textContent!;
@@ -135,9 +135,9 @@ describe('SetupInstructions', () => {
     const payload = text.split("<< 'EOF'\n")[1].replace(/\nEOF$/, '');
     const parsed = JSON.parse(payload);
     expect(parsed).toEqual({
-      env: { ANTHROPIC_BASE_URL: `${STUB_ORIGIN}/api` },
+      env: buildAnthropicSettings(`${STUB_ORIGIN}/api`).env,
       apiKeyHelper: '~/.adp/bin/adp token',
-      apiKeyHelperTtlMs: 3300000,
+      apiKeyHelperTtlMs: 300000,
       permissions: { allow: ['WebSearch', 'WebFetch'] },
       model: 'global.anthropic.claude-opus-4-6-v1',
     });
@@ -635,10 +635,9 @@ describe('buildInstallCommand', () => {
 });
 
 describe('settings builders', () => {
-  it('uses a 55-minute apiKeyHelper TTL, not the legacy 5-minute value', () => {
-    // 300000 came from the bg-auth.sh-era cli/claude-settings.example.json and
-    // would make Claude Code re-shell 11x more often than the token needs.
-    expect(buildAnthropicSettings('https://x/api').apiKeyHelperTtlMs).toBe(3300000);
+  it('keeps the Messages helper cache within the token refresh margin', () => {
+    expect(buildAnthropicSettings('https://x/api').apiKeyHelperTtlMs).toBe(300000);
+    expect(buildAnthropicSettings('https://x/api').env.CLAUDE_CODE_API_KEY_HELPER_TTL_MS).toBe('300000');
     expect(buildBedrockSettings('https://x/api').apiKeyHelperTtlMs).toBe(3300000);
   });
 

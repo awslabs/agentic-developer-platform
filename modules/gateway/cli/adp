@@ -113,8 +113,9 @@ readonly DAEMON_RC_MARKER="# Added by adp daemon install"
 readonly CODEX_PROXY_PORT="${ADP_PROXY_PORT:-9191}"
 readonly CODEX_PROVIDER="adp-gateway"
 
-# 55 min. Matches cmd_token's refresh-on-expiry behaviour and the /setup page.
-readonly CLAUDE_HELPER_TTL_MS=3300000
+# Keep Claude's helper cache within cmd_token's five-minute refresh margin.
+# A cached JWT can already be partway through its lifetime when Claude starts.
+readonly CLAUDE_HELPER_TTL_MS=300000
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -893,21 +894,38 @@ cmd_kimi_launch() {
 }
 
 # --- claude (launch) --------------------------------------------------------
-# Preflight, then hand over. No proxy and no env var by design: Claude Code's
-# apiKeyHelper calls `adp token` per request, so bare `claude` works and keeps
-# working. This verb exists for symmetry and for the fail-fast login hint.
+# Use the gateway's Anthropic Messages API. Recent Claude Code Bedrock clients
+# bypass apiKeyHelper for interactive startup model probes, so they send those
+# probes unauthenticated. The Messages client uses the renewable helper for its
+# requests, including the first one; no static bearer or local proxy is needed.
+claude_transport_settings() {
+    jq --arg helper "$(pinned_token_helper)" --arg url "$1" \
+        --argjson ttl "${CLAUDE_HELPER_TTL_MS}" '
+        .apiKeyHelper = $helper | .apiKeyHelperTtlMs = $ttl
+        | .env = ((.env // {}) + {
+            ANTHROPIC_BASE_URL: $url,
+            CLAUDE_CODE_USE_BEDROCK: "0", CLAUDE_CODE_SKIP_BEDROCK_AUTH: "0",
+            CLAUDE_CODE_USE_VERTEX: "0", CLAUDE_CODE_USE_FOUNDRY: "0",
+            CLAUDE_CODE_USE_ANTHROPIC_AWS: "0", CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: "0",
+            CLAUDE_CODE_USE_MANTLE: "0", CLAUDE_CODE_USE_GATEWAY: "0",
+            CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "0",
+            CLAUDE_CODE_API_KEY_HELPER_TTL_MS: ($ttl | tostring),
+            ANTHROPIC_BEDROCK_BASE_URL: "", ANTHROPIC_API_KEY: "",
+            ANTHROPIC_AUTH_TOKEN: "", CLAUDE_CODE_OAUTH_TOKEN: ""
+        })'
+}
+
 cmd_claude_launch() {
     require_tool claude
 
     local key value expected
-    for key in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BEDROCK_BASE_URL CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_SKIP_BEDROCK_AUTH CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY; do
+    for key in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BEDROCK_BASE_URL CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_SKIP_BEDROCK_AUTH CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_MANTLE CLAUDE_CODE_USE_GATEWAY CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST; do
         value="${!key:-}"
         [ -n "${value}" ] || continue
         expected=""
         case "${key}" in
-            ANTHROPIC_BEDROCK_BASE_URL) expected="${ADP_DEPLOYMENT_URL:-}" ;;
-            CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_SKIP_BEDROCK_AUTH) expected="1" ;;
-            CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY) expected="0" ;;
+            ANTHROPIC_BASE_URL) expected="${ADP_DEPLOYMENT_URL:-}" ;;
+            CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_SKIP_BEDROCK_AUTH|CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY|CLAUDE_CODE_USE_ANTHROPIC_AWS|CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD|CLAUDE_CODE_USE_MANTLE|CLAUDE_CODE_USE_GATEWAY) expected="0" ;;
         esac
         if [ "${value}" != "${expected}" ]; then
             print_error "${key} is an inherited transport override. Unset it before using adp claude."
@@ -937,7 +955,7 @@ cmd_claude_launch() {
                 settings="$(printf '%s' "${supplied}" | jq -e 'select(type == "object")')" || {
                     print_error "Claude --settings must be a JSON object or a settings file."; exit 1;
                 }
-                if printf '%s' "${settings}" | jq -e 'has("apiKeyHelper") or ((.env // {}) | keys | any(. == "ANTHROPIC_BEDROCK_BASE_URL" or . == "ANTHROPIC_BASE_URL" or . == "ANTHROPIC_AUTH_TOKEN" or . == "ANTHROPIC_API_KEY" or . == "CLAUDE_CODE_OAUTH_TOKEN" or . == "CLAUDE_CODE_USE_VERTEX" or . == "CLAUDE_CODE_USE_FOUNDRY" or . == "CLAUDE_CODE_USE_BEDROCK" or . == "CLAUDE_CODE_SKIP_BEDROCK_AUTH"))' >/dev/null; then
+                if printf '%s' "${settings}" | jq -e 'has("apiKeyHelper") or ((.env // {}) | keys | any(. == "ANTHROPIC_BEDROCK_BASE_URL" or . == "ANTHROPIC_BASE_URL" or . == "ANTHROPIC_AUTH_TOKEN" or . == "ANTHROPIC_API_KEY" or . == "CLAUDE_CODE_OAUTH_TOKEN" or . == "CLAUDE_CODE_USE_VERTEX" or . == "CLAUDE_CODE_USE_FOUNDRY" or . == "CLAUDE_CODE_USE_BEDROCK" or . == "CLAUDE_CODE_SKIP_BEDROCK_AUTH" or . == "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" or . == "CLAUDE_CODE_USE_ANTHROPIC_AWS" or . == "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD" or . == "CLAUDE_CODE_USE_MANTLE" or . == "CLAUDE_CODE_USE_GATEWAY"))' >/dev/null; then
                     print_error "The supplied Claude settings replace the selected ADP transport."; exit 1
                 fi ;;
             *) rest+=("$1"); shift ;;
@@ -949,11 +967,13 @@ cmd_claude_launch() {
         --config "${CLAUDE_MCP_FILE}" --state-dir "${ADP_HOME:-${HOME}/.adp}/mcp-config" --check
     mcp="$(printf '%s' "${mcp}" | jq -c --argjson entry "$(mcp_entry)" '.mcpServers["adp-tools"] = $entry')"
     if [ -n "${ADP_DEPLOYMENT_URL:-}" ]; then
-        settings="$(printf '%s' "${settings}" | jq -c --arg helper "$(pinned_token_helper)" --arg url "${ADP_DEPLOYMENT_URL}" \
-            '.apiKeyHelper = $helper | .env = ((.env // {}) + {ANTHROPIC_BEDROCK_BASE_URL: $url, CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CODE_SKIP_BEDROCK_AUTH: "1"})')"
-        export ANTHROPIC_BEDROCK_BASE_URL="${ADP_DEPLOYMENT_URL}"
-        export CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_SKIP_BEDROCK_AUTH=1
-        unset CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
+        settings="$(printf '%s' "${settings}" | claude_transport_settings "${ADP_DEPLOYMENT_URL}" | jq -c .)"
+        export ANTHROPIC_BASE_URL="${ADP_DEPLOYMENT_URL}"
+        export CLAUDE_CODE_USE_BEDROCK=0 CLAUDE_CODE_SKIP_BEDROCK_AUTH=0
+        export CLAUDE_CODE_USE_VERTEX=0 CLAUDE_CODE_USE_FOUNDRY=0
+        export CLAUDE_CODE_USE_ANTHROPIC_AWS=0 CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD=0
+        export CLAUDE_CODE_USE_MANTLE=0 CLAUDE_CODE_USE_GATEWAY=0
+        unset ANTHROPIC_BEDROCK_BASE_URL
     fi
     exec claude --mcp-config "${mcp}" --settings "${settings}" ${rest[@]+"${rest[@]}"}
 }
@@ -1579,23 +1599,12 @@ cmd_claude_setup() {
     fi
     cmd_mcp_configure --client claude-code
 
-    # `env` is merged key-by-key (`*`) so unrelated env entries survive; the
-    # scalar keys we own are replaced outright. Shape mirrors
-    # buildBedrockSettings() in frontend/src/components/setup/SetupInstructions.tsx.
+    # Merge only the transport we own; preserve the model, permissions, hooks
+    # and unrelated environment settings. Empty credential values also override
+    # old lower-precedence settings that would bypass the renewable helper.
+    # Mirrors buildAnthropicSettings() in the setup UI.
     local merged
-    merged=$(printf '%s' "${existing}" | jq \
-        --arg base_url "${gateway_url}" \
-        --arg helper "$(pinned_token_helper)" \
-        --argjson ttl "${CLAUDE_HELPER_TTL_MS}" \
-        '. as $orig
-         | .env = (($orig.env // {}) * {
-               AWS_REGION: (($orig.env // {}).AWS_REGION // "us-east-1"),
-               CLAUDE_CODE_USE_BEDROCK: "1",
-               CLAUDE_CODE_SKIP_BEDROCK_AUTH: "1",
-               ANTHROPIC_BEDROCK_BASE_URL: $base_url
-             })
-         | .apiKeyHelper = $helper
-         | .apiKeyHelperTtlMs = $ttl')
+    merged=$(printf '%s' "${existing}" | claude_transport_settings "${gateway_url}")
 
     local tmp
     tmp=$(mktemp "${CLAUDE_SETTINGS_FILE}.XXXXXX")
