@@ -5,7 +5,7 @@ import { getInsightEvents, getInsightSourcesStatus } from '@/services/insightsEv
 import { listSourceBindings } from '@/services/products';
 import { EventIcon, eventTypeLabel, eventTitle, eventStatus, providerLabel, sourceLink, repositoryLabel } from './insightEventPresentation';
 
-const date = (value: string | null) => value ? new Date(value).toLocaleString() : 'Not reported';
+const date = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Not reported';
 
 
 export default function ProductInsightEvents({ productId, projectId, showCollectionDetails = false }: { productId: string; projectId: string; showCollectionDetails?: boolean }) {
@@ -27,12 +27,14 @@ export default function ProductInsightEvents({ productId, projectId, showCollect
   const query = useQuery({ queryKey: eventKey,
     queryFn: ({ signal }) => getInsightEvents(productId, projectId, start, end, source || undefined, eventType || undefined, cursor, signal),
     enabled: !!user, retry: false, gcTime: 0,
-    placeholderData: (data, previous) => [1, 2, 3, 4, 7, 8, 9].every(index => previous?.queryKey[index] === eventKey[index]) ? data : undefined });
+    placeholderData: (data, previous) => [1, 2, 3, 4, 7, 8, 9].every(index => previous?.queryKey[index] === eventKey[index])
+      && Date.parse(String(previous?.queryKey[6])) - Date.parse(String(previous?.queryKey[5])) === days * 86400000 ? data : undefined });
+  const [autoRefresh, setAutoRefresh] = useState(true);
   useEffect(() => {
-    if (cursor || query.isFetching) return;
+    if (!autoRefresh || cursor || query.isFetching) return;
     const timer = window.setTimeout(() => setEnd(new Date().toISOString()), 30000);
     return () => window.clearTimeout(timer);
-  }, [cursor, query.isFetching, end]);
+  }, [autoRefresh, cursor, query.isFetching, end]);
   const statusQuery = useQuery({ queryKey: ['insight-source-status', user?.orgId, user?.id, productId, projectId, end],
     queryFn: ({ signal }) => getInsightSourcesStatus(productId, projectId, signal), enabled: !!user, retry: false, gcTime: 0 });
   const sourceLabel = (id: string, scope?: string | null, url?: string) => {
@@ -40,14 +42,17 @@ export default function ProductInsightEvents({ productId, projectId, showCollect
     if (native[id]) return native[id];
     const matches = bindings.data?.items.filter(binding => binding.selection?.connection_ref?.id === id) ?? [];
     const selected = (scope ? matches.find(binding => binding.selection?.native_id === scope) : matches.length === 1 ? matches[0] : undefined)?.selection;
-    const provider = selected?.provider ?? query.data?.items.find(row => row.source_connection_id === id)?.source_system;
+    const provider = selected?.provider ?? query.data?.items.find(row => row.source_connection_id === id)?.source_system
+      ?? statusQuery.data?.sources.find(feed => feed.source_connection_id === id)?.feed;
     const name = repositoryLabel(selected?.display_name || selected?.namespace, url, provider);
     return provider ? `${providerLabel(provider)}${name ? ` · ${name}` : ''}` : 'Connected source';
   };
+  const knownSources = Array.from(new Set([...(query.data?.sources ?? []), ...(bindings.data?.items.flatMap(binding =>
+    binding.selection?.kind === 'repository' && binding.selection.connection_ref?.id ? [binding.selection.connection_ref.id] : []) ?? []), ...(statusQuery.data?.sources.flatMap(feed => feed.source_connection_id ? [feed.source_connection_id] : []) ?? []), ...(source ? [source] : [])]));
   const code = (query.error as { error?: { code?: string } } | null)?.error?.code;
   const status = (query.error as { status?: number } | null)?.status;
-  return <section className="product-lifecycle" aria-label="Received Insights events">
-    <h3>{diagnostics ? 'Collection diagnostics' : 'Events'}</h3>
+  return <section className="product-lifecycle insights-events" aria-label="Received Insights events">
+    <h3>{diagnostics ? 'Collection diagnostics' : 'Activity stream'}</h3>
     {diagnostics ? <div>
       <p className="product-muted">Collection checkpoints record which time windows have been checked. They help distinguish no activity from missing data and support DORA calculations. They are excluded from the activity timeline.</p>
       <button className="product-action-link" onClick={() => changeView('')}>Back to activity</button>
@@ -59,15 +64,19 @@ export default function ProductInsightEvents({ productId, projectId, showCollect
         !statusQuery.data.sources.length ? <span>No feeds configured. Connect a source in the Product profile.</span> :
         <span>{statusQuery.data.sources.length} collection feeds · {statusQuery.data.sources.filter(feed => ['delayed', 'authorization_required', 'unavailable'].includes(feed.state)).length} need attention</span>}
     </div>
-    <div className="product-header-links">
+    <div className="insights-filter-panel"><div className="insights-filter-grid insights-event-filters">
       <label>Source <select value={source} onChange={event => { setSource(event.target.value); setCursors([]); }}><option value="">All sources</option>
-        {Array.from(new Set([...(query.data?.sources ?? []), ...(source ? [source] : [])])).map(value => <option value={value} key={value}>{sourceLabel(value)}</option>)}</select></label>
+        {knownSources.map(value => <option value={value} key={value}>{sourceLabel(value)}</option>)}</select></label>
       {!diagnostics && <label>Event type <select value={eventType} onChange={event => { setEventType(event.target.value); setCursors([]); }}><option value="">All event types</option>
         {Array.from(new Set([...(query.data?.event_types ?? []).filter(type => type !== 'delivery_coverage'), ...(eventType ? [eventType] : [])])).map(value => <option value={value} key={value}>{eventTypeLabel(value)}</option>)}</select></label>}
       <label>Collected <select value={days} onChange={event => { setDays(Number(event.target.value)); refresh(); }}>
         <option value={1}>Last 24 hours</option><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option>
       </select></label>
-      <button className="product-action-link" onClick={refresh} disabled={query.isFetching}>Refresh events</button>
+      </div><div className="insights-toolbar">
+        <button className="product-action-link" onClick={refresh} disabled={query.isFetching}>Refresh events</button>
+        <button className="product-action-link" onClick={() => { setSource(''); setEventType(''); refresh(); }} disabled={!source && !eventType}>Clear filters</button>
+        <div className="insights-window-option"><label><input type="checkbox" checked={autoRefresh} onChange={event => setAutoRefresh(event.target.checked)} /> Auto-refresh activity</label></div>
+      </div>
     </div>
     {query.isPending ? <p role="status">Loading received events…</p> : query.isError ? <div role="alert">
       <p>{code === 'feature_disabled' || status === 503 ? 'Events are temporarily unavailable. Your collected evidence is retained; try refreshing.'
@@ -77,13 +86,13 @@ export default function ProductInsightEvents({ productId, projectId, showCollect
               : 'Could not read the received events. Refresh to try again.'}</p>
       <button onClick={refresh}>Retry events</button>
     </div> : query.data && <>
-      <p className="product-muted">Last checked: {date(query.data.generated_at)} · {cursor ? 'Viewing an earlier page' : query.isFetching ? 'Checking for new activity…' : 'Checks for updates every 30 seconds'}</p>
+      <p className="product-muted">Last checked: {date(query.data.generated_at)} · {cursor ? 'Viewing an earlier page' : query.isFetching ? 'Checking for new activity…' : autoRefresh ? 'Checks for updates every 30 seconds' : 'Automatic updates paused'}</p>
       <div className="product-list-pagination" aria-label="Event pagination">
         <span>{query.data.total_items !== undefined ? `Showing ${query.data.items.length ? (query.data.page_offset ?? 0) + 1 : 0}–${(query.data.page_offset ?? 0) + query.data.items.length} of ${query.data.total_items} ${itemLabel}` : `Showing ${query.data.items.length} ${itemLabel}`}{query.data.next_cursor ? ' · More available' : ''}</span>
-      <button disabled={!cursors.length || query.isFetching} onClick={() => setCursors(previous => previous.slice(0, -1))}>Previous events</button>
-        <button disabled={!query.data.next_cursor || query.isFetching} onClick={() => setCursors(previous => [...previous, query.data!.next_cursor!])}>Next events</button>
+      <button className="product-action-link" disabled={!cursors.length || query.isFetching} onClick={() => setCursors(previous => previous.slice(0, -1))}>Previous events</button>
+        <button className="product-action-link" disabled={!query.data.next_cursor || query.isFetching} onClick={() => setCursors(previous => [...previous, query.data!.next_cursor!])}>Next events</button>
       </div>
-      {!diagnostics && <p className="product-muted">Each deployment appears once with its latest reported result. Expand its history to see status changes, jobs and evidence within the selected collection window.</p>}
+      {!diagnostics && <p className="product-muted">Deployments are grouped into one activity. Expand a deployment to follow its status changes and evidence.</p>}
       {!!query.data.grouped_records && <p className="product-muted">{query.data.grouped_records} related records grouped. Original S3 evidence is retained.</p>}
       {query.data.items.length ? <div className="insights-events-scroll"><table className="insights-events-table">
         <caption className="sr-only">{diagnostics ? 'Collection checkpoints' : 'Events received by Insights'}</caption>
@@ -119,12 +128,12 @@ export default function ProductInsightEvents({ productId, projectId, showCollect
                 <p>Collected: {date(row.received_at)}</p><p>Receipt: {row.receipt_id}</p><p>Storage status: {row.stage}</p>
               </details>}
             </div></div></td>
-            <td><span className={`insights-event-status ${result.tone}`} title={row.status ?? 'Event received; no outcome reported'}><span aria-hidden="true">{result.mark}</span> {result.label}</span></td>
-            <td>{sourceLabel(row.source_connection_id, row.source_scope, row.url)}</td>
-            <td><time dateTime={row.event_time ?? row.received_at}>{date(row.event_time ?? row.received_at)}</time><small className="insights-event-kind">{row.event_time ? 'Source event time' : 'Collection time; event time unavailable'}</small></td>
+            <td data-label="Result"><span className={`insights-event-status ${result.tone}`} title={row.status ?? 'Event received; no outcome reported'}><span aria-hidden="true">{result.mark}</span> {result.label}</span></td>
+            <td data-label="Source">{sourceLabel(row.source_connection_id, row.source_scope, row.url)}</td>
+            <td data-label="When"><time dateTime={row.event_time ?? row.received_at}>{date(row.event_time ?? row.received_at)}</time><small className="insights-event-kind">{row.event_time ? 'Source event time' : 'Collection time; event time unavailable'}</small></td>
           </tr>;
         })}</tbody>
-      </table></div> : <p>{diagnostics ? 'No collection checkpoints match this selection.' : 'No received events match this selection.'} Try another source or time window. Check collection details below if expected activity is missing.</p>}
+      </table></div> : <p className="insights-empty-state">{diagnostics ? 'No collection checkpoints match this selection.' : 'No received events match this selection.'} Try another source or time window. Check collection details below if expected activity is missing.</p>}
 
     </>}
     <details className="insights-feed-details" id="insights-collection-details" open={showCollectionDetails}>

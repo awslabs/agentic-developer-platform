@@ -39,7 +39,7 @@ describe('DORA metrics', () => {
   it('reads the selected source and shows measured values and missing recovery separately', async () => {
     renderPanel();
     expect(getDoraReport).not.toHaveBeenCalled();
-    await screen.findByRole('option', { name: 'github · example/42' });
+    await screen.findByRole('option', { name: 'GitHub · example' });
     fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'github-binding' } });
     fireEvent.click(screen.getByRole('button', { name: 'Read DORA metrics' }));
     expect(await screen.findByText('0.40 / day')).toBeInTheDocument();
@@ -74,10 +74,52 @@ describe('DORA metrics', () => {
   it('does not show a zero scorecard when a snapshot is missing', async () => {
     vi.mocked(getDoraReport).mockRejectedValue({ status: 409 });
     renderPanel();
-    await screen.findByRole('option', { name: 'github · example/42' });
+    await screen.findByRole('option', { name: 'GitHub · example' });
     fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'github-binding' } });
     fireEvent.click(screen.getByRole('button', { name: 'Read DORA metrics' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('A complete metric snapshot is not published yet.');
     expect(screen.queryByText('0.00 / day')).not.toBeInTheDocument();
   });
+  it('retries the same complete-day report after a missing snapshot', async () => {
+    vi.mocked(getDoraReport).mockRejectedValueOnce({ status: 409 });
+    renderPanel();
+    await screen.findByRole('option', { name: 'GitHub · example' });
+    fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'github-binding' } });
+    fireEvent.click(screen.getByLabelText('Include activity through now'));
+    fireEvent.click(screen.getByRole('button', { name: 'Read DORA metrics' }));
+    await screen.findByText('A complete metric snapshot is not published yet.');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry metrics' }));
+    expect(await screen.findByText('0.40 / day')).toBeVisible();
+    expect(getDoraReport).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(getDoraReport).mock.calls[1].slice(0, 6)).toEqual(vi.mocked(getDoraReport).mock.calls[0].slice(0, 6));
+  });
+
+  it('explains saved-profile failure and permits a manual report', async () => {
+    vi.mocked(getSharedProductProfile).mockRejectedValue({ status: 503 });
+    renderPanel();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Saved deployment settings could not be loaded');
+    fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'github-binding' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Read DORA metrics' }));
+    expect(await screen.findByText('0.40 / day')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Retry deployment settings' })).toBeVisible();
+  });
+
+  it('distinguishes an incomplete publication from an unpublished snapshot', async () => {
+    vi.mocked(getDoraReport).mockRejectedValue({ status: 409, error: { code: 'metric_snapshot_incomplete' } });
+    renderPanel();
+    await screen.findByRole('option', { name: 'GitHub · example' });
+    fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'github-binding' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Read DORA metrics' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The published metric snapshot is incomplete');
+    expect(screen.queryByText('A complete metric snapshot is not published yet.')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Check collection' })).toHaveAttribute('href', expect.stringContaining('view=events&collection=1'));
+  });
+
+  it('uses readable Product repository labels instead of managed tenant paths', async () => {
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ resources: [{ id: 'repo', label: 'tenant-internal/product-internal/coach', bindings: [{ id: 'github-binding' }] }], environments: [] } as never);
+    renderPanel();
+    expect(await screen.findByRole('option', { name: 'GitHub · coach' })).toBeVisible();
+    expect(screen.queryByRole('option', { name: /tenant-internal/ })).not.toBeInTheDocument();
+  });
+
 });

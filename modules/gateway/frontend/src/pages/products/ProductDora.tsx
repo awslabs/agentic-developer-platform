@@ -5,7 +5,15 @@ import { useAuth } from '@/hooks/useAuth';
 import { getSharedProductProfile, listSourceBindings, pipelineEnvironment } from '@/services/products';
 import { doraNames, formatDora, getDoraReport } from '@/services/dora';
 import type { DoraSubject } from '@/services/dora';
+import { EventIcon, providerLabel, repositoryLabel } from './insightEventPresentation';
 import { workspacePath } from './productWorkspaceNavigation';
+
+const descriptions = {
+  deployment_frequency: 'How often successful changes reach this environment.',
+  lead_time_for_changes: 'Time from the linked commit to a successful deployment.',
+  change_failure_rate: 'Share of mature deployments linked to a production incident.',
+  failed_deployment_recovery_time: 'Time to restore service after a failed deployment.',
+};
 
 const reasons: Record<string, string> = {
   deployment_coverage_incomplete: 'Deployment collection does not cover the full reporting window.',
@@ -39,6 +47,12 @@ export default function ProductDora({ productId, projectId }: { productId: strin
   const mappedEnvironment = profile.data?.environments.find(env => env.id === mapping?.environment_id);
   const selected = eligible.find(item => mapping ? mappedRepository?.bindings.some(binding => binding.id === item.id) : item.id === bindingId)?.selection;
   const selectedEnvironment = mapping && profile.data ? pipelineEnvironment(profile.data, mapping) : environment;
+  const repositoryName = (id: string) => {
+    const binding = eligible.find(item => item.id === id);
+    const resource = profile.data?.resources.find(item => item.bindings.some(value => value.id === id));
+    return repositoryLabel(resource?.label || binding?.selection?.display_name || binding?.selection?.namespace) || `Repository ${binding?.selection?.native_id ?? ''}`;
+  };
+  const environmentGroups = [['production', 'Production'], ['development', 'Development'], ['test', 'Test'], ['staging', 'Staging'], ['other', 'Other']] as const;
   const result = useQuery({ queryKey: ['dora', user?.orgId, user?.id, productId, projectId, requested],
     queryFn: ({ signal }) => getDoraReport(productId, projectId, requested!.subject, requested!.environment,
       requested!.start, requested!.end, signal), enabled: !!user && !!requested, retry: false, gcTime: 0 });
@@ -46,52 +60,83 @@ export default function ProductDora({ productId, projectId }: { productId: strin
     if (!selected?.connection_ref?.id || !selectedEnvironment.trim()) return;
     const end = new Date();
     if (!includeToday) end.setUTCHours(0, 0, 0, 0);
-    setRequested({ subject: { source_connection_id: selected.connection_ref.id,
+    const next = { subject: { source_connection_id: selected.connection_ref.id,
       source_system: selected.provider as 'github' | 'gitlab', source_scope: selected.native_id },
-      environment: selectedEnvironment.trim(), start: new Date(end.getTime() - days * 86400000).toISOString(), end: end.toISOString() });
+      environment: selectedEnvironment.trim(), start: new Date(end.getTime() - days * 86400000).toISOString(), end: end.toISOString() };
+    if (JSON.stringify(requested) === JSON.stringify(next)) void result.refetch();
+    else setRequested(next);
   }
+  const errorCode = (result.error as { error?: { code?: string } } | null)?.error?.code;
   const status = (result.error as { status?: number } | null)?.status;
   const data = !result.isFetching && !result.isError ? result.data : undefined;
-  return <section className="product-lifecycle" aria-label="DORA metrics">
-    <h3>DORA metrics</h3>
-    <p>How often changes ship, how long they take, and how reliably they reach the selected environment.</p>
-    {!!mappings.length && <label>Saved deployment <select value={mappingId} onChange={event => { setMappingId(event.target.value); setRequested(null); }}>
-      <option value="">Choose manually</option>{mappings.map(item => <option key={item.id} value={item.id}>{item.name} → {profile.data?.environments.find(env => env.id === item.environment_id)?.name}</option>)}
-    </select></label>}
-    {mapping ? <p>Using Product profile: {mappedRepository?.label} → {mappedEnvironment?.name}{mappedEnvironment?.environment_class === 'production' ? ' (Production)' : ''}. Metrics still require verified deployment evidence.</p> : <>
-    <label>Repository <select value={bindingId} onChange={event => { setBindingId(event.target.value); setRequested(null); }}>
-      <option value="">Select a repository</option>{eligible.map(item => <option value={item.id} key={item.id}>
-        {item.selection?.provider} · {item.selection?.namespace}/{item.selection?.native_id}
-      </option>)}</select></label>
-    <label>Deployment environment <input value={environment} onChange={event => { setEnvironment(event.target.value); setRequested(null); }} /></label></>}
-    <label>Reporting window <select value={days} onChange={event => { setDays(Number(event.target.value)); setRequested(null); }}>
-      <option value={7}>Last 7 days</option><option value={14}>Last 14 days</option><option value={30}>Last 30 days</option>
-    </select></label>
-    <label><input type="checkbox" checked={includeToday} onChange={event => { setIncludeToday(event.target.checked); setRequested(null); }} /> Include activity through now</label>
-    <p className="product-muted">{includeToday ? 'Includes today. Values can change as more evidence arrives.' : 'Uses complete days ending at midnight UTC.'}</p>
-    <button disabled={!selected || !selectedEnvironment.trim() || result.isFetching} onClick={read}>Read DORA metrics</button>
-    {bindings.isSuccess && !eligible.length && <p>Connect a GitHub or GitLab repository to this project.</p>}
-    {bindings.isError && <p role="alert">Repository connections are unavailable.</p>}
+  return <section className="product-lifecycle insights-dora" aria-label="DORA metrics">
+    <div><h3>Delivery performance</h3>
+      <p className="product-muted">Select a deployment to understand shipping speed and reliability. Missing evidence is shown explicitly.</p></div>
+    {(profile.isPending || bindings.isPending) && <p role="status">Loading repositories and deployment settings…</p>}
+    {profile.isError && <div role="alert">Saved deployment settings could not be loaded. You can select a repository manually.
+      <button className="product-action-link" onClick={() => void profile.refetch()}>Retry deployment settings</button></div>}
+    <form className="insights-filter-panel" onSubmit={event => { event.preventDefault(); read(); }}>
+      <div className="insights-filter-grid">
+      {!!mappings.length && <label className="insights-filter-wide">Saved deployment <select value={mappingId} onChange={event => { setMappingId(event.target.value); setRequested(null); }}>
+        <option value="">Choose a deployment or select manually below</option>
+        {environmentGroups.map(([kind, label]) => {
+          const items = mappings.filter(item => (profile.data?.environments.find(env => env.id === item.environment_id)?.environment_class ?? 'other') === kind);
+          return items.length ? <optgroup key={kind} label={label}>{items.map(item => <option key={item.id} value={item.id}>{item.name} → {profile.data?.environments.find(env => env.id === item.environment_id)?.name}</option>)}</optgroup> : null;
+        })}
+      </select></label>}
+      {mapping ? <p className="product-muted insights-filter-wide">Using Product profile: {repositoryLabel(mappedRepository?.label)} → {mappedEnvironment?.name}{mappedEnvironment?.environment_class === 'production' ? ' (Production)' : ''}. Metrics still require verified deployment evidence.</p> : <>
+        <label>Repository <select value={bindingId} onChange={event => { setBindingId(event.target.value); setRequested(null); }}>
+          <option value="">Select a repository</option>{eligible.map(item => <option value={item.id} key={item.id}>
+            {providerLabel(item.selection!.provider)} · {repositoryName(item.id)}
+          </option>)}</select></label>
+        <div><label>Deployment environment <input aria-describedby="dora-environment-hint" value={environment} placeholder="Environment name from your pipeline" onChange={event => { setEnvironment(event.target.value); setRequested(null); }} /></label>
+          <p id="dora-environment-hint" className="product-muted">Use the exact environment name reported by the deployment.</p></div>
+      </>}
+      <label>Reporting window <select value={days} onChange={event => { setDays(Number(event.target.value)); setRequested(null); }}>
+        <option value={7}>Last 7 days</option><option value={14}>Last 14 days</option><option value={30}>Last 30 days</option>
+      </select></label>
+      <div className="insights-window-option"><label><input type="checkbox" checked={includeToday} onChange={event => { setIncludeToday(event.target.checked); setRequested(null); }} /> Include activity through now</label>
+        <p className="product-muted">{includeToday ? 'Includes today; values can change as evidence arrives.' : 'Complete days ending at midnight UTC.'}</p></div>
+      </div>
+      <div className="insights-toolbar"><button className="product-primary" type="submit" disabled={!selected || !selectedEnvironment.trim() || result.isFetching}>Read DORA metrics</button>
+        <Link className="product-action-link" to={`${workspacePath(productId, projectId, 'profile')}#product-environments`}>Manage deployment settings</Link></div>
+    </form>
+    {bindings.isSuccess && !eligible.length && <div className="insights-empty-state"><h4>No connected repositories</h4><p>Connect a GitHub or GitLab repository to this project to read its delivery metrics.</p>
+      <Link to={`${workspacePath(productId, projectId, 'profile')}#product-connections`}>Review source connections</Link></div>}
+    {bindings.isError && <div role="alert">Repository connections are unavailable. <button className="product-action-link" onClick={() => void bindings.refetch()}>Retry repositories</button></div>}
+    {!requested && !!eligible.length && <p className="product-muted">Choose a saved deployment, or a repository and environment, then read its metrics.</p>}
     {requested && result.isFetching && <p role="status">Reading deployment evidence…</p>}
-    {requested && result.isError && <p role="alert">{status === 403 ? 'Repository access denied.'
-      : status === 409 ? 'A complete metric snapshot is not published yet.'
-        : 'DORA evidence is unavailable. Check source collection and try again.'}</p>}
-    <Link to={`${workspacePath(productId, projectId, 'profile')}#product-connections`}>Review source connections</Link>
-    <p><Link to={`${workspacePath(productId, projectId, 'profile')}#product-environments`}>Manage delivery settings in Product profile</Link></p>
+    {requested && result.isError && <div role="alert"><p>{status === 403 ? 'Repository access denied.'
+      : errorCode === 'snapshot_changed' ? 'New evidence arrived while this report was loading. Retry to read the latest snapshot.'
+        : errorCode === 'metric_snapshot_incomplete' ? 'The published metric snapshot is incomplete. Review collection status before retrying.'
+          : errorCode === 'reader_deadline' ? 'Reading deployment evidence took too long. Retry metrics in a moment.'
+            : status === 409 ? 'A complete metric snapshot is not published yet.'
+        : 'DORA evidence is unavailable. Check source collection and try again.'}</p>
+      <div className="insights-toolbar"><button className="product-action-link" onClick={() => void result.refetch()}>Retry metrics</button>
+        <Link className="product-action-link" to={`${workspacePath(productId, projectId, 'insights')}?view=events&collection=1`}>Check collection</Link></div></div>}
     {data && <>
-      {!data.production_qualified && <p role="status">This environment has no qualified production population. Treat these as demo or environment measurements.</p>}
-      <p>Coverage: {data.coverage} · Observed deployments: {data.observed_deployments} · Successful: {data.successful_deployments}</p>
-      <dl className="product-evidence-fields">{Object.entries(doraNames).map(([key, name]) => {
+      <div className="insights-metric-summary">
+        <strong>{data.production_qualified ? 'Production metrics' : 'Environment measurements'}</strong>
+        <p>{data.coverage === 'complete' ? 'Complete coverage' : 'Partial coverage'} · {data.observed_deployments} observed deployments · {data.successful_deployments} successful</p>
+        {!data.production_qualified && <p className="product-muted">This environment has no qualified production population. These values are not production DORA scores.</p>}
+      </div>
+      <dl className="insights-metric-grid">{Object.entries(doraNames).map(([key, name]) => {
         const metric = data.metrics[key as keyof typeof doraNames];
-        return <div key={key}><dt>{name}</dt><dd><strong>{formatDora(metric)}</strong>
-          <p>Sample size: {metric.sample_size}</p>{metric.reasons.map(reason => <p key={reason}>{reasons[reason] ?? reason.replace(/_/g, ' ')}</p>)}
-        </dd></div>;
+        return <div className="insights-metric-card" key={key}><dt><EventIcon type={key === 'deployment_frequency' ? 'deployment' : key === 'change_failure_rate' ? 'incident' : 'pipeline_run'} />{name}</dt>
+          <dd><strong className="insights-metric-value">{formatDora(metric)}</strong>
+            <p className="product-muted">{descriptions[key as keyof typeof descriptions]}</p>
+            <p className="product-muted">Sample size: {metric.sample_size}</p>
+            {metric.reasons.map(reason => <p className="insights-metric-reason" key={reason}>{reasons[reason] ?? reason.replace(/_/g, ' ')}</p>)}
+          </dd></div>;
       })}</dl>
-      <p>Lead time samples the commit identified by each deployed revision; intervening commits are not inferred.</p>
-      <p>Change failure rate uses a seven-day observation window and causal incident links. Pipeline failures alone do not count as failed production changes.</p>
-      <details><summary>Evidence and freshness</summary><p>Dataset: {data.dataset_version} · Published: {data.published_at ?? 'Unknown'}</p>
-        <p>Reporting window: {data.window.start} — {data.window.end}</p>
-        <ul>{data.evidence.map(row => <li key={`${row.record_id}:${row.record_revision}`}>{row.record_id} · {row.record_revision}</li>)}</ul>
+      <details className="insights-feed-details"><summary>How these metrics are calculated</summary>
+        <p>Lead time samples the commit identified by each deployed revision; intervening commits are not inferred.</p>
+        <p>Change failure rate uses a seven-day observation window and causal incident links. Pipeline failures alone do not count as failed production changes.</p></details>
+      <details className="insights-feed-details"><summary>Evidence and freshness</summary>
+        <p>Published: {data.published_at ? new Date(data.published_at).toLocaleString() : 'Unknown'}</p>
+        <p>Reporting window: {new Date(data.window.start).toLocaleString()} — {new Date(data.window.end).toLocaleString()}</p>
+        <p>Dataset: {data.dataset_version}</p>
+        {data.evidence.length ? <ul>{data.evidence.map(row => <li key={`${row.record_id}:${row.record_revision}`}>{row.record_id} · {row.record_revision}</li>)}</ul> : <p>No evidence references are included in this report.</p>}
       </details>
     </>}
   </section>;

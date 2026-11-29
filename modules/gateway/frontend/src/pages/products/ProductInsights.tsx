@@ -368,10 +368,12 @@ export default function ProductInsights(props: Props) {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const view = searchParams.get('view');
-  const tab = view === 'deliveries' || view === 'events' ? view : 'overview';
-  const setTab = (next: 'overview' | 'deliveries' | 'events') => setSearchParams(current => {
+  const tabs = ['overview', 'dora', 'deliveries', 'events'] as const;
+  const tab = tabs.find(value => value === view) ?? 'overview';
+  const setTab = (next: typeof tabs[number]) => setSearchParams(current => {
     const params = new URLSearchParams(current);
     params.set('view', next);
+    if (next !== 'events') params.delete('collection');
     return params;
   });
   const [report, setReport] = useState<Report | null>(null);
@@ -380,26 +382,23 @@ export default function ProductInsights(props: Props) {
   const [evidence, setEvidence] = useState(false);
   const [history, setHistory] = useState(false);
   const [story, setStory] = useState(false);
-  const [dora, setDora] = useState(false);
   const selected = report ? reports[report] : null;
   return <section className="blueprint-card product-card product-lifecycle" aria-label="Product insights">
     <header className="product-section-heading"><div><h2>Insights</h2><p className="product-muted">Understand delivery performance, quality and engineering outcomes.</p></div><button className="product-action-link" onClick={() => setSources(true)}>Data sources &amp; coverage</button></header>
-    <button className="product-action-link" onClick={() => setDora(value => !value)} aria-expanded={dora}>DORA metrics</button>
-    {dora && <ProductDora key={`${props.productId}:${props.projectId}`} {...props} />}
     <nav className="product-build-tabs" role="tablist" aria-label="Insights views" onKeyDown={event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      const tabs = ['overview', 'deliveries', 'events'] as const;
-      const index = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (tabs.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : 2)) % 3;
+      const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (tabs.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
       const next = tabs[index];
       setTab(next);
       (event.currentTarget.querySelectorAll('button')[index] as HTMLButtonElement).focus();
     }}>
-      {(['overview', 'deliveries', 'events'] as const).map(value => <button key={value} id={`insights-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls="insights-view-panel" tabIndex={tab === value ? 0 : -1} onClick={() => setTab(value)}>{value === 'events' ? 'Events' : value === 'deliveries' ? 'Deliveries' : 'Overview'}</button>)}
+      {tabs.map(value => <button key={value} id={`insights-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls={`insights-${value}-panel`} tabIndex={tab === value ? 0 : -1} onClick={() => setTab(value)}>{value === 'events' ? 'Activity stream' : value === 'dora' ? 'DORA metrics' : value === 'deliveries' ? 'Deliveries' : 'Overview'}</button>)}
     </nav>
-    <div role="tabpanel" id="insights-view-panel" aria-labelledby={`insights-${tab}-tab`}>
-    {tab === 'deliveries' ? <ProductDeliveries key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : tab === 'events' ? <ProductInsightEvents showCollectionDetails={searchParams.get('collection') === '1'} key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : <>
+    <div role="tabpanel" id={`insights-${tab}-panel`} tabIndex={0} aria-labelledby={`insights-${tab}-tab`}>
+    {tab === 'dora' ? <ProductDora key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : tab === 'deliveries' ? <ProductDeliveries key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : tab === 'events' ? <ProductInsightEvents showCollectionDetails={searchParams.get('collection') === '1'} key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : <>
     <p className="product-muted">Team-level reporting · Current product and project</p>
+    <button className="product-action-link" onClick={() => setTab('dora')}>View DORA metrics</button>
     <button className="product-action-link" onClick={() => setHistory(value => !value)} aria-expanded={history}>Pipeline history</button>
     {history && <PipelineHistory key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} />}
     {deploymentSetting('VITE_INSIGHTS_STORY_TRACE_ENABLED') === 'true' && <><button className="product-action-link" onClick={() => setStory(value => !value)} aria-expanded={story}>Story trace</button>

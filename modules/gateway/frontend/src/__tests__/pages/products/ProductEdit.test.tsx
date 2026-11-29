@@ -96,7 +96,7 @@ describe('revision-aware information editing', () => {
     await waitFor(() => expect(updateProduct).toHaveBeenCalledWith('one', 'two', 2, {
       name: 'Planner', purpose: 'My edit', intended_users: ['Maintainers'],
     }, expect.stringMatching(/^[a-f0-9]{32}$/)));
-    expect(await screen.findByRole('status', { name: '' })).toHaveTextContent('Saved revision 3');
+    expect(await screen.findByText('Saved revision 3', { selector: '[role="status"]' })).toBeVisible();
   });
 
   it('never shows saved after 412 and keeps the draft for review', async () => {
@@ -110,7 +110,7 @@ describe('revision-aware information editing', () => {
     expect(await screen.findByText(/Your edits were not saved/i)).toBeInTheDocument();
     expect(field).toHaveValue('My edit');
     expect(within(screen.getByRole('alert')).getByText(/Another client saved revision 2/i)).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('not saved');
+    expect(screen.getByText(/Your edits were not saved/, { selector: '[role="status"]' })).toBeVisible();
     expect(updateProduct).toHaveBeenCalledTimes(1);
   });
   it('ui_shared_edit: refreshes clean fields and requires review of remote changes to dirty fields', async () => {
@@ -136,7 +136,7 @@ describe('revision-aware information editing', () => {
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
     expect(updateProduct).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Replace saved fields with my edits' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Saved revision 4');
+    expect(await screen.findByText('Saved revision 4', { selector: '[role="status"]' })).toBeVisible();
     expect(remote.product.purpose).toBe('My edit');
     expect(updateProduct).toHaveBeenCalledWith('one', 'two', 3, {
       name: 'Planner', purpose: 'My edit', intended_users: ['Maintainers'],

@@ -4,18 +4,18 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ProductInsights from '@/pages/products/ProductInsights';
-import { getInsightEvents } from '@/services/insightsEvents';
+import { getInsightEvents, getInsightSourcesStatus } from '@/services/insightsEvents';
 import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, getStoryEvidence, getStoryTrace, preparePipelineSources } from '@/services/engineeringInsights';
-import { getProduct, listSourceBindings, verifySourceBinding } from '@/services/products';
+import { getProduct, getSharedProductProfile, listSourceBindings, verifySourceBinding } from '@/services/products';
 import traceOracle from '../../fixtures/story-trace-oracle.json';
 
-vi.mock('@/services/insightsEvents', () => ({ getInsightEvents: vi.fn() }));
+vi.mock('@/services/insightsEvents', () => ({ getInsightEvents: vi.fn(), getInsightSourcesStatus: vi.fn() }));
 
 const auth = vi.hoisted(() => ({ user: { id: 'owner', orgId: 'tenant' } }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: auth.user }) }));
 vi.mock('@/services/engineeringInsights', async original => ({ ...await original<typeof import('@/services/engineeringInsights')>(),
   getBusinessContextEvidence: vi.fn(), getPipelineHistory: vi.fn(), getStoryTrace: vi.fn(), getStoryEvidence: vi.fn(), preparePipelineSources: vi.fn(), createPipelineGrant: vi.fn(), createPipelineJob: vi.fn(), getPipelineJob: vi.fn() }));
-vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), listSourceBindings: vi.fn(), getProduct: vi.fn(), verifySourceBinding: vi.fn() }));
+vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), listSourceBindings: vi.fn(), getSharedProductProfile: vi.fn(), getProduct: vi.fn(), verifySourceBinding: vi.fn() }));
 const evidence = { schema_version: 'results/1.0', view: 'business_context', product_id: 'product', project_id: 'project', as_of: new Date().toISOString(), dataset_version: 'dataset-one', mapping_versions: ['mapping-one'], coverage: 'complete', work_count: 7, cost_by_currency: { USD: '18.50' }, contexts: [{ subject_ref: { record_id: 'story-one', record_type: 'story', record_revision: '4' } }], next_cursor: null } as const;
 const history = { schema_version: 'pipeline-history/1.0', product_id: 'product', project_id: 'project', dataset_version: 'dataset-one', as_of: '2026-11-02T12:00:00Z', window: { start: '', end: '' },
   coverage: { status: 'complete', reasons: [], sources: [{ provider: 'gitlab', connection_id: 'connection', scope: 'team/repo', binding_id: 'binding', binding_generation: 1, binding_revision: 1, input_receipts: [{ content_digest: 'receipt', batch_id: null }] }], refresh: null },
@@ -57,6 +57,23 @@ beforeEach(() => { auth.user = { id: 'owner', orgId: 'tenant' }; vi.resetAllMock
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('Product Insights', () => {
+
+  it('opens DORA from its URL and removes it when switching views with the keyboard', async () => {
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ resources: [], environments: [] } as never);
+    vi.mocked(getInsightEvents).mockResolvedValue({ items: [], sources: [], event_types: [], next_cursor: null } as never);
+    vi.mocked(getInsightSourcesStatus).mockResolvedValue({ enabled: true, sources: [] } as never);
+    mount('/products/product/projects/project/insights?view=dora');
+    const dora = screen.getByRole('tab', { name: 'DORA metrics' });
+    expect(dora).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('region', { name: 'DORA metrics' })).toBeVisible();
+    dora.focus();
+    fireEvent.keyDown(dora, { key: 'End' });
+    expect(screen.getByRole('tab', { name: 'Activity stream' })).toHaveFocus();
+    expect(screen.queryByRole('region', { name: 'DORA metrics' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Received Insights events' })).toBeVisible();
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Activity stream' }), { key: 'ArrowRight' });
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+  });
   it('opens the shared Deliveries view directly from its URL', async () => {
     vi.mocked(getInsightEvents).mockResolvedValue({ items: [], next_cursor: null } as never);
     mount('/products/product/projects/project/insights?view=deliveries');
