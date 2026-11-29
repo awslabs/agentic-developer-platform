@@ -5,9 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from l5_services.api.configuration import view
+from l5_services.devops.code_review_configuration import CodeReviewSettings
 from l5_services.devops.gitlab_provider import registration_spec, review_capabilities
 from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration
+from l5_services.models.setup import SetupIntent
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.l5_devops_gitlab_setup import GitlabSetup, journal, native_steps, setup_policy
@@ -24,7 +27,7 @@ async def setup_case():
         db.add(config)
         await db.commit()
         version = SimpleNamespace(revision=1, settings={"visibility": "only_me"}, state="ready", gaps=[], inherited_fields=[], hash="hash")
-        binding = SimpleNamespace(binding_id="binding", generation=1,
+        binding = SimpleNamespace(binding_id="binding", generation=1, configuration_id="config", scope=view(config, version)["scope"],
             provider_identity={"account_id": "000000000000", "region": "us-east-1", "role_arn": "arn:aws:iam::000000000000:role/reader"},
             service_id="devops", tenant_id="tenant", project_id="project", connection_ref={"source_connection_id": "aws"},
             native_resource_ref={"record_id": "space", "record_type": "agent_space", "tenant_id": "tenant",
@@ -35,11 +38,12 @@ async def setup_case():
         spec = registration_spec({"tenant_id": "tenant", "product_id": "product", "project_id": "project", "binding_id": "binding"},
                                  {"projectId": "31", "projectPath": "team/repo", "instanceIdentifier": "gitlab.example"},
                                  "https://gitlab.example", "credential-revision-one")
-        backend = SimpleNamespace(db=db, actor=SimpleNamespace(user_id="owner"))
+        backend = SimpleNamespace(db=db, actor=SimpleNamespace(user_id="owner", org_id="tenant"))
         operation = await journal(backend, config, version, binding, body, "original-setup-key", spec)
         native = Native(spec)
+        intent = await db.get(SetupIntent, (config.tenant_id, operation.operation_id))
         yield SimpleNamespace(db=db, backend=backend, config=config, version=version, binding=binding,
-                              body=body, spec=spec, operation=operation, native=native)
+                              body=body, spec=spec, operation=operation, native=native, intent=intent)
     await engine.dispose()
 
 
@@ -272,3 +276,65 @@ def test_full_native_setup_policy_fits_sts_and_preserves_exact_write_guards(regi
     prefix = f"arn:aws:aidevops:{region}:000000000000"
     assert tagging["Resource"] == prefix + ":service/*"
     assert associate["Resource"] == prefix + ":agentspace/00000000-1111-2222-3333-444444444444"
+
+
+async def verify_original_setup(case, monkeypatch, *, mutate=None):
+    from unittest.mock import AsyncMock
+
+    from src import l5_devops_gitlab_setup as setup
+
+    result = await invoke(case)
+    selection = CodeReviewSettings.model_validate({**result["selection"],
+        "repository_ref": {**result["selection"]["repository_ref"], "record_revision": "b" * 40}})
+    if mutate:
+        mutate(case, selection)
+    monkeypatch.setattr(setup, "endpoint_metadata", AsyncMock(return_value={
+        "endpoint_url": "https://gitlab.example", "distribution_id": "managed-endpoint"}))
+    return await setup.verified_setup(case.backend, "product", "project", case.binding, selection,
+        {"id": 31, "path_with_namespace": "team/repo"}, SimpleNamespace(instance_url="https://canonical.example/gitlab"), case.native)
+
+
+async def test_admission_uses_current_alias_original_scoped_setup_and_native_tags_with_new_candidate(setup_case, monkeypatch):
+    case = setup_case
+    result = await verify_original_setup(case, monkeypatch)
+    assert result == {"operation_id": case.operation.operation_id, "fingerprint": case.spec["fingerprint"],
+        "binding_id": "binding", "binding_generation": 1, "native_space_id": "space", "registration_id": "service",
+        "association_id": "association", "repository": case.spec["repository"],
+        "endpoint": "https://gitlab.example", "distribution_id": "managed-endpoint"}
+    assert case.native.writes == ["register", "associate"]
+    assert case.operation.readback_ref["repository_ref"]["record_revision"] == "a" * 40
+
+
+@pytest.mark.parametrize("change,code", [
+    ("foreign_host", "code_review_endpoint_unverified"),
+    ("foreign_registration", "code_review_setup_unverified"),
+    ("forged_fingerprint", "code_review_setup_unverified"),
+    ("forged_receipt", "code_review_setup_unverified"),
+    ("different_owner", "code_review_setup_unverified"),
+    ("new_binding_generation", "code_review_setup_unverified"),
+    ("unknown_setup", "code_review_setup_unverified"),
+    ("changed_native_tags", "devops_gitlab_registration_readback_mismatch"),
+])
+async def test_admission_rejects_copied_or_changed_native_setup_without_mutation(setup_case, monkeypatch, change, code):
+    def mutate(case, selected):
+        if change == "foreign_host":
+            selected.native_endpoint = "https://another-gitlab.example"
+        elif change == "foreign_registration":
+            selected.registration_id = "copied-service"
+        elif change == "forged_fingerprint":
+            case.intent.authorization = {**case.intent.authorization, "spec": {**case.spec, "fingerprint": "f" * 64}}
+        elif change == "forged_receipt":
+            # Retained readback cannot grant authority for an unrelated source.
+            case.operation.readback_ref = {**case.operation.readback_ref, "native_endpoint": "https://forged.example"}
+        elif change == "different_owner":
+            case.backend.actor.user_id = "another-owner"
+        elif change == "new_binding_generation":
+            case.binding.generation += 1
+        elif change == "unknown_setup":
+            case.operation.state = "associating"
+        else:
+            case.native.tamper = True
+    with pytest.raises(HTTPException) as error:
+        await verify_original_setup(setup_case, monkeypatch, mutate=mutate)
+    assert error.value.detail["code"] == code
+    assert setup_case.native.writes == ["register", "associate"]

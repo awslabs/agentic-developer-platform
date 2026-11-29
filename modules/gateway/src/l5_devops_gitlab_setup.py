@@ -192,6 +192,69 @@ def safe_result(operation):
             "selection": operation.readback_ref, "native": operation.creation_receipt or {}}
 
 
+async def verified_setup(backend, product_id, project_id, binding, selected, repository, connection, native):
+    """Bind admission to the owner-created repository connection, not saved IDs.
+
+    Candidate commits can advance without registering the repository again. The
+    original identity, binding generation, switches and native fingerprint must
+    still match; a copied project ID/path at another GitLab host is insufficient.
+    """
+    metadata = await endpoint_metadata(connection.instance_url)
+    origin = native_gitlab.target_url(metadata["endpoint_url"])
+    if native_gitlab.target_url(selected.native_endpoint) != origin:
+        raise unavailable("code_review_endpoint_unverified", "The saved review endpoint is not this Product's managed GitLab endpoint.")
+    scope = {"tenant_id": backend.actor.org_id, "product_id": product_id,
+             "project_id": project_id, "binding_id": binding.binding_id}
+    reference = selected.repository_ref.model_dump()
+    rows = (await backend.db.execute(select(SetupIntent, BindingOperation).join(
+        BindingOperation, (BindingOperation.tenant_id == SetupIntent.tenant_id)
+        & (BindingOperation.operation_id == SetupIntent.operation_id)).where(
+            SetupIntent.tenant_id == backend.actor.org_id, SetupIntent.product_id == product_id,
+            SetupIntent.project_id == project_id, SetupIntent.actor_id == backend.actor.user_id,
+            SetupIntent.service_id == "devops", SetupIntent.configuration_id == binding.configuration_id,
+            BindingOperation.binding_id == binding.binding_id, BindingOperation.action == "connect_gitlab_code_review",
+            BindingOperation.state == "succeeded").limit(101))).all()
+    if len(rows) > 100:
+        raise unavailable("code_review_setup_unverified", "The exact original repository setup receipt could not be selected.")
+    matches = []
+    for intent, operation in rows:
+        receipt = operation.creation_receipt or {}
+        if (receipt.get("service_id"), receipt.get("association_id")) == (selected.registration_id, selected.association_id):
+            matches.append((intent, operation))
+    if len(matches) != 1:
+        raise unavailable("code_review_setup_unverified", "Connect this repository through the current Product owner's recorded setup.")
+    intent, operation = matches[0]
+    request = intent.request or {}
+    spec = (intent.authorization or {}).get("spec") or {}
+    original_ref = request.get("repository_ref") or {}
+    expected_repository = {"projectId": str(repository["id"]), "projectPath": repository["path_with_namespace"],
+                           "instanceIdentifier": origin.removeprefix("https://")}
+    try:
+        expected_spec = native_gitlab.registration_spec(scope, expected_repository, origin, spec.get("credential_id"))
+        body = GitlabSetup.model_validate({key: value for key, value in request.items() if key not in {"action", "binding_id"}})
+    except ValueError:
+        raise unavailable("code_review_setup_unverified", "The original repository setup receipt is invalid.") from None
+    expected_selection = {"repository_ref": original_ref, "provider": "gitlab", "registration_id": selected.registration_id,
+                          "association_id": selected.association_id, "native_endpoint": origin, "automatic_review": False,
+                          "verification_testing": body.verification_testing, "review_depth": body.review_depth}
+    if (intent.binding_generation != binding.generation or intent.scope != binding.scope
+            or (intent.authorization or {}).get("purpose") != "devops_gitlab_code_review"
+            or intent.intent_hash != digest(request) or request.get("action") != "connect_gitlab_code_review"
+            or request.get("binding_id") != binding.binding_id or spec != expected_spec
+            or intent.operation_id != str(uuid5(NAMESPACE_URL, "adp:devops:gitlab:" + expected_spec["fingerprint"]))
+            or any(original_ref.get(key) != reference.get(key) for key in
+                   ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id"))
+            or operation.readback_ref != expected_selection or selected.automatic_review is not False
+            or selected.verification_testing != body.verification_testing):
+        raise unavailable("code_review_setup_unverified", "The saved repository selection differs from its original scoped setup receipt.")
+    await read_registration(native, spec, selected.registration_id)
+    return {"operation_id": intent.operation_id, "fingerprint": spec["fingerprint"],
+            "binding_id": binding.binding_id, "binding_generation": binding.generation,
+            "native_space_id": binding.native_resource_ref["record_id"], "registration_id": selected.registration_id,
+            "association_id": selected.association_id, "repository": expected_repository,
+            "endpoint": origin, "distribution_id": metadata["distribution_id"]}
+
+
 async def journal(backend, configuration, version, binding, body, key, spec):
     db = backend.db
     request = {"action": "connect_gitlab_code_review", "binding_id": binding.binding_id, **body.model_dump()}

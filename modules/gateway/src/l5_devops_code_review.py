@@ -13,13 +13,14 @@ from starlette.concurrency import run_in_threadpool
 
 from src.auth.l5_delegation import issue_l5_work_delegation
 from src.internal.l5_devops_policy import space_arn
+from src.l5_devops_gitlab_setup import verified_setup
 from src.l5_devops_reads import gitlab_source, unavailable
 from src.products.gitlab_snapshots import blob_bytes
 from src.products.l5_admission_capture import GatewayAdmissionSourceClient
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
 
-async def read_change(backend, product_id, project_id, options, selected, native, space_id):
+async def read_change(backend, product_id, project_id, options, selected, native, space_id, *, native_binding):
     """The MR's real comparison and target-side policy determine admissibility."""
     if selected.provider != "gitlab":
         raise unavailable("code_review_provider_unqualified", "This on-demand contract currently qualifies managed GitLab merge requests.")
@@ -55,15 +56,14 @@ async def read_change(backend, product_id, project_id, options, selected, native
             raise unavailable(str(error), "Set an explicit supported review depth in the target branch's .aws-code-review.yaml.") from None
         if depth["effective_depth"] != expected_depth:
             raise unavailable("code_review_depth_changed", "The target branch's review-depth policy differs from the selected depth.")
-        service = (await run_in_threadpool(native.get_service, serviceId=selected.registration_id)).get("service") or {}
-        service_details = (service.get("additionalServiceDetails") or {}).get("gitlab") or {}
+        setup_proof = await verified_setup(backend, product_id, project_id, native_binding, selected, repo, connection, native)
+        if setup_proof["native_space_id"] != space_id:
+            raise unavailable("code_review_setup_unverified", "The original setup belongs to a different native Agent Space.")
         association = (await run_in_threadpool(native.get_association, agentSpaceId=space_id,
                                                associationId=selected.association_id)).get("association") or {}
         expected_configuration = {"gitlab": {"projectId": str(repo["id"]), "projectPath": repo["path_with_namespace"],
                                                "instanceIdentifier": urlsplit(origin).hostname}}
-        if (service.get("serviceId") != selected.registration_id or service.get("serviceType") != "gitlab"
-                or service_details.get("targetUrl", "").rstrip("/") != origin
-                or association.get("agentSpaceId") != space_id or association.get("associationId") != selected.association_id
+        if (association.get("agentSpaceId") != space_id or association.get("associationId") != selected.association_id
                 or association.get("serviceId") != selected.registration_id or association.get("configuration") != expected_configuration):
             raise unavailable("code_review_association_unverified",
                               "Verify the exact Product repository association in the selected AWS Agent Space.")
@@ -73,7 +73,8 @@ async def read_change(backend, product_id, project_id, options, selected, native
                   "target_revision": target_revision, "target_branch": mr["target_branch"], "source_branch": mr["source_branch"],
                   "requested_depth": expected_depth, "effective_depth": depth["effective_depth"], "depth_policy": depth,
                   "reference_url": mr["web_url"], "source_binding_id": binding.id,
-                  "source_binding_revision": binding.revision, "source_binding_generation": binding.generation}
+                  "source_binding_revision": binding.revision, "source_binding_generation": binding.generation,
+                  "setup_proof": setup_proof}
         if not validate_selection(review, options, association):
             raise unavailable("code_review_native_eligibility_unverified", "Verify the saved repository switches and current merge request.")
         # Re-read after all provider checks: an edit cannot be admitted halfway through.
@@ -105,7 +106,7 @@ async def admit(service, run_input, verified, version):
     provider = await service.selected_provider(binding, integration=True, permission=True)
     native = service.native(provider)
     review, association = await read_change(backend, scope["product_id"], scope["project_id"], options,
-                                            selected, native, binding.native_resource_ref["record_id"])
+                                            selected, native, binding.native_resource_ref["record_id"], native_binding=binding)
     resource = space_arn(binding)
     permission = await run_in_threadpool(
         provider.client("iam", config=Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 0})).simulate_principal_policy,

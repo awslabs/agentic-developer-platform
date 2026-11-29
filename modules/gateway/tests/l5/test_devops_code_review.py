@@ -4,7 +4,7 @@ import hashlib
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
@@ -106,6 +106,7 @@ def mr_provider(monkeypatch):
     async def source(*args):
         yield repo, read, SimpleNamespace(id="source", revision=1, generation=1), object()
     monkeypatch.setattr(review, "gitlab_source", source)
+    monkeypatch.setattr(review, "verified_setup", AsyncMock(return_value={"native_space_id": "space", "operation_id": "original"}))
     native = SimpleNamespace(
         get_service=Mock(return_value={"service": {"serviceId": "service", "serviceType": "gitlab",
                                                    "additionalServiceDetails": {"gitlab": {"targetUrl": "https://gitlab.example"}}}}),
@@ -115,7 +116,7 @@ def mr_provider(monkeypatch):
 
 async def test_mr_admission_reads_target_policy_and_rechecks_both_immutable_inputs(mr_provider):
     selected, options, native, state = mr_provider
-    result, association = await review.read_change(object(), "product", "project", options, selected, native, "space")
+    result, association = await review.read_change(object(), "product", "project", options, selected, native, "space", native_binding=object())
     assert result["base_revision"] == BASE and result["head_revision"] == HEAD
     assert result["target_revision"] == TARGET and result["effective_depth"] == "verification-testing"
     assert result["reference_url"].startswith("https://canonical.example/gitlab/")
@@ -136,5 +137,5 @@ async def test_mr_admission_rejects_foreign_changed_or_automatic_inputs(mr_provi
     selected, options, native, state = mr_provider
     mutation(state)
     with pytest.raises(HTTPException) as error:
-        await review.read_change(object(), "product", "project", options, selected, native, "space")
+        await review.read_change(object(), "product", "project", options, selected, native, "space", native_binding=object())
     assert error.value.detail["code"] == code
