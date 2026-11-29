@@ -1,11 +1,12 @@
 """Workspace observations and governed controller deployment operations."""
 
 import uuid
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.routing import APIRoute
 from harness_jobs.identity import OperationRefused
+from harness_jobs.leases import LeaseRefused
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,6 +55,7 @@ class DeploymentRoute(APIRoute):
             except (
                 ProvisioningRefused,
                 OperationRefused,
+                LeaseRefused,
                 NamespaceResolutionError,
             ) as error:
                 reason = " ".join(str(error)[:2000].split())
@@ -529,16 +531,28 @@ async def serving_accounting(
 class DirectCapacityAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: str = Field(
-        pattern=r"^(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-(?:0|[1-9][0-9]*))$"
+        pattern=r"^(?:heartbeat|launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-(?:0|[1-9][0-9]*))$"
     )
+
+    operation_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def heartbeat_identity(self):
+        if (self.action == "heartbeat") != (self.operation_id is not None):
+            raise ValueError("operation_id is required only for heartbeat")
+        return self
 
 
 async def direct_capacity_response(
-    request, db, org_id, workspace_id, dep_id, action=None
+    request, db, org_id, workspace_id, dep_id, action=None, operation_id=None
 ):
-    from app.services.direct_execution import execute
+    from app.services.direct_execution import execute, heartbeat
 
     try:
+        if action == "heartbeat":
+            return await heartbeat(
+                request, db, org_id, workspace_id, dep_id, operation_id
+            )
         # Provider transports and the original execution lease/deadline bound
         # this finite call. A response cutoff must not repeatedly cancel healthy
         # finalization before its original provider result can be recorded.
@@ -560,7 +574,7 @@ async def direct_capacity_action(
     db: AsyncSession = Depends(get_session),
 ):
     return await direct_capacity_response(
-        request, db, org_id, workspace_id, dep_id, body.action
+        request, db, org_id, workspace_id, dep_id, body.action, body.operation_id
     )
 
 

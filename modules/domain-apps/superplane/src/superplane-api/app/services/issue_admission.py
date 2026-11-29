@@ -261,16 +261,27 @@ async def candidate(request, db, *, compute_connection=None):
             ) from None
         if request.method == "POST":
             body = await request.json()
-            if (
-                not isinstance(body, dict)
-                or set(body) != {"action"}
-                or not isinstance(body["action"], str)
-                or not re.fullmatch(
+            heartbeat = (
+                isinstance(body, dict)
+                and set(body) == {"action", "operation_id"}
+                and body["action"] == "heartbeat"
+                and isinstance(body["operation_id"], str)
+                and re.fullmatch(
+                    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", body["operation_id"]
+                )
+            )
+            ordinary = (
+                isinstance(body, dict)
+                and set(body) == {"action"}
+                and isinstance(body["action"], str)
+                and re.fullmatch(
                     r"(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-(?:0|[1-9][0-9]*))",
                     body["action"],
                 )
-            ):
+            )
+            if not (heartbeat or ordinary):
                 raise HTTPException(403, "unsupported original issue execution action")
+
     elif request.method == "POST":
         try:
             body = await request.json()

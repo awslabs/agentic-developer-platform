@@ -4,6 +4,7 @@ import * as http from 'node:http';
 import * as vm from 'node:vm';
 import { AddressInfo } from 'node:net';
 import * as ts from 'typescript';
+import { ExecutionHeartbeat } from './lib/executionHeartbeat';
 import { ModelPolicyRefused, nativeCodexModelPolicyApplies } from './model-policy-runtime';
 
 jest.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: jest.fn() }));
@@ -19,7 +20,7 @@ function deferred() {
 }
 
 async function fixture(handler: http.RequestListener, env: Record<string, string> = {},
-  modelAdmission?: (body: Buffer) => Promise<{ body: Buffer; evidenceId: string }>) {
+  modelAdmission?: (body: Buffer) => Promise<{ body: Buffer; evidenceId: string }>, heartbeatIntervalMs = 60_000) {
   const upstream = http.createServer(handler);
   await new Promise<void>(r => upstream.listen(0, '127.0.0.1', r));
   let proxy!: http.Server;
@@ -44,6 +45,9 @@ async function fixture(handler: http.RequestListener, env: Record<string, string
     } } },
     '@smithy/hash-node': { Hash: function () {} },
     './lib/runIdentity': { gatewaySigningRegion: () => 'us-east-1', workerIdentityHeaders: () => ({ 'X-Adp-Run-Credential': `credential-${signed.length + 1}` }) },
+    './lib/executionHeartbeat': { ExecutionHeartbeat: class extends ExecutionHeartbeat {
+      constructor(...args: ConstructorParameters<typeof ExecutionHeartbeat>) { super(args[0], args[1], heartbeatIntervalMs); }
+    } },
     './lib/knowledgeBridge': { handleKnowledgeBridge: async () => false },
     './lib/proxyPort': { proxyPort: () => '0' },
     './lib/responsesOutputBound': { responsesOutputDefault: () => 1, withResponsesOutputBound: (_path: string, body: Buffer) => body },
@@ -724,5 +728,36 @@ test('production native model path guard rejects aliases and preserves progress/
     expect(admission).toHaveBeenCalledTimes(1);
     expect(upstreamPaths).toEqual(['/agent/openai/v1/responses?trace=literal%2fvalue',
       '/agent/internal/v1/agent/self/status', '/api/agent/tools/call', '/api/agent/tools/openai/v1/responses']);
+  } finally { await f.close(); }
+});
+
+
+test('execution response starts authenticated automatic renewal without another agent request', async () => {
+  const operationId = '11111111-1111-4111-8111-111111111111';
+  const path = '/superplane/v1/workspaces/22222222-2222-4222-8222-222222222222/deployments/33333333-3333-4333-8333-333333333333/execution';
+  const renewed = deferred();
+  const calls: { method?: string; body: string; credential?: string | string[] }[] = [];
+  const f = await fixture((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      expect(req.url).toBe(path);
+      const body = Buffer.concat(chunks).toString();
+      calls.push({ method: req.method, body, credential: req.headers['x-adp-run-credential'] });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ operation_id: operationId,
+        operation_state: req.method === 'POST' ? 'succeeded' : 'running' }));
+      if (req.method === 'POST') renewed.resolve();
+    });
+  }, { ADP_AGENT_AUTHORITY_ENABLED: 'true' }, undefined, 20);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      http.get({ ...f.options, path }, res => { res.resume(); res.once('end', resolve); }).once('error', reject);
+    });
+    await within(renewed.promise);
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(calls[1].body)).toEqual({ action: 'heartbeat', operation_id: operationId });
+    expect(calls[1].credential).not.toBe(calls[0].credential);
+    expect(f.logger.log.mock.calls.some(([message]) => String(message).includes('execution heartbeat started'))).toBe(true);
   } finally { await f.close(); }
 });

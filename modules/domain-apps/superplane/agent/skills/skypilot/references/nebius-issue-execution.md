@@ -44,9 +44,13 @@ operation or invent another request ID. Retain the original provider request IDs
    Node UIDs for every requested node. Interleave independent children while
    preserving each node's action order. Start independent serving replicas on the
    first usable nodes; a coupled multi-node batch job waits for all its ranks.
-5. Apply the returned approved workload in the registered namespace. Poll the
-   execution endpoint at least every five minutes during image pulls,
-   model loading and testing; these GETs keep the existing execution lease alive.
+5. Apply the returned approved workload in the registered namespace. Observe
+   progress as appropriate for the workload. The hosted agent runtime automatically
+   renews each active execution every minute, independently of workload type or
+   tool calls. Renewal retains the original runtime deadline and stops on terminal
+   state, cancellation or loss of authority. Runtime logs report each operation’s
+   lease expiry and renewal failures. A non-hosted client must poll execution
+   at least every five minutes while its workload is active.
    Record its original Job/Pod UIDs and verify placement on those exact node UIDs. Use
    actual `kubectl logs` and `kubectl exec` through a fresh namespace kubeconfig
    for management workspaces or the registered broker for dedicated clusters;

@@ -32,6 +32,16 @@ hybrid joining or workload success; the integrated original-issue path and its
 independent acceptance checks are described below. No new broker or paid worker
 is introduced.
 
+The hosted agent runtime automatically renews existing issue-agent execution
+leases every minute, including during model loading, training, batch processing
+and long tool calls. The original execution response registers each operation
+with the runtime's keepalive; no workload-specific script or model decision is
+required. A heartbeat rechecks current source, approval and ownership and renews
+only the existing lease, without provider calls or extending the approved runtime.
+Runtime exit stops renewal; terminal operations and authority refusals remove the
+keeper. Each renewal records its operation, expiry and runtime deadline. Expired
+leases remain refused and use the existing teardown/recovery path.
+
 Original issue-agent execution can be enabled through the existing
 [paused runtime maintenance](installation/RUNTIME-MAINTENANCE.md) plan with
 `direct_execution: true`. Only the API mounts the existing SkyPilot service token;

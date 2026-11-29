@@ -30,7 +30,8 @@ from tests.conftest import async_session_test
     ],
 )
 @pytest.mark.parametrize("method", ["GET", "POST"])
-async def test_issue_execution_is_scoped_to_stored_original_run(fault, method):
+@pytest.mark.parametrize("action", ["launch", "heartbeat"])
+async def test_issue_execution_is_scoped_to_stored_original_run(fault, method, action):
     org, workspace, other_workspace, cluster, deployment = (
         uuid.uuid4() for _ in range(5)
     )
@@ -92,7 +93,9 @@ async def test_issue_execution_is_scoped_to_stored_original_run(fault, method):
                     "request_sha256": payload["request_sha256"],
                 }
 
-        body = {"action": "arbitrary" if fault == "arbitrary_action" else "launch"}
+        body = {"action": "arbitrary" if fault == "arbitrary_action" else action}
+        if action == "heartbeat":
+            body["operation_id"] = str(uuid.uuid4())
         if fault == "extra_body":
             body["task"] = {"resources": "unapproved"}
         raw = json.dumps(body).encode()

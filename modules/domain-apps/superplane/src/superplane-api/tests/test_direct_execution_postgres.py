@@ -223,10 +223,19 @@ async def direct_run(registered, monkeypatch):  # noqa: F811
     context.protected_delay = 0
     context.timings = []
 
-    async def invoke(action=None, *, run_id="fixture-product-run"):
+    async def invoke(action=None, *, run_id="fixture-product-run", operation_id=None):
         protected_calls = 0
         started = time.monotonic()
-        raw = json.dumps({"action": action}).encode() if action else b""
+        raw = (
+            json.dumps(
+                {
+                    "action": action,
+                    **({"operation_id": operation_id} if operation_id else {}),
+                }
+            ).encode()
+            if action
+            else b""
+        )
         scope = {
             "type": "http",
             "method": "POST" if action else "GET",
@@ -276,6 +285,7 @@ async def direct_run(registered, monkeypatch):  # noqa: F811
                     context.workload_id,
                     result.deployment_id,
                     action,
+                    operation_id,
                 )
                 context.timings.append(
                     {
@@ -533,3 +543,106 @@ async def test_failed_launch_with_leaked_volume_is_not_empty_settlement(direct_r
             )
             is None
         )
+
+
+async def test_runtime_heartbeat_renews_batch_lease_without_provider_work(direct_run):
+    c = direct_run
+    await c.invoke("launch")
+    async with c.connections.connect() as connection:
+        before = await connection.fetchrow("SELECT * FROM harness_operation_leases")
+    provider_calls = list(c.sky_calls)
+    for _ in range(3):
+        result = await c.invoke("heartbeat", operation_id=c.direct_result.operation_id)
+        assert result["operation_id"] == c.direct_result.operation_id
+        assert result["runtime_deadline"] == before["runtime_deadline"].isoformat()
+    async with c.connections.connect() as connection:
+        after = await connection.fetchrow("SELECT * FROM harness_operation_leases")
+    assert after["expires_at"] > before["expires_at"]
+    assert after["fence_token"] == before["fence_token"]
+    assert after["runtime_deadline"] == before["runtime_deadline"]
+    assert c.sky_calls == provider_calls
+    assert c.cloud.launches == 1
+
+
+@pytest.mark.parametrize(
+    "condition", ["expired", "deadline", "cancelled", "foreign", "wrong_operation"]
+)
+async def test_runtime_heartbeat_does_not_revive_or_take_over(direct_run, condition):
+    from harness_jobs.leases import LeaseRefused
+
+    c = direct_run
+    await c.invoke("launch")
+    operation_id = c.direct_result.operation_id
+    async with c.connections.connect() as connection:
+        if condition == "expired":
+            await connection.execute(
+                "UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 second'"
+            )
+        elif condition == "deadline":
+            await connection.execute(
+                "UPDATE harness_operation_leases SET runtime_deadline=clock_timestamp()-interval '1 second'"
+            )
+        elif condition == "cancelled":
+            await connection.execute(
+                "UPDATE harness_operations SET cancel_requested_at=now()"
+            )
+        elif condition == "foreign":
+            await connection.execute(
+                "UPDATE harness_operation_leases SET holder='other-worker',fence_token=fence_token+1"
+            )
+        else:
+            operation_id = str(uuid.uuid4())
+        before = dict(
+            await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        )
+    provider_calls = list(c.sky_calls)
+    with pytest.raises((OperationRefused, LeaseRefused)):
+        await c.invoke("heartbeat", operation_id=operation_id)
+    async with c.connections.connect() as connection:
+        after = dict(
+            await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        )
+    assert after == before
+    assert c.sky_calls == provider_calls
+
+
+async def test_runtime_heartbeat_cannot_acquire_unstarted_operation(direct_run):
+    c = direct_run
+    with pytest.raises(OperationRefused, match="cannot start"):
+        await c.invoke("heartbeat", operation_id=c.direct_result.operation_id)
+    assert c.cloud.launches == 0
+
+
+def test_heartbeat_body_requires_original_operation_and_preserves_other_actions():
+    from app.routers.proxy import DirectCapacityAction
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        DirectCapacityAction(action="heartbeat")
+    with pytest.raises(ValidationError):
+        DirectCapacityAction(action="launch", operation_id=uuid.uuid4())
+    assert (
+        DirectCapacityAction(action="heartbeat", operation_id=uuid.uuid4()).action
+        == "heartbeat"
+    )
+
+
+async def test_expired_lease_is_a_conflict_not_an_internal_server_error():
+    from fastapi import APIRouter, FastAPI
+    from harness_jobs.leases import LeaseRefused, LeaseRefusal
+    from app.routers.proxy import DeploymentRoute
+
+    app = FastAPI()
+    router = APIRouter(route_class=DeploymentRoute)
+
+    @router.post("/execution")
+    async def refused():
+        raise LeaseRefused(LeaseRefusal.HELD, "execution lease expired")
+
+    app.include_router(router)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post("/execution")
+    assert response.status_code == 409
+    assert response.json()["detail"] == "execution lease expired"

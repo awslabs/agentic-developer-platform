@@ -23,6 +23,7 @@ import { Hash } from '@smithy/hash-node';
 import { workerAwsCredentialProvider, workerIdentityHeaders, readIdentityToken, gatewaySigningRegion } from './lib/runIdentity';
 import { handleKnowledgeBridge } from './lib/knowledgeBridge';
 import { proxyPort } from './lib/proxyPort';
+import { ExecutionHeartbeat, HeartbeatReply } from './lib/executionHeartbeat';
 import { responsesOutputDefault, withResponsesOutputBound } from './lib/responsesOutputBound';
 import { ModelPolicyRefused, nativeCodexModelPolicyApplies, prepareNativeCodexRequest } from './model-policy-runtime';
 import { modelAdmissionProgress, AdmissionStatus } from './lib/modelAdmissionProgress';
@@ -143,6 +144,55 @@ const reportModelAdmission = (status: AdmissionStatus, remaining: number): Promi
   });
 };
 const admissionProgress = modelAdmissionProgress(reportModelAdmission);
+
+// The original run's proxy owns liveness, independently of LLM turns and tools.
+// Reuse the existing execution route; the heartbeat action never invokes a provider.
+const executionPath = /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/deployments\/[0-9a-f-]{36}\/execution$/;
+const executionHeartbeat = new ExecutionHeartbeat((path, operationId) => new Promise<HeartbeatReply>(resolve => {
+  const body = JSON.stringify({ action: 'heartbeat', operation_id: operationId });
+  let request: http.ClientRequest | undefined;
+  let finished = false;
+  const finish = (reply: HeartbeatReply) => {
+    if (finished) return;
+    finished = true; clearTimeout(timer); request?.destroy(); resolve(reply);
+  };
+  const timer = setTimeout(() => finish({ status: 503, body: null }), 30_000);
+  void (async () => {
+    try {
+      if (!executionPath.test(path) || process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true') {
+        finish({ status: 403, body: null }); return;
+      }
+      const upstreamPath = targetUrl.pathname.slice(0, -'/agent'.length) + path;
+      const signed = await signer.sign({
+        method: 'POST', hostname: targetUrl.hostname, protocol: targetUrl.protocol,
+        path: upstreamPath, headers: {
+          host: targetUrl.host, 'content-type': 'application/json',
+          'content-length': String(Buffer.byteLength(body)), ...workerIdentityHeaders(),
+        }, body,
+      });
+      if (finished) return;
+      request = https.request({
+        hostname: targetUrl.hostname, port: targetUrl.port || 443,
+        path: upstreamPath, method: 'POST', headers: signed.headers,
+      }, response => {
+        const chunks: Buffer[] = []; let size = 0;
+        response.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > 65536) { response.destroy(); finish({ status: 502, body: null }); }
+          else chunks.push(chunk);
+        });
+        response.on('error', () => finish({ status: 503, body: null }));
+        response.on('end', () => {
+          let value: unknown = null;
+          try { value = JSON.parse(Buffer.concat(chunks).toString()); } catch { /* non-JSON refusal */ }
+          finish({ status: response.statusCode || 502, body: value });
+        });
+      });
+      request.on('error', () => finish({ status: 503, body: null }));
+      request.end(body);
+    } catch { finish({ status: 503, body: null }); }
+  })();
+}), message => console.log(`[proxy] ${message}`));
 
 const server = http.createServer(async (req, res) => {
   if (await handleKnowledgeBridge(req, res)) return;
@@ -466,6 +516,18 @@ const server = http.createServer(async (req, res) => {
         else if (!res.destroyed) res.destroy();
       });
 
+      if (deploymentRoute && executionPath.test(req.url || '') && proxyRes.statusCode === 200) {
+        const observed: Buffer[] = []; let size = 0;
+        proxyRes.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size <= 65536) observed.push(chunk);
+        });
+        proxyRes.once('end', () => {
+          if (size > 65536) return;
+          try { executionHeartbeat.observe(req.url!, 200, JSON.parse(Buffer.concat(observed).toString())); }
+          catch { /* Never infer a lease from incomplete or malformed responses. */ }
+        });
+      }
       proxyRes.pipe(res);
     });
 
@@ -490,6 +552,8 @@ const server = http.createServer(async (req, res) => {
   };
   await dispatch();
 });
+
+server.once('close', () => executionHeartbeat.stop());
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`[sigv4-proxy] listening on http://127.0.0.1:${PORT}`);

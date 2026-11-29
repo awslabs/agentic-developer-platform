@@ -548,6 +548,50 @@ class Context:
             ]
 
 
+async def heartbeat(request, db, org_id, workspace_id, deployment_id, operation_id):
+    """Renew this run's existing lease, without dispatching or observing providers.
+
+    All workload kinds share this path. The runtime sends heartbeats independently
+    of model calls, shell commands and workload monitoring. Approval, cancellation,
+    source identity, fencing and the original runtime deadline still apply.
+    """
+    require_configured()
+    if operation_id is None:
+        raise OperationRefused("heartbeat requires the original operation identity")
+    intent = await db.scalar(
+        select(Deployment).where(
+            Deployment.id == deployment_id,
+            Deployment.org_id == org_id,
+            Deployment.workspace_id == workspace_id,
+        )
+    )
+    if intent is None:
+        raise OperationRefused("deployment is not available in this workspace")
+    context = Context(request, db, intent)
+    await context.verify(operation_id=str(operation_id))
+    if context.terminal:
+        return {
+            "operation_id": context.record.operation_id,
+            "operation_state": context.record.state.value,
+        }
+    if context.lease is None:
+        raise OperationRefused("heartbeat cannot start an execution")
+    async with context.owner.operation_connect() as connection:
+        lease = await renew(connection, context.lease, duration=LEASE_DURATION)
+    logger.info(
+        "execution heartbeat: operation_id=%s expires_at=%s runtime_deadline=%s",
+        lease.operation_id,
+        lease.expires_at.isoformat(),
+        lease.runtime_deadline.isoformat(),
+    )
+    return {
+        "operation_id": lease.operation_id,
+        "operation_state": context.record.state.value,
+        "lease_expires_at": lease.expires_at.isoformat(),
+        "runtime_deadline": lease.runtime_deadline.isoformat(),
+    }
+
+
 async def execute(request, db, org_id, workspace_id, deployment_id, action=None):
     require_configured()
     intent = await db.scalar(
