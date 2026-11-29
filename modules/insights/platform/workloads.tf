@@ -168,7 +168,7 @@ resource "kubernetes_cron_job_v1" "continuous" {
     { for cell in var.insights_additional_cell_ids : cell => cell }
   ) : {}
   metadata {
-    name      = each.key == "primary" ? "insights-continuous" : "insights-continuous-${each.key}"
+    name      = each.key == "primary" ? "insights-continuous" : "insights-cell-${each.key}"
     namespace = kubernetes_namespace_v1.insights.metadata[0].name
   }
   spec {
