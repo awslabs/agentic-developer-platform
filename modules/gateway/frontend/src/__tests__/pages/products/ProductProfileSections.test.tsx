@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ProductProfileSections from '@/pages/products/ProductProfileSections';
 import { apiClient } from '@/services/api';
+import { getInsightSourcesStatus } from '@/services/insightsEvents';
+vi.mock('@/services/insightsEvents', () => ({ getInsightSourcesStatus: vi.fn() }));
 import { getInsightsPolicy, getSharedProductProfile, putInsightsPolicy, updateSharedProductProfile, type InsightsPolicy, type SharedProductProfile } from '@/services/products';
 
 vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), getSharedProductProfile: vi.fn(), updateSharedProductProfile: vi.fn(), getInsightsPolicy: vi.fn(), putInsightsPolicy: vi.fn() }));
@@ -27,7 +29,7 @@ const insights: InsightsPolicy = {
 };
 vi.mock('@/services/productAws', () => ({ listProductAws: vi.fn(), productAwsSetup: vi.fn(), productAwsTrust: vi.fn(), shareProductAws: vi.fn() }));
 beforeEach(() => {
-  vi.resetAllMocks(); vi.mocked(listProductAws).mockResolvedValue([]);
+  vi.resetAllMocks(); vi.mocked(getInsightSourcesStatus).mockResolvedValue({ schema_version: 'insights-sources-status/1.0', product_id: 'product', project_id: 'launch', enabled: false, sources: [] }); vi.mocked(listProductAws).mockResolvedValue([]);
   vi.mocked(getSharedProductProfile).mockResolvedValue(structuredClone(fixture));
   vi.mocked(updateSharedProductProfile).mockResolvedValue({ revision: 8 } as never);
   vi.mocked(apiClient.get).mockResolvedValue({ status: 'disabled' });
@@ -105,31 +107,34 @@ describe('Shared Product Profile', () => {
     expect(screen.getByRole('button', { name: 'Add AWS account' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Add backlog link' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Add plan link' })).toBeDisabled();
-    expect(screen.queryByRole('region', { name: 'Continuous Insights' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Engineering Insights collection' })).toBeVisible();
+    expect(screen.queryByText('Collection settings')).not.toBeInTheDocument();
     expect(getInsightsPolicy).not.toHaveBeenCalled();
   });
 
   it('does not fetch owner policy for a non-owner who can edit the shared Profile', async () => {
     render(<MemoryRouter><ProductProfileSections {...props} isOwner={false} /></MemoryRouter>);
     expect(await screen.findByText('4 of 5 sections complete')).toBeVisible();
-    expect(screen.queryByRole('region', { name: 'Continuous Insights' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Engineering Insights collection' })).toBeVisible();
+    expect(screen.queryByText('Collection settings')).not.toBeInTheDocument();
     expect(getInsightsPolicy).not.toHaveBeenCalled();
   });
 
   it('saves owner-selected feeds and interval with the policy revision, not the Profile revision', async () => {
     mount();
-    const panel = await screen.findByRole('region', { name: 'Continuous Insights' });
-    await within(panel).findByRole('checkbox', { name: /Jira/ });
+    const panel = await screen.findByRole('region', { name: 'Engineering Insights collection' });
+    await userEvent.click(within(panel).getByText('Collection settings'));
+    await within(panel).findByRole('checkbox', { name: 'Backlog' });
     expect(getInsightsPolicy).toHaveBeenCalledWith('product', 'launch');
-    await userEvent.click(within(panel).getByRole('checkbox', { name: 'Enable continuous Insights' }));
-    await userEvent.click(within(panel).getByRole('checkbox', { name: /Jira/ }));
-    await userEvent.clear(within(panel).getByRole('spinbutton', { name: 'Collection interval (seconds)' }));
-    await userEvent.type(within(panel).getByRole('spinbutton', { name: 'Collection interval (seconds)' }), '300');
-    await userEvent.click(within(panel).getByRole('button', { name: 'Save Insights policy' }));
+    await userEvent.click(within(panel).getByRole('checkbox', { name: 'Enable automatic collection' }));
+    await userEvent.click(within(panel).getByRole('checkbox', { name: 'Backlog' }));
+    await userEvent.clear(within(panel).getByRole('spinbutton', { name: 'Check for new activity every (minutes)' }));
+    await userEvent.type(within(panel).getByRole('spinbutton', { name: 'Check for new activity every (minutes)' }), '5');
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save collection settings' }));
     await waitFor(() => expect(putInsightsPolicy).toHaveBeenCalledWith('product', 'launch', {
       expected_revision: 0, enabled: true, feeds: [{ feed: 'jira', binding_id: 'source-one', binding_generation: 1, mode: 'backlog.issue_snapshot.v1' }], interval_seconds: 300,
     }));
-    expect(await within(panel).findByText('Insights policy saved.')).toBeVisible();
+    expect(await within(panel).findByText('Collection settings saved.')).toBeVisible();
   });
 
   it('selects independent story and pipeline feeds on one repository', async () => {
@@ -137,10 +142,11 @@ describe('Shared Product Profile', () => {
       ...insights, sources: [{ feed: 'github', binding_id: 'repository-one', binding_generation: 2, status: 'healthy' }],
     });
     mount();
-    const panel = await screen.findByRole('region', { name: 'Continuous Insights' });
-    await userEvent.click(await within(panel).findByRole('checkbox', { name: /GitHub story history/ }));
-    await userEvent.click(within(panel).getByRole('checkbox', { name: /GitHub pipelines/ }));
-    await userEvent.click(within(panel).getByRole('button', { name: 'Save Insights policy' }));
+    const panel = await screen.findByRole('region', { name: 'Engineering Insights collection' });
+    await userEvent.click(within(panel).getByText('Collection settings'));
+    await userEvent.click(await within(panel).findByRole('checkbox', { name: 'Issues and pull requests' }));
+    await userEvent.click(within(panel).getByRole('checkbox', { name: 'CI pipelines' }));
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save collection settings' }));
     await waitFor(() => expect(putInsightsPolicy).toHaveBeenCalledWith('product', 'launch', {
       expected_revision: 0, enabled: false, interval_seconds: 600, feeds: [
         { feed: 'github', binding_id: 'repository-one', binding_generation: 2, mode: 'repository.story_history.v1' },
@@ -154,12 +160,13 @@ describe('Shared Product Profile', () => {
     vi.mocked(getInsightsPolicy).mockResolvedValueOnce(current).mockResolvedValueOnce({ ...current, revision: 3 });
     vi.mocked(putInsightsPolicy).mockRejectedValueOnce({ status: 409 });
     mount();
-    const panel = await screen.findByRole('region', { name: 'Continuous Insights' });
+    const panel = await screen.findByRole('region', { name: 'Engineering Insights collection' });
+    await userEvent.click(within(panel).getByText('Collection settings'));
     expect(await within(panel).findByText(/Credential or source access is unavailable/)).toBeVisible();
-    await userEvent.click(within(panel).getByRole('button', { name: 'Save Insights policy' }));
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save collection settings' }));
     expect(await within(panel).findByRole('alert')).toHaveTextContent('Review the current settings');
     expect(getInsightsPolicy).toHaveBeenCalledTimes(2);
-    expect(within(panel).getByRole('checkbox', { name: 'Enable continuous Insights' })).toBeChecked();
+    expect(within(panel).getByRole('checkbox', { name: 'Enable automatic collection' })).toBeChecked();
   });
 
   it('keeps an unlinked selected source visible so the owner can remove it', async () => {
@@ -168,11 +175,12 @@ describe('Shared Product Profile', () => {
       sources: [], setup_gaps: [{ binding_id: 'source-one', reason: 'source_unlinked' }],
     });
     mount();
-    const panel = await screen.findByRole('region', { name: 'Continuous Insights' });
+    const panel = await screen.findByRole('region', { name: 'Engineering Insights collection' });
+    await userEvent.click(within(panel).getByText('Collection settings'));
     const stale = await within(panel).findByRole('checkbox', { name: /no longer available/ });
     expect(stale).toBeChecked();
     await userEvent.click(stale);
-    await userEvent.click(within(panel).getByRole('button', { name: 'Save Insights policy' }));
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save collection settings' }));
     await waitFor(() => expect(putInsightsPolicy).toHaveBeenCalledWith('product', 'launch', {
       expected_revision: 4, enabled: false, feeds: [], interval_seconds: 600,
     }));

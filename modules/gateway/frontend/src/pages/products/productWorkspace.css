@@ -208,3 +208,7 @@
 
 .product-delivery-icon-label { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .product-delivery-icon-label > span { min-width: 0; }
+
+.product-insights-collection-state { margin: 0; }
+.product-insights-collection-issues { border-left: 3px solid var(--product-line); padding-left: 12px; font-size: .875rem; overflow-wrap: anywhere; }
+.product-insights-source-settings { border-top: 1px solid var(--product-line); padding-top: 8px; overflow-wrap: anywhere; }
