@@ -50,7 +50,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('retained DevOps investigation report', () => {
-  it.each(['valid', 'source', 'execution', 'journal', 'legacy', 'verification'])('requires the explicit code-risk contract and its exact source/task/report (%s)', async changed => {
+  it.each(['valid', 'lookup', 'lookup-foreign', 'source', 'execution', 'journal', 'legacy', 'verification'])('requires the explicit code-risk contract and its exact source/task/report (%s)', async changed => {
     const value = fixture();
     const pins = { contract: 'aws-code-risk-mr-v1', provider: 'gitlab', repository: 'demo/workload', hostname: 'gitlab.example',
       change_number: 3, requested_depth: 'verification-testing', effective_depth: 'verification-testing',
@@ -62,8 +62,12 @@ describe('retained DevOps investigation report', () => {
       contract: pins.contract, request: pins, recommended_action: 'BLOCK', verification } });
     Object.assign(value.evidence, { kind: changed === 'legacy' ? 'devops_investigation' : 'devops_code_risk_review',
       native_job_ref: native, rubric_version: pins.contract, native_execution_id: 'execution',
-      task: { taskId: 'task', executionId: changed === 'execution' ? 'foreign-execution' : 'execution', agentSpaceId: 'space',
+      task: { taskId: 'task', ...(changed.startsWith('lookup') ? {} : { executionId: changed === 'execution' ? 'foreign-execution' : 'execution' }), agentSpaceId: 'space',
         taskType: 'RELEASE_READINESS_REVIEW', status: 'COMPLETED' },
+      ...(changed.startsWith('lookup') ? { execution_lookup: { agent_space_id: 'space', task_id: 'task', pages: [
+        { executions: [], nextToken: 'next-page' },
+        { executions: [{ agentSpaceId: changed === 'lookup-foreign' ? 'foreign-space' : 'space', executionId: 'execution', agentSubTask: 'ReleaseReview' }] },
+      ] } } : {}),
       review_request: { ...pins, head_revision: changed === 'source' ? 'c'.repeat(40) : pins.head_revision },
       verification: changed === 'verification' ? { status: 'passed' } : verification, recommended_action: 'BLOCK',
       native_report: { record_id: 'native-report', sha256: 'd'.repeat(64), report },
@@ -75,7 +79,7 @@ describe('retained DevOps investigation report', () => {
     value.artifact.bytes = Buffer.byteLength(value.bytes);
     queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Read code risk review report' })));
-    if (changed !== 'valid') expect(await screen.findByRole('alert')).toHaveTextContent('does not match');
+    if (!['valid', 'lookup'].includes(changed)) expect(await screen.findByRole('alert')).toHaveTextContent('does not match');
     else {
       expect(await screen.findByText('Use a stable idempotency key.')).toBeVisible();
       expect(screen.getByText('demo/workload MR #3')).toBeVisible();
@@ -84,19 +88,29 @@ describe('retained DevOps investigation report', () => {
     }
   });
 
-  it.each([false, true])('reads custom reviews only when all native definition pins match (tampered=%s)', async tampered => {
+  it.each(['valid', 'definition', 'lookup', 'lookup-foreign', 'lookup-execution'])('reads custom reviews only when all native definition and execution pins match (%s)', async changed => {
     const value = fixture();
     const selected = { review_id: 'review', definition_hash: 'd'.repeat(64), native_trigger_id: 'trigger',
       native_asset_ref: { asset_id: 'asset', version: 1, definition_hash: 'd'.repeat(64), prompt_sha256: 'p'.repeat(64) } };
     Object.assign(value.result, { operational_review: selected });
-    Object.assign(value.evidence, { kind: 'devops_operational_review', ...selected,
-      native_trigger_id: tampered ? 'foreign-trigger' : selected.native_trigger_id });
+    Object.assign(value.evidence, { kind: 'devops_operational_review', ...selected, native_execution_id: 'execution',
+      native_trigger_id: changed === 'definition' ? 'foreign-trigger' : selected.native_trigger_id });
+    if (changed.startsWith('lookup')) {
+      Object.assign(value.evidence, {
+        task: { taskId: 'task', agentSpaceId: 'space', status: 'COMPLETED', description: 'Investigate the timeout change' },
+        native_execution_id: changed === 'lookup-execution' ? 'foreign-execution' : 'execution',
+        execution_lookup: { agent_space_id: 'space', task_id: 'task', pages: [
+          { executions: [], nextToken: 'next-page' },
+          { executions: [{ agentSpaceId: changed === 'lookup-foreign' ? 'foreign-space' : 'space', executionId: 'execution', agentSubTask: 'OperationalReview' }] },
+        ] },
+      });
+    }
     value.bytes = JSON.stringify(value.evidence);
     value.artifact.sha256 = createHash('sha256').update(value.bytes).digest('hex');
     value.artifact.bytes = Buffer.byteLength(value.bytes);
     queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Read operational review report' })));
-    if (tampered) expect(await screen.findByRole('alert')).toHaveTextContent('does not match');
+    if (!['valid', 'lookup'].includes(changed)) expect(await screen.findByRole('alert')).toHaveTextContent('does not match');
     else expect(await screen.findByText('Restore the previous timeout')).toBeVisible();
   });
 

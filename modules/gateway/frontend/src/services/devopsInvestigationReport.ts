@@ -1,5 +1,6 @@
 import { apiClient } from './api';
 import { matchesCodeRiskReport, type CodeRiskResult } from './devopsCodeRiskReport';
+import { reviewExecution } from './devopsTaskExecution';
 import { devOpsPath, matchesSecurityScope, type DevOpsReportArtifact, type DevOpsResult, type SecurityScope } from './l5Services';
 
 type Document = Record<string, unknown>;
@@ -73,7 +74,11 @@ export async function readDevOpsInvestigationReport(productId: string, projectId
     && sameFields(evidence.native_asset_ref, review.native_asset_ref, assetFields)
     : evidence.kind === 'devops_investigation';
   const task = investigation ? evidence.task : evidence;
-  if (!record(task) || (codeReview && !knownKind) || (!codeReview && task.executionId !== selected.native_job_ref.record_id) || typeof task.taskId !== 'string'
+  const execution = record(task) ? review ? reviewExecution(task, evidence.execution_lookup) : task.executionId : undefined;
+  const reviewExecutionMatches = !review || (typeof execution === 'string' && record(task) && task.taskId === selected.native_job_ref.record_revision
+    && (evidence.native_execution_id === execution
+      || (evidence.native_execution_id === undefined && task.executionId === execution)));
+  if (!record(task) || (codeReview && !knownKind) || !reviewExecutionMatches || (!codeReview && execution !== selected.native_job_ref.record_id) || typeof task.taskId !== 'string'
     || !task.taskId || (selected.native_task_id && task.taskId !== selected.native_task_id)
     || (investigation && (!knownKind
       || !sameNative(evidence.native_job_ref as DevOpsResult['native_job_ref'], selected.native_job_ref)))) {

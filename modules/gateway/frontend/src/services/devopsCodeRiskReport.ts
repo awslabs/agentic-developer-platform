@@ -1,4 +1,5 @@
 import type { DevOpsResult } from './l5Services';
+import { reviewExecution } from './devopsTaskExecution';
 
 type Document = Record<string, unknown>;
 export type CodeRiskResult = DevOpsResult & { native_execution_id?: string; code_review?: {
@@ -31,7 +32,7 @@ export function matchesCodeRiskReport(selected: CodeRiskResult, current: CodeRis
   if (!record(task) || typeof task.agentSpaceId !== 'string' || !task.agentSpaceId || task.status !== 'COMPLETED'
     || task.taskType !== 'RELEASE_READINESS_REVIEW' || !selected.native_task_id || task.taskId !== selected.native_task_id
     || task.taskId !== selected.native_job_ref.record_id || task.taskId !== selected.native_job_ref.record_revision
-    || !selected.native_execution_id || task.executionId !== selected.native_execution_id
+    || !selected.native_execution_id || reviewExecution(task, evidence.execution_lookup) !== selected.native_execution_id
     || current.native_execution_id !== selected.native_execution_id || evidence.native_execution_id !== selected.native_execution_id) return false;
   const report = evidence.native_report;
   if (!record(report) || typeof report.record_id !== 'string' || !report.record_id
@@ -40,7 +41,7 @@ export function matchesCodeRiskReport(selected: CodeRiskResult, current: CodeRis
     || !Array.isArray(evidence.journal_records)) return false;
   return evidence.journal_records.some(item => {
     if (!record(item) || item.recordId !== report.record_id || item.recordType !== 'release_analysis_report'
-      || item.agentSpaceId !== task.agentSpaceId || item.executionId !== task.executionId) return false;
+      || item.agentSpaceId !== task.agentSpaceId || item.executionId !== selected.native_execution_id) return false;
     let content = item.content;
     if (typeof content === 'string') {
       try { content = JSON.parse(content); } catch { return false; }
