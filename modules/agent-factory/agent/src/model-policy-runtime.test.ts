@@ -232,13 +232,51 @@ it('does not retry a policy refusal as an SDK transient error', async () => {
   expect(query).not.toHaveBeenCalled();
 });
 
+it('accepts a fresh signed gateway decision that takes longer than ten seconds', async () => {
+  jest.useFakeTimers();
+  const reply = global.fetch;
+  global.fetch = jest.fn(async (...args) => {
+    await new Promise(resolve => setTimeout(resolve, 14500));
+    return reply(...args);
+  });
+  try {
+    const launch = createPolicyQuery(legacy);
+    await jest.advanceTimersByTimeAsync(10000);
+    expect(query).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(4500);
+    await launch;
+    expect(query).toHaveBeenCalledTimes(1);
+  } finally { jest.useRealTimers(); }
+});
+
+it('aborts a hung gateway and ignores a signed response received after the deadline', async () => {
+  jest.useFakeTimers();
+  const reply = global.fetch;
+  let finish!: () => void;
+  let signal!: AbortSignal;
+  global.fetch = jest.fn(async (...args) => {
+    signal = args[1]!.signal as AbortSignal;
+    await new Promise<void>(resolve => { finish = resolve; });
+    return reply(...args);
+  });
+  try {
+    const launch = expect(createPolicyQuery(legacy)).rejects.toThrow('Gateway model authorization timed out after 25 seconds');
+    await jest.advanceTimersByTimeAsync(25000);
+    await launch;
+    expect(signal.aborted).toBe(true);
+    finish();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(query).not.toHaveBeenCalled();
+  } finally { jest.useRealTimers(); }
+});
+
 it('bounds a hung credential provider and never launches after it eventually resolves', async () => {
   jest.useFakeTimers();
   let finish!: (value: any) => void;
   (workerAwsCredentialProvider as jest.Mock).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   try {
-    const launch = expect(createPolicyQuery(legacy)).rejects.toBeInstanceOf(ModelPolicyRefused);
-    await jest.advanceTimersByTimeAsync(10000);
+    const launch = expect(createPolicyQuery(legacy)).rejects.toThrow('Gateway model authorization timed out after 25 seconds');
+    await jest.advanceTimersByTimeAsync(25000);
     await launch;
     finish(async () => ({ accessKeyId: 'test', secretAccessKey: 'test', sessionToken: 'test' }));
     await jest.advanceTimersByTimeAsync(1);

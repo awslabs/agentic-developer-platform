@@ -14,10 +14,13 @@ import { gatewaySigningRegion, readIdentityToken, workerAwsCredentialProvider, w
 
 type QueryParams = Parameters<typeof query>[0];
 type ObjectValue = Record<string, unknown>;
+// Allow slow gateway admission while staying below the 30-second proxy ceiling.
+const MODEL_ADMISSION_TIMEOUT_MS = 25000;
+
 type Harness = { compatibilityClass: 'claude-agent-sdk' | 'codex-sdk'; revision: string };
 
 export class ModelPolicyRefused extends Error {
-  constructor() { super('Gateway model policy could not authorize this SDK launch'); this.name = 'ModelPolicyRefused'; }
+  constructor(message = 'Gateway model policy could not authorize this SDK launch') { super(message); this.name = 'ModelPolicyRefused'; }
 }
 
 function object(value: unknown): ObjectValue {
@@ -102,7 +105,10 @@ async function prepareBoundedModel(params: QueryParams, harness: Harness): Promi
     return await Promise.race([
       prepareAuthorizedQuery(params, controller.signal, harness),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => { controller.abort(); reject(new ModelPolicyRefused()); }, 10000);
+        timer = setTimeout(() => {
+          reject(new ModelPolicyRefused('Gateway model authorization timed out after 25 seconds; SDK launch was not started'));
+          controller.abort();
+        }, MODEL_ADMISSION_TIMEOUT_MS);
       }),
     ]);
   } finally { clearTimeout(timer); }
@@ -147,7 +153,7 @@ async function prepareAuthorizedQuery(params: QueryParams, signal: AbortSignal, 
     const signed = await signer.sign({ method: 'POST', protocol: url.protocol, hostname: url.hostname,
       path: url.pathname, headers: { host: url.host, 'content-type': 'application/json',
         ...(arcRequest ? arcRequest.headers : chat ? { 'X-Adp-Workload-Token': readIdentityToken(process.env.ADP_WORKLOAD_TOKEN_FILE) } : workerIdentityHeaders()) }, body });
-    const remaining = 10000 - (Date.now() - started);
+    const remaining = MODEL_ADMISSION_TIMEOUT_MS - (Date.now() - started);
     if (remaining <= 0 || signal.aborted) throw new ModelPolicyRefused();
     const response = await fetch(url, { method: 'POST', headers: signed.headers, body,
       redirect: 'error', signal });
@@ -177,7 +183,7 @@ async function prepareAuthorizedQuery(params: QueryParams, signal: AbortSignal, 
     if (!verified.ok || verified.envelope.tenantId !== tenant ||
         verified.envelope.principal !== `${runId}#${generation}` ||
         result.invocation_id !== runId || result.tenant_id !== tenant || result.attempt !== generation || result.nonce !== nonce ||
-        signal.aborted || Date.now() - started >= 10000) throw new ModelPolicyRefused();
+        signal.aborted || Date.now() - started >= MODEL_ADMISSION_TIMEOUT_MS) throw new ModelPolicyRefused();
     if (arc) {
       const context = object(result.context);
       const github = object(context.github_actions);
