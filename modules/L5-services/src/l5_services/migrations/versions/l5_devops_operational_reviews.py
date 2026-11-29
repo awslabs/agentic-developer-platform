@@ -54,5 +54,10 @@ def upgrade():
 
 
 def downgrade():
+    # Check both journals before any DDL: even a definition with an unknown
+    # create outcome or a completed/paused run retains native ownership.
+    for table in ("l5_devops_operational_review_runs", "l5_devops_operational_reviews"):
+        if op.get_bind().execute(sa.text(f"SELECT 1 FROM {table} LIMIT 1")).first():
+            raise RuntimeError("Native operational review ownership and execution history must survive rollback; keep both journals")
     op.drop_table("l5_devops_operational_review_runs")
     op.drop_table("l5_devops_operational_reviews")
