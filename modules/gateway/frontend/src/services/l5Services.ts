@@ -667,6 +667,8 @@ export type DevOpsFinding = Omit<SecurityFinding, 'kind'> & {
   devops?: {
     record_id: string; observed_at: string; finding_type?: string; resolution?: string;
     resolution_reason?: string; description?: string; supporting_observations: string[]; related_resources: string[];
+  } | {
+    finding_type: 'operational_recommendation'; review_id: string; recommendation: Record<string, unknown>;
   };
 };
 
