@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ProductDeliveryProfile from '@/pages/products/ProductDeliveryProfile';
 import { inspectProductPipelines, listSourceBindings, type SharedProductProfile } from '@/services/products';
-vi.mock('@/services/products', () => ({ inspectProductPipelines: vi.fn(), listSourceBindings: vi.fn() }));
+vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), inspectProductPipelines: vi.fn(), listSourceBindings: vi.fn() }));
 const profile = { resources: [{ id: 'repo', kind: 'repository', provider: 'github', label: 'example/app', native_id: '42', bindings: [{ id: 'binding', project_id: 'base' }] }],
   environments: [{ id: 'dev', name: 'Dev', environment_class: 'development' }, { id: 'prod', name: 'Customer demo', environment_class: 'production' }],
   delivery: { pipelines: [], promotion: [], artifact_strategy: 'same_artifact', editable: true },
@@ -65,7 +65,7 @@ describe('Delivery & releases', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save pipeline' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     const mapping = Object.values(save.mock.calls[0][0].delivery.pipelines)[0];
-    expect(mapping).toEqual({ name: 'Deploy app', repository_id: 'repo', workflow_id: '99', purpose: 'deployment', environment_id: 'prod', deployment_environment: 'customer-demo' });
+    expect(mapping).toEqual({ name: 'Deploy app', repository_id: 'repo', workflow_id: '99', purpose: 'deployment', environment_id: 'prod', deployment_environment: 'customer-demo', component_id: null, environment_source_id: null });
   });
   it('keeps failed edits and provides recovery for an uncertain save', async () => {
     const saved = { id: 'deploy', name: 'Ship', repository_id: 'repo', workflow_id: '99', purpose: 'deployment' as const, environment_id: 'prod', deployment_environment: 'production' };

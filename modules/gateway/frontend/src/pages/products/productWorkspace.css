@@ -201,3 +201,7 @@
 .dark .insights-event-status.success { background: #123c2a; color: #9ae6b4; }
 .dark .insights-event-status.failure { background: #4c2525; color: #fecaca; }
 .dark .insights-event-status.running { background: #203457; color: #bfdbfe; }
+
+.product-delivery-component { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--product-line); }
+.product-delivery-component h6, .product-repository-environments h6 { font-size: .875rem; font-weight: 600; }
+.product-repository-environments { margin-top: 12px; }

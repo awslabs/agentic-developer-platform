@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
-import { getSharedProductProfile, listSourceBindings } from '@/services/products';
+import { getSharedProductProfile, listSourceBindings, pipelineEnvironment } from '@/services/products';
 import { doraNames, formatDora, getDoraReport } from '@/services/dora';
 import type { DoraSubject } from '@/services/dora';
 import { workspacePath } from './productWorkspaceNavigation';
@@ -32,13 +32,13 @@ export default function ProductDora({ productId, projectId }: { productId: strin
   const eligible = bindings.data?.items.filter(item => item.selection?.kind === 'repository'
     && ['github', 'gitlab'].includes(item.selection.provider) && item.selection.connection_ref?.id
     && /^[1-9][0-9]*$/.test(item.selection.native_id) && ['healthy', 'degraded', 'unverified'].includes(item.status)) ?? [];
-  const mappings = (profile.data?.delivery?.pipelines ?? []).filter(pipeline => pipeline.purpose === 'deployment' && pipeline.deployment_environment
+  const mappings = (profile.data?.delivery?.pipelines ?? []).filter(pipeline => pipeline.purpose === 'deployment' && profile.data && pipelineEnvironment(profile.data, pipeline)
     && profile.data?.resources.find(repo => repo.id === pipeline.repository_id)?.bindings.some(binding => eligible.some(item => item.id === binding.id)));
   const mapping = mappings.find(item => item.id === mappingId);
   const mappedRepository = profile.data?.resources.find(repo => repo.id === mapping?.repository_id);
   const mappedEnvironment = profile.data?.environments.find(env => env.id === mapping?.environment_id);
   const selected = eligible.find(item => mapping ? mappedRepository?.bindings.some(binding => binding.id === item.id) : item.id === bindingId)?.selection;
-  const selectedEnvironment = mapping?.deployment_environment ?? environment;
+  const selectedEnvironment = mapping && profile.data ? pipelineEnvironment(profile.data, mapping) : environment;
   const result = useQuery({ queryKey: ['dora', user?.orgId, user?.id, productId, projectId, requested],
     queryFn: ({ signal }) => getDoraReport(productId, projectId, requested!.subject, requested!.environment,
       requested!.start, requested!.end, signal), enabled: !!user && !!requested, retry: false, gcTime: 0 });

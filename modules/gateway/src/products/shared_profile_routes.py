@@ -4,7 +4,7 @@ import asyncio
 import logging
 
 from asyncpg import PostgresError
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -69,3 +69,55 @@ async def patch_shared_profile(
     project_id = await base_project(db, access.product)
     # Reuse compare-and-swap, idempotency receipts and product-wide change history.
     return await update_product(product_id, project_id, patch, response, idempotency_key, expected_revision, db, actor)
+
+
+@router.get(
+    "/{product_id}/profile/repositories/{repository_id}/environments",
+    operation_id="discoverProductRepositoryEnvironments",
+    dependencies=[Depends(require_profile_admission)],
+)
+async def repository_environments(
+    product_id: str, repository_id: str, response: Response, page: int = Query(1, ge=1, le=1000), db=Depends(get_db), actor=Depends(get_current_user)
+):
+    from src.products.environment_discovery import discover
+    from src.products.models import ProductSourceBinding
+    from src.products.shared_profile import catalogue
+    from src.products.source_routes import connection_access
+    from src.shared.services.secrets_manager import SecretsManagerHelper
+
+    access = await require_product_access(db, actor, product_id)
+    resources = await catalogue(db, actor, access.product)
+    repo = next(
+        (row for row in resources if row["id"] == repository_id and row["kind"] == "repository" and row["provider"] in ("github", "gitlab")), None
+    )
+    if repo is None or not repo["bindings"]:
+        raise HTTPException(404, detail={"code": "not_found"})
+    binding = await db.get(ProductSourceBinding, (actor.org_id, repo["bindings"][0]["id"]))
+    connection = await connection_access(db, actor, binding) if binding else None
+    if connection is None:
+        raise HTTPException(404, detail={"code": "not_found"})
+    before = (binding.generation, binding.revision, binding.native_id, binding.namespace, binding.installation_id, binding.credential_id)
+    authority = (getattr(connection, "revision", None), getattr(connection, "provider_scope_id", None), getattr(connection, "installation_id", None))
+    items, cursor = await discover(db, actor, binding, connection, SecretsManagerHelper(), page)
+    # Recheck Product and source access after the provider request.
+    access = await require_product_access(db, actor, product_id)
+    current = await catalogue(db, actor, access.product)
+    if not any(row["id"] == repository_id and any(b["id"] == binding.id for b in row["bindings"]) for row in current):
+        raise HTTPException(404, detail={"code": "not_found"})
+    await db.refresh(binding)
+    refreshed = await connection_access(db, actor, binding, refresh=True)
+    if (
+        refreshed is None
+        or before != (binding.generation, binding.revision, binding.native_id, binding.namespace, binding.installation_id, binding.credential_id)
+        or authority
+        != (getattr(refreshed, "revision", None), getattr(refreshed, "provider_scope_id", None), getattr(refreshed, "installation_id", None))
+    ):
+        raise HTTPException(404, detail={"code": "not_found"})
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "schema_version": "repository-environments/1.0",
+        "repository_id": repository_id,
+        "provider": binding.provider,
+        "items": items,
+        "next_cursor": cursor,
+    }

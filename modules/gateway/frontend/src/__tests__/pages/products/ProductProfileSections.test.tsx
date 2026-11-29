@@ -208,11 +208,24 @@ describe('Shared Product Profile', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add environment' }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Prod');
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Type' }), 'production');
+    await userEvent.click(screen.getByText('Infrastructure (optional)'));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Default account or deployment application' }), 'account');
     await userEvent.type(screen.getByRole('textbox', { name: 'Deployment target (optional)' }), 'cluster/prod');
     await userEvent.click(screen.getByRole('button', { name: 'Save environment' }));
     await waitFor(() => expect(updateSharedProductProfile).toHaveBeenCalled());
     const patch = vi.mocked(updateSharedProductProfile).mock.calls[0][2];
     expect(Object.values(patch.environments!)).toEqual([{ name: 'Prod', environment_class: 'production', resource_id: 'account', deployment_target: 'cluster/prod' }]);
+  });
+
+  it('creates a shared product environment without requiring an account or repository', async () => {
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ ...fixture, resources: [], environments: [] });
+    mount(); await screen.findByText('4 of 5 sections complete');
+    await userEvent.click(screen.getByRole('button', { name: 'Add environment' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Production');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Type' }), 'production');
+    await userEvent.click(screen.getByRole('button', { name: 'Save environment' }));
+    await waitFor(() => expect(updateSharedProductProfile).toHaveBeenCalled());
+    expect(Object.values(vi.mocked(updateSharedProductProfile).mock.calls[0][2].environments!)[0]).toEqual({ name: 'Production', environment_class: 'production', resource_id: null, deployment_target: '' });
   });
 
   it('excludes optional sections without discarding saved resources', async () => {

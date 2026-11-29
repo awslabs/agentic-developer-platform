@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from '@/components/ui';
-import { inspectProductPipelines, listSourceBindings, type DeliveryPipeline, type ProfileEnvironment, type PromotionStage, type SharedProductProfile, type SharedProfilePatch, type SourceResource } from '@/services/products';
+import { inspectProductPipelines, listSourceBindings, pipelineEnvironment, type DeliveryPipeline, type ProfileEnvironment, type PromotionStage, type SharedProductProfile, type SharedProfilePatch, type SourceResource } from '@/services/products';
+
+import { loadProductDeploymentEvidence, type DeploymentEvidence } from './productDeploymentEvidence';
+import { ProductComponents, ProductEnvironmentSources } from './ProductDeliveryMappings';
 
 const purposes = { build: 'Build release', test: 'Test / check', deployment: 'Deploy software', promotion: 'Promote release' };
 const purposeLabels = { build: 'Build', test: 'Test', deployment: 'Deploy', promotion: 'Promote' };
@@ -14,6 +17,10 @@ const environmentGroups = [
 type Props = { productId: string; profile: SharedProductProfile; disabled: boolean; onEditEnvironment: (environment: ProfileEnvironment) => void; onSave: (patch: SharedProfilePatch) => Promise<boolean>; message: string; retryWrite: boolean; saving: boolean; onRetry: () => Promise<boolean> };
 
 export default function ProductDeliveryProfile({ productId, profile, disabled, onEditEnvironment, onSave, message, retryWrite, saving, onRetry }: Props) {
+  const [evidence, setEvidence] = useState<DeploymentEvidence | null>(null);
+  const [readingEvidence, setReadingEvidence] = useState(false);
+  const evidenceRequest = useRef(0);
+  useEffect(() => { evidenceRequest.current++; setEvidence(null); setReadingEvidence(false); }, [productId, profile.revision, profile.resources]);
   const [pipeline, setPipeline] = useState<DeliveryPipeline | null>(null);
   const [promotion, setPromotion] = useState<PromotionStage[] | null>(null);
   const [strategy, setStrategy] = useState<'same_artifact' | 'rebuild'>('same_artifact');
@@ -23,6 +30,7 @@ export default function ProductDeliveryProfile({ productId, profile, disabled, o
   const [search, setSearch] = useState('');
   const [attempt, setAttempt] = useState(0);
   const delivery = profile.delivery;
+  const mappingProps = { productId, profile, disabled, onSave, message, retryWrite, saving, onRetry };
   const repositories = profile.resources.filter(resource => resource.kind === 'repository' && ['github', 'gitlab'].includes(resource.provider));
   const environments = profile.environments;
   const locked = disabled || delivery?.editable === false;
@@ -82,11 +90,14 @@ export default function ProductDeliveryProfile({ productId, profile, disabled, o
   const stageName = (stage: PromotionStage) => envName(stage.environment_id);
   const sharedPipelines = delivery?.pipelines.filter(item => !item.environment_id) ?? [];
   function pipelineRow(item: DeliveryPipeline) {
+    const observation = evidence?.rows[item.id];
+    const ambiguous = !!item.component_id && delivery?.pipelines.some(other => other.id !== item.id && other.repository_id === item.repository_id && other.component_id !== item.component_id && pipelineEnvironment(profile, other) === pipelineEnvironment(profile, item));
     return <li key={item.id} className="product-delivery-pipeline">
       <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><strong>{item.name}</strong><span className="product-delivery-purpose">{purposeLabels[item.purpose]}</span></div>
         <p className="product-muted">{repositories.find(repo => repo.id === item.repository_id)?.label}</p>
-        {item.purpose === 'deployment' && !item.deployment_environment && <p className="product-muted">Add the reported environment to use this pipeline in Insights.</p>}
-        <details><summary>Details</summary><p>Workflow: {item.workflow_id}</p>{item.deployment_environment && <p>Reported environment: {item.deployment_environment}</p>}</details>
+        {item.purpose === 'deployment' && !pipelineEnvironment(profile, item) && <p className="product-muted">Add the reported environment to use this pipeline in Insights.</p>}
+        {evidence && item.purpose === 'deployment' && <p className="product-muted">{ambiguous ? 'Shared repository environment: component version cannot be identified separately.' : observation ? `Repository environment evidence (${pipelineEnvironment(profile, item)}): ${observation.status ?? 'Unknown status'} · Observed revision ${observation.source_commit?.slice(0, 12) || 'unknown'} · ${new Date(observation.event_time ?? observation.received_at).toLocaleString()}` : 'Deployment status and version unknown — no matching admitted evidence in this window.'}</p>}
+        <details><summary>Details</summary><p>Workflow: {item.workflow_id}</p>{pipelineEnvironment(profile, item) && <p>Reported environment: {pipelineEnvironment(profile, item)}</p>}</details>
       </div><Button variant="secondary" aria-label={`Edit ${item.name}`} disabled={locked} onClick={() => openPipeline(item)}>Edit</Button>
     </li>;
   }
@@ -114,7 +125,9 @@ export default function ProductDeliveryProfile({ productId, profile, disabled, o
                 <p className="product-muted">{target?.provider === 'aws' ? `${target.namespace} / ${target.native_id}` : target?.label}</p>
                 {env.deployment_target && <p>{env.deployment_target}</p>}</div>
                 <Button variant="secondary" aria-label={`Edit environment ${env.name}`} disabled={disabled} onClick={() => onEditEnvironment({ ...env })}>Edit</Button></div>
-              <ul aria-label={`Pipelines for ${env.name}`}>{pipelines.map(pipelineRow)}</ul>
+              {(delivery?.components ?? []).filter(component => pipelines.some(item => item.component_id === component.id)).map(component => <section key={component.id} aria-label={`${component.name} in ${env.name}`} className="product-delivery-component"><h6>{component.name}</h6><ul>{pipelines.filter(item => item.component_id === component.id).map(pipelineRow)}</ul></section>)}
+              <ul aria-label={`Pipelines for ${env.name}`}>{pipelines.filter(item => !item.component_id).map(pipelineRow)}</ul>
+              <ProductEnvironmentSources {...mappingProps} environmentId={env.id} />
               {!pipelines.some(item => ['deployment', 'promotion'].includes(item.purpose)) && <p className="product-delivery-empty">{delivery?.editable === false ? 'Some pipeline settings are unavailable.' : 'No deployment pipeline selected'}</p>}
             </section>;
           })}
@@ -122,6 +135,10 @@ export default function ProductDeliveryProfile({ productId, profile, disabled, o
       })}</div>
       {!!sharedPipelines.length && <section aria-label="Shared build and test pipelines"><h4>Shared build &amp; test pipelines</h4><p className="product-muted">Pipelines without a specific target environment.</p><ul>{sharedPipelines.map(pipelineRow)}</ul></section>}
     </section>
+    {!!delivery?.pipelines.some(item => item.purpose === 'deployment') && <div className="space-y-2"><button type="button" className="product-text-button" disabled={readingEvidence} onClick={async () => { const request = ++evidenceRequest.current; setReadingEvidence(true); try { const result = await loadProductDeploymentEvidence(productId, profile); if (request === evidenceRequest.current) setEvidence(result); } finally { if (request === evidenceRequest.current) setReadingEvidence(false); } }}>{readingEvidence ? 'Reading deployment evidence…' : 'Load recent deployment evidence'}</button>
+      <p className="product-muted">Last 29 days, matched by repository and reported environment. Shared across pipelines using that source; individual workflow execution and current runtime state are not inferred.</p>
+      {evidence?.limited && <p role="status">Some history is unavailable or exceeds this snapshot. Showing the evidence read so far.</p>}</div>}
+    <ProductComponents {...mappingProps} />
     <section aria-label="Promotion order" className="space-y-3">
       <div className="product-section-heading"><div><h3>Promotion order</h3><p className="product-muted">The path a release follows through your environments.</p></div>
         <Button variant="secondary" disabled={locked || !environments.length} onClick={() => { setPromotion((delivery?.promotion ?? []).map(stage => ({ ...stage }))); setStrategy(delivery?.artifact_strategy ?? 'same_artifact'); }}>Edit promotion order</Button></div>
@@ -140,7 +157,7 @@ export default function ProductDeliveryProfile({ productId, profile, disabled, o
       {pipeline && <form className="product-workspace space-y-4" onSubmit={event => { event.preventDefault(); void savePipeline(); }}>
         <label className="block">Repository<select className="product-profile-input" required disabled={locked} value={pipeline.repository_id} onChange={event => {
           const selected = repositories.find(repo => repo.id === event.target.value);
-          setPipeline({ ...pipeline, repository_id: event.target.value, workflow_id: selected?.provider === 'gitlab' ? '.gitlab-ci.yml' : '', name: selected?.provider === 'gitlab' ? 'GitLab CI' : '' });
+          setPipeline({ ...pipeline, repository_id: event.target.value, workflow_id: selected?.provider === 'gitlab' ? '.gitlab-ci.yml' : '', name: selected?.provider === 'gitlab' ? 'GitLab CI' : '', component_id: null, environment_source_id: null });
         }}><option value="">Choose a repository</option>{repositories.map(repo => <option key={repo.id} value={repo.id}>{repo.label}</option>)}</select></label>
         {provider === 'github' && <>
           {loading && <p role="status">Loading workflows…</p>}
@@ -159,13 +176,15 @@ export default function ProductDeliveryProfile({ productId, profile, disabled, o
         <label className="block">Purpose<select className="product-profile-input" disabled={locked} value={pipeline.purpose} onChange={event => setPipeline({ ...pipeline, purpose: event.target.value as DeliveryPipeline['purpose'], deployment_environment: event.target.value === 'deployment' ? pipeline.deployment_environment : '' })}>
           {Object.entries(purposes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
-        <label className="block">Target environment<select className="product-profile-input" disabled={locked} required={['deployment', 'promotion'].includes(pipeline.purpose)} value={pipeline.environment_id ?? ''} onChange={event => setPipeline({ ...pipeline, environment_id: event.target.value || null })}>
+        <label className="block">Target environment<select className="product-profile-input" disabled={locked} required={['deployment', 'promotion'].includes(pipeline.purpose)} value={pipeline.environment_id ?? ''} onChange={event => setPipeline({ ...pipeline, environment_id: event.target.value || null, environment_source_id: null })}>
           <option value="">{['deployment', 'promotion'].includes(pipeline.purpose) ? 'Choose an environment' : 'No specific environment'}</option>
           {environments.map(env => <option key={env.id} value={env.id}>{env.name}{env.environment_class === 'production' ? ' (Production)' : ''}</option>)}
         </select></label>
+        {!!delivery?.components?.length && <label className="block">Component (optional)<select className="product-profile-input" disabled={locked} value={pipeline.component_id ?? ''} onChange={event => setPipeline({ ...pipeline, component_id: event.target.value || null })}><option value="">No component selected</option>{delivery.components.filter(component => component.repository_ids.includes(pipeline.repository_id)).map(component => <option key={component.id} value={component.id}>{component.name}</option>)}</select></label>}
+        {!!pipeline.environment_id && <label className="block">Connected repository environment<select className="product-profile-input" disabled={locked} value={pipeline.environment_source_id ?? ''} onChange={event => setPipeline({ ...pipeline, environment_source_id: event.target.value || null })}><option value="">Use a manual environment name</option>{delivery?.environment_sources?.filter(source => source.environment_id === pipeline.environment_id && source.repository_id === pipeline.repository_id).map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</select><small className="product-muted">Connect repository environments in the product environment card.</small></label>}
         <details><summary>Insights mapping &amp; display name</summary>
         <label className="block">Name<input className="product-profile-input" required maxLength={200} disabled={locked} value={pipeline.name} onChange={event => setPipeline({ ...pipeline, name: event.target.value })} /></label>
-        {pipeline.purpose === 'deployment' && <label className="block">Environment reported by the pipeline<input aria-label="Environment reported by the pipeline" className="product-profile-input" disabled={locked} maxLength={128} value={pipeline.deployment_environment} placeholder="e.g. production or customer-demo" onChange={event => setPipeline({ ...pipeline, deployment_environment: event.target.value })} /><small className="product-muted">Use the GitHub or GitLab deployment environment name. You can add it later.</small></label>}</details>
+        {pipeline.purpose === 'deployment' && !pipeline.environment_source_id && <label className="block">Environment reported by the pipeline<input aria-label="Environment reported by the pipeline" className="product-profile-input" disabled={locked} maxLength={128} value={pipeline.deployment_environment} placeholder="e.g. production or customer-demo" onChange={event => setPipeline({ ...pipeline, deployment_environment: event.target.value })} /><small className="product-muted">Use the GitHub or GitLab deployment environment name. You can add it later.</small></label>}</details>
         <div className="flex flex-wrap gap-3"><Button type="submit" disabled={locked || loading || !pipeline.workflow_id}>Save pipeline</Button>
           {delivery?.pipelines.some(item => item.id === pipeline.id) && <Button type="button" variant="secondary" disabled={locked} onClick={async () => { if (await onSave({ delivery: { pipelines: { [pipeline.id]: null } } })) setPipeline(null); }}>Remove pipeline</Button>}
           <Button type="button" variant="secondary" disabled={disabled} onClick={() => setPipeline(null)}>Cancel</Button></div>
