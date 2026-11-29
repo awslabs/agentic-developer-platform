@@ -47,4 +47,3 @@ def review_execution(task, lookup=None):
             or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", row["executionId"])):
         raise ValueError("review_execution_unverified")
     return row["executionId"]
-
