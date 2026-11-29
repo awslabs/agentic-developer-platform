@@ -288,12 +288,14 @@ class DeploymentPublicationTest(unittest.TestCase):
         self.restart()
         self.assertEqual(self.publish(self.body(split=True)).json(), first.json())
         rows = self.rows()["items"]
-        self.assertEqual(len(rows), 2)
-        self.assertEqual({row["status"] for row in rows}, {"failed", "succeeded"})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["history_count"], 2)
+        self.assertEqual({event["status"] for event in rows[0]["history"]}, {"failed", "succeeded"})
         self.assertEqual({row["event_type"] for row in rows}, {"deployment_attempt"})
         changed = self.publish(self.body(second_state="failure"))
         self.assertEqual(changed.status_code, 200, changed.text)
-        self.assertEqual(len(self.rows()["items"]), 3)
+        self.assertEqual(len(self.rows()["items"]), 1)
+        self.assertEqual(self.rows()["items"][0]["history_count"], 3)
         self.enabled = False
         self.assertEqual(self.publish(self.body()).status_code, 403)
         self.assertEqual(
@@ -307,7 +309,8 @@ class DeploymentPublicationTest(unittest.TestCase):
             )["items"],
             [],
         )
-        self.assertEqual(len(self.rows()["items"]), 3)
+        self.assertEqual(len(self.rows()["items"]), 1)
+        self.assertEqual(self.rows()["items"][0]["history_count"], 3)
 
     def test_bounded_parallel_admissions_preserve_replay_digest(self):
         body = self.body(status_count=24)
@@ -334,12 +337,14 @@ class DeploymentPublicationTest(unittest.TestCase):
             first = self.publish(body)
         self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(peak, 8)
-        self.assertEqual(len(self.rows()["items"]), 24)
+        self.assertEqual(len(self.rows()["items"]), 1)
+        self.assertEqual(self.rows()["items"][0]["history_count"], 24)
         self.restart()
         replay = self.publish(body)
         self.assertEqual(replay.status_code, 200, replay.text)
         self.assertEqual(replay.json(), first.json())
-        self.assertEqual(len(self.rows()["items"]), 24)
+        self.assertEqual(len(self.rows()["items"]), 1)
+        self.assertEqual(self.rows()["items"][0]["history_count"], 24)
 
     def test_foreign_source_rejected_without_admission(self):
         body = self.body()
@@ -369,7 +374,8 @@ class DeploymentPublicationTest(unittest.TestCase):
             observation[field].update(record_id=native_id, record_revision=revision)
         result = self.publish(forged)
         self.assertEqual(result.status_code, 422, result.text)
-        self.assertEqual(len(self.rows()["items"]), 2)
+        self.assertEqual(len(self.rows()["items"]), 1)
+        self.assertEqual(self.rows()["items"][0]["history_count"], 2)
         self.assertEqual(stored, {path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()})
 
     def test_invalid_policy_or_stale_binding_rejected_before_upload(self):
@@ -426,7 +432,8 @@ class DeploymentPublicationTest(unittest.TestCase):
             )
 
         before = read()
-        self.assertEqual(len(before["items"]), 2)
+        self.assertEqual(len(before["items"]), 1)
+        self.assertEqual(before["items"][0]["history_count"], 2)
         self.assertEqual({row["source_scope"] for row in before["items"]}, {"42"})
         self.assertEqual(before["sources"], ["source-a"])
         bindings.pop(0)
@@ -448,7 +455,8 @@ class DeploymentPublicationTest(unittest.TestCase):
         self.assertEqual(len(self.rows()["items"]), 1)
         changed = self.publish(self.body(second_state="failed"))
         self.assertEqual(changed.status_code, 200, changed.text)
-        self.assertEqual(len(self.rows()["items"]), 2)
+        self.assertEqual(len(self.rows()["items"]), 1)
+        self.assertEqual(self.rows()["items"][0]["history_count"], 2)
         foreign = self.body()
         raw = base64.b64decode(
             foreign["pages"][0]["page"]["items"][0]["observation"]["native_bytes"]
