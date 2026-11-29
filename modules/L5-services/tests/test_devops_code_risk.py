@@ -123,7 +123,7 @@ async def test_native_submission_tracks_task_before_execution_is_assigned_and_re
                 assert args == {"agentSpaceId": "space", "taskId": "task", "limit": 100}
                 return {"executions": [], "nextToken": "second-page"}
             assert args == {"agentSpaceId": "space", "taskId": "task", "limit": 100, "nextToken": "second-page"}
-            return {"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": False}]}
+            return {"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": "release_readiness_review"}]}
         def list_journal_records(self, **args):
             assert args["recordType"] == "release_analysis_report"
             return {"records": [journal()]}
@@ -165,12 +165,13 @@ async def test_native_submission_tracks_task_before_execution_is_assigned_and_re
 
 @pytest.mark.parametrize("pages", [
     [{"executions": []}],
-    [{"executions": [{"agentSpaceId": "space", "executionId": value, "agentSubTask": False} for value in ("first", "second")]}],
-    [{"executions": [{"agentSpaceId": "foreign", "executionId": "execution", "agentSubTask": False}]}],
+    [{"executions": [{"agentSpaceId": "space", "executionId": value, "agentSubTask": "release_readiness_review"} for value in ("first", "second")]}],
+    [{"executions": [{"agentSpaceId": "foreign", "executionId": "execution", "agentSubTask": "release_readiness_review"}]}],
     [{"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": True}]}],
-    [{"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": False, "parentExecutionId": "other"}]}],
-    [{"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": False}], "nextToken": "more"}],
-    [{"executions": []}, {"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": False}]}],
+    [{"executions": [{"agentSpaceId": "space", "executionId": "execution", "parentExecutionId": False}]}],
+    [{"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": "release_readiness_review", "parentExecutionId": "other"}]}],
+    [{"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": "release_readiness_review"}], "nextToken": "more"}],
+    [{"executions": []}, {"executions": [{"agentSpaceId": "space", "executionId": "execution", "agentSubTask": "release_readiness_review"}]}],
 ])
 def test_optional_execution_lookup_never_collects_ambiguous_foreign_or_incomplete_evidence(pages):
     task = {"agentSpaceId": "space", "taskId": "task"}
@@ -184,10 +185,43 @@ async def test_execution_fallback_refuses_multiple_native_executions_before_fetc
     class Native:
         def list_executions(self, **args):
             assert args["agentSpaceId"] == "space" and args["taskId"] == "task"
-            return {"executions": [{"agentSpaceId": "space", "executionId": value, "agentSubTask": False}
+            return {"executions": [{"agentSpaceId": "space", "executionId": value, "agentSubTask": "release_readiness_review"}
                                     for value in ("first", "second")]}
         def list_journal_records(self, **args):
             pytest.fail("No report may be selected from ambiguous native executions")
     result = await ReleaseReadinessAdapter()._collect_code_review(
         run, Native(), {"agentSpaceId": "space", "taskId": "task", "status": "COMPLETED"}, {"record_id": "task"})
     assert result.classification == "unknown" and result.result is None
+
+
+def test_optional_execution_lookup_uses_pinned_sdk_string_subtask_and_parent_contract():
+    from botocore.exceptions import ParamValidationError
+    from botocore.session import Session
+    from botocore.validate import validate_parameters
+
+    model = Session().get_service_model("devops-agent")
+    output = model.operation_model("ListExecutions").output_shape
+    summary = output.members["executions"].member
+    assert summary.members["agentSubTask"].type_name == "string"
+    assert summary.members["parentExecutionId"].type_name == "string"
+    assert "parentExecutionId" not in summary.required_members
+    task_shape = model.operation_model("GetBacklogTask").output_shape.members["task"]
+    assert "executionId" not in task_shape.required_members
+    task = {"agentSpaceId": "space", "taskId": "task"}
+    execution = {"agentSpaceId": "space", "executionId": "execution",
+                 "agentSubTask": "release_readiness_review", "executionStatus": "STOPPED",
+                 "createdAt": datetime.now(UTC), "updatedAt": datetime.now(UTC)}
+    page = {"executions": [execution]}
+    validate_parameters(page, output)
+    proof = {"agent_space_id": "space", "task_id": "task", "pages": [page]}
+    assert review_execution(task, proof) == "execution"
+    execution["agentSubTask"] = False
+    with pytest.raises(ParamValidationError):
+        validate_parameters(page, output)
+    with pytest.raises(ValueError, match="execution_unverified"):
+        review_execution(task, proof)
+    execution.pop("agentSubTask")  # The label is not the task/execution identity authority.
+    assert review_execution(task, proof) == "execution"
+    execution["parentExecutionId"] = "another-execution"
+    with pytest.raises(ValueError, match="execution_unverified"):
+        review_execution(task, proof)
