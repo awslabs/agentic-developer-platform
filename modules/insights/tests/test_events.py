@@ -94,6 +94,32 @@ class EventTests(unittest.TestCase):
     def read(self, **kwargs):
         return EventReader(self.sink, lambda source, scope: source not in self.authority.denied, "cursor-secret").read(**(self.params | kwargs))
 
+    def test_checkpoints_are_diagnostics_not_activity_pages_or_counts(self):
+        self.admit([self.record("coverage-source", "delivery_coverage", f"coverage-{i}")
+                    for i in range(60)], key="coverage")
+        self.admit([self.record("github", "pipeline_run", f"pipeline-{i}") for i in range(3)])
+        stored = dict(self.storage.objects)
+        first = self.read(limit=2)
+        self.assertEqual(first["total_items"], 3)
+        self.assertEqual(len(first["items"]), 2)
+        self.assertEqual(first["sources"], ["github"])
+        self.assertEqual(first["event_types"], ["pipeline_run"])
+        self.assertEqual(first["grouped_records"], 0)
+        second = self.read(limit=2, cursor=first["next_cursor"])
+        self.assertEqual(len(second["items"]), 1)
+        self.assertIsNone(second["next_cursor"])
+        checkpoints = self.read(event_type="delivery_coverage", limit=50)
+        self.assertEqual(checkpoints["total_items"], 60)
+        self.assertEqual(checkpoints["event_types"], ["delivery_coverage"])
+        self.assertEqual(checkpoints["sources"], ["coverage-source"])
+        self.assertTrue(all(row["receipt_id"] for row in checkpoints["items"]))
+        rest = self.read(event_type="delivery_coverage", limit=50, cursor=checkpoints["next_cursor"])
+        self.assertEqual(len(rest["items"]), 10)
+        self.assertEqual(self.read(source="github", event_type="delivery_coverage")["total_items"], 0)
+        self.authority.denied.add("coverage-source")
+        self.assertEqual(self.read(event_type="delivery_coverage")["items"], [])
+        self.assertEqual(self.storage.objects, stored)
+
     def test_backfilled_batch_shows_newest_activity_first_with_time_fallback(self):
         records = [self.record("github", "pipeline_run", "older") | {"event_time": "2026-11-22T10:00:00Z"},
                    self.record("github", "pipeline_run", "newer") | {"event_time": "2026-11-23T11:00:00Z"},

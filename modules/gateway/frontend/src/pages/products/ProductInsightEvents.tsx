@@ -12,6 +12,9 @@ export default function ProductInsightEvents({ productId, projectId }: { product
   const { user } = useAuth();
   const [source, setSource] = useState('');
   const [eventType, setEventType] = useState('');
+  const diagnostics = eventType === 'delivery_coverage';
+  const itemLabel = diagnostics ? 'checkpoints' : 'activities';
+  const changeView = (type: string) => { setEventType(type); setCursors([]); };
   const [days, setDays] = useState(30);
   const [end, setEnd] = useState(() => new Date().toISOString());
   const [cursors, setCursors] = useState<string[]>([]);
@@ -44,8 +47,11 @@ export default function ProductInsightEvents({ productId, projectId }: { product
   const code = (query.error as { error?: { code?: string } } | null)?.error?.code;
   const status = (query.error as { status?: number } | null)?.status;
   return <section className="product-lifecycle" aria-label="Received Insights events">
-    <h3>Events</h3>
-    <p className="product-muted">Follow issues, agent work, CI and deployments across this project. Newest activity appears first. New events appear after collection; this page checks for updates automatically.</p>
+    <h3>{diagnostics ? 'Collection diagnostics' : 'Events'}</h3>
+    {diagnostics ? <div>
+      <p className="product-muted">Collection checkpoints record which time windows have been checked. They help distinguish no activity from missing data and support DORA calculations. They are excluded from the activity timeline.</p>
+      <button className="product-action-link" onClick={() => changeView('')}>Back to activity</button>
+    </div> : <p className="product-muted">Follow issues, agent work, CI and deployments across this project. Newest activity appears first. New events appear after collection; this page checks for updates automatically.</p>}
     <div className="insights-collection-summary">
       {statusQuery.isPending ? <span role="status">Checking collection…</span> : statusQuery.isError ?
         <span role="alert">Collection status is unavailable. Received events may still be available below.</span> :
@@ -56,8 +62,8 @@ export default function ProductInsightEvents({ productId, projectId }: { product
     <div className="product-header-links">
       <label>Source <select value={source} onChange={event => { setSource(event.target.value); setCursors([]); }}><option value="">All sources</option>
         {Array.from(new Set([...(query.data?.sources ?? []), ...(source ? [source] : [])])).map(value => <option value={value} key={value}>{sourceLabel(value)}</option>)}</select></label>
-      <label>Event type <select value={eventType} onChange={event => { setEventType(event.target.value); setCursors([]); }}><option value="">All event types</option>
-        {Array.from(new Set([...(query.data?.event_types ?? []), ...(eventType ? [eventType] : [])])).map(value => <option value={value} key={value}>{eventTypeLabel(value)}</option>)}</select></label>
+      {!diagnostics && <label>Event type <select value={eventType} onChange={event => { setEventType(event.target.value); setCursors([]); }}><option value="">All event types</option>
+        {Array.from(new Set([...(query.data?.event_types ?? []).filter(type => type !== 'delivery_coverage'), ...(eventType ? [eventType] : [])])).map(value => <option value={value} key={value}>{eventTypeLabel(value)}</option>)}</select></label>}
       <label>Collected <select value={days} onChange={event => { setDays(Number(event.target.value)); refresh(); }}>
         <option value={1}>Last 24 hours</option><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option>
       </select></label>
@@ -73,15 +79,15 @@ export default function ProductInsightEvents({ productId, projectId }: { product
     </div> : query.data && <>
       <p className="product-muted">Last checked: {date(query.data.generated_at)} · {cursor ? 'Viewing an earlier page' : query.isFetching ? 'Checking for new activity…' : 'Checks for updates every 30 seconds'}</p>
       <div className="product-list-pagination" aria-label="Event pagination">
-        <span>{query.data.total_items !== undefined ? `Showing ${query.data.items.length ? (query.data.page_offset ?? 0) + 1 : 0}–${(query.data.page_offset ?? 0) + query.data.items.length} of ${query.data.total_items} activities` : `Showing ${query.data.items.length} activities`}{query.data.next_cursor ? ' · More available' : ''}</span>
+        <span>{query.data.total_items !== undefined ? `Showing ${query.data.items.length ? (query.data.page_offset ?? 0) + 1 : 0}–${(query.data.page_offset ?? 0) + query.data.items.length} of ${query.data.total_items} ${itemLabel}` : `Showing ${query.data.items.length} ${itemLabel}`}{query.data.next_cursor ? ' · More available' : ''}</span>
       <button disabled={!cursors.length || query.isFetching} onClick={() => setCursors(previous => previous.slice(0, -1))}>Previous events</button>
         <button disabled={!query.data.next_cursor || query.isFetching} onClick={() => setCursors(previous => [...previous, query.data!.next_cursor!])}>Next events</button>
       </div>
-      <p className="product-muted">Each deployment appears once with its latest reported result. Expand its history to see status changes, jobs and evidence within the selected collection window.</p>
+      {!diagnostics && <p className="product-muted">Each deployment appears once with its latest reported result. Expand its history to see status changes, jobs and evidence within the selected collection window.</p>}
       {!!query.data.grouped_records && <p className="product-muted">{query.data.grouped_records} related records grouped. Original S3 evidence is retained.</p>}
       {query.data.items.length ? <div className="insights-events-scroll"><table className="insights-events-table">
-        <caption className="sr-only">Events received by Insights</caption>
-        <thead><tr><th scope="col">Activity</th><th scope="col">Result</th><th scope="col">Source</th><th scope="col">When</th></tr></thead>
+        <caption className="sr-only">{diagnostics ? 'Collection checkpoints' : 'Events received by Insights'}</caption>
+        <thead><tr><th scope="col">{diagnostics ? 'Checkpoint' : 'Activity'}</th><th scope="col">Result</th><th scope="col">Source</th><th scope="col">When</th></tr></thead>
         <tbody>{query.data.items.map(row => {
           const result = eventStatus(row.status);
           const link = sourceLink(row.url);
@@ -118,12 +124,13 @@ export default function ProductInsightEvents({ productId, projectId }: { product
             <td><time dateTime={row.event_time ?? row.received_at}>{date(row.event_time ?? row.received_at)}</time><small className="insights-event-kind">{row.event_time ? 'Source event time' : 'Collection time; event time unavailable'}</small></td>
           </tr>;
         })}</tbody>
-      </table></div> : <p>No received events match this selection. Try another source or time window. Check collection details below if expected activity is missing.</p>}
+      </table></div> : <p>{diagnostics ? 'No collection checkpoints match this selection.' : 'No received events match this selection.'} Try another source or time window. Check collection details below if expected activity is missing.</p>}
 
     </>}
     <details className="insights-feed-details">
       <summary>Collection details</summary>
       <section aria-label="Feed coverage">
+        {!diagnostics && <p><button className="product-action-link" onClick={() => changeView('delivery_coverage')}>View collection checkpoints</button> · Diagnostic records are kept separate from project activity.</p>}
         <p className="product-muted">The list is ordered by source event time, using collection time when the source does not report a time. The Collected filter controls when Insights received the records. A successful collection does not guarantee every type of evidence is available.</p>
         {statusQuery.data?.sources.map((feed, index) => <div className="insights-feed-row" key={`${feed.feed}:${feed.mode}:${feed.binding_id ?? index}`}>
           <strong>{providerLabel(feed.feed)} · {feed.mode.includes('pipeline') ? 'CI pipelines' : feed.mode.includes('deployment') ? 'Deployments' : feed.mode.includes('story') ? 'Issues and pull requests' : 'Activity'}: {feed.state.replace(/_/g, ' ')}</strong>
