@@ -289,6 +289,17 @@ class EventTests(unittest.TestCase):
                 self.read()
             self.assertEqual(error.exception.status_code, 429)
 
+    def test_repeated_payload_still_checks_sources_on_every_receipt(self):
+        record = self.record("github", "issue", "same")
+        for key in ("first", "second"):
+            self.admit([record], key=key)
+        state_key = next(key for key in self.storage.objects if "/states/" in key)
+        state = json.loads(self.storage.objects[state_key])
+        state["manifest"]["sources"] = []
+        self.storage.objects[state_key] = json.dumps(state).encode()
+        with self.assertRaisesRegex(ValueError, "invalid admitted sources"):
+            self.read()
+
     def test_pagination_filter_and_replay_deduplicate_source_revisions(self):
         rows = [self.record("github", "issue", str(n)) for n in range(3)]
         self.admit(rows)
@@ -369,6 +380,34 @@ class EventTests(unittest.TestCase):
         self.assertEqual({row["event_type"] for row in self.read()["items"]}, {"usage_line"})
         self.sink.commit_batch("tenant", "project", "adp.profile", "batch", [fact])
         self.assertEqual({row["event_type"] for row in self.read()["items"]}, {"usage_line", "product"})
+
+    def test_repeated_observation_keeps_earliest_receipt_in_any_scan_order(self):
+        reader = EventReader(self.sink, lambda source, scope: True, "secret")
+        reader.read(**self.params)
+        record = self.record("github", "issue", "one")
+        reader.add(record, "2026-11-23T12:00:00Z", "later", "admitted")
+        reader.add(record, "2026-11-22T12:00:00Z", "earliest", "admitted")
+        reader.add(record, "2026-11-23T13:00:00Z", "latest", "admitted")
+        self.assertEqual(len(reader.rows), 1)
+        self.assertEqual(reader.rows[0]["receipt_id"], "earliest")
+        self.assertEqual(reader.rows[0]["received_at"], "2026-11-22T12:00:00Z")
+        with self.assertRaisesRegex(ValueError, "outside tenant/project"):
+            reader.add(record | {"tenant_id": "foreign"}, "2026-11-23T13:00:00Z", "bad", "admitted")
+
+    def test_repeated_pipeline_snapshots_still_validate_every_digest(self):
+        from test_pipeline_publication import source_page, publisher, SOURCE_KEY, WINDOW
+        exported, _, _ = source_page()
+        for generation in (2, 3):
+            exported, _, _ = source_page(generation=generation)
+            content, manifest = publisher.project_batch([exported], tenant_id="example-tenant", project_id="example-project",
+                cell_id="example-cell", generation=generation, window=WINDOW, observed_at=WINDOW["end"], source_keys=[SOURCE_KEY])
+            publisher.store_projected_batch(self.storage, "bucket", parquet_bytes=content, manifest=manifest)
+        self.assertEqual(self.read(tenant_id="example-tenant", project_id="example-project")["total_items"], 1)
+        payloads = [key for key in self.storage.objects if key.endswith("/pipelines.parquet")]
+        self.assertEqual(len(payloads), 2)
+        self.storage.objects[payloads[-1]] += b"tampered"
+        with self.assertRaises((ValueError, HTTPException)):
+            self.read(tenant_id="example-tenant", project_id="example-project")
 
     def test_real_pipeline_projection_and_immutable_manifest(self):
         from test_pipeline_publication import source_page, publisher, SOURCE_KEY, WINDOW

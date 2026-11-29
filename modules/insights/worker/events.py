@@ -191,6 +191,10 @@ class EventReader:
         reference = record.get("subject_ref") or {}
         record_id = str(record.get("record_id") or record.get("source_event_id") or reference.get("record_id") or receipt)
         revision = str(record.get("record_revision") or record.get("normalized_revision") or reference.get("record_revision") or "")
+        identifier = hashlib.sha256(encoded([self.tenant, self.project, self.product, source, scope, kind, record_id, revision])).hexdigest()
+        if identifier in self.received and received >= self.received[identifier]:
+            self.budget()
+            return
         event_time = record.get("event_time") or record.get("source_event_time") or record.get("started_at")
         try:
             event_time = instant(event_time).isoformat().replace("+00:00", "Z") if event_time else None
@@ -200,7 +204,7 @@ class EventReader:
         title = record.get("title") or record.get("name") or (f"{kind.replace('story_', '').replace('_', ' ')} #{record['native_number']}" if record.get("native_number") else record_id)
         status = record.get("outcome") or record.get("status") or record.get("state")
         row = {
-            "id": hashlib.sha256(encoded([self.tenant, self.project, self.product, source, scope, kind, record_id, revision])).hexdigest(),
+            "id": identifier,
             "tenant_id": self.tenant, "product_id": self.product, "project_id": self.project,
             "source_connection_id": source, "source_system": str(record.get("source_system") or source),
             "source_scope": scope, "event_type": kind, "event_time": event_time,
@@ -241,7 +245,7 @@ class EventReader:
         key = (kind, identity)
         previous = self.activities.get(key)
         seen = row["id"] in self.received
-        self.received[row["id"]] = True
+        self.received[row["id"]] = received
         if previous is None:
             self.activities[key] = row
             self.rows.append(row)
@@ -330,27 +334,37 @@ class EventReader:
                     records = [json.loads(line) for line in lines]
                     if any(not catalog.RECORD_SCHEMA.is_valid(record) for record in records):
                         raise ValueError("invalid admitted record")
-                    verified[(part["sha256"], part["size"], part["record_count"])] = (records, metadata)
+                    verified[(part["sha256"], part["size"], part["record_count"])] = (
+                        [(record, catalog.record_sources(record, self.tenant, self.project)) for record in records], metadata)
 
         references = set()
         for records, _ in verified.values():
-            for record in records:
+            for record, sources in records:
                 source = record["source_connection_id"]
                 scope = str(record["source_scope"]) if record.get("source_scope") is not None else None
                 references.add((source, scope))
-                references.update((other, None) for other in catalog.record_sources(record, self.tenant, self.project) if other != source)
+                references.update((other, None) for other in sources if other != source)
         self.check_access(references)
 
+        payload_sources = {identity: set().union(*(sources for _, sources in records))
+                           for identity, (records, _) in verified.items()}
+        earliest = {}
         for modified, manifest in admitted:
             for part in manifest["objects"]:
                 if part.get("report") is not None:
                     continue
-                records, metadata = verified[(part["sha256"], part["size"], part["record_count"])]
-                for record in records:
-                    sources = catalog.record_sources(record, self.tenant, self.project)
-                    if not sources <= set(manifest["sources"]):
-                        raise ValueError("invalid admitted sources")
-                    self.add(record, modified or metadata.get("LastModified"), manifest["receipt"]["admission_id"], "admitted", sources)
+                identity = (part["sha256"], part["size"], part["record_count"])
+                _, metadata = verified[identity]
+                if not payload_sources[identity] <= set(manifest["sources"]):
+                    raise ValueError("invalid admitted sources")
+                received = modified or metadata.get("LastModified")
+                if received and (identity not in earliest or received < earliest[identity][0]):
+                    earliest[identity] = (received, manifest["receipt"]["admission_id"])
+        # Every receipt above is validated, but identical payloads need only one
+        # projection using their earliest verified receipt in this window.
+        for identity, (received, admission) in earliest.items():
+            for record, sources in verified[identity][0]:
+                self.add(record, received, admission, "admitted", sources)
 
     def registry(self):
         prefix = self.sink._prefix(self.tenant, self.project)
@@ -407,7 +421,9 @@ class EventReader:
             raw, _ = self.read_object(prefix + version + "/pipelines.parquet", maximum=part["size"])
             if len(raw) != part["size"] or hashlib.sha256(raw).hexdigest() != part["sha256"]:
                 raise ValueError("pipeline digest mismatch")
-            table = parquet.read_table(io.BytesIO(raw), use_threads=False)
+            table = parquet.read_table(io.BytesIO(raw), use_threads=False, columns=[
+                "tenant_id", "project_id", "provider", "connection_id", "scope",
+                "native_id", "source_revision", "normalized_json", "result", "status"])
             if table.num_rows != part["row_count"] or table.num_rows != manifest["row_count"] or table.num_rows > MAX_ROWS:
                 raise ValueError("pipeline count mismatch")
             return modified or metadata.get("LastModified"), version, declared, table.to_pylist()
@@ -419,11 +435,18 @@ class EventReader:
                 while batch := list(islice(items, 16)):
                     yield from executor.map(load, batch)
 
+        observed = {}
         for modified, version, declared, rows in batches():
             for row in rows:
                 if ((row["tenant_id"], row["project_id"]) != (self.tenant, self.project)
                         or (row["provider"], row["connection_id"], row["scope"]) not in declared):
                     raise ValueError("pipeline row outside source")
+                identity = tuple(row[field] for field in (
+                    "provider", "connection_id", "scope", "native_id", "source_revision"))
+                if modified is not None and identity in observed and observed[identity] <= modified:
+                    continue
+                if modified is not None:
+                    observed[identity] = modified
                 normalized = json.loads(row["normalized_json"])
                 native = row["native_id"].split(":")
                 number = native[-2] if row["provider"] == "github" else native[-1]
