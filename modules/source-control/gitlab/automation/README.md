@@ -163,6 +163,15 @@ python3 modules/source-control/gitlab/scripts/deploy-gitlab-automation.py \
   --refresh-native-credentials --plan-only
 ```
 
+Earlier enrolled installations may predate `/adp/{env}/gitlab/enabled`.
+Only this explicit maintenance mode accepts an absent marker, and only with
+both original state lineages, all six original automation resources, the exact
+enrolled runtime output, and the same strict live registry, role, source and
+runtime proofs. An explicit value other than `true` still stops maintenance.
+The installer rechecks the selection before writes and never creates or changes
+the marker. Ordinary installation and `--plan-only` without this mode retain
+their canonical hosting/SSO gate.
+
 Review the private `native-credentials-refresh-preview.json` and complete
 original-backend Terraform plan, then run the same command without `--plan-only`.
 Every invocation generates a fresh plan. All six managed resources must be
@@ -172,7 +181,9 @@ delta is the exact addition of `ADP_GITLAB_NATIVE_CREDENTIAL_READERS` to the
 existing runtime output. It is reported as an output-only delta, not a zero-change
 plan. To reconcile that recorded output, use a separate fresh normal helper
 plan/apply with `--require-no-iam-changes` against the same original backend,
-then generate a new maintenance preview. Do not replay an older plan.
+after the ordinary canonical hosting gate is satisfied, then generate a new
+maintenance preview. A pre-marker maintenance run retains the harmless output
+delta without writing state. Do not replay an older plan or create a marker by hand.
 
 The maintenance action adds only that missing key to the original
 `adp-gitlab-runtime` ConfigMap and rolls only `gitlab-home-reconciler` to the

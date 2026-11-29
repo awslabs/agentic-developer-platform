@@ -17,6 +17,9 @@ class Refresh(PreparationRuntime):
         self.expected = module.configuration(self.variables)["runtime_config_map"]
         self.args = SimpleNamespace(**vars(self.args), dry_run=False, plan_only=False, import_existing_iam=False,
                                     iam_import_manifest=None, import_only=False, refresh_native_credentials=True)
+        self.marker_value = "true"
+        self.marker_error = None
+        self.hosting_selection = {"parameter": "/adp/test/gitlab/enabled", "value": "true", "basis": "selection_marker"}
         self.home["metadata"].update(generation=1)
         self.home["spec"]["replicas"] = 1
         self.home["status"] = {"readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1, "observedGeneration": 1}
@@ -54,7 +57,16 @@ class Refresh(PreparationRuntime):
     def client(self, name):
         if name == "s3":
             return SimpleNamespace(get_object=lambda **kwargs: {"Body": io.BytesIO(self.state_bytes)})
+        if name == "ssm":
+            return SimpleNamespace(get_parameter=self.get_parameter)
         return super().client(name)
+
+    def get_parameter(self, *, Name):
+        assert Name == "/adp/test/gitlab/enabled"
+        if self.marker_error or self.marker_value is None:
+            from botocore.exceptions import ClientError
+            raise ClientError({"Error": {"Code": self.marker_error or "ParameterNotFound"}}, "GetParameter")
+        return {"Parameter": {"Value": self.marker_value}}
 
     def verify_registry_ownership(self, *, ready=False):
         assert ready
@@ -114,6 +126,111 @@ class Refresh(PreparationRuntime):
 
 def mutations(runtime):
     return [args for args, _ in runtime.native_calls if args[0] in {"patch", "create", "apply", "delete"}]
+
+
+def pre_marker_enrollment(runtime):
+    runtime.marker_value = None
+    runtime.states["gitlab"] = {"lineage": "original-hosting-lineage"}
+    runtime.existing["outputs"] = {"runtime_config_map": {"value": {
+        key: value for key, value in runtime.expected.items() if key != module.NATIVE_READERS_KEY}}}
+    runtime.existing["resources"] = []
+    for address in module.ADDRESSES:
+        kind, name = address.split(".", 1)
+        name, _, index = name.partition("[")
+        instance = {"attributes": {"id": "original-" + address}}
+        if index:
+            instance["index_key"] = json.loads(index[:-1])
+        runtime.existing["resources"].append({"mode": "managed", "type": kind, "name": name, "instances": [instance]})
+    runtime.state_bytes = json.dumps(runtime.existing).encode()
+    runtime.receipt["gitlab-automation_state"]["sha256"] = hashlib.sha256(runtime.state_bytes).hexdigest()
+    runtime.hosting_selection = runtime.read_hosting_selection()
+
+
+def test_pre_marker_complete_enrollment_refreshes_without_creating_selection_or_applying_state(tmp_path):
+    runtime = Refresh(tmp_path)
+    pre_marker_enrollment(runtime)
+    runtime.plan_native_credentials_refresh()
+    assert mutations(runtime) == []
+    runtime.apply_native_credentials_refresh()
+    assert runtime.marker_value is None and runtime.calls == []
+    assert runtime.receipt["native_credentials_refreshed"] is True
+
+
+@pytest.mark.parametrize("fault", ["ordinary_plan", "fresh", "no_hosting", "no_output", "different_output", "missing_resource", "duplicate_resource", "wrong_reader_key"])
+def test_absent_marker_requires_explicit_maintenance_of_complete_original_enrollment(tmp_path, fault):
+    runtime = Refresh(tmp_path)
+    pre_marker_enrollment(runtime)
+    if fault == "ordinary_plan":
+        runtime.args.refresh_native_credentials = False
+        runtime.args.plan_only = True
+    elif fault == "fresh":
+        runtime.existing = {}
+    elif fault == "no_hosting":
+        runtime.states["gitlab"] = {}
+    elif fault == "no_output":
+        runtime.existing.pop("outputs")
+    elif fault == "different_output":
+        runtime.existing["outputs"]["runtime_config_map"]["value"]["FEATURE_GITLAB_ENABLED"] = "false"
+    elif fault == "missing_resource":
+        runtime.existing["resources"].pop()
+    elif fault == "duplicate_resource":
+        runtime.existing["resources"].append(copy.deepcopy(runtime.existing["resources"][0]))
+    else:
+        row = next(row for row in runtime.existing["resources"] if row["name"] == "reader")
+        row["instances"][0]["index_key"] = "foreign"
+    with pytest.raises(module.gitlab.InstallError):
+        runtime.read_hosting_selection()
+        runtime.verify_original_enrollment()
+    assert mutations(runtime) == [] and runtime.calls == []
+
+
+@pytest.mark.parametrize("selected", ["false", "", "True", "1"])
+def test_explicit_nontrue_marker_never_falls_back_to_existing_enrollment(tmp_path, selected):
+    runtime = Refresh(tmp_path)
+    pre_marker_enrollment(runtime)
+    runtime.marker_value = selected
+    with pytest.raises(module.gitlab.InstallError, match="canonical GitLab hosting"):
+        runtime.plan_native_credentials_refresh()
+    assert mutations(runtime) == []
+
+
+def test_denied_marker_read_is_not_treated_as_an_absent_marker(tmp_path):
+    from botocore.exceptions import ClientError
+    runtime = Refresh(tmp_path)
+    pre_marker_enrollment(runtime)
+    runtime.marker_error = "AccessDeniedException"
+    with pytest.raises(ClientError) as error:
+        runtime.read_hosting_selection()
+    assert error.value.response["Error"]["Code"] == "AccessDeniedException"
+    assert mutations(runtime) == []
+
+
+@pytest.mark.parametrize("selected", ["false", "true"])
+def test_marker_change_after_preview_stops_before_any_runtime_write(tmp_path, selected):
+    runtime = Refresh(tmp_path)
+    pre_marker_enrollment(runtime)
+    runtime.plan_native_credentials_refresh()
+    runtime.marker_value = selected
+    with pytest.raises(module.gitlab.InstallError):
+        runtime.apply_native_credentials_refresh()
+    assert mutations(runtime) == []
+
+
+def test_explicit_disable_between_patches_stops_without_rolling_or_overwriting_owner_intent(tmp_path):
+    runtime = Refresh(tmp_path)
+    pre_marker_enrollment(runtime)
+    runtime.plan_native_credentials_refresh()
+    original = runtime.kubectl
+    def changed_after_config(args, **kwargs):
+        result = original(args, **kwargs)
+        if args[:2] == ["patch", "configmap"]:
+            runtime.marker_value = "false"
+        return result
+    runtime.kubectl = changed_after_config
+    with pytest.raises(module.gitlab.InstallError, match="canonical GitLab hosting"):
+        runtime.apply_native_credentials_refresh()
+    assert [row[1:3] for row in mutations(runtime)] == [["configmap", "adp-gitlab-runtime"]]
+    assert runtime.marker_value == "false"
 
 
 def test_refresh_adds_only_exact_readers_rolls_reconciler_and_preserves_pauses(tmp_path):

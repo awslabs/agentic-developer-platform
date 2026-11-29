@@ -245,6 +245,44 @@ class AutomationInstaller(gitlab.Installer):
         require(match, "Automation installation requires an assumed operator role")
         return self.client("iam").get_role(RoleName=match[1])["Role"]["Arn"]
 
+    def read_hosting_selection(self):
+        """A missing newer marker is not a disabled older enrolled runtime."""
+        from botocore.exceptions import ClientError
+        parameter = f"/adp/{self.args.env}/gitlab/enabled"
+        try:
+            selected = self.client("ssm").get_parameter(Name=parameter)["Parameter"]["Value"]
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ParameterNotFound":
+                raise
+            require(getattr(self.args, "refresh_native_credentials", False)
+                    and self.existing.get("lineage") and self.states["gitlab"].get("lineage"),
+                    "Complete canonical GitLab hosting and SSO before automation; only an original enrolled runtime may refresh without its newer selection marker")
+            return {"parameter": parameter, "value": None, "basis": "original_enrollment"}
+        require(selected == "true", "Complete canonical GitLab hosting and SSO before automation")
+        return {"parameter": parameter, "value": selected, "basis": "selection_marker"}
+
+    def verify_original_enrollment(self):
+        """Pre-marker maintenance requires complete original automation state."""
+        if self.hosting_selection["basis"] != "original_enrollment":
+            return
+        expected = configuration(self.variables)["runtime_config_map"]
+        previous = gitlab.state_output(self.existing, "runtime_config_map")
+        require(previous in (expected, {key: value for key, value in expected.items() if key != NATIVE_READERS_KEY}),
+                "Missing GitLab selection marker requires the complete original enrolled runtime output")
+        for address in ADDRESSES:
+            kind, name = address.split(".", 1)
+            name, _, index = name.partition("[")
+            instances = [instance["attributes"] for resource in self.existing.get("resources", [])
+                         if resource.get("mode", "managed") == "managed" and not resource.get("module")
+                         and resource.get("type") == kind and resource.get("name") == name
+                         for instance in resource.get("instances", [])
+                         if not index or instance.get("index_key") == json.loads(index[:-1])]
+            require(len(instances) == 1, "Missing GitLab selection marker requires all six original automation resources")
+
+    def verify_hosting_selection(self):
+        require(self.read_hosting_selection() == self.hosting_selection,
+                "GitLab hosting selection changed during native credential refresh")
+
     def discover(self):
         self.account = self.args.account
         self.principal = self.identity()
@@ -264,8 +302,7 @@ class AutomationInstaller(gitlab.Installer):
         self.verify_registry_ownership()
         gateway, webhook, hosting = (self.states[k] for k in ("gateway", "webhook-ingress", "gitlab"))
         self.legacy_webhook_secret_enabled = legacy_webhook_selected(webhook)
-        selected = self.client("ssm").get_parameter(Name=f"/adp/{self.args.env}/gitlab/enabled")["Parameter"]["Value"]
-        require(selected == "true", "Complete canonical GitLab hosting and SSO before automation")
+        self.hosting_selection = self.read_hosting_selection()
         domain = gitlab.state_output(gateway, "frontend_cloudfront_domain_name")
         require(isinstance(domain, str) and re.fullmatch(r"[a-z0-9]+\.cloudfront\.net", domain), "Original gateway domain is unavailable")
         self.instance = "https://" + domain + "/gitlab"
@@ -294,6 +331,8 @@ class AutomationInstaller(gitlab.Installer):
         require(owned(webhook, "aws_iam_role", "lambda_execution")["arn"] == role_arns["webhook_role_name"]
                 and owned(gateway, "aws_iam_role", "tick", "module.orchestration_tick[0]")["arn"] == role_arns["flow_engine_role_name"],
                 "Existing functions differ from their original owned service roles")
+        self.verify_original_enrollment()
+        self.receipt["hosting_selection"] = self.hosting_selection
         values = {k: v for k, v in self.variables.items() if k != "role_arns"}
         private_json(self.work / "gitlab-automation.tfvars.json", values)
         self.backend = {"bucket": self.bucket, "key": f"{self.args.env}/modules/gitlab-automation/terraform.tfstate",
@@ -617,6 +656,8 @@ asyncio.run(main())
 
     def native_refresh_state(self):
         """A runtime-only refresh must not adopt, import or write any backend."""
+        self.verify_hosting_selection()
+        self.verify_original_enrollment()
         self.verify_retained_states()
         previous = self.receipt["gitlab-automation_state"]
         body = self.client("s3").get_object(Bucket=self.bucket, Key=previous["key"], ExpectedBucketOwner=self.account)["Body"].read()
@@ -759,6 +800,7 @@ assert os.getenv('ADP_GITLAB_NATIVE_CREDENTIAL_READERS') in permitted_native, 'U
             patch = [{"op": "test", "path": "/metadata/uid", "value": current["metadata"]["uid"]},
                      {"op": "test", "path": "/metadata/resourceVersion", "value": current["metadata"]["resourceVersion"]},
                      {"op": "add", "path": "/data/" + NATIVE_READERS_KEY, "value": expected[NATIVE_READERS_KEY]}]
+            self.verify_hosting_selection()
             self.record("native-credentials-refresh-config", {"status": "applying", "write_attempted": True})
             self.kubectl(["patch", "configmap", "adp-gitlab-runtime", "--type=json", "-p", json.dumps(patch)], label="native-refresh-config-patch")
         name = "gitlab-home-reconciler"
@@ -777,6 +819,7 @@ assert os.getenv('ADP_GITLAB_NATIVE_CREDENTIAL_READERS') in permitted_native, 'U
         if annotations.get(NATIVE_READERS_MARKER) != selected["marker"]:
             patch.append({"op": "add", "path": "/spec/template/metadata/annotations", "value": {**annotations, NATIVE_READERS_MARKER: selected["marker"]}})
         if len(patch) > 2:
+            self.verify_hosting_selection()
             self.record("native-credentials-refresh-rollout", {"status": "applying", "write_attempted": True})
             self.kubectl(["patch", "deployment", name, "--type=json", "-p", json.dumps(patch)], label="native-refresh-rollout-patch")
         self.kubectl(["rollout", "status", "deployment/" + name, "--timeout=300s"], label="native-refresh-rollout-ready")
