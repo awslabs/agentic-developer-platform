@@ -11,6 +11,22 @@ class ReviewContractError(ValueError):
     pass
 
 
+def has_output(value):
+    """Require actual content, not an empty journal envelope or lifecycle flag.
+
+    Journal content is a provider Document, not a qualified custom-report
+    schema. Keep the full evidence for acceptance; do not infer a clean review
+    from COMPLETED alone while its output may still be propagating.
+    """
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(has_output(item) for item in value.values())
+    if isinstance(value, list):
+        return any(has_output(item) for item in value)
+    return False
+
+
 def pages(method, field, *, size_key="maxResults", **selection):
     result, seen, token = [], set(), None
     for _ in range(10):
@@ -182,6 +198,8 @@ class OperationalReviewAdapter:
                     or detail.get("taskId") != task["taskId"]):
                 raise ReviewContractError("review recommendation readback differs from its task")
             recommendations.append(detail)
+        if not recommendations and not any(has_output(item.get("content")) for item in records):
+            raise ReviewContractError("native custom review output is not available yet")
         result = {"kind": "devops_operational_review", "review_id": review.review_id,
                   "definition_hash": review.definition_hash, "native_asset_ref": review.native_asset_ref,
                   "native_trigger_id": scheduled.native_trigger_id, "task": task,

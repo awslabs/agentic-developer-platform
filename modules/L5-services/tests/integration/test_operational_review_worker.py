@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from l5_services.models import AssessmentResult, Configuration, ConfigurationVersion, Finding, Run, Work
 from l5_services.models.base import Base
 from l5_services.models.devops_operational_review import DevopsOperationalReview, DevopsOperationalReviewRun
+from l5_services.adapters.devops.operational_reviews import OperationalReviewAdapter
 from l5_services.workers.execution import AuthorityRevoked, ExecutionService
 from l5_services.workers.operational_reviews import execute_operational_review
 
@@ -87,6 +88,31 @@ async def test_collection_failure_stays_collecting_and_successor_collects_same_r
                                             adapter_factory=Mock(return_value=fixture.adapter))
     assert (await read(fixture))[0].state == "succeeded"
     assert fixture.adapter.pause_trigger.call_count == 1
+    fixture.adapter.create_trigger.assert_not_called()
+
+
+async def test_delayed_native_report_keeps_same_task_collecting_then_registers_real_zero_findings(fixture):
+    native = Mock()
+    native.list_journal_records.return_value = {"records": []}
+    native.list_recommendations.return_value = {"recommendations": []}
+    fixture.adapter.task.return_value["metadata"] = {"triggerId": "trigger", "agent": "custom:custom-agent"}
+    fixture.adapter.collect.side_effect = OperationalReviewAdapter(native, "space", clock=lambda: fixture.clock[0]).collect
+    assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=Mock(return_value=fixture.adapter))
+    run, row, work, results, findings = await read(fixture)
+    assert (run.state, row.state, row.cleanup_state, results, findings) == ("collecting", "collecting", "paused", 0, 0)
+    assert row.native_task_id == "native-task" and row.native_execution_id == "execution" and row.result_id is None
+    assert "output is not available yet" in row.last_error["message"]
+    assert len(work) == 2 and work[-1].due_at.replace(tzinfo=UTC) == NOW + timedelta(seconds=60)
+    native.list_journal_records.return_value = {"records": [{"agentSpaceId": "space", "executionId": "execution",
+        "content": {"text": "AV-1 passed: desiredCount is 2. No policy deviations."}}]}
+    fixture.clock[0] += timedelta(seconds=60)
+    assert await execute_operational_review(fixture.service, {**ENVELOPE, "work_id": work[-1].work_id},
+                                            adapter_factory=Mock(return_value=fixture.adapter))
+    run, row, work, results, findings = await read(fixture)
+    assert (run.state, row.state, row.cleanup_state, results, findings) == ("succeeded", "completed", "paused", 1, 0)
+    assert row.native_task_id == "native-task" and row.native_execution_id == "execution"
+    assert fixture.adapter.pause_trigger.call_count == 1
+    fixture.adapter.create.assert_not_called()
     fixture.adapter.create_trigger.assert_not_called()
 
 

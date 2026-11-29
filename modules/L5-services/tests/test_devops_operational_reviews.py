@@ -163,3 +163,30 @@ def test_pagination_cannot_loop_or_hide_duplicate_native_selection():
     method = Mock(return_value={"items": [], "nextToken": "same"})
     with pytest.raises(ReviewContractError, match="cursor"):
         pages(method, "items", agentSpaceId=SPACE)
+
+
+@pytest.mark.parametrize("content", [None, "", "  ", {}, [], {"text": " "}, {"complete": True}, {"parts": [None, {}]}])
+def test_completed_native_task_cannot_finalize_before_output_is_available(content):
+    selected, scheduled, client = review(), schedule(), Mock()
+    task = {"taskId": "task", "executionId": "execution", "status": "COMPLETED",
+            "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
+    client.list_journal_records.return_value = {"records": [] if content is None else [
+        {"agentSpaceId": SPACE, "executionId": "execution", "content": content}]}
+    client.list_recommendations.return_value = {"recommendations": []}
+    with pytest.raises(ReviewContractError, match="output is not available yet"):
+        OperationalReviewAdapter(client, SPACE).collect(selected, scheduled, task)
+
+
+@pytest.mark.parametrize("source", ["journal", "recommendation"])
+def test_completed_review_retains_real_output_with_zero_or_positive_findings(source):
+    selected, scheduled, client = review(), schedule(), Mock()
+    task = {"taskId": "task", "executionId": "execution", "status": "COMPLETED",
+            "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
+    client.list_journal_records.return_value = {"records": [] if source != "journal" else [
+        {"agentSpaceId": SPACE, "executionId": "execution", "content": {"text": "AV-1 passed: desiredCount is 2; no deviations."}}]}
+    recommendation = {"recommendationId": "finding", "version": 1, "taskId": "task", "title": "Increase desired count"}
+    client.list_recommendations.return_value = {"recommendations": [recommendation] if source == "recommendation" else []}
+    client.get_recommendation.return_value = {"recommendation": recommendation}
+    result = OperationalReviewAdapter(client, SPACE).collect(selected, scheduled, task)
+    assert len(result["operational_recommendations"]) == (1 if source == "recommendation" else 0)
+    assert result["journal_records"] == client.list_journal_records.return_value["records"]
