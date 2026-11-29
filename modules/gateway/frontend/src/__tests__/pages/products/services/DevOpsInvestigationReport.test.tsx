@@ -277,7 +277,7 @@ describe('retained DevOps investigation report', () => {
     value.bytes = JSON.stringify(value.evidence); value.artifact.sha256 = createHash('sha256').update(value.bytes).digest('hex');
     value.artifact.bytes = Buffer.byteLength(value.bytes);
     queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />); await read();
-    expect(await screen.findByRole('alert')).toHaveTextContent('does not match this investigation');
+    expect(await screen.findByRole('alert')).toHaveTextContent('does not match this DevOps result');
     expect(screen.queryByText('Investigate the timeout change')).not.toBeInTheDocument();
   });
 

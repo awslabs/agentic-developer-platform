@@ -21,6 +21,7 @@ from l5_services.adapters.well_architected.binding import ProfileBindingProvider
 from l5_services.admission import reconcile_and_dispatch, retry_and_dispatch, submit_and_dispatch
 from l5_services.api.bindings import BindingStore, view_binding
 from l5_services.api.configuration import ConfigurationStore, view
+from l5_services.api.devops_operational_reviews import create_operational_review_router
 from l5_services.api.router import create_router
 from l5_services.configuration_population import authorized_connection_refs, configuration_options
 from l5_services.configuration_readiness import assess_readiness, effective_monitoring, execution_input_gaps, transform_capability_readiness
@@ -67,7 +68,6 @@ from src.internal.sts_assume_service import assume_role
 from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_request
 from src.l5_devops_alarms import create_router as create_devops_alarm_router
 from src.l5_devops_gitlab_setup import create_router as create_devops_gitlab_router
-from l5_services.api.devops_operational_reviews import create_operational_review_router
 from src.l5_queue_registry import publisher as service_publisher
 from src.l5_readiness import profile_input_gaps, project_readiness
 from src.l5_security_branch import create_router as create_security_branch_router
