@@ -396,6 +396,123 @@ def test_progress_and_result_are_durable_before_acknowledgement(
     assert list((tmp_path / "work").iterdir()) == []
 
 
+@pytest.mark.parametrize("stop", [None, "poll_cancel", "commit_cancel", "admission_cancel", "expired"])
+def test_large_model_transfer_with_slow_control_keeps_admission_and_stops(
+    tmp_path, monkeypatch, assignment_and_bootstrap, stop
+):
+    import time
+
+    from lib import task_host, task_model_input
+    from tests.test_task_model_input import frames, request
+
+    assignment, envelope, bootstrap = assignment_and_bootstrap
+    bootstrap["model_binding"]["transport"] = "openai_responses"
+    bootstrap["harness"] = fixture("bootstrap-codex-response.json")["harness"]
+    bootstrap["harness"]["model_input_transport"] = task_model_input.POLICY
+    source = request(size=900000)
+    chunks, commit = frames(source)
+    for frame in [*chunks, commit]:
+        frame["task_id"] = assignment.task_id
+    assert len(chunks) > 25
+    wire = tmp_path / "model-input.json"
+    wire.write_text(json.dumps([*chunks, commit]))
+    executable = tmp_path / "task-transfer-child.py"
+    executable.write_text("""
+import json, sys, uuid
+start = json.loads(sys.stdin.readline()); task_id = start['task_id']
+def base(kind): return {'protocol_version': 1, 'type': kind, 'request_id': str(uuid.uuid4()), 'task_id': task_id}
+def send(value): print(json.dumps(value), flush=True)
+ready = base('ready'); ready['capabilities'] = ['cancel']; send(ready)
+for index in range(2):
+    progress = base('progress'); progress.update({'report_id': str(uuid.uuid4()), 'message': f'evidence {index}', 'stage': 'analysis'}); send(progress)
+    assert json.loads(sys.stdin.readline())['type'] == 'report.ack'
+for frame in json.load(open(sys.argv[1])): send(frame)
+response = json.loads(sys.stdin.readline())
+if response['type'] == 'cancel':
+    receipt = base('cancelled'); receipt['command_id'] = response['command_id']; send(receipt)
+else:
+    assert response['type'] == 'model.result' and response['operation_status'] == 'confirmed'
+    result = base('result'); result['report'] = {'summary': 'Completed', 'findings': [], 'uncertainties': [], 'recommendations': [], 'evidence_refs': []}; send(result)
+""")
+    # Advance a local monotonic clock by the control RPC latency instead of
+    # making the suite sleep for minutes. Child pipes and host parsing are real.
+    offset = [0.0]
+    clock = lambda: time.monotonic() + offset[0]
+    monkeypatch.setattr(task_host, "time", SimpleNamespace(monotonic=clock, sleep=time.sleep))
+    state = {"accepted": 0, "committed": False, "controls": [], "models": []}
+    transfers = []
+
+    class ObservedTransfer(task_model_input.ModelInputTransfer):
+        def __init__(self, policy):
+            super().__init__(policy, clock=clock)
+            transfers.append(self)
+
+        def accept(self, frame):
+            if stop == "expired" and state["accepted"] == 1:
+                offset[0] += 30
+            super().accept(frame)
+            state["accepted"] += 1
+            if stop == "poll_cancel":
+                offset[0] += 0.2
+
+        def commit(self, frame):
+            result = super().commit(frame)
+            state["committed"] = True
+            return result
+
+    monkeypatch.setattr(task_model_input, "ModelInputTransfer", ObservedTransfer)
+    monkeypatch.setattr(task_host, "workload_identity", lambda: {"pod_uid": "fixture", "namespace": "test"})
+    events = []
+    client = FakeClient(bootstrap, events)
+    original_control = client.control
+
+    def control(body):
+        state["controls"].append((state["accepted"], state["committed"]))
+        # Longer than the one-second poll period: scheduling from RPC start
+        # makes every subsequent pipe read issue another blocking poll.
+        offset[0] += 2
+        if ((stop == "poll_cancel" and state["accepted"] > 0)
+                or (stop == "commit_cancel" and state["accepted"] == len(chunks))
+                or (stop == "admission_cancel" and state["committed"])):
+            client.cancel = True
+        return original_control(body)
+
+    def model(body):
+        state["models"].append(body)
+        return {"schema_version": "1.0", "task_id": assignment.task_id,
+                "turn_id": body["turn_id"], "request_digest": body["request_digest"],
+                "automatic_replay_permitted": False, "operation_status": "confirmed",
+                "handoff": "confirmed", "content": [], "stop_reason": "end_turn",
+                "responses_response": {"status": "completed", "output": []}}
+
+    client.control, client.model = control, model
+    host = TaskHost(client=client, work_root=tmp_path / "work",
+                    command_resolver=lambda _: [FIXTURE_PYTHON, str(executable), str(wire)])
+    code = host.run(assignment, envelope, heartbeat=FakeHeartbeat(events),
+                    acknowledge=lambda: events.append("ack"))
+    if stop is None:
+        assert code == 0, client.finalize_body
+        assert len(state["models"]) == 1
+        assert state["models"][0]["responses_request"] == source
+        assert (len(chunks), False) in state["controls"]  # Fresh commit check.
+        assert (len(chunks), True) in state["controls"]  # Fresh provider admission.
+        assert len(state["controls"]) < len(chunks)
+    else:
+        assert code == TASK_EXIT_FAILED
+        assert state["models"] == []
+        if stop == "expired":
+            assert client.finalize_body["error"]["code"] == "protocol_violation"
+            assert client.finalize_body["error"]["message"] == "model input transfer expired"
+        else:
+            assert client.finalize_body["outcome"] == "cancelled", client.finalize_body
+            assert state["committed"] is (stop == "admission_cancel")
+            if stop == "poll_cancel":
+                assert 0 < state["accepted"] < len(chunks)
+    assert transfers[0].active is None
+    assert events[-1] == "credential.clear"
+    assert "ack" in events
+
+
 def test_multiple_ndjson_frames_buffered_in_one_pipe_read_are_all_processed(
     tmp_path, monkeypatch, assignment_and_bootstrap
 ):

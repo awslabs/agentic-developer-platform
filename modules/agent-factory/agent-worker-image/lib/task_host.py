@@ -1114,6 +1114,9 @@ class TaskHost:
                 if process.poll() is None and now >= next_control:
                     control = self._control(assignment, attempt, cursor)
                     cursor = control["last_receipt_cursor"]
+                    # A slow response must not leave the next poll already due
+                    # and starve local child input behind back-to-back RPCs.
+                    now = time.monotonic()
                     next_control = now + _CONTROL_POLL_SECONDS
                     # Only assign input while the child is known to be waiting
                     # for us. Otherwise its next request may already be in the
@@ -1260,8 +1263,11 @@ class TaskHost:
                         elif frame["type"] == "model.input.chunk":
                             if not responses or model_job is not None or cyber_job is not None or deferred_model is not None or deferred_tool is not None:
                                 raise TaskProtocolError("model input staging requires an idle Responses runtime")
-                            current = self._control(assignment, attempt, cursor)
-                            if cancel_started is not None or current["cancel_requested"]:
+                            # Staging only copies bounded ephemeral bytes. The
+                            # loop polls cancellation; commit and provider
+                            # admission both retain their fresh control checks.
+                            # Per-chunk RPCs can exhaust the transfer deadline.
+                            if cancel_started is not None:
                                 input_transfer.clear()
                                 continue
                             input_transfer.accept(frame)
