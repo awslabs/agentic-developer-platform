@@ -25,6 +25,39 @@ def _active(expiry):
     return expiry is not None and expiry.replace(tzinfo=expiry.tzinfo or UTC) > datetime.now(UTC)
 
 
+def repository_source_current(source, row, settings, service_id):
+    if not (
+        row.native_id == source.get("record_id")
+        and row.kind == "repository"
+        and row.status == "healthy"
+        and row.unlinked_at is None
+        and (row.installation_id or row.credential_id or row.managed_gitlab_product_id) == source.get("source_connection_id")
+    ):
+        return False
+    revision = (row.observed or {}).get("source_revision")
+    if revision == source.get("record_revision"):
+        return True
+    # A predeployment MR review explicitly selects both comparison commits.
+    # Its older base is not a stale source binding if the exact selected head
+    # is still current. Native MR/source checks remain mandatory at admission.
+    if service_id != "devops" or row.provider != "gitlab":
+        return False
+    from l5_services.devops.code_review_configuration import validate_settings
+
+    try:
+        validate_settings(settings)
+        head = settings["devops"]["code_review"]["repository_ref"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return bool(
+        source in settings.get("source_refs", [])
+        and revision == head.get("record_revision")
+        and source.get("record_type") == "repository_commit"
+        and re.fullmatch(r"[a-f0-9]{40}", str(source.get("record_revision", "")))
+        and all(source.get(key) == head.get(key) for key in head if key != "record_revision")
+    )
+
+
 async def current_profile_revision(db, configuration, version, profile):
     reference = version.settings.get("profile_ref") or {}
     saved_revision = reference.get("record_revision")
@@ -145,15 +178,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
             )
         ).all()
         for source in repositories:
-            if not any(
-                row.kind == "repository"
-                and row.status == "healthy"
-                and row.unlinked_at is None
-                and (row.installation_id or row.credential_id or row.managed_gitlab_product_id) == source.get("source_connection_id")
-                and (row.observed or {}).get("source_revision") == source.get("record_revision")
-                for row in rows
-                if row.native_id == source.get("record_id")
-            ):
+            if not any(repository_source_current(source, row, settings, service_id) for row in rows if row.native_id == source.get("record_id")):
                 gaps.append("source_revision_stale")
                 break
     connection = settings.get("connection_ref")

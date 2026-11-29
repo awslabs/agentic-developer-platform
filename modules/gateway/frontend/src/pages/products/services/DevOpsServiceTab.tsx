@@ -5,6 +5,8 @@ import DevOpsReleaseSetup from './DevOpsReleaseSetup';
 import DevOpsIncidentSetup from './DevOpsIncidentSetup';
 import DevOpsAccessSummary from './DevOpsAccessSummary';
 import DevOpsCapabilityCard from './DevOpsCapabilityCard';
+import DevOpsOperationalSetup from './DevOpsOperationalSetup';
+import DevOpsCodeReviewSetup from './DevOpsCodeReviewSetup';
 import './devopsSetup.css';
 import { DevOpsBadge } from './DevOpsPresentation';
 import L5OwnerConsent from './L5OwnerConsent';
@@ -281,7 +283,13 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
     {!loading && !revoked && configuration && <DevOpsIncidentSetup key={`${tenantId}:${productId}:${projectId}:${configuration.value.configuration_id}`} productId={productId} projectId={projectId}
       tenantId={tenantId} configuration={configuration} onSaved={() => void load()} onSetupComplete={() => load(true, Boolean(hasEdits))} onManageAccess={() => setPanel('access')} />}
     {!loading && !revoked && !configuration && <DevOpsCapabilityCard capability="automatic_incident" status="Needs setup"><p>Save shared AWS setup and configure an investigation workload to connect alarms.</p></DevOpsCapabilityCard>}
-    {!loading && !revoked && <DevOpsReleaseSetup productId={productId} projectId={projectId} tenantId={tenantId} />}
+    {!loading && !revoked && configuration && options && <DevOpsCodeReviewSetup
+      productId={productId} projectId={projectId} tenantId={tenantId} configuration={configuration} options={options}
+      onSaved={() => load(true)} onRun={runId => operations?.openRun?.(runId)} />}
+    {!loading && !revoked && <DevOpsReleaseSetup productId={productId} projectId={projectId} tenantId={tenantId} capabilities={['release_verification']} />}
+    {!loading && !revoked && configuration && <DevOpsOperationalSetup productId={productId} projectId={projectId}
+      configuration={configuration} binding={operations?.workspace?.saved ?? null} refreshKey={accessRefresh}
+      onSaved={() => load(true)} onManageAccess={() => setPanel('access')} onViewRun={operations?.openRun} />}
       </div>
     </ServiceSection>
     <DevOpsSetupPanel title="Edit DevOps setup" open={panel === 'edit'} onClose={closePanel} busy={saving}>
@@ -310,7 +318,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
           <label>Accounts and workload references (JSON array) <textarea value={accounts} onChange={event => { setProfileTargetIndex(''); setAccounts(event.target.value); }} /></label>
           <label>Integration choices (JSON array) <textarea value={integrations} onChange={event => setIntegrations(event.target.value)} /></label>
           <label><input type="checkbox" checked={capabilities.includes('investigation')} onChange={event => setCapabilities(current => event.target.checked ? [...current.filter(item => item !== 'investigation'), 'investigation'] : current.filter(item => item !== 'investigation'))} /> Enable Investigation</label>
-          {capabilities.some(capability => capability !== 'investigation') && <button type="button" onClick={() => setCapabilities(current => current.filter(capability => capability === 'investigation'))}>Remove unavailable selections from draft</button>}
+          {capabilities.includes('release_verification') && <button type="button" onClick={() => setCapabilities(current => current.filter(capability => capability !== 'release_verification'))}>Remove unavailable release verification from draft</button>}
         </details>
         <div className="devops-actions"><button className="product-primary" type="submit" disabled={loading || saving || stale || !capabilities.length}>Save changes</button><span className="product-muted">Closing keeps your draft until you refresh.</span></div>
       </form>}

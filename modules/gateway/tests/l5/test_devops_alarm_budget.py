@@ -69,3 +69,16 @@ async def test_hard_write_reads_exposure_and_never_writes_org_row(sessions, monk
         assert result["entity_type"] == "native_service" and result["entity_id"] == budget.entity_id(SCOPE)
         assert result["remaining_allowance_usd"] == 1
         assert await db.scalar(select(func.count()).select_from(BudgetConfig).where(BudgetConfig.entity_type == "org")) == 0
+
+
+async def test_operational_reviews_share_product_devops_budget_and_keep_unknown_prior_period_exposure(sessions):
+    async with sessions() as db:
+        run = await admitted_run(db, service="devops", amount="6", admitted=NOW - timedelta(days=1))
+        run.admission = {**run.admission, "causal_origin": "operational_review"}
+        run.state, run.provider_state = "outcome_unknown", "unknown"
+        await incident(db, amount="4")
+        unrelated = await admitted_run(db, service="devops", amount="900", scope={**SCOPE, "product_id": "unrelated"})
+        unrelated.admission = {**unrelated.admission, "causal_origin": "operational_review"}
+        await db.flush()
+        assert (await budget.exposure(db, SCOPE, "daily", NOW))["exposure_usd"] == 10
+        assert await db.scalar(select(func.count()).select_from(BudgetConfig)) == 0

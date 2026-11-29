@@ -76,10 +76,19 @@ def resource_selection_valid(raw, binding, configuration, version, credential, *
 async def current_resource_environment(db, *, tenant_id, project_id, settings):
     from types import SimpleNamespace
 
+    from l5_services.devops.code_review_configuration import validate_settings
     from sqlalchemy import select
 
     from src.products.models import ProductSourceBinding
     from src.products.source_routes import allowed_source_ref
+
+    # The separately validated review consumes exactly its selected base/head.
+    # Remove only that known capability's sources before checking the original
+    # single environment contract; unexpected tenant selections remain denied.
+    try:
+        settings = validate_settings(settings)
+    except (ValueError, TypeError, KeyError):
+        return False
 
     selected = settings.get("devops") or {}
     accounts = selected.get("accounts") or []

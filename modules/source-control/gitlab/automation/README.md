@@ -152,6 +152,54 @@ gives the complete command and owner API sequence. This advanced stage remains
 inert when the full installer later activates ordinary Product automation:
 an explicit credential-only Product request is preserved.
 
+For an already enrolled runtime that needs the native AWS DevOps credential
+reader configuration or reconciler source update, use the separate maintenance
+mode after deploying the matching committed Gateway source:
+
+```bash
+python3 modules/source-control/gitlab/scripts/deploy-gitlab-automation.py \
+  --account "$ACCOUNT_ID" --env "$ENVIRONMENT" --region "$AWS_REGION" \
+  --work-dir /private/gitlab-native-credentials-refresh \
+  --refresh-native-credentials --plan-only
+```
+
+Earlier enrolled installations may predate `/adp/{env}/gitlab/enabled`.
+Only this explicit maintenance mode accepts an absent marker, and only with
+both original state lineages, all six original automation resources, the exact
+enrolled runtime output, and the same strict live registry, role, source and
+runtime proofs. An explicit value other than `true` still stops maintenance.
+The installer rechecks the selection before writes and never creates or changes
+the marker. Ordinary installation and `--plan-only` without this mode retain
+their canonical hosting/SSO gate.
+
+Review the private `native-credentials-refresh-preview.json` and complete
+original-backend Terraform plan, then run the same command without `--plan-only`.
+Every invocation generates a fresh plan. All six managed resources must be
+unchanged; no IAM, Terraform apply/import, worker activation or provider
+reconciliation pass occurs in this mode. The only permitted Terraform output
+delta is the exact addition of `ADP_GITLAB_NATIVE_CREDENTIAL_READERS` to the
+existing runtime output. It is reported as an output-only delta, not a zero-change
+plan. To reconcile that recorded output, use a separate fresh normal helper
+plan/apply with `--require-no-iam-changes` against the same original backend,
+after the ordinary canonical hosting gate is satisfied, then generate a new
+maintenance preview. A pre-marker maintenance run retains the harmless output
+delta without writing state. Do not replay an older plan or create a marker by hand.
+
+The maintenance action adds only that missing key to the original
+`adp-gitlab-runtime` ConfigMap and rolls only `gitlab-home-reconciler` to the
+immutable image read from the deployed, source-verified Gateway. Gateway updates
+intentionally do not roll this reconciler. This mode verifies the old reconciler's
+health and original role before changing its image, and verifies matching source
+in both runtimes after rollout. There is no caller-supplied image override.
+It uses Kubernetes UID/resourceVersion checks and a deterministic rollout annotation.
+It refuses different readers, shadowing environment sources, uncommitted or
+unhealthy source, and changed ownership. Runtime readback confirms the exact
+reader pair, existing automation configuration, Product intent and worker pauses.
+Existing reconciler work continues under its saved owner intent; the installer
+does not create credentials, call a bot API, change Product settings or start a
+Task. A partial or uncertain patch requires a fresh preview; an already installed
+matching key and rollout converge without another mutation.
+
 After the full installer succeeds, create a repository in its GitLab home and
 initialize its default branch. Mention an allowed agent in a real issue;
 verify Product/Project attribution, activity, the resulting update and merge

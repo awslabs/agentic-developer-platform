@@ -12,7 +12,7 @@ interface Discovery { configuration_revision: number; binding_id: string; alarms
 interface Budget { budget_amount_usd: string | null; exposure_usd: string; policy_ref: RecordReference | null }
 interface Source { kind: 'cloudwatch_alarm'; source_id: string; trigger_id: string; alarm_arn: string; alarm_revision: string;
   enabled_at: string; investigation_guidance: string; source_ref: unknown; environment_ref: unknown }
-interface Trigger { kind: string; trigger_id?: string; binding_id: string; resource_refs: { record_id: string }[]; telemetry_refs: unknown[];
+interface Trigger { kind: string; capability: string; trigger_id?: string; binding_id: string; resource_refs: { record_id: string }[]; telemetry_refs: unknown[];
   environment_ref?: unknown; paused?: boolean; [key: string]: unknown }
 const explain = (e: unknown) => {
   const value = e as { message?: string; detail?: { message?: string; code?: string } };
@@ -24,7 +24,8 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
 }) {
   const config = configuration.value, settings = config.settings;
   const sources = (settings.devops.incident_sources || []) as Source[];
-  const manual = (settings.devops.trigger_policies as Trigger[]).find(t => t.kind === 'manual');
+  const manualTriggers = (settings.devops.trigger_policies as Trigger[]).filter(t => t.kind === 'manual' && t.capability === 'investigation');
+  const manual = manualTriggers.length === 1 ? manualTriggers[0] : undefined;
   const workload = manual?.resource_refs[0]?.record_id || '';
   const alarmPreset = workload.includes(':lambda:') ? { metric: 'Errors', threshold: 0, evaluation_periods: 1,
     label: 'Create error alarm', description: 'Raise an alarm if this Lambda records any errors in one minute.' }
@@ -34,7 +35,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
   const [budget, setBudget] = useState<{ value: Budget; etag: string | null } | null>(null), [allowance, setAllowance] = useState('');
   const [selected, setSelected] = useState<string[]>(sources.map(s => s.alarm_arn));
   const [guidance, setGuidance] = useState(sources[0]?.investigation_guidance || '');
-  const [enabled, setEnabled] = useState(sources.length > 0 && (settings.devops.trigger_policies as Trigger[]).some(t => t.kind === 'native_event' && !t.paused));
+  const [enabled, setEnabled] = useState(sources.length > 0 && (settings.devops.trigger_policies as Trigger[]).some(t => t.kind === 'native_event' && t.capability === 'investigation' && !t.paused));
   const [error, setError] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
   const [permission, setPermission] = useState<OwnerGrant | null>(null);
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
     if (!edited.current.has('alarms')) setSelected(currentSources.map(source => source.alarm_arn));
     if (!edited.current.has('guidance')) setGuidance(currentSources[0]?.investigation_guidance || '');
     if (!edited.current.has('enabled')) setEnabled(currentSources.length > 0
-      && (settings.devops.trigger_policies as Trigger[]).some(trigger => trigger.kind === 'native_event' && !trigger.paused));
+      && (settings.devops.trigger_policies as Trigger[]).some(trigger => trigger.kind === 'native_event' && trigger.capability === 'investigation' && !trigger.paused));
   }, [settings.devops]);
   const pending = useRef<{ key: string; etag: string; body: typeof settings } | null>(null);
   const createKey = useRef<string | null>(null), testKey = useRef<{ key: string; arn: string } | null>(null);
@@ -100,17 +101,20 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
           const prior = sources.find(s => s.alarm_arn === arn);
           const sourceId = prior?.source_id || crypto.randomUUID();
           const source: Source = { kind: 'cloudwatch_alarm', source_id: sourceId, trigger_id: prior?.trigger_id || `alarm-${sourceId}`,
-            source_ref: settings.source_refs[0], environment_ref: settings.source_refs[0], alarm_arn: arn,
+            source_ref: manual.environment_ref, environment_ref: manual.environment_ref, alarm_arn: arn,
             alarm_revision: alarm.alarm_revision, investigation_guidance: guidance,
             enabled_at: prior?.investigation_guidance === guidance && prior?.alarm_revision === alarm.alarm_revision ? prior.enabled_at : new Date().toISOString() };
           return source;
         });
         const automatic = alarms.map(source => ({ ...manual, kind: 'native_event', trigger_id: source.trigger_id,
-          enabled: true, paused: !enabled, severities: ['high'], environment_refs: [settings.source_refs[0]],
-          maintenance_windows: (settings.devops.trigger_policies as Trigger[]).find(t => t.trigger_id === source.trigger_id)?.maintenance_windows || [] }));
+          enabled: true, paused: !enabled, severities: ['high'], environment_refs: [manual.environment_ref],
+          maintenance_windows: (settings.devops.trigger_policies as Trigger[]).find(t => t.capability === 'investigation' && t.trigger_id === source.trigger_id)?.maintenance_windows || [] }));
         pending.current = { key: crypto.randomUUID(), etag: configuration.etag, body: { ...settings,
           ...(selectedBudget?.value.policy_ref ? { limits: { ...(settings as typeof settings & { limits: object }).limits, policy_ref: selectedBudget.value.policy_ref } } : {}), devops: { ...settings.devops,
-          incident_sources: alarms, trigger_policies: [manual, ...automatic] } } };
+          incident_sources: alarms, trigger_policies: [
+            ...(settings.devops.trigger_policies as Trigger[]).filter(t => t.kind !== 'native_event' || t.capability !== 'investigation'),
+            ...automatic,
+          ] } } };
       }
       await saveDevOpsConfiguration(productId, projectId, pending.current.body, pending.current.etag, pending.current.key);
       pending.current = null; setMessage('Alarm routing saved. Review investigation access for this new revision before alarms can start investigations.'); onSaved();
@@ -145,7 +149,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
   }
   const values: SetupValues = { ...(selected.length ? { alarm_arns: selected } : {}), ...(guidance ? { investigation_guidance: guidance } : {}) };
   const paused = settings.devops.paused || manual?.paused;
-  const routingEnabled = (settings.devops.trigger_policies as Trigger[]).some(t => t.kind === 'native_event' && !t.paused);
+  const routingEnabled = (settings.devops.trigger_policies as Trigger[]).some(t => t.kind === 'native_event' && t.capability === 'investigation' && !t.paused);
   const status = !manual || !settings.enabled ? 'Needs workload setup' : paused ? 'Paused' : sources.length
     ? routingEnabled ? permission ? 'Routing saved' : 'Access approval needed' : 'Paused' : 'Not configured';
   return <DevOpsCapabilityCard capability="automatic_incident" status={status} attention={status === 'Access approval needed'}>

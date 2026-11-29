@@ -108,7 +108,7 @@ DEVOPS_FIELDS = frozenset({
     "hosting_connection_ref", "region", "space_mode", "existing_space_id", "accounts", "integrations",
     "access_policy_ref", "authentication_mode", "permitted_native_actions", "knowledge_policy",
     "trigger_policies", "incident_sources", "paused", "prevention_enabled", "prevention_policy", "retention_days", "browser_launch_policy",
-    "launcher_role_arn", "operator_role_arn", "remediation",
+    "launcher_role_arn", "operator_role_arn", "remediation", "code_review", "operational_review",
 })
 REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision",
@@ -140,6 +140,14 @@ def validate_devops_selection(devops, tenant_id, project_id, selected_sources, c
         from l5_services.devops.remediation_contract import RemediationSettings
 
         RemediationSettings.model_validate(devops["remediation"])
+    if "code_review" in devops:
+        from l5_services.devops.code_review_configuration import CodeReviewSettings
+
+        CodeReviewSettings.model_validate(devops["code_review"])
+    if "operational_review" in devops:
+        from l5_services.devops.operational_reviews import OperationalReviewSettings
+
+        OperationalReviewSettings.model_validate(devops["operational_review"])
     PreventionPolicy.from_configuration({"devops": devops})
     if devops.get("space_mode") not in {None, "create", "adopt"} or (
         bool(devops.get("existing_space_id")) != (devops.get("space_mode") == "adopt")
@@ -191,6 +199,13 @@ def manual_investigation_selection(settings):
     A selected environment and nonempty authorized resource selection remain
     mandatory. Saving this mode does not qualify workload diagnosis or release gates.
     """
+    from l5_services.devops.code_review_configuration import validate_settings as code_review_selection
+    from l5_services.devops.operational_reviews import validate_settings as operational_review_selection
+
+    # Each extra capability first proves its complete, explicit shape. Preserve
+    # the original strict investigation checks on the remaining selection; an
+    # unknown capability or extra tenant-controlled source is never ignored.
+    settings = operational_review_selection(code_review_selection(settings))
     selected = settings.get("devops") or {}
     triggers = selected.get("trigger_policies") or []
     manual = [item for item in triggers if isinstance(item, dict) and item.get("kind") == "manual"]

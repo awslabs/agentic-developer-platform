@@ -219,7 +219,19 @@ class GitlabAdmin:
         if len(memberships) != 1 or memberships[0].get("source_type") != "Project" or memberships[0].get("source_id") != project_id:
             raise ProvisioningError("developer_bot_scope_not_verified")
 
-    async def project_boundaries(self, group_id, managed_bots=None):
+    async def project_member(self, project_id, user_id, access_level):
+        """Repair one verified bot; the caller still enforces the whole ACL."""
+        path = f"projects/{project_id}/members"
+        existing = next((row for row in await self.pages(path) if row["id"] == user_id), None)
+        if existing is None:
+            await self.request("POST", path, json={"user_id": user_id, "access_level": access_level})
+        elif existing.get("access_level") != access_level:
+            await self.request("PUT", f"{path}/{user_id}", json={"access_level": access_level})
+        verified = next((row for row in await self.pages(path) if row["id"] == user_id), {})
+        if verified.get("access_level") != access_level:
+            raise ProvisioningError("membership_not_verified")
+
+    async def project_boundaries(self, group_id, managed_bots=None, integration_bots=()):
         # Product members inherit access from the subgroup. Remove unmanaged direct
         # project grants and group shares, which would otherwise survive offboarding.
         for project in await self.pages(f"groups/{group_id}/projects", include_subgroups="true", with_shared="false"):
@@ -233,6 +245,19 @@ class GitlabAdmin:
                 if user.get("is_admin") or not (user.get("bot") is True or user.get("user_type") == "project_bot"):
                     raise ProvisioningError("developer_bot_identity_not_verified")
                 desired[bot["user_id"]] = 30
+            for provider_bot in integration_bots:
+                if provider_bot["project_id"] != project["id"]:
+                    continue
+                if (
+                    project.get("path_with_namespace") != provider_bot["repo"]
+                    or provider_bot["user_id"] in desired
+                    or provider_bot.get("purpose") != "aws_devops_code_review"
+                ):
+                    raise ProvisioningError("integration_project_identity_changed")
+                await self.project_bot_scope(provider_bot["user_id"], project["id"])
+                # AWS manages MR comments/webhooks through its API credential.
+                # Maintainer is project-only, never a Product/group membership.
+                desired[provider_bot["user_id"]] = 40
             await self.memberships("projects", project["id"], desired)
             # The group project listing can omit details under API optimizations.
             details = await self.request("GET", f"projects/{project['id']}")

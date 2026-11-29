@@ -365,6 +365,10 @@ class DevopsService:
             or not backend.admission_key
         ):
             raise unavailable("stale_revision", "Refresh the current release configuration before retrying.")
+        if run_input["devops_input"].get("code_review") is not None:
+            from src.l5_devops_code_review import admit
+
+            return await admit(self, run_input, verified, version)
         binding = await self.binding(configuration, current, verified["binding_id"])
         options = run_input["devops_input"]
         if any(not re.fullmatch(r"[a-f0-9]{40}", str(options.get(key, ""))) for key in ("base_revision", "head_revision")):

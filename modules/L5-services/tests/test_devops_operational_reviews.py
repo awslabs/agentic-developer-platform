@@ -1,0 +1,259 @@
+"""Custom reviews use real Asset/Trigger contracts, scoped reads and one-shot schedules."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import boto3
+from botocore.stub import Stubber
+import pytest
+
+from l5_services.adapters.devops.operational_reviews import OperationalReviewAdapter, ReviewContractError, ReviewTask, pages
+from l5_services.devops.operational_reviews import (
+    OperationalReviewDefinition, canonical_digest, review_prompt, scheduled_expression, validate_resources, validate_settings,
+)
+
+NOW = datetime(2026, 11, 29, 21, 0, tzinfo=UTC)
+RESOURCE = "arn:aws:ecs:us-east-1:123456789012:service/demo/demo"
+SPACE = "9a834999-aabe-42d8-9d7f-4f48e6261e77"
+
+
+def review():
+    definition = {"configuration_revision": 3, "name": "demo-operational-review",
+                  "policy_markdown": "POL-1: The selected ECS service must retain at least one running task.",
+                  "resource_arns": [RESOURCE], "tools": ["ecs:DescribeServices"]}
+    identifier = "3372fb32-88dc-496d-a75f-9f41596517bc"
+    prompt = review_prompt(definition, {"product_id": "demo", "project_id": "project"}, identifier)
+    row = SimpleNamespace(review_id=identifier, name=definition["name"], definition=definition,
+                          definition_hash=canonical_digest(definition), prompt=prompt, native_asset_ref=None)
+    row.native_asset_ref = {"asset_id": "ki-custom-agent", "version": 1,
+                            "definition_hash": row.definition_hash, "prompt_sha256": canonical_digest(prompt)}
+    return row
+
+
+def schedule():
+    return SimpleNamespace(run_id="dda535d4-5b24-4d8c-9516-392ec9b18e02", scheduled_at=NOW + timedelta(minutes=5),
+                           native_trigger_id="trigger-one", native_task_id=None, native_execution_id=None)
+
+
+def test_dated_cron_cannot_repeat_or_cross_utc_by_accident():
+    assert scheduled_expression(NOW + timedelta(minutes=5), NOW) == "cron(5 21 29 11 ? 2026)"
+    for value in (NOW, NOW + timedelta(seconds=121), NOW + timedelta(days=2)):
+        with pytest.raises(ValueError):
+            scheduled_expression(value, NOW)
+
+
+def test_mutating_tools_and_foreign_resources_are_rejected():
+    definition = review().definition
+    for unapproved in ("ecs:UpdateService", "use_aws", "use_kubectl"):
+        with pytest.raises(ValueError):
+            OperationalReviewDefinition.model_validate({**definition, "tools": [unapproved]})
+    identity = {"account_id": "123456789012", "region": "us-east-1"}
+    validate_resources(definition, identity, [RESOURCE])
+    with pytest.raises(ValueError):
+        validate_resources(definition, identity, [])
+    with pytest.raises(ValueError):
+        validate_resources(definition, {**identity, "account_id": "111122223333"}, [RESOURCE])
+
+
+def test_additive_settings_preserve_original_investigation_validator_input():
+    base = {"capabilities": ["investigation", "prevention"], "devops": {
+        "operational_review": {"mode": "read_only", "schedule_mode": "bounded_once"},
+        "accounts": [{"account_id": "123456789012"}], "prevention_enabled": False}}
+    projected = validate_settings(base)
+    assert projected == {"capabilities": ["investigation"], "devops": {
+        "accounts": [{"account_id": "123456789012"}], "prevention_enabled": False}}
+    assert "operational_review" in base["devops"]
+    for change in ({"prevention_enabled": True}, {"operational_review": {"mode": "read_only", "schedule_mode": "recurring"}}):
+        with pytest.raises(ValueError):
+            validate_settings({**base, "devops": {**base["devops"], **change}})
+    with pytest.raises(ValueError, match="exactly once"):
+        validate_settings({**base, "capabilities": ["investigation", "prevention", "prevention"]})
+
+
+def test_native_create_uses_documented_asset_shape_and_verifies_prompt():
+    selected = review()
+    client = boto3.client("devops-agent", region_name="us-east-1", aws_access_key_id="test", aws_secret_access_key="test")
+    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
+    metadata = {"name": selected.name, "tools": ["use_aws"], "skills": [], "memory_stores": []}
+    assert "- ecs:DescribeServices" in selected.prompt and RESOURCE in selected.prompt
+    assert "directly referenced ECS task definitions" not in selected.prompt
+    asset = {"assetId": selected.native_asset_ref["asset_id"], "assetType": "custom_agent", "metadata": metadata,
+             "version": 1, "createdAt": NOW, "updatedAt": NOW}
+    stub = Stubber(client)
+    # Model shapes remain checked even though the fixture supplies only the ID.
+    space = {"agentSpaceId": SPACE, "name": "test-space", "createdAt": NOW, "updatedAt": NOW}
+    stub.add_response("get_agent_space", {"agentSpace": space}, {"agentSpaceId": SPACE})
+    stub.add_response("create_asset", {"asset": asset}, {"agentSpaceId": SPACE, "assetType": "custom_agent",
+        "metadata": metadata, "content": {"file": {"path": "AGENT.md", "body": {"text": selected.prompt}}},
+        "clientToken": selected.review_id})
+    stub.add_response("get_agent_space", {"agentSpace": space}, {"agentSpaceId": SPACE})
+    stub.add_response("get_asset", {"asset": asset}, {"agentSpaceId": SPACE, "assetId": asset["assetId"]})
+    stub.add_response("get_asset_file", {"file": {"path": "AGENT.md", "content": {"text": selected.prompt}, "version": 1,
+                                                  "createdAt": NOW, "updatedAt": NOW}},
+        {"agentSpaceId": SPACE, "assetId": asset["assetId"], "assetVersion": 1, "path": "AGENT.md"})
+    with stub:
+        assert adapter.create(selected) == selected.native_asset_ref
+        stub.assert_no_pending_responses()
+
+
+def test_accepted_asset_does_not_allow_changed_tools_or_prompt():
+    selected, client = review(), Mock()
+    adapter = OperationalReviewAdapter(client, SPACE)
+    client.get_agent_space.return_value = {"agentSpace": {"agentSpaceId": SPACE}}
+    client.get_asset.return_value = {"asset": {"assetId": "ki-custom-agent", "assetType": "custom_agent", "version": 1,
+                                              "metadata": adapter.metadata(selected)}}
+    client.get_asset_file.return_value = {"file": {"path": "AGENT.md", "content": {"text": "altered prompt"}}}
+    with pytest.raises(ReviewContractError, match="prompt"):
+        adapter.asset(selected)
+    for wrong_tools in (["ecs:DescribeServices"], ["use_aws", "use_kubectl"]):
+        client.get_asset.return_value["asset"]["metadata"]["tools"] = wrong_tools
+        with pytest.raises(ReviewContractError, match="definition"):
+            adapter.asset(selected)
+    client.create_trigger.assert_not_called()
+
+
+def test_native_trigger_uses_single_dated_expression_and_exact_asset():
+    selected, scheduled, client = review(), schedule(), Mock()
+    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
+    adapter.asset = Mock(return_value=selected.native_asset_ref)
+    trigger = {"triggerId": "trigger-one", "agentSpaceId": SPACE, "type": "TIME_BASED",
+               "condition": {"schedule": {"expression": "cron(5 21 29 11 ? 2026)"}},
+               "action": adapter.action(selected), "status": "Active"}
+    client.create_trigger.return_value = {"trigger": trigger}
+    client.get_trigger.return_value = {"trigger": trigger}
+    assert adapter.create_trigger(selected, scheduled) == "trigger-one"
+    client.create_trigger.assert_called_once_with(agentSpaceId=SPACE, type="TIME_BASED",
+        condition=trigger["condition"], action=trigger["action"], status="Active", clientToken=scheduled.run_id)
+
+
+def test_nearby_or_same_title_task_is_not_adopted_without_native_linkage():
+    selected, scheduled = review(), schedule()
+    task = {"title": selected.name, "createdAt": NOW, "metadata": {"agent": "custom:ki-custom-agent"}}
+    assert not OperationalReviewAdapter.linked_task(task, selected, scheduled)
+    task["metadata"]["triggerId"] = "foreign"
+    assert not OperationalReviewAdapter.linked_task(task, selected, scheduled)
+    task["metadata"]["triggerId"] = scheduled.native_trigger_id
+    assert OperationalReviewAdapter.linked_task(task, selected, scheduled)
+
+
+def test_retirement_never_pauses_another_trigger_or_unbounded_schedule():
+    selected, scheduled, client = review(), schedule(), Mock()
+    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
+    client.get_trigger.return_value = {"trigger": {"triggerId": scheduled.native_trigger_id, "agentSpaceId": SPACE,
+        "type": "TIME_BASED", "condition": {"schedule": {"expression": "rate(1 minute)"}},
+        "action": adapter.action(selected), "status": "Active"}}
+    with pytest.raises(ReviewContractError):
+        adapter.pause_trigger(selected, scheduled)
+    client.update_trigger.assert_not_called()
+
+
+def test_reconciliation_does_not_replay_asset_or_trigger_creation():
+    selected, scheduled, client = review(), schedule(), Mock()
+    client.list_assets.return_value = {"items": []}
+    client.list_triggers.return_value = {"items": []}
+    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
+    assert adapter.reconcile(selected) is None
+    assert adapter.reconcile_trigger(selected, scheduled) is None
+    client.create_asset.assert_not_called()
+    client.create_trigger.assert_not_called()
+
+
+def test_pagination_cannot_loop_or_hide_duplicate_native_selection():
+    method = Mock(return_value={"items": [], "nextToken": "same"})
+    with pytest.raises(ReviewContractError, match="cursor"):
+        pages(method, "items", agentSpaceId=SPACE)
+
+
+@pytest.mark.parametrize("content", [None, "", "  ", {}, [], {"text": " "}, {"complete": True}, {"parts": [None, {}]}])
+def test_completed_native_task_cannot_finalize_before_output_is_available(content):
+    selected, scheduled, client = review(), schedule(), Mock()
+    task = {"agentSpaceId": SPACE, "taskId": "task", "executionId": "execution", "status": "COMPLETED",
+            "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
+    client.list_journal_records.return_value = {"records": [] if content is None else [
+        {"agentSpaceId": SPACE, "executionId": "execution", "content": content}]}
+    client.list_recommendations.return_value = {"recommendations": []}
+    with pytest.raises(ReviewContractError, match="output is not available yet"):
+        OperationalReviewAdapter(client, SPACE).collect(selected, scheduled, ReviewTask(task, "execution"))
+
+
+@pytest.mark.parametrize("source", ["journal", "recommendation"])
+def test_completed_review_retains_real_output_with_zero_or_positive_findings(source):
+    selected, scheduled, client = review(), schedule(), Mock()
+    task = {"agentSpaceId": SPACE, "taskId": "task", "executionId": "execution", "status": "COMPLETED",
+            "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
+    client.list_journal_records.return_value = {"records": [] if source != "journal" else [
+        {"agentSpaceId": SPACE, "executionId": "execution", "content": {"text": "AV-1 passed: desiredCount is 2; no deviations."}}]}
+    recommendation = {"recommendationId": "finding", "version": 1, "taskId": "task", "title": "Increase desired count"}
+    client.list_recommendations.return_value = {"recommendations": [recommendation] if source == "recommendation" else []}
+    client.get_recommendation.return_value = {"recommendation": recommendation}
+    result = OperationalReviewAdapter(client, SPACE).collect(selected, scheduled, ReviewTask(task, "execution"))
+    assert len(result["operational_recommendations"]) == (1 if source == "recommendation" else 0)
+    assert result["journal_records"] == client.list_journal_records.return_value["records"]
+
+
+def native_task_fixture(*, execution=True):
+    selected, scheduled, client = review(), schedule(), Mock()
+    task = {"agentSpaceId": SPACE, "taskId": "task", "status": "COMPLETED",
+            "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
+    if execution:
+        task["executionId"] = "execution"
+    client.list_backlog_tasks.return_value = {"tasks": [task]}
+    client.get_backlog_task.return_value = {"task": task}
+    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
+    adapter.trigger = Mock()
+    return selected, scheduled, client, task, adapter
+
+
+@pytest.mark.parametrize("execution", [True, False])
+def test_native_task_retains_provider_payload_and_resolves_optional_execution_from_exact_lookup(execution):
+    selected, scheduled, client, task, adapter = native_task_fixture(execution=execution)
+    client.list_executions.side_effect = [
+        {"executions": [], "nextToken": "second-page"},
+        {"executions": [{"agentSpaceId": SPACE, "executionId": "execution", "agentSubTask": "OperationalReview"}]},
+    ]
+    observed = adapter.task(selected, scheduled)
+    assert observed.native == task and observed.execution_id == "execution"
+    if execution:
+        client.list_executions.assert_not_called()
+    else:
+        assert "executionId" not in observed.native
+        assert client.list_executions.call_args_list[0].kwargs == {"agentSpaceId": SPACE, "taskId": "task", "limit": 100}
+        assert client.list_executions.call_args_list[1].kwargs == {
+            "agentSpaceId": SPACE, "taskId": "task", "limit": 100, "nextToken": "second-page"}
+    client.list_journal_records.return_value = {"records": [{"agentSpaceId": SPACE, "executionId": "execution",
+        "content": {"text": "AV-1 passed: desiredCount=2. No deviations."}}]}
+    client.list_recommendations.return_value = {"recommendations": []}
+    result = adapter.collect(selected, scheduled, observed)
+    assert result["task"] == task and result["native_execution_id"] == "execution"
+    if not execution:
+        assert result["execution_lookup"] == observed.execution_lookup and "executionId" not in result["task"]
+
+
+@pytest.mark.parametrize("fault", ["missing", "multiple", "foreign", "child", "changed_pin", "cursor", "foreign_linkage"])
+def test_execution_fallback_never_selects_ambiguous_or_unrelated_native_work(fault):
+    selected, scheduled, client, task, adapter = native_task_fixture(execution=False)
+    item = {"agentSpaceId": SPACE, "executionId": "execution", "agentSubTask": "OperationalReview"}
+    response = {"executions": [item]}
+    if fault == "missing":
+        response["executions"] = []
+    elif fault == "multiple":
+        response["executions"].append({**item, "executionId": "other"})
+    elif fault == "foreign":
+        item["agentSpaceId"] = "foreign"
+    elif fault == "child":
+        item["parentExecutionId"] = "parent"
+    elif fault == "changed_pin":
+        scheduled.native_execution_id = "original"
+    elif fault == "cursor":
+        response["nextToken"] = "repeating"
+    else:
+        task["metadata"]["triggerId"] = "other-trigger"
+    client.list_executions.return_value = response
+    if fault == "foreign_linkage":
+        assert adapter.task(selected, scheduled) is None
+        client.list_executions.assert_not_called()
+    else:
+        with pytest.raises(ValueError):
+            adapter.task(selected, scheduled)
+    client.list_journal_records.assert_not_called()

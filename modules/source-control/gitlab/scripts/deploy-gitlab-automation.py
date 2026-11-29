@@ -5,6 +5,9 @@ The saved plan owns only the automation registry and four existing-role policies
 The full installer consumes the generated gateway/webhook inputs, completes
 protected workers, then invokes the internal runtime activation stage. This
 helper never changes worker authority/admission or starts a flow or agent.
+An enrolled runtime can refresh native credential readers without infrastructure
+apply, worker reinstallation or an explicit provider reconciliation pass. Its
+reconciler follows the verified deployed Gateway image during this maintenance.
 """
 from __future__ import annotations
 
@@ -123,6 +126,9 @@ def configuration(variables, *, legacy_webhook_secret_enabled=False):
             "ADP_GITLAB_AUTOMATION_PRODUCER_ROLE": roles["webhook_role_name"],
             "ADP_GITLAB_AUTOMATION_WRITER_ROLE": roles["home_reconciler_role_name"],
             "ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS": json.dumps(readers, separators=(",", ":")),
+            "ADP_GITLAB_NATIVE_CREDENTIAL_READERS": json.dumps(
+                sorted(roles[key] for key in ("gateway_role_name", "home_reconciler_role_name")), separators=(",", ":")
+            ),
         },
     }
 
@@ -177,8 +183,10 @@ def verify_worker(record, job, *, account, region, environment, source, lineage)
 
 
 PREPARATION_CONFIG = "adp-gitlab-credential-preparation"
-PREPARATION_KEYS = ("ADP_GITLAB_AUTOMATION_WRITER_ROLE", "ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS")
-PREPARATION_SOURCE = ("home_worker", "automation_worker", "automation_credentials")
+PREPARATION_KEYS = ("ADP_GITLAB_AUTOMATION_WRITER_ROLE", "ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS", "ADP_GITLAB_NATIVE_CREDENTIAL_READERS")
+PREPARATION_SOURCE = ("home_worker", "automation_worker", "automation_credentials", "integration_credentials", "integration_routes")
+NATIVE_READERS_KEY = "ADP_GITLAB_NATIVE_CREDENTIAL_READERS"
+NATIVE_READERS_MARKER = "adp.io/gitlab-native-credentials"
 
 
 def preparation_manifest(variables, lineage):
@@ -237,6 +245,44 @@ class AutomationInstaller(gitlab.Installer):
         require(match, "Automation installation requires an assumed operator role")
         return self.client("iam").get_role(RoleName=match[1])["Role"]["Arn"]
 
+    def read_hosting_selection(self):
+        """A missing newer marker is not a disabled older enrolled runtime."""
+        from botocore.exceptions import ClientError
+        parameter = f"/adp/{self.args.env}/gitlab/enabled"
+        try:
+            selected = self.client("ssm").get_parameter(Name=parameter)["Parameter"]["Value"]
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ParameterNotFound":
+                raise
+            require(getattr(self.args, "refresh_native_credentials", False)
+                    and self.existing.get("lineage") and self.states["gitlab"].get("lineage"),
+                    "Complete canonical GitLab hosting and SSO before automation; only an original enrolled runtime may refresh without its newer selection marker")
+            return {"parameter": parameter, "value": None, "basis": "original_enrollment"}
+        require(selected == "true", "Complete canonical GitLab hosting and SSO before automation")
+        return {"parameter": parameter, "value": selected, "basis": "selection_marker"}
+
+    def verify_original_enrollment(self):
+        """Pre-marker maintenance requires complete original automation state."""
+        if self.hosting_selection["basis"] != "original_enrollment":
+            return
+        expected = configuration(self.variables)["runtime_config_map"]
+        previous = gitlab.state_output(self.existing, "runtime_config_map")
+        require(previous in (expected, {key: value for key, value in expected.items() if key != NATIVE_READERS_KEY}),
+                "Missing GitLab selection marker requires the complete original enrolled runtime output")
+        for address in ADDRESSES:
+            kind, name = address.split(".", 1)
+            name, _, index = name.partition("[")
+            instances = [instance["attributes"] for resource in self.existing.get("resources", [])
+                         if resource.get("mode", "managed") == "managed" and not resource.get("module")
+                         and resource.get("type") == kind and resource.get("name") == name
+                         for instance in resource.get("instances", [])
+                         if not index or instance.get("index_key") == json.loads(index[:-1])]
+            require(len(instances) == 1, "Missing GitLab selection marker requires all six original automation resources")
+
+    def verify_hosting_selection(self):
+        require(self.read_hosting_selection() == self.hosting_selection,
+                "GitLab hosting selection changed during native credential refresh")
+
     def discover(self):
         self.account = self.args.account
         self.principal = self.identity()
@@ -256,8 +302,7 @@ class AutomationInstaller(gitlab.Installer):
         self.verify_registry_ownership()
         gateway, webhook, hosting = (self.states[k] for k in ("gateway", "webhook-ingress", "gitlab"))
         self.legacy_webhook_secret_enabled = legacy_webhook_selected(webhook)
-        selected = self.client("ssm").get_parameter(Name=f"/adp/{self.args.env}/gitlab/enabled")["Parameter"]["Value"]
-        require(selected == "true", "Complete canonical GitLab hosting and SSO before automation")
+        self.hosting_selection = self.read_hosting_selection()
         domain = gitlab.state_output(gateway, "frontend_cloudfront_domain_name")
         require(isinstance(domain, str) and re.fullmatch(r"[a-z0-9]+\.cloudfront\.net", domain), "Original gateway domain is unavailable")
         self.instance = "https://" + domain + "/gitlab"
@@ -286,6 +331,8 @@ class AutomationInstaller(gitlab.Installer):
         require(owned(webhook, "aws_iam_role", "lambda_execution")["arn"] == role_arns["webhook_role_name"]
                 and owned(gateway, "aws_iam_role", "tick", "module.orchestration_tick[0]")["arn"] == role_arns["flow_engine_role_name"],
                 "Existing functions differ from their original owned service roles")
+        self.verify_original_enrollment()
+        self.receipt["hosting_selection"] = self.hosting_selection
         values = {k: v for k, v in self.variables.items() if k != "role_arns"}
         private_json(self.work / "gitlab-automation.tfvars.json", values)
         self.backend = {"bucket": self.bucket, "key": f"{self.args.env}/modules/gitlab-automation/terraform.tfstate",
@@ -607,6 +654,196 @@ asyncio.run(main())
                               source=self.source, lineage=self.states["webhook-ingress"]["lineage"])
         return record, phase
 
+    def native_refresh_state(self):
+        """A runtime-only refresh must not adopt, import or write any backend."""
+        self.verify_hosting_selection()
+        self.verify_original_enrollment()
+        self.verify_retained_states()
+        previous = self.receipt["gitlab-automation_state"]
+        body = self.client("s3").get_object(Bucket=self.bucket, Key=previous["key"], ExpectedBucketOwner=self.account)["Body"].read()
+        require(hashlib.sha256(body).hexdigest() == previous["sha256"], "Original automation state changed during native credential refresh")
+        for name, identifier in self.role_ids.items():
+            require(self.client("iam").get_role(RoleName=name)["Role"]["RoleId"] == identifier,
+                    "An original automation service role was replaced")
+        for row in self.contract["policies"]:
+            actual = self.client("iam").get_role_policy(RoleName=row["role_name"], PolicyName=row["policy_name"])
+            require(actual.get("PolicyDocument") == row["policy"], "Original automation policy changed during native credential refresh")
+
+    def native_refresh_readback(self, expected, *, installed=False):
+        """Read runtime/source/ownership without executing a reconciliation pass."""
+        deployments, accounts, inputs = {}, {}, {}
+        hashes = {name: digest(ROOT / f"modules/gateway/src/gitlab/{name}.py")
+                  for name in (*PREPARATION_SOURCE, "automation_routes", "automation_registry")}
+        check_source = """import hashlib,importlib,json,pathlib,sys
+for name,value in json.loads(sys.argv[1]).items():
+ module=importlib.import_module('src.gitlab.'+name)
+ assert hashlib.sha256(pathlib.Path(module.__file__).read_bytes()).hexdigest()==value, 'Deploy matching native credential source first'
+"""
+        for name, role in (("bedrockgateway", "gateway_role_name"), ("gitlab-home-reconciler", "home_reconciler_role_name")):
+            value = json.loads(self.kubectl(["get", "deployment", name, "-o", "json"], label="native-refresh-deployment"))
+            meta, spec, status = value.get("metadata", {}), value.get("spec", {}), value.get("status", {})
+            require(meta.get("uid") and meta.get("resourceVersion") and spec.get("replicas", 0) > 0
+                    and all(status.get(k) == spec["replicas"] for k in ("readyReplicas", "updatedReplicas", "availableReplicas"))
+                    and status.get("observedGeneration", 0) >= meta.get("generation", 1),
+                    f"Native credential refresh requires a healthy completed {name} rollout")
+            pod = spec["template"]["spec"]
+            containers = pod.get("containers", [])
+            require(containers and re.fullmatch(rf"{self.account}\.dkr\.ecr\.{self.args.region}\.amazonaws\.com/[^\s]+@sha256:[a-f0-9]{{64}}",
+                                               containers[0].get("image", "")), "Native credential refresh requires an immutable target-account image")
+            account_name = pod.get("serviceAccountName")
+            require(isinstance(account_name, str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]*", account_name), "Runtime service account is missing")
+            account = json.loads(self.kubectl(["get", "serviceaccount", account_name, "-o", "json"], label="native-refresh-service-account"))
+            require(account.get("metadata", {}).get("uid") and account["metadata"].get("annotations", {}).get("eks.amazonaws.com/role-arn")
+                    == self.variables["role_arns"][role], "Runtime service account differs from its original role")
+            accounts[name] = {k: account["metadata"].get(k) for k in ("uid", "annotations")}
+            if name == "gitlab-home-reconciler":
+                require(account_name == "gitlab-home-reconciler" and len(containers) == 1
+                        and containers[0].get("name") == "reconciler"
+                        and containers[0].get("command") == ["python", "-m", "src.gitlab.home_worker"],
+                        "Native credential refresh found a different reconciler")
+                container = containers[0]
+                require(not any(row.get("name") == NATIVE_READERS_KEY for row in container.get("env", [])),
+                        "Explicit native credential readers shadow the canonical ConfigMap")
+                require(all(row.get("name") not in expected or row.get("value") == expected[row["name"]]
+                            for row in container.get("env", [])), "Explicit automation environment differs from original configuration")
+                refs = container.get("envFrom", [])
+                require(0 < len(refs) <= 20 and all(set(row) <= {"configMapRef", "prefix"} and row.get("configMapRef", {}).get("name") for row in refs),
+                        "Native credential refresh requires inspectable ConfigMap environment references")
+                require(sum(row.get("configMapRef", {}).get("name") == "adp-gitlab-runtime" and not row.get("prefix") for row in refs) == 1,
+                        "Reconciler must consume the original runtime ConfigMap exactly once")
+                for reference in refs:
+                    selected = reference["configMapRef"]
+                    raw = self.kubectl(["get", "configmap", selected["name"], "--ignore-not-found", "-o", "json"], label="native-refresh-env-source").strip()
+                    observed = json.loads(raw) if raw else None
+                    require(observed is not None or selected.get("optional") is True, "Required reconciler environment ConfigMap is missing")
+                    inputs[selected["name"]] = observed
+                    values = {(reference.get("prefix") or "") + key: item for key, item in (observed or {}).get("data", {}).items()}
+                    if selected["name"] != "adp-gitlab-runtime":
+                        require(NATIVE_READERS_KEY not in values, "Another environment source shadows native credential readers")
+                        require(all(key not in values or values[key] == item for key, item in expected.items()),
+                                "Another environment source changes existing automation configuration")
+            # The ordinary Gateway rollout intentionally excludes this worker.
+            # Before maintenance, its owned healthy deployment may still use the
+            # previous release. The target always comes from the verified live
+            # Gateway; both runtimes must match it after the fenced rollout.
+            if name == "bedrockgateway" or installed or containers[0]["image"] == deployments["bedrockgateway"]["spec"]["template"]["spec"]["containers"][0]["image"]:
+                self.kubectl(["exec", "deployment/" + name, "--", "python", "-c", check_source, json.dumps(hashes)], label="native-refresh-source")
+            deployments[name] = {"uid": meta["uid"], "spec": {k: v for k, v in spec.items() if name != "bedrockgateway" or k != "replicas"}}
+        require(not installed or deployments["bedrockgateway"]["spec"]["template"]["spec"]["containers"][0]["image"]
+                == deployments["gitlab-home-reconciler"]["spec"]["template"]["spec"]["containers"][0]["image"],
+                "Gateway and reconciler must run the same verified source image")
+        runtime = inputs["adp-gitlab-runtime"]
+        require(runtime and runtime.get("metadata", {}).get("uid") and runtime["metadata"].get("resourceVersion"), "Original runtime ConfigMap identity missing")
+        runtime_data(runtime, expected)
+        require(all(runtime["data"].get(key) == value for key, value in expected.items() if key != NATIVE_READERS_KEY),
+                "Complete ordinary GitLab automation enrollment before native credential refresh")
+        require(NATIVE_READERS_KEY not in runtime["data"] or runtime["data"][NATIVE_READERS_KEY] == expected[NATIVE_READERS_KEY],
+                "Existing native credential readers differ from original roles")
+        actual_expected = {key: value for key, value in expected.items() if key != NATIVE_READERS_KEY}
+        permitted_native = [expected[NATIVE_READERS_KEY]] if installed else (
+            [None, expected[NATIVE_READERS_KEY]] if NATIVE_READERS_KEY in runtime["data"] else [None])
+        check_env = """import json,os,sys
+expected=json.loads(sys.argv[1]); permitted_native=json.loads(sys.argv[2])
+assert all(os.environ.get(key)==value for key,value in expected.items()), 'Existing automation environment changed'
+assert os.getenv('ADP_GITLAB_NATIVE_CREDENTIAL_READERS') in permitted_native, 'Untracked native credential reader environment'
+"""
+        self.kubectl(["exec", "deployment/gitlab-home-reconciler", "--", "python", "-c", check_env, json.dumps(actual_expected),
+                      json.dumps(permitted_native)], label="native-refresh-environment")
+        worker = json.loads(self.kubectl(["get", "scaledjob", "agent-scaledjob", "-n", "adp-agents", "-o", "json"], label="native-refresh-worker"))
+        require(worker.get("metadata", {}).get("uid") and worker.get("spec"), "Original protected worker state is unavailable")
+        return {"deployments": deployments, "service_accounts": accounts, "environment_sources": inputs,
+                "worker": {"uid": worker["metadata"]["uid"], "annotations": worker["metadata"].get("annotations", {}), "spec": worker["spec"]},
+                "product_intents": self.runtime_intents(), "source_files_sha256": hashes}
+
+    def plan_native_credentials_refresh(self):
+        require(not self.source_dirty and self.existing.get("lineage"), "Native credential refresh requires committed source and original automation state")
+        document = json.loads((self.work / "gitlab-automation.plan.json").read_text())
+        plan_contract(document, self.variables)
+        require(not gitlab.changed_resources(document), "Native credential refresh requires a fresh full plan with no managed-resource changes")
+        expected = configuration(self.variables)["runtime_config_map"]
+        output_delta = []
+        for name, change in document.get("output_changes", {}).items():
+            if change["actions"] == ["no-op"]:
+                continue
+            require(name == "runtime_config_map" and change["actions"] == ["update"]
+                    and change.get("before") == {key: value for key, value in expected.items() if key != NATIVE_READERS_KEY}
+                    and change.get("after") == expected and not gitlab.contains_unknown(change.get("after_unknown")),
+                    "Native credential refresh found an unrelated or unknown Terraform output change")
+            output_delta.append(name)
+        self.native_refresh_state()
+        self.verify_registry_ownership(ready=True)
+        platform = self.states["platform"]
+        cluster = gitlab.state_output(platform, "eks_cluster_name")
+        live = self.client("eks").describe_cluster(name=cluster)["cluster"]
+        require(live["arn"] == f"arn:aws:eks:{self.args.region}:{self.account}:cluster/{cluster}"
+                and live["resourcesVpcConfig"]["vpcId"] == gitlab.state_output(platform, "vpc_id"), "Native credential refresh EKS target changed")
+        self.command(["aws", "eks", "update-kubeconfig", "--name", cluster, "--region", self.args.region,
+                      "--kubeconfig", self.work / "kubeconfig"], label="native-refresh-kubeconfig")
+        observed = self.native_refresh_readback(expected)
+        image = observed["deployments"]["bedrockgateway"]["spec"]["template"]["spec"]["containers"][0]["image"]
+        self.native_refresh = {"before": observed, "expected": expected, "output_only_delta": output_delta, "image": image,
+                               "marker": hashlib.sha256(json.dumps([self.existing["lineage"], expected[NATIVE_READERS_KEY], image]).encode()).hexdigest()}
+        private_json(self.work / "native-credentials-refresh-preview.json", self.native_refresh)
+        self.record("native-credentials-refresh-plan", {"status": "planned", "managed_resource_changes": 0,
+                    "output_only_delta": output_delta, "terraform_apply": False, "iam_changes": False,
+                    "target_image_from_verified_gateway": image,
+                    "preview": str(self.work / "native-credentials-refresh-preview.json")})
+
+    def apply_native_credentials_refresh(self):
+        require(self.identity() == self.principal, "Operator identity changed before native credential refresh")
+        self.native_refresh_state()
+        selected = self.native_refresh
+        before, expected = selected["before"], selected["expected"]
+        require(self.native_refresh_readback(expected) == before, "Native credential runtime, ownership or intent changed after preview")
+        current = before["environment_sources"]["adp-gitlab-runtime"]
+        if NATIVE_READERS_KEY not in current["data"]:
+            patch = [{"op": "test", "path": "/metadata/uid", "value": current["metadata"]["uid"]},
+                     {"op": "test", "path": "/metadata/resourceVersion", "value": current["metadata"]["resourceVersion"]},
+                     {"op": "add", "path": "/data/" + NATIVE_READERS_KEY, "value": expected[NATIVE_READERS_KEY]}]
+            self.verify_hosting_selection()
+            self.record("native-credentials-refresh-config", {"status": "applying", "write_attempted": True})
+            self.kubectl(["patch", "configmap", "adp-gitlab-runtime", "--type=json", "-p", json.dumps(patch)], label="native-refresh-config-patch")
+        name = "gitlab-home-reconciler"
+        gateway = json.loads(self.kubectl(["get", "deployment", "bedrockgateway", "-o", "json"], label="native-refresh-gateway-recheck"))
+        require(gateway["metadata"]["uid"] == before["deployments"]["bedrockgateway"]["uid"]
+                and {key: value for key, value in gateway["spec"].items() if key != "replicas"} == before["deployments"]["bedrockgateway"]["spec"],
+                "Verified Gateway changed before reconciler source rollout")
+        home = json.loads(self.kubectl(["get", "deployment", name, "-o", "json"], label="native-refresh-rollout-owner"))
+        require(home["metadata"]["uid"] == before["deployments"][name]["uid"] and home["spec"] == before["deployments"][name]["spec"],
+                "Reconciler changed before native credential rollout")
+        annotations = home["spec"]["template"]["metadata"].get("annotations", {})
+        patch = [{"op": "test", "path": "/metadata/uid", "value": home["metadata"]["uid"]},
+                 {"op": "test", "path": "/metadata/resourceVersion", "value": home["metadata"]["resourceVersion"]}]
+        if home["spec"]["template"]["spec"]["containers"][0]["image"] != selected["image"]:
+            patch.append({"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": selected["image"]})
+        if annotations.get(NATIVE_READERS_MARKER) != selected["marker"]:
+            patch.append({"op": "add", "path": "/spec/template/metadata/annotations", "value": {**annotations, NATIVE_READERS_MARKER: selected["marker"]}})
+        if len(patch) > 2:
+            self.verify_hosting_selection()
+            self.record("native-credentials-refresh-rollout", {"status": "applying", "write_attempted": True})
+            self.kubectl(["patch", "deployment", name, "--type=json", "-p", json.dumps(patch)], label="native-refresh-rollout-patch")
+        self.kubectl(["rollout", "status", "deployment/" + name, "--timeout=300s"], label="native-refresh-rollout-ready")
+        after = self.native_refresh_readback(expected, installed=True)
+        # Compare all original values after removing only our exact owned delta.
+        normalized, original = (json.loads(json.dumps(value)) for value in (after, before))
+        native_config = normalized["environment_sources"]["adp-gitlab-runtime"]
+        require(native_config["metadata"]["uid"] == current["metadata"]["uid"] and native_config["data"][NATIVE_READERS_KEY] == expected[NATIVE_READERS_KEY],
+                "Native credential runtime changed during rollout")
+        for value in (native_config, original["environment_sources"]["adp-gitlab-runtime"]):
+            for key in ("resourceVersion", "managedFields"):
+                value["metadata"].pop(key, None)
+        if NATIVE_READERS_KEY not in current["data"]:
+            native_config["data"].pop(NATIVE_READERS_KEY)
+        normalized["deployments"][name]["spec"]["template"]["metadata"]["annotations"] = annotations
+        normalized["deployments"][name]["spec"]["template"]["spec"]["containers"][0]["image"] = before["deployments"][name]["spec"]["template"]["spec"]["containers"][0]["image"]
+        require(normalized == original, "Existing environment, Product intent or worker state changed during native credential refresh")
+        self.native_refresh_state()
+        self.receipt["native_credentials_refreshed"] = True
+        self.record("native-credentials-refresh", {"status": "passed", "configmap_uid": current["metadata"]["uid"],
+                    "deployment_uid": home["metadata"]["uid"], "image": selected["image"], "iam_changes": False, "terraform_apply": False,
+                    "output_only_delta": selected["output_only_delta"], "existing_product_intents_preserved": True,
+                    "worker_state_preserved": True, "gitlab_api_calls": 0, "agent_triggers": 0})
+
     def runtime_intents(self):
         # Only intent fields are compared. Reconciliation is expected to update
         # health/status and to add defaults for Products that had no settings.
@@ -789,7 +1026,14 @@ asyncio.run(main())
                     self.verify_retained_states()
                 if getattr(self.args, "prepare_credentials", False):
                     self.plan_credential_preparation()
-                if getattr(self.args, "activate_runtime", False):
+                if getattr(self.args, "refresh_native_credentials", False):
+                    self.plan_native_credentials_refresh()
+                    if self.args.plan_only:
+                        self.receipt["status"] = "planned"
+                    else:
+                        self.apply_native_credentials_refresh()
+                        self.receipt["status"] = "complete"
+                elif getattr(self.args, "activate_runtime", False):
                     self.plan_runtime_activation()
                     if self.args.plan_only:
                         self.receipt["status"] = "planned"
@@ -825,6 +1069,7 @@ def main(argv=None):
     imports.add_argument("--iam-import-manifest", help="Import only the exact reviewed policy subset in this private manifest")
     parser.add_argument("--require-no-iam-changes", action="store_true", help="Refuse apply unless all four role policies are unchanged")
     parser.add_argument("--prepare-credentials", action="store_true", help="Configure only owner-requested bot preparation; requires unchanged IAM and matching gateway source")
+    parser.add_argument("--refresh-native-credentials", action="store_true", help="Refresh enrolled native credential readers and reconciler to the verified Gateway image without worker reactivation or infrastructure changes")
     parser.add_argument("--activate-runtime", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--worker-installation-directory", help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
@@ -844,9 +1089,12 @@ def main(argv=None):
         require(not args.prepare_credentials or not importing, "Import IAM prerequisites in a separate reviewed stage before credential preparation")
         require(not args.activate_runtime or (args.worker_installation_directory and not args.prepare_credentials and not importing and not args.dry_run),
                 "Runtime activation requires the completed canonical worker installation and separate infrastructure preparation")
-        if args.prepare_credentials:
+        require(not args.refresh_native_credentials or not (
+            args.prepare_credentials or args.activate_runtime or args.worker_installation_directory or importing or args.import_only or args.dry_run),
+            "Native credential refresh is a separate runtime-only maintenance mode; use plan-only to preview")
+        if args.prepare_credentials or args.refresh_native_credentials:
             args.require_no_iam_changes = True
-        for tool in ("aws", "terraform", "git", *(("kubectl",) if args.prepare_credentials or args.activate_runtime else ())):
+        for tool in ("aws", "terraform", "git", *(("kubectl",) if args.prepare_credentials or args.activate_runtime or args.refresh_native_credentials else ())):
             require(shutil.which(tool), f"GitLab automation requires {tool}")
         installer = AutomationInstaller(args, {})
         installer.run()

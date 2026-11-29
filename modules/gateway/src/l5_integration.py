@@ -21,6 +21,7 @@ from l5_services.adapters.well_architected.binding import ProfileBindingProvider
 from l5_services.admission import reconcile_and_dispatch, retry_and_dispatch, submit_and_dispatch
 from l5_services.api.bindings import BindingStore, view_binding
 from l5_services.api.configuration import ConfigurationStore, view
+from l5_services.api.devops_operational_reviews import create_operational_review_router
 from l5_services.api.router import create_router
 from l5_services.configuration_population import authorized_connection_refs, configuration_options
 from l5_services.configuration_readiness import assess_readiness, effective_monitoring, execution_input_gaps, transform_capability_readiness
@@ -66,6 +67,7 @@ from src.budget.utils import get_period_start_end
 from src.internal.sts_assume_service import assume_role
 from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_request
 from src.l5_devops_alarms import create_router as create_devops_alarm_router
+from src.l5_devops_gitlab_setup import create_router as create_devops_gitlab_router
 from src.l5_queue_registry import publisher as service_publisher
 from src.l5_readiness import profile_input_gaps, project_readiness
 from src.l5_security_branch import create_router as create_security_branch_router
@@ -383,6 +385,13 @@ class GatewayConfigurationBackend:
                 "message": "Install the scoped DevOps prevention provider before reading or changing the native schedule.",
             },
         )
+
+    async def devops_operational_reviews(self, action, *args):
+        from src.l5_devops_operational_reviews import OperationalReviewService
+
+        if action not in {"list", "create", "reconcile_definition", "schedule", "reconcile_run"}:
+            raise HTTPException(404, detail={"code": "not_found"})
+        return await getattr(OperationalReviewService(self), action)(*args)
 
     async def prevention_status(self, product_id, project_id, binding_id):
         version, receipt, selection, credential = await self._prevention_target(product_id, project_id, binding_id)
@@ -2009,7 +2018,7 @@ class GatewayConfigurationBackend:
             None,
         )
 
-    def budget_guard(self, service_id):
+    def budget_guard(self, service_id, run_input=None):
         if service_id == "transform":
             from src.budget.transform_budget import require_transform_budget
 
@@ -2018,6 +2027,17 @@ class GatewayConfigurationBackend:
             from src.budget.well_architected_budget import require_well_architected_budget
 
             return require_well_architected_budget
+        if (
+            service_id == "devops"
+            and isinstance(run_input, dict)
+            and run_input.get("capability") == "release_readiness"
+            and isinstance(run_input.get("devops_input"), dict)
+            and run_input["devops_input"].get("kind") == "release_readiness"
+            and isinstance(run_input["devops_input"].get("code_review"), dict)
+        ):
+            from src.budget.devops_budget import require_devops_budget
+
+            return require_devops_budget
         return self._require_devops_budget
 
     async def _require_devops_budget(self, session, limits, scope, now, replay):
@@ -2187,7 +2207,7 @@ class GatewayConfigurationBackend:
             run_input,
             verified,
             idempotency_key,
-            budget_guard=self.budget_guard(service_id),
+            budget_guard=self.budget_guard(service_id, run_input),
             verification_reader=reader,
             **({"admission_guard": self.final_security_admission} if service_id == "security" else {}),
             **({"replay_only": True} if replay_only else {}),
@@ -2672,7 +2692,7 @@ class GatewayConfigurationBackend:
             run_id,
             reason,
             idempotency_key,
-            budget_guard=self.budget_guard(service_id),
+            budget_guard=self.budget_guard(service_id, original.input),
             verification_reader=self.admission_reader(verified, original.input),
             **({"admission_guard": self.final_security_admission} if service_id == "security" else {}),
         )
@@ -3528,6 +3548,8 @@ router.include_router(create_setup_continuation_router(backend))
 router.include_router(create_setup_autofill_router(backend))
 
 router.include_router(create_devops_alarm_router(backend))
+router.include_router(create_devops_gitlab_router(backend))
+router.include_router(create_operational_review_router(backend), prefix="/v1/products/{product_id}/projects/{project_id}/services/{service_id}")
 
 router.include_router(devops_budget_router)
 router.include_router(create_source_preflight_router(backend))

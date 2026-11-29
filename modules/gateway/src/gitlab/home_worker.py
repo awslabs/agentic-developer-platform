@@ -76,7 +76,10 @@ async def reconcile_product(db, admin, product, url, developer_bindings=(), auto
             if bot.project_id in bots:
                 raise ProvisioningError("registered_product_conflict")
             bots[bot.project_id] = {"user_id": bot.agent_user_id, "repo": bot.repo}
-    await admin.project_boundaries(group["id"], bots)
+    from src.gitlab.integration_credentials import prepare_integrations
+
+    integration_bots = await prepare_integrations(db, admin, product, home, store=automation.store if automation else None)
+    await admin.project_boundaries(group["id"], bots, integration_bots)
     native = {}
     for uid, identity in desired.items():
         native[uid] = await admin.user(identity)

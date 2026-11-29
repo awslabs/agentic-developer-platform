@@ -1,6 +1,6 @@
 # Release readiness: Code Change Risk Analysis
 
-Capability guide rechecked against AWS on 2026-11-23. The pinned sample below
+Capability guide rechecked against AWS on 2026-11-29. The pinned sample below
 establishes only the particular API behavior described, not all console fields.
 
 AWS renamed release readiness code review to **Code Change Risk Analysis**.
@@ -66,16 +66,12 @@ filters instead use regular expressions. Keep those two matching rules separate.
 Read the actual base-side file before explaining effective depth. If ADP has
 not collected it, identify the missing repository read instead of assuming it.
 
-For verification testing, inspect evidenced build/test commands and dependencies
-from the repository. AWS builds and tests in its own managed environment. A
-customer-hosted target URL and standalone test profile are not prerequisites
-for this mode. When private dependencies require VPC access, select/create a
-Release Management environment containing a private connection and runtime
-role, then associate it with this repository. The role must trust AWS DevOps
-Agent and have `AIDevOpsReleaseManagementVPCPolicy`, per [AWS's procedure][reviews].
-Network scope comes from the actual private connection and routing. AWS may
-fetch repositories referenced by README/AGENTS.md; do not treat those links as
-permission for this ADP Task to access additional sources.
+Inspect repository build/test commands and dependencies. AWS runs verification
+in its managed environment, without a customer target URL or standalone profile.
+Private dependencies may need an associated Release Management environment with
+private connection and a role trusting DevOps Agent with
+`AIDevOpsReleaseManagementVPCPolicy` ([procedure][reviews]). Use actual routing;
+README/AGENTS.md links do not authorize this Task to access additional sources.
 
 ## Native API and completion evidence
 
@@ -116,13 +112,24 @@ reviews used `aws-devops-agent/release-readiness-review`. A green status alone
 does not prove a complete review: AWS says failed, canceled and timed-out reviews
 can pass the status with a manual-review comment. Read the task and full report.
 
-## Map into today's ADP setup contract
+## ADP merge-request review
 
-For a capability card, separate the source change from review policy. Repository,
-AWS environment and Agent Space belong to common setup; the requested change,
-automatic-review filters, review depth, verification-testing switch and optional
-private build environment belong to this capability. Build/test commands are
-repository evidence for AWS verification, not guessed mandatory API fields.
+Typed `code_review` selects an open MR with exact base/head and depth. ADP checks
+the target branch's policy, native association and verification switch; candidate
+deployment is unnecessary. Preserve sibling investigation/alarm selections.
+
+[GitLabDetails][gitlab-api] accepts only an HTTPS origin. A relative-path portal
+requires its verified root integration endpoint; never strip the path or invent
+a host. Use the dedicated Product repository credential, not user OAuth or the
+ADP developer token. Reconcile uncertain registration/association through the
+original journal; never repeat creates.
+
+Retain native task/execution, report, comparison, policy and findings. The sample
+does not define consumed-source or executed-test evidence. Until qualified,
+report partial/unverified coverage, even on `Standard Deployment` or green
+commit status. Keep risky and fixed-head reviews as separate runs of the same MR.
+
+## Map into today's ADP setup contract
 
 Populate `branch`, `head_revision`, evidenced `base_revision`, selected `pipeline`
 and evidenced `deployment_target`. Keep mode, depth, native association and
@@ -138,3 +145,5 @@ qualification; it is not a field for the user to fill or an AWS subscription gat
 [gitlab]: https://docs.aws.amazon.com/devopsagent/latest/userguide/connecting-to-cicd-pipelines-connecting-gitlab.html
 [create]: https://docs.aws.amazon.com/devopsagent/latest/APIReference/API_CreateBacklogTask.html
 [sample]: https://github.com/aws-samples/aws-transform-custom-samples/blob/e96bc8bf01ad3ab08c0aa6a007dad9ec662fad65/client-side-skills/devops-agent-release-readiness-code-review/scripts/run_release_readiness_review.sh
+
+[gitlab-api]: https://docs.aws.amazon.com/devopsagent/latest/APIReference/API_GitLabDetails.html

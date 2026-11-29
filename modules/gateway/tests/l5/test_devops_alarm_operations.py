@@ -189,6 +189,45 @@ async def test_stale_configuration_and_foreign_metrics_never_create_alarm(select
     f.native.put_metric_alarm.assert_not_called()
 
 
+async def test_mixed_capabilities_use_only_investigation_workload_for_alarm_creation_discovery_and_activation(selected_alarm, monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from src import l5_devops_alarms as alarms
+
+    f = selected_alarm
+    release = {"kind": "manual", "capability": "release_readiness", "binding_id": "other", "source_refs": [{"record_id": "repository"}]}
+    f.version.settings = {**f.version.settings, "devops": {"trigger_policies": [release, f.manual]}}
+    await f.backend.db.commit()
+    created = await call(f)
+    assert created["state"] == "succeeded"
+    f.native.put_metric_alarm.assert_called_once()
+    assert f.native.put_metric_alarm.call_args.kwargs["Dimensions"] == [{"Name": "FunctionName", "Value": "checkout"}]
+
+    monkeypatch.setattr(alarms, "DevopsService", lambda backend: f.service)
+    read = AsyncMock(return_value=[{"alarm_arn": created["alarm_arn"], "alarm_revision": created["alarm_revision"]}])
+    monkeypatch.setattr(alarms, "read_alarms", read)
+    monkeypatch.setattr(alarms, "receiver_health", AsyncMock(return_value={"state": "ready"}))
+    app = FastAPI()
+    app.include_router(alarms.create_router(lambda: f.backend))
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        response = await client.get("/v1/products/product/projects/project/services/devops/bindings/binding/alarms")
+    assert response.status_code == 200, response.text
+    assert read.call_args.args[2] == f.manual["resource_refs"][0]["record_id"]
+
+    source = {"source_id": "owned", "alarm_arn": created["alarm_arn"], "alarm_revision": created["alarm_revision"]}
+    settings = {**f.version.settings, "devops": {**f.version.settings["devops"], "incident_sources": [source]}}
+    await alarms.verify_alarm_activation(f.backend, await f.service.binding(), settings, SimpleNamespace(settings=settings))
+    assert read.call_args.args[2] == f.manual["resource_refs"][0]["record_id"]
+
+    settings["devops"]["trigger_policies"].append(deepcopy(f.manual))
+    read.reset_mock()
+    with pytest.raises(HTTPException) as error:
+        await alarms.verify_alarm_activation(f.backend, await f.service.binding(), settings, SimpleNamespace(settings=settings))
+    assert error.value.detail["code"] == "alarm_workload_ambiguous"
+    read.assert_not_awaited()
+
+
 @pytest.mark.parametrize("state", ["missing", "disabled", "manual", "paused"])
 async def test_alarm_test_requires_enabled_unpaused_native_trigger(selected_alarm, state):
     f = selected_alarm

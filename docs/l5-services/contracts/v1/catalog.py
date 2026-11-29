@@ -230,6 +230,15 @@ def schemas():
     definitions["DevopsRemediationCI"] = obj({"head_revision": patterned_text("^[a-f0-9]{40}$", 40),
         "state": enum("pending", "passed", "blocked"), "reason_codes": array(text(128), 32),
         "observed_at": {"type": "string", "format": "date-time"}}, optional=("observed_at",))
+    definitions["DevopsCodeReviewSettings"] = obj({
+        "repository_ref": ref("RecordRef"), "provider": enum("github", "gitlab"),
+        "registration_id": text(255), "association_id": text(255), "native_endpoint": text(2048),
+        "automatic_review": {"const": False}, "verification_testing": {"type": "boolean"},
+        "review_depth": enum("static-analysis", "verification-testing"),
+    }, optional=("automatic_review",))
+    definitions["DevopsOperationalReviewSettings"] = obj({
+        "mode": {"const": "read_only"}, "schedule_mode": {"const": "bounded_once"},
+    })
     definitions["DevopsSettings"] = obj({"hosting_connection_ref": ref("RecordRef"), "region": text(64),
                                            "space_mode": enum("create", "adopt"), "existing_space_id": ref("Id"),
                                            "accounts": array(ref("DevopsAccount")), "integrations": array(ref("DevopsIntegration")),
@@ -238,10 +247,12 @@ def schemas():
                                            "trigger_policies": array(ref("DevopsTriggerPolicy"), 20),
                                            "incident_sources": array(ref("DevopsIncidentSource")),
                                            "remediation": ref("DevopsRemediationSettings"),
+                                           "code_review": ref("DevopsCodeReviewSettings"),
+                                           "operational_review": ref("DevopsOperationalReviewSettings"),
                                            "paused": {"type": "boolean"},
                                            "prevention_enabled": {"type": "boolean"}, "prevention_policy": ref("DevopsPreventionPolicy"),
                                            "retention_days": {"type": "integer", "minimum": 1, "maximum": 3650},
-                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id", "incident_sources", "paused", "prevention_policy", "remediation"))
+                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id", "incident_sources", "paused", "prevention_policy", "remediation", "code_review", "operational_review"))
     definitions["DevopsSettings"]["allOf"] = [
         {"if": {"properties": {"space_mode": {"const": "adopt"}}},
          "then": {"required": ["existing_space_id"]}, "else": {"not": {"required": ["existing_space_id"]}}},
@@ -392,10 +403,13 @@ def schemas():
     definitions["DevopsInvestigationInput"] = obj({"kind": {"const": "investigation"},
                                                     "resource_refs": {**array(ref("RecordRef")), "minItems": 1},
                                                     "telemetry_refs": array(ref("RecordRef")), "question": text(4000)})
+    definitions["DevopsCodeReviewRequest"] = obj({"change_number": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+                                                  "review_depth": enum("static-analysis", "verification-testing")})
     definitions["DevopsReadinessInput"] = obj({"kind": {"const": "release_readiness"},
                                                 "repository_ref": ref("RecordRef"), "base_revision": ref("Revision"),
-                                                "head_revision": ref("Revision"), "eligibility_ref": ref("RecordRef")},
-                                               optional=("eligibility_ref",))
+                                                "head_revision": ref("Revision"), "eligibility_ref": ref("RecordRef"),
+                                                "code_review": ref("DevopsCodeReviewRequest")},
+                                               optional=("eligibility_ref", "code_review"))
     definitions["DevopsVerificationInput"] = obj({"kind": {"const": "release_verification"},
                                                    "source_ref": ref("RecordRef"), "deployment_ref": ref("RecordRef"),
                                                    "target_ref": ref("RecordRef"), "credential_ref": ref("RecordRef"),
@@ -584,7 +598,7 @@ def schemas():
     definitions["Manifest"]["required"].append("source_snapshot_ids")
     definitions["Reason"] = obj({"reason": text(1000)})
     definitions["Finding"] = obj({"finding_id": ref("Id"), "native_id": ref("Id"), "native_job_ref": ref("RecordRef"), "kind": enum("candidate_threat", "static_finding"), "claim": text(10000), "provider_severity": text(64), "validation": enum("candidate", "supported", "contradicted", "unverified"), "source_refs": array(ref("RecordRef")), "evidence": array(ref("ArtifactRef")), "locations": array(text(1024)), "assumptions": array(text(2000)), "mitigations": array(text(2000))})
-    definitions["Finding"]["properties"]["kind"] = enum("candidate_threat", "static_finding", "operational_finding")
+    definitions["Finding"]["properties"]["kind"] = enum("candidate_threat", "static_finding", "operational_finding", "code_change_risk")
     definitions["Finding"]["properties"]["devops"] = obj({
         "record_id": ref("Id"), "observed_at": ref("Instant"), "description": text(10000),
         "resolution_reason": text(10000), "resolution": text(128), "finding_type": text(128),

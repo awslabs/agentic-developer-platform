@@ -21,8 +21,8 @@ const explain = (error: unknown) => {
 };
 interface Props { productId: string; projectId: string; tenantId: string }
 
-export default function DevOpsReleaseSetup(props: Props) {
-  return <>{(['release_readiness', 'release_verification'] as ReleaseCapability[]).map(capability =>
+export default function DevOpsReleaseSetup({ capabilities = ['release_readiness', 'release_verification'], ...props }: Props & { capabilities?: ReleaseCapability[] }) {
+  return <>{capabilities.map(capability =>
     <DevOpsCapabilityCard key={capability} capability={capability} status="Setup only">
       <ReleaseForm key={`${props.tenantId}:${props.productId}:${props.projectId}:${capability}`} {...props} capability={capability} compact />
     </DevOpsCapabilityCard>)}</>;

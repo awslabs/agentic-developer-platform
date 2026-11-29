@@ -177,6 +177,7 @@ UNIT_MODULES = [
     "src.gitlab.home_routes",
     "src.gitlab.repository_routes",
     "src.gitlab.automation_routes",
+    "src.gitlab.integration_routes",
     "src.products.evaluation_cleanup_routes",
     "src.products.runtime_proof_routes",
     "src.catalog.routes",

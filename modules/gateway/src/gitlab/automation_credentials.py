@@ -69,13 +69,32 @@ class CredentialStore:
         if await self.read(secret_id) != value:
             raise ProvisioningError("credential_storage_not_verified")
 
-    async def container(self, project_id, product):
+    async def container(self, project_id, product, *, integration=False):
         access = credential_access()
         if access is None:
             raise ProvisioningError("credential_readers_not_configured")
         writer, readers = access
         name = f"adp/{environment()}/gitlab-automation/project-{project_id}"
         tags = {"Module": "gitlab", "Purpose": "product-automation", "ProductId": product.id, "TenantId": product.tenant_id}
+        if integration:
+            # A provider credential is separate from the Developer's token and
+            # is unavailable to the automation engine. Canonical deployment
+            # declares the reader pair; callers cannot choose arbitrary roles.
+            try:
+                selected = json.loads(os.environ["ADP_GITLAB_NATIVE_CREDENTIAL_READERS"])
+                if (
+                    not isinstance(selected, list)
+                    or len(selected) != 2
+                    or len(set(selected)) != 2
+                    or writer not in selected
+                    or not set(selected) <= set(readers)
+                ):
+                    raise ValueError()
+                readers = sorted(selected)
+            except (KeyError, TypeError, ValueError):
+                raise ProvisioningError("native_credential_readers_not_configured") from None
+            name += "-aws-devops-code-review"
+            tags["Integration"] = "aws-devops-code-review"
         try:
             info = await self.call("describe_secret", SecretId=name)
         except ClientError as error:
@@ -176,7 +195,10 @@ async def repository_credential(admin, store, product, project, existing_binding
                 raise ProvisioningError("developer_bot_identity_not_verified")
         # Repair a disabled/re-enabled bot's project membership before testing its
         # credential. Human membership continues to inherit solely from the home.
-        await admin.memberships("projects", project_id, {record["user_id"]: 30})
+        # The home reconciler enforces the complete project boundary after all
+        # independently owned bots are prepared. Refreshing this bot must not
+        # retire a separately authorized provider integration in the meantime.
+        await admin.project_member(project_id, record["user_id"], 30)
     token_info = None
     if record and record.get("token_id"):
         token_info = await admin.request("GET", f"personal_access_tokens/{record['token_id']}", missing=True)

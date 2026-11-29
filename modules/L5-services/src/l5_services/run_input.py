@@ -306,6 +306,13 @@ class DevOpsVerificationInput(HistoricalDevOpsVerificationInput):
         return self
 
 
+class CodeReviewRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    change_number: Annotated[int, Field(ge=1, le=2147483647)]
+    review_depth: Literal["static-analysis", "verification-testing"]
+
+
 class ReleaseReadinessOptions(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -314,6 +321,7 @@ class ReleaseReadinessOptions(BaseModel):
     base_revision: Revision
     head_revision: Revision
     eligibility_ref: RecordRef | None = None
+    code_review: CodeReviewRequest | None = None
 
     @field_validator("base_revision", "head_revision")
     @classmethod

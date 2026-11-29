@@ -45,7 +45,10 @@ def factory():
     adapter = DevopsOperations()
 
     async def authorize(run, claim, operation):
-        adapter.selected(run)
+        if not (operation == "operational_review" and claim.kind == "operational_review"
+                and run.service_id == "devops" and run.input.get("capability") == "prevention"
+                and run.admission.get("causal_origin") == "operational_review"):
+            adapter.selected(run)
         if operation == "materialize" and run.input.get("sources"):
             await runtime_support.verify_source_receipts(run, claim, sources, "devops")
             return None

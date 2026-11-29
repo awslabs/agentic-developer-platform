@@ -27,6 +27,15 @@ def release_association_matches(association, repository, space_id, association_i
 
 
 def source_eligible(options, eligibility, space_ref):
+    if options.get("code_review") is not None:
+        from l5_services.devops.code_risk import validate_selection
+
+        association = eligibility.get("native_association") or {}
+        return (eligibility.get("source_indexing") == INDEXING_UNAVAILABLE
+                and eligibility.get("source_indexed") is None and eligibility.get("indexed_revisions") == []
+                and association.get("agentSpaceId") == space_ref.get("record_id")
+                and association.get("associationId") == eligibility.get("association_id")
+                and validate_selection(eligibility.get("code_review"), options, association))
     if "source_indexing" in eligibility:
         return (eligibility["source_indexing"] == INDEXING_UNAVAILABLE
                 and eligibility.get("source_indexed") is None
@@ -80,8 +89,9 @@ def release_eligible(options, eligibility, scope, connection_ref, space_ref):
             or space_ref.get("tenant_id") != scope.get("tenant_id")
             or space_ref.get("project_id") != scope.get("project_id")
             or space_ref.get("source_connection_id") != connection_ref.get("source_connection_id")
-            or deployment.get("revision") != options.get("head_revision")
-            or not isinstance(deployment.get("target"), str) or not deployment["target"]):
+            or options.get("code_review") is None and (
+                deployment.get("revision") != options.get("head_revision")
+                or not isinstance(deployment.get("target"), str) or not deployment["target"])):
         return False
     return all(isinstance(eligibility.get(key), str) and eligibility[key]
                for key in ("association_id", "reference_id", "reference_url"))
