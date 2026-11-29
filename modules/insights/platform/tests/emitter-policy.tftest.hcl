@@ -204,12 +204,12 @@ run "each_project_has_an_independent_controller" {
       for key, cell in { primary = "cell-a", "11111111-1111-4111-8111-111111111111" = "11111111-1111-4111-8111-111111111111" } :
       kubernetes_cron_job_v1.continuous[key].spec[0].concurrency_policy == "Forbid" &&
       one([for env in kubernetes_cron_job_v1.continuous[key].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].env : env.value if env.name == "INSIGHTS_CELL_ID"]) == cell
-    ]) && kubernetes_cron_job_v1.continuous["primary"].metadata[0].name == "insights-continuous" &&
-      kubernetes_cron_job_v1.continuous["11111111-1111-4111-8111-111111111111"].metadata[0].name == "insights-cell-11111111-1111-4111-8111-111111111111")
+      ]) && kubernetes_cron_job_v1.continuous["primary"].metadata[0].name == "insights-continuous" &&
+    kubernetes_cron_job_v1.continuous["11111111-1111-4111-8111-111111111111"].metadata[0].name == "insights-cell-11111111-1111-4111-8111-111111111111")
     error_message = "Each selected project must have an independent schedule and its own cell identity."
   }
   assert {
-    condition = alltrue([for job in kubernetes_cron_job_v1.continuous : length(job.metadata[0].name) <= 52])
+    condition     = alltrue([for job in kubernetes_cron_job_v1.continuous : length(job.metadata[0].name) <= 52])
     error_message = "CronJob names must fit Kubernetes limits for full-length cell IDs."
   }
 }
