@@ -153,8 +153,8 @@ inert when the full installer later activates ordinary Product automation:
 an explicit credential-only Product request is preserved.
 
 For an already enrolled runtime that needs the native AWS DevOps credential
-reader configuration, use the separate maintenance mode after deploying the
-matching committed gateway and reconciler source:
+reader configuration or reconciler source update, use the separate maintenance
+mode after deploying the matching committed Gateway source:
 
 ```bash
 python3 modules/source-control/gitlab/scripts/deploy-gitlab-automation.py \
@@ -175,8 +175,12 @@ plan/apply with `--require-no-iam-changes` against the same original backend,
 then generate a new maintenance preview. Do not replay an older plan.
 
 The maintenance action adds only that missing key to the original
-`adp-gitlab-runtime` ConfigMap and rolls only `gitlab-home-reconciler`, using
-Kubernetes UID/resourceVersion checks and a deterministic rollout annotation.
+`adp-gitlab-runtime` ConfigMap and rolls only `gitlab-home-reconciler` to the
+immutable image read from the deployed, source-verified Gateway. Gateway updates
+intentionally do not roll this reconciler. This mode verifies the old reconciler's
+health and original role before changing its image, and verifies matching source
+in both runtimes after rollout. There is no caller-supplied image override.
+It uses Kubernetes UID/resourceVersion checks and a deterministic rollout annotation.
 It refuses different readers, shadowing environment sources, uncommitted or
 unhealthy source, and changed ownership. Runtime readback confirms the exact
 reader pair, existing automation configuration, Product intent and worker pauses.

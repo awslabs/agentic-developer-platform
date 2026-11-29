@@ -46,6 +46,7 @@ class Refresh(PreparationRuntime):
         self.receipt["gitlab-automation_state"] = {"key": "test/modules/gitlab-automation/terraform.tfstate", "sha256": hashlib.sha256(self.state_bytes).hexdigest()}
         self.write_plan()
         self.patch_race = None
+        self.source_mismatch_images = set()
 
     def write_plan(self, document=None):
         (self.work / "gitlab-automation.plan.json").write_text(json.dumps(document or plan(["no-op"])))
@@ -74,7 +75,8 @@ class Refresh(PreparationRuntime):
         if label == "activation-product-intents":
             return json.dumps(self.intents)
         if label == "native-refresh-source":
-            if not self.source_valid:
+            deployment = self.home if args[1] == "deployment/gitlab-home-reconciler" else self.gateway
+            if not self.source_valid or deployment["spec"]["template"]["spec"]["containers"][0]["image"] in self.source_mismatch_images:
                 raise module.gitlab.InstallError("matching source unavailable")
             return ""
         if label == "native-refresh-environment":
@@ -97,7 +99,7 @@ class Refresh(PreparationRuntime):
                 if patch["op"] == "test":
                     module.require(target[key] == patch["value"], "Kubernetes CAS rejected concurrent change")
                 else:
-                    assert patch["op"] == "add"
+                    assert patch["op"] in {"add", "replace"}
                     target[key] = patch["value"]
             changed["metadata"]["resourceVersion"] = str(int(document["metadata"]["resourceVersion"]) + 1)
             document.clear()
@@ -284,3 +286,65 @@ def test_owner_metadata_race_during_rollout_is_reported_without_rollback(tmp_pat
 def test_maintenance_cli_rejects_other_installation_modes_before_discovery(tmp_path, monkeypatch, flags):
     monkeypatch.setattr(module, "AutomationInstaller", lambda *_: pytest.fail("Conflicting mode must fail before discovery"))
     assert module.main(["--account", ACCOUNT, "--work-dir", str(tmp_path), "--refresh-native-credentials", *flags]) == 1
+
+
+def old_reconciler(runtime):
+    old = runtime.image[:-64] + "b" * 64
+    runtime.home["spec"]["template"]["spec"]["containers"][0]["image"] = old
+    runtime.source_mismatch_images.add(old)
+    return old
+
+
+def test_owned_healthy_old_reconciler_follows_only_source_verified_gateway(tmp_path):
+    runtime = Refresh(tmp_path)
+    old = old_reconciler(runtime)
+    original = copy.deepcopy(runtime.home["spec"])
+    runtime.plan_native_credentials_refresh()
+    source_reads = [args[1] for args, label in runtime.native_calls if label == "native-refresh-source"]
+    assert source_reads == ["deployment/bedrockgateway"]
+    assert runtime.native_refresh["image"] == runtime.image and runtime.native_refresh["image"] != old
+    runtime.apply_native_credentials_refresh()
+    expected = copy.deepcopy(original)
+    expected["template"]["spec"]["containers"][0]["image"] = runtime.image
+    expected["template"]["metadata"]["annotations"][module.NATIVE_READERS_MARKER] = runtime.native_refresh["marker"]
+    assert runtime.home["spec"] == expected
+    assert any(args[1] == "deployment/gitlab-home-reconciler" and label == "native-refresh-source" for args, label in runtime.native_calls)
+    patches = mutations(runtime)
+    assert len(patches) == 2
+    assert any(item["op"] == "replace" and item["path"] == "/spec/template/spec/containers/0/image"
+               and item["value"] == runtime.image for item in json.loads(patches[1][-1]))
+
+
+@pytest.mark.parametrize("when", ["preview", "after_config"])
+def test_gateway_source_race_does_not_roll_reconciler_to_an_unreviewed_image(tmp_path, when):
+    runtime = Refresh(tmp_path)
+    old = old_reconciler(runtime)
+    runtime.plan_native_credentials_refresh()
+    def gateway_change():
+        runtime.gateway["spec"]["template"]["spec"]["containers"][0]["image"] = runtime.image[:-64] + "c" * 64
+    if when == "preview":
+        gateway_change()
+    else:
+        runtime.patch_race = gateway_change
+    with pytest.raises(module.gitlab.InstallError, match="changed"):
+        runtime.apply_native_credentials_refresh()
+    assert runtime.home["spec"]["template"]["spec"]["containers"][0]["image"] == old
+    assert not any(row[1:3] == ["deployment", "gitlab-home-reconciler"] for row in mutations(runtime))
+
+
+@pytest.mark.parametrize("already_written", ["config", "image", "config_and_image"])
+def test_partial_image_and_config_refresh_converges_from_fresh_observation(tmp_path, already_written):
+    runtime = Refresh(tmp_path)
+    if already_written == "config":
+        old_reconciler(runtime)
+    if "config" in already_written:
+        runtime.configs["adp-gitlab-runtime"]["data"][module.NATIVE_READERS_KEY] = runtime.expected[module.NATIVE_READERS_KEY]
+    runtime.plan_native_credentials_refresh()
+    runtime.apply_native_credentials_refresh()
+    assert runtime.home["spec"]["template"]["spec"]["containers"][0]["image"] == runtime.image
+    assert runtime.environment[module.NATIVE_READERS_KEY] == runtime.expected[module.NATIVE_READERS_KEY]
+    assert len(mutations(runtime)) == (2 if already_written == "image" else 1)
+    count = len(mutations(runtime))
+    runtime.plan_native_credentials_refresh()
+    runtime.apply_native_credentials_refresh()
+    assert len(mutations(runtime)) == count

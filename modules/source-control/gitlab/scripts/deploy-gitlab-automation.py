@@ -6,7 +6,8 @@ The full installer consumes the generated gateway/webhook inputs, completes
 protected workers, then invokes the internal runtime activation stage. This
 helper never changes worker authority/admission or starts a flow or agent.
 An enrolled runtime can refresh native credential readers without infrastructure
-apply, worker reinstallation or an explicit provider reconciliation pass.
+apply, worker reinstallation or an explicit provider reconciliation pass. Its
+reconciler follows the verified deployed Gateway image during this maintenance.
 """
 from __future__ import annotations
 
@@ -680,9 +681,14 @@ for name,value in json.loads(sys.argv[1]).items():
                         require(NATIVE_READERS_KEY not in values, "Another environment source shadows native credential readers")
                         require(all(key not in values or values[key] == item for key, item in expected.items()),
                                 "Another environment source changes existing automation configuration")
-            self.kubectl(["exec", "deployment/" + name, "--", "python", "-c", check_source, json.dumps(hashes)], label="native-refresh-source")
+            # The ordinary Gateway rollout intentionally excludes this worker.
+            # Before maintenance, its owned healthy deployment may still use the
+            # previous release. The target always comes from the verified live
+            # Gateway; both runtimes must match it after the fenced rollout.
+            if name == "bedrockgateway" or installed or containers[0]["image"] == deployments["bedrockgateway"]["spec"]["template"]["spec"]["containers"][0]["image"]:
+                self.kubectl(["exec", "deployment/" + name, "--", "python", "-c", check_source, json.dumps(hashes)], label="native-refresh-source")
             deployments[name] = {"uid": meta["uid"], "spec": {k: v for k, v in spec.items() if name != "bedrockgateway" or k != "replicas"}}
-        require(deployments["bedrockgateway"]["spec"]["template"]["spec"]["containers"][0]["image"]
+        require(not installed or deployments["bedrockgateway"]["spec"]["template"]["spec"]["containers"][0]["image"]
                 == deployments["gitlab-home-reconciler"]["spec"]["template"]["spec"]["containers"][0]["image"],
                 "Gateway and reconciler must run the same verified source image")
         runtime = inputs["adp-gitlab-runtime"]
@@ -733,11 +739,13 @@ assert os.getenv('ADP_GITLAB_NATIVE_CREDENTIAL_READERS') in permitted_native, 'U
         self.command(["aws", "eks", "update-kubeconfig", "--name", cluster, "--region", self.args.region,
                       "--kubeconfig", self.work / "kubeconfig"], label="native-refresh-kubeconfig")
         observed = self.native_refresh_readback(expected)
-        self.native_refresh = {"before": observed, "expected": expected, "output_only_delta": output_delta,
-                               "marker": hashlib.sha256(json.dumps([self.existing["lineage"], expected[NATIVE_READERS_KEY]]).encode()).hexdigest()}
+        image = observed["deployments"]["bedrockgateway"]["spec"]["template"]["spec"]["containers"][0]["image"]
+        self.native_refresh = {"before": observed, "expected": expected, "output_only_delta": output_delta, "image": image,
+                               "marker": hashlib.sha256(json.dumps([self.existing["lineage"], expected[NATIVE_READERS_KEY], image]).encode()).hexdigest()}
         private_json(self.work / "native-credentials-refresh-preview.json", self.native_refresh)
         self.record("native-credentials-refresh-plan", {"status": "planned", "managed_resource_changes": 0,
                     "output_only_delta": output_delta, "terraform_apply": False, "iam_changes": False,
+                    "target_image_from_verified_gateway": image,
                     "preview": str(self.work / "native-credentials-refresh-preview.json")})
 
     def apply_native_credentials_refresh(self):
@@ -754,14 +762,21 @@ assert os.getenv('ADP_GITLAB_NATIVE_CREDENTIAL_READERS') in permitted_native, 'U
             self.record("native-credentials-refresh-config", {"status": "applying", "write_attempted": True})
             self.kubectl(["patch", "configmap", "adp-gitlab-runtime", "--type=json", "-p", json.dumps(patch)], label="native-refresh-config-patch")
         name = "gitlab-home-reconciler"
+        gateway = json.loads(self.kubectl(["get", "deployment", "bedrockgateway", "-o", "json"], label="native-refresh-gateway-recheck"))
+        require(gateway["metadata"]["uid"] == before["deployments"]["bedrockgateway"]["uid"]
+                and {key: value for key, value in gateway["spec"].items() if key != "replicas"} == before["deployments"]["bedrockgateway"]["spec"],
+                "Verified Gateway changed before reconciler source rollout")
         home = json.loads(self.kubectl(["get", "deployment", name, "-o", "json"], label="native-refresh-rollout-owner"))
         require(home["metadata"]["uid"] == before["deployments"][name]["uid"] and home["spec"] == before["deployments"][name]["spec"],
                 "Reconciler changed before native credential rollout")
         annotations = home["spec"]["template"]["metadata"].get("annotations", {})
+        patch = [{"op": "test", "path": "/metadata/uid", "value": home["metadata"]["uid"]},
+                 {"op": "test", "path": "/metadata/resourceVersion", "value": home["metadata"]["resourceVersion"]}]
+        if home["spec"]["template"]["spec"]["containers"][0]["image"] != selected["image"]:
+            patch.append({"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": selected["image"]})
         if annotations.get(NATIVE_READERS_MARKER) != selected["marker"]:
-            patch = [{"op": "test", "path": "/metadata/uid", "value": home["metadata"]["uid"]},
-                     {"op": "test", "path": "/metadata/resourceVersion", "value": home["metadata"]["resourceVersion"]},
-                     {"op": "add", "path": "/spec/template/metadata/annotations", "value": {**annotations, NATIVE_READERS_MARKER: selected["marker"]}}]
+            patch.append({"op": "add", "path": "/spec/template/metadata/annotations", "value": {**annotations, NATIVE_READERS_MARKER: selected["marker"]}})
+        if len(patch) > 2:
             self.record("native-credentials-refresh-rollout", {"status": "applying", "write_attempted": True})
             self.kubectl(["patch", "deployment", name, "--type=json", "-p", json.dumps(patch)], label="native-refresh-rollout-patch")
         self.kubectl(["rollout", "status", "deployment/" + name, "--timeout=300s"], label="native-refresh-rollout-ready")
@@ -777,11 +792,12 @@ assert os.getenv('ADP_GITLAB_NATIVE_CREDENTIAL_READERS') in permitted_native, 'U
         if NATIVE_READERS_KEY not in current["data"]:
             native_config["data"].pop(NATIVE_READERS_KEY)
         normalized["deployments"][name]["spec"]["template"]["metadata"]["annotations"] = annotations
+        normalized["deployments"][name]["spec"]["template"]["spec"]["containers"][0]["image"] = before["deployments"][name]["spec"]["template"]["spec"]["containers"][0]["image"]
         require(normalized == original, "Existing environment, Product intent or worker state changed during native credential refresh")
         self.native_refresh_state()
         self.receipt["native_credentials_refreshed"] = True
         self.record("native-credentials-refresh", {"status": "passed", "configmap_uid": current["metadata"]["uid"],
-                    "deployment_uid": home["metadata"]["uid"], "iam_changes": False, "terraform_apply": False,
+                    "deployment_uid": home["metadata"]["uid"], "image": selected["image"], "iam_changes": False, "terraform_apply": False,
                     "output_only_delta": selected["output_only_delta"], "existing_product_intents_preserved": True,
                     "worker_state_preserved": True, "gitlab_api_calls": 0, "agent_triggers": 0})
 
@@ -1010,7 +1026,7 @@ def main(argv=None):
     imports.add_argument("--iam-import-manifest", help="Import only the exact reviewed policy subset in this private manifest")
     parser.add_argument("--require-no-iam-changes", action="store_true", help="Refuse apply unless all four role policies are unchanged")
     parser.add_argument("--prepare-credentials", action="store_true", help="Configure only owner-requested bot preparation; requires unchanged IAM and matching gateway source")
-    parser.add_argument("--refresh-native-credentials", action="store_true", help="Add exact native credential readers to an enrolled runtime without reactivating workers or changing infrastructure")
+    parser.add_argument("--refresh-native-credentials", action="store_true", help="Refresh enrolled native credential readers and reconciler to the verified Gateway image without worker reactivation or infrastructure changes")
     parser.add_argument("--activate-runtime", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--worker-installation-directory", help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
