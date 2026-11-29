@@ -192,6 +192,25 @@ and region. The emitted policy grants only exact-key and exact-alias KMS access;
 key creation, policy and tag changes remain operator-owned. See the live
 deployment runbook for the matching Terraform input and required readbacks.
 
+For an already enabled controller, register each additional project's existing
+collector with `scripts/bind_continuous_controller.py`, verify its selected source
+bindings and policy, then add its cell with a reviewed maintenance plan:
+
+```bash
+modules/insights/deploy.sh --infra --additional-cells '["REGISTERED_CELL_ID"]' --plan --env dev --region us-east-1
+```
+
+The list replaces the additional cells; include every additional cell to retain.
+Remove `--plan` to apply the reviewed scope. The primary cell retains its existing
+job. Each additional cell gets an independent one-minute CronJob, while source
+collection intervals and authorization remain governed by its Product policy.
+Persist the list as `ADP_INSIGHTS_ADDITIONAL_CELL_IDS` (a JSON array string) in the
+existing deployment configuration. Ordinary image and infrastructure releases
+preserve all installed cell schedules from Terraform state. This maintenance
+option cannot enable collection when it is disabled. Verify actual collection
+and admitted evidence for every added project; a created schedule alone is not
+proof of collection.
+
 PR CI runs a local QEMU software VM on ARC, using a
 checksum-pinned Alpine image and Docker 28.3.3. It requires no host Docker daemon,
 KVM device, privileged container, remote executor, or AWS operations. Only tracked

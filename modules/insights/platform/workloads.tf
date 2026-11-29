@@ -157,10 +157,18 @@ resource "kubernetes_deployment_v1" "service" {
   depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed, kubernetes_network_policy_v1.registry_https, kubernetes_manifest.continuous_https]
 }
 
+moved {
+  from = kubernetes_cron_job_v1.continuous[0]
+  to   = kubernetes_cron_job_v1.continuous["primary"]
+}
+
 resource "kubernetes_cron_job_v1" "continuous" {
-  count = var.insights_source_refresh_enabled ? 1 : 0
+  for_each = var.insights_source_refresh_enabled ? merge(
+    { primary = var.insights_cell_id },
+    { for cell in var.insights_additional_cell_ids : cell => cell }
+  ) : {}
   metadata {
-    name      = "insights-continuous"
+    name      = each.key == "primary" ? "insights-continuous" : "insights-continuous-${each.key}"
     namespace = kubernetes_namespace_v1.insights.metadata[0].name
   }
   spec {
@@ -198,7 +206,7 @@ resource "kubernetes_cron_job_v1" "continuous" {
                   INSIGHTS_EXPORT_GATEWAY_URL     = var.insights_export_gateway_url
                   INSIGHTS_PROFILE_URL            = var.insights_profile_url
                   INSIGHTS_CATALOG_URL            = var.insights_catalog_url
-                  INSIGHTS_CELL_ID                = var.insights_cell_id
+                  INSIGHTS_CELL_ID                = each.value
                   INSIGHTS_SOURCE_REFRESH_ENABLED = "true"
                   INSIGHTS_NATIVE_REFRESH_ENABLED = tostring(var.insights_native_refresh_enabled)
                   INSIGHTS_NATIVE_ADMISSION_URL   = var.insights_native_refresh_enabled ? "https://insights.invalid" : ""

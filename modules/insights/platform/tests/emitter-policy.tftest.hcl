@@ -177,10 +177,36 @@ run "continuous_controller_uses_admitted_worker" {
   }
   assert {
     condition = (length(kubernetes_cron_job_v1.continuous) == 1 &&
-      kubernetes_cron_job_v1.continuous[0].spec[0].schedule == "* * * * *" &&
-      kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].service_account_name == "insights-worker-reader" &&
-    kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].image == var.worker_image)
+      kubernetes_cron_job_v1.continuous["primary"].spec[0].schedule == "* * * * *" &&
+      kubernetes_cron_job_v1.continuous["primary"].spec[0].job_template[0].spec[0].template[0].spec[0].service_account_name == "insights-worker-reader" &&
+    kubernetes_cron_job_v1.continuous["primary"].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].image == var.worker_image)
     error_message = "Enabled controller must use the immutable worker and its own workload identity."
+  }
+}
+
+run "each_project_has_an_independent_controller" {
+  command = plan
+  variables {
+    insights_source_refresh_enabled = true
+    insights_service_gateway_url    = "https://a1b2c3d4e5.execute-api.us-east-1.amazonaws.com/dev"
+    insights_cell_id                = "cell-a"
+    insights_additional_cell_ids    = ["cell-b"]
+    enable_worker_repository        = true
+    worker_image                    = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    deployment_role_boundaries = {
+      "arn:aws:iam::000000000000:role/adp-dev-insights-emitter"       = "arn:aws:iam::000000000000:policy/insights-emitter-ceiling"
+      "arn:aws:iam::000000000000:role/adp-dev-insights-distiller"     = "arn:aws:iam::000000000000:policy/insights-distiller-ceiling"
+      "arn:aws:iam::000000000000:role/adp-dev-insights-worker-reader" = "arn:aws:iam::000000000000:policy/insights-reader-ceiling"
+    }
+  }
+  assert {
+    condition = (length(kubernetes_cron_job_v1.continuous) == 2 && alltrue([
+      for key, cell in { primary = "cell-a", cell-b = "cell-b" } :
+      kubernetes_cron_job_v1.continuous[key].spec[0].concurrency_policy == "Forbid" &&
+      one([for env in kubernetes_cron_job_v1.continuous[key].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].env : env.value if env.name == "INSIGHTS_CELL_ID"]) == cell
+    ]) && kubernetes_cron_job_v1.continuous["primary"].metadata[0].name == "insights-continuous" &&
+      kubernetes_cron_job_v1.continuous["cell-b"].metadata[0].name == "insights-continuous-cell-b")
+    error_message = "Each selected project must have an independent schedule and its own cell identity."
   }
 }
 
@@ -564,26 +590,26 @@ run "native_service_release_limits_its_additional_writes" {
   }
   assert {
     condition = (kubernetes_deployment_v1.service["worker"].spec[0].template[0].spec[0].node_selector["eks.amazonaws.com/compute-type"] == "auto" &&
-    kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].node_selector["eks.amazonaws.com/compute-type"] == "auto")
+    kubernetes_cron_job_v1.continuous["primary"].spec[0].job_template[0].spec[0].template[0].spec[0].node_selector["eks.amazonaws.com/compute-type"] == "auto")
     error_message = "DNS-filtered workloads must run on nodes that enforce EKS Auto Mode domain policies."
   }
   assert {
     condition = (alltrue([for key, value in kubernetes_service_v1.worker[0].spec[0].selector :
       lookup(kubernetes_deployment_v1.service["worker"].spec[0].template[0].metadata[0].labels, key, "") == value]) &&
       !alltrue([for key, value in kubernetes_service_v1.worker[0].spec[0].selector :
-    lookup(kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].metadata[0].labels, key, "") == value]))
+    lookup(kubernetes_cron_job_v1.continuous["primary"].spec[0].job_template[0].spec[0].template[0].metadata[0].labels, key, "") == value]))
     error_message = "The HTTP reader Service must select worker servers, never controller pods."
   }
   assert {
     condition = (contains(kubernetes_network_policy_v1.registry_https.spec[0].pod_selector[0].match_expressions[0].values,
-      kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].metadata[0].labels["app"]) &&
-      kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].service_account_name ==
+      kubernetes_cron_job_v1.continuous["primary"].spec[0].job_template[0].spec[0].template[0].metadata[0].labels["app"]) &&
+      kubernetes_cron_job_v1.continuous["primary"].spec[0].job_template[0].spec[0].template[0].spec[0].service_account_name ==
     kubernetes_service_account_v1.service["worker-reader"].metadata[0].name)
     error_message = "Isolating reader traffic must preserve the controller's HTTPS egress and workload identity."
   }
   assert {
-    condition = (one([for item in kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].env : item if item.name == "INSIGHTS_NATIVE_REFRESH_ENABLED"]).value == "true" &&
-      one([for item in kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].env : item if item.name == "INSIGHTS_NATIVE_ADMISSION_URL"]).value == "https://insights.invalid" &&
+    condition = (one([for item in kubernetes_cron_job_v1.continuous["primary"].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].env : item if item.name == "INSIGHTS_NATIVE_REFRESH_ENABLED"]).value == "true" &&
+      one([for item in kubernetes_cron_job_v1.continuous["primary"].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].env : item if item.name == "INSIGHTS_NATIVE_ADMISSION_URL"]).value == "https://insights.invalid" &&
       contains(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Resource, "arn:aws:s3:::adp-dev-insights-evidence/lineage/v1/tenant=*/project=*/*") &&
       toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[3].Resource) == toset([
         "arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*",
