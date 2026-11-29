@@ -57,12 +57,14 @@ async def test_intent_requires_product_write_and_revision(home_setup, test_clien
     assert (await test_client.put(path, json={"native_project_id": 901})).status_code == 404
 
 
+@pytest.mark.parametrize("aws_rotated", [False, True])
 async def test_native_bot_is_separate_retained_and_revoked_without_developer_change(
     home_setup,
     automation_env,
     test_client,
     db_session,
     monkeypatch,
+    aws_rotated,
 ):
     product, _, _ = home_setup
     fixture, store = RetainedBotGitlab(), ProviderCredentials()
@@ -92,6 +94,19 @@ async def test_native_bot_is_separate_retained_and_revoked_without_developer_cha
         await db_session.commit()
         assert fixture.acl[900] == {developer_id: 30, provider_id: 40}
         assert store.values == before and len(fixture.tokens) == 2
+        if aws_rotated:
+            # AWS replaces its original PAT on the same scoped bot. ADP no
+            # longer holds an exportable token, but must retain the connection.
+            original = fixture.tokens[1]
+            original.update(revoked=True, active=False)
+            fixture.tokens.append({**original, "id": 99, "revoked": False, "active": True})
+            await reconcile_product(db_session, admin, product, URL, automation=worker)
+            await db_session.commit()
+            row = await db_session.get(ProductGitlabIntegrationCredential, (product.tenant_id, product.id, 900, PURPOSE), populate_existing=True)
+            assert row.status == "expired" and row.error_code == "integration_credential_expired"
+            assert fixture.users[provider_id]["state"] == "active"
+            assert fixture.acl[900] == {developer_id: 30, provider_id: 40}
+            assert len(fixture.tokens) == 3 and store.values == before
         public = await test_client.get(path)
         assert "token" not in public.text and "secret" not in public.text
         assert (await test_client.put(path, json={"native_project_id": 900, "expected_revision": 1, "enabled": False})).status_code == 202
@@ -99,8 +114,33 @@ async def test_native_bot_is_separate_retained_and_revoked_without_developer_cha
         await db_session.commit()
         assert fixture.users[provider_id]["state"] == "blocked"
         assert fixture.users[developer_id]["state"] == "active"
-        assert len(fixture.tokens) == 1 and fixture.tokens[0]["user_id"] == developer_id
+        assert all(t["user_id"] == developer_id or t.get("revoked") for t in fixture.tokens)
+        assert sum(t["user_id"] == developer_id for t in fixture.tokens) == 1
         assert all(store.values[k] == value for k, value in developer_secret.items())
+
+
+async def test_lost_token_storage_never_duplicates_provider_token(home_setup, test_client, db_session, monkeypatch):
+    from src.gitlab.home_models import ProductGitlabHome
+    from src.gitlab.integration_credentials import prepare_integrations
+
+    product, _, _ = home_setup
+    fixture, store = RetainedBotGitlab(), ProviderCredentials()
+    monkeypatch.setattr("src.gitlab.integration_credentials.verify_token", AsyncMock())
+    path = f"/v1/products/{product.id}/gitlab/devops-code-review"
+    async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
+        await project_fixture(db_session, admin, product, fixture)
+        assert (await test_client.put(path, json={"native_project_id": 900})).status_code == 202
+        home = await db_session.get(ProductGitlabHome, (product.tenant_id, product.id))
+        store.fail = True
+        assert await prepare_integrations(db_session, admin, product, home, store=store) == []
+        await db_session.commit()
+        assert len(fixture.tokens) == 1 and not store.values
+        store.fail = False
+        assert await prepare_integrations(db_session, admin, product, home, store=store) == []
+        await db_session.commit()
+        row = await db_session.get(ProductGitlabIntegrationCredential, (product.tenant_id, product.id, 900, PURPOSE))
+        assert row.status == "error" and row.error_code == "integration_credential_outcome_unknown"
+        assert len(fixture.tokens) == 1 and not store.values
 
 
 async def test_foreign_repository_intent_never_mints_a_token(home_setup, test_client, db_session):

@@ -30,6 +30,7 @@
 .devops-workspace .devops-capability-card .l5-disclosure-content { padding: 0 0 12px; }
 .devops-workspace .devops-capability-fields > * + * { margin-top: 16px; }
 .devops-workspace .devops-capability-fields { padding-bottom: 16px; }
+.devops-workspace fieldset.devops-capability-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .devops-workspace .devops-capability-fields :is(fieldset, details) { min-width: 0; }
 .devops-workspace .devops-capability-card .l5-setup-agent label:has(> input[type=checkbox]) { flex-direction: row; }
 .devops-workspace .devops-setup-notes { overflow-wrap: anywhere; }

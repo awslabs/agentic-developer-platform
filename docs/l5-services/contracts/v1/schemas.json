@@ -1809,6 +1809,75 @@
         "reason_codes"
       ]
     },
+    "DevopsCodeReviewSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "github",
+            "gitlab"
+          ]
+        },
+        "registration_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "association_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "native_endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "automatic_review": {
+          "const": false
+        },
+        "verification_testing": {
+          "type": "boolean"
+        },
+        "review_depth": {
+          "type": "string",
+          "enum": [
+            "static-analysis",
+            "verification-testing"
+          ]
+        }
+      },
+      "required": [
+        "repository_ref",
+        "provider",
+        "registration_id",
+        "association_id",
+        "native_endpoint",
+        "verification_testing",
+        "review_depth"
+      ]
+    },
+    "DevopsOperationalReviewSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "const": "read_only"
+        },
+        "schedule_mode": {
+          "const": "bounded_once"
+        }
+      },
+      "required": [
+        "mode",
+        "schedule_mode"
+      ]
+    },
     "DevopsSettings": {
       "type": "object",
       "additionalProperties": false,
@@ -1883,6 +1952,12 @@
         "remediation": {
           "$ref": "#/$defs/DevopsRemediationSettings"
         },
+        "code_review": {
+          "$ref": "#/$defs/DevopsCodeReviewSettings"
+        },
+        "operational_review": {
+          "$ref": "#/$defs/DevopsOperationalReviewSettings"
+        },
         "paused": {
           "type": "boolean"
         },
@@ -1903,9 +1978,6 @@
             "disabled",
             "scoped_session"
           ]
-        },
-        "code_review": {
-          "$ref": "#/$defs/DevopsCodeReviewSettings"
         }
       },
       "required": [
@@ -3784,6 +3856,28 @@
         "resource_refs",
         "telemetry_refs",
         "question"
+      ]
+    },
+    "DevopsCodeReviewRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "change_number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "review_depth": {
+          "type": "string",
+          "enum": [
+            "static-analysis",
+            "verification-testing"
+          ]
+        }
+      },
+      "required": [
+        "change_number",
+        "review_depth"
       ]
     },
     "DevopsReadinessInput": {
@@ -5799,7 +5893,8 @@
           "enum": [
             "candidate_threat",
             "static_finding",
-            "operational_finding"
+            "operational_finding",
+            "code_change_risk"
           ]
         },
         "claim": {
@@ -11579,75 +11674,6 @@
             }
           }
         }
-      ]
-    },
-    "DevopsCodeReviewRequest": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "change_number": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 2147483647
-        },
-        "review_depth": {
-          "enum": [
-            "static-analysis",
-            "verification-testing"
-          ]
-        }
-      },
-      "required": [
-        "change_number",
-        "review_depth"
-      ]
-    },
-    "DevopsCodeReviewSettings": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "repository_ref": {
-          "$ref": "#/$defs/RecordRef"
-        },
-        "provider": {
-          "enum": [
-            "github",
-            "gitlab"
-          ]
-        },
-        "registration_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "association_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "native_endpoint": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2048
-        },
-        "automatic_review": {
-          "const": false
-        },
-        "verification_testing": {
-          "type": "boolean"
-        },
-        "review_depth": {
-          "enum": [
-            "static-analysis",
-            "verification-testing"
-          ]
-        }
-      },
-      "required": [
-        "repository_ref",
-        "provider",
-        "registration_id",
-        "association_id",
-        "native_endpoint",
-        "automatic_review",
-        "verification_testing",
-        "review_depth"
       ]
     }
   }

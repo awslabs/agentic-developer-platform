@@ -663,7 +663,7 @@ export interface SecurityFinding {
 }
 
 export type DevOpsFinding = Omit<SecurityFinding, 'kind'> & {
-  kind: SecurityFinding['kind'] | 'operational_finding';
+  kind: SecurityFinding['kind'] | 'operational_finding' | 'code_change_risk';
   devops?: {
     record_id: string; observed_at: string; finding_type?: string; resolution?: string;
     resolution_reason?: string; description?: string; supporting_observations: string[]; related_resources: string[];
