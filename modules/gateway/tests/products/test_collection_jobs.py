@@ -1369,8 +1369,11 @@ async def test_refresh_publication_window_matches_completed_readback(test_client
     receipt = {"batch_id": "12345678-1234-1234-1234-123456789abc", "content_digest": "a" * 64, "items": 1}
     if partial_mode:
         job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
-        job.request = {**job.request, "pipeline_publication_required": True,
-                       "insights_admission": {"mode": partial_mode, "binding_generation": binding.generation}}
+        job.request = {
+            **job.request,
+            "pipeline_publication_required": True,
+            "insights_admission": {"mode": partial_mode, "binding_generation": binding.generation},
+        }
         await db_session.commit()
         receipt["continuation_cursor"] = json.dumps({"kind": "workflow_run", "page": 4, "until": claim["window_end"]})
     finished = await test_client.post(path + "/finish", json={**lease, "state": "succeeded", **receipt})
