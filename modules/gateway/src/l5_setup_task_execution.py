@@ -329,8 +329,12 @@ async def configure(scope, backend, journal):
     source = next((s for s in sources if s["alarm_arn"] == alarm), None)
     if source:
         trigger = next(
-            (t for t in settings["devops"]["trigger_policies"] if t.get("trigger_id") == source["trigger_id"]
-             and t.get("kind") == "native_event" and t.get("capability") == "investigation"), None
+            (
+                t
+                for t in settings["devops"]["trigger_policies"]
+                if t.get("trigger_id") == source["trigger_id"] and t.get("kind") == "native_event" and t.get("capability") == "investigation"
+            ),
+            None,
         )
         if trigger is None or trigger.get("paused") or trigger.get("enabled") is not True:
             refuse("alarm_source_paused")

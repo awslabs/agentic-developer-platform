@@ -27,8 +27,10 @@ def _active(expiry):
 
 def repository_source_current(source, row, settings, service_id):
     if not (
-        row.native_id == source.get("record_id") and row.kind == "repository"
-        and row.status == "healthy" and row.unlinked_at is None
+        row.native_id == source.get("record_id")
+        and row.kind == "repository"
+        and row.status == "healthy"
+        and row.unlinked_at is None
         and (row.installation_id or row.credential_id or row.managed_gitlab_product_id) == source.get("source_connection_id")
     ):
         return False
@@ -48,7 +50,8 @@ def repository_source_current(source, row, settings, service_id):
     except (ValueError, KeyError, TypeError):
         return False
     return bool(
-        source in settings.get("source_refs", []) and revision == head.get("record_revision")
+        source in settings.get("source_refs", [])
+        and revision == head.get("record_revision")
         and source.get("record_type") == "repository_commit"
         and re.fullmatch(r"[a-f0-9]{40}", str(source.get("record_revision", "")))
         and all(source.get(key) == head.get(key) for key in head if key != "record_revision")
@@ -175,11 +178,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
             )
         ).all()
         for source in repositories:
-            if not any(
-                repository_source_current(source, row, settings, service_id)
-                for row in rows
-                if row.native_id == source.get("record_id")
-            ):
+            if not any(repository_source_current(source, row, settings, service_id) for row in rows if row.native_id == source.get("record_id")):
                 gaps.append("source_revision_stale")
                 break
     connection = settings.get("connection_ref")

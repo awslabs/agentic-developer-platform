@@ -860,15 +860,21 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
 
         review = await db.get(DevopsOperationalReview, (run.tenant_id, run.admission.get("review_id")), populate_existing=True)
         scheduled = await db.get(DevopsOperationalReviewRun, (run.tenant_id, run.run_id), populate_existing=True)
-        if (version is None or review is None or scheduled is None or work.kind != "operational_review"
-                or (version.settings.get("devops") or {}).get("paused")
-                or "prevention" not in version.settings.get("capabilities", [])
-                or run.admission.get("causal_origin") != "operational_review"
-                or scheduled.review_id != review.review_id or run.input.get("operational_review_id") != review.review_id
-                or (review.product_id, review.project_id, review.binding_id, review.binding_generation)
-                != (run.product_id, run.project_id, run.binding_id, run.binding_generation)
-                or run.admission.get("native_asset_ref") != review.native_asset_ref
-                or run.admission.get("definition_hash") != review.definition_hash):
+        if (
+            version is None
+            or review is None
+            or scheduled is None
+            or work.kind != "operational_review"
+            or (version.settings.get("devops") or {}).get("paused")
+            or "prevention" not in version.settings.get("capabilities", [])
+            or run.admission.get("causal_origin") != "operational_review"
+            or scheduled.review_id != review.review_id
+            or run.input.get("operational_review_id") != review.review_id
+            or (review.product_id, review.project_id, review.binding_id, review.binding_generation)
+            != (run.product_id, run.project_id, run.binding_id, run.binding_generation)
+            or run.admission.get("native_asset_ref") != review.native_asset_ref
+            or run.admission.get("definition_hash") != review.definition_hash
+        ):
             raise denied
         try:
             validate_settings(version.settings)

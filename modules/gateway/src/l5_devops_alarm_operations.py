@@ -144,8 +144,10 @@ async def operate(backend, product_id, project_id, binding_id, body, key, *, tes
             (
                 t
                 for t in version.settings["devops"]["trigger_policies"]
-                if t.get("kind") == "native_event" and t.get("capability") == "investigation"
-                and t.get("trigger_id") == source["trigger_id"] and t.get("enabled") is True
+                if t.get("kind") == "native_event"
+                and t.get("capability") == "investigation"
+                and t.get("trigger_id") == source["trigger_id"]
+                and t.get("enabled") is True
             ),
             None,
         )

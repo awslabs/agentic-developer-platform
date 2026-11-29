@@ -3549,8 +3549,7 @@ router.include_router(create_setup_autofill_router(backend))
 
 router.include_router(create_devops_alarm_router(backend))
 router.include_router(create_devops_gitlab_router(backend))
-router.include_router(create_operational_review_router(backend),
-                      prefix="/v1/products/{product_id}/projects/{project_id}/services/{service_id}")
+router.include_router(create_operational_review_router(backend), prefix="/v1/products/{product_id}/projects/{project_id}/services/{service_id}")
 
 router.include_router(devops_budget_router)
 router.include_router(create_source_preflight_router(backend))

@@ -265,9 +265,14 @@ def test_gitlab_base_capture_requires_exact_consented_base_and_current_head(sour
     binding, _, request, _ = source
     head = request.source_ref.model_dump()
     base = {**head, "record_revision": "b" * 40}
-    grant = SimpleNamespace(tenant_id=binding.tenant_id, project_id=binding.project_id,
-                            service_id=worker_id("devops"), capabilities=["release_readiness"],
-                            sources=[base, head], execution_scope={"sources": [base, head]})
+    grant = SimpleNamespace(
+        tenant_id=binding.tenant_id,
+        project_id=binding.project_id,
+        service_id=worker_id("devops"),
+        capabilities=["release_readiness"],
+        sources=[base, head],
+        execution_scope={"sources": [base, head]},
+    )
     assert source_ref_authorized(grant, binding, base)
     assert not source_ref_authorized(grant, binding, {**base, "record_revision": "c" * 40})
     grant.execution_scope = {"sources": [head]}

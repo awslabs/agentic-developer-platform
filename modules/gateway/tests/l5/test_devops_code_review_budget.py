@@ -93,12 +93,25 @@ async def test_code_review_shares_feature_exposure_without_org_budget_and_replay
             legacy.input = run_input
             legacy.admission = {**legacy.admission, "causal_origin": "manual"}
         row = BudgetConfig(
-            org_id=SCOPE["tenant_id"], entity_type="native_service", entity_id=budget.entity_id(SCOPE),
-            period_type="daily", enforcement_mode="hard", budget_amount_usd=Decimal("10"), updated_at=NOW,
+            org_id=SCOPE["tenant_id"],
+            entity_type="native_service",
+            entity_id=budget.entity_id(SCOPE),
+            period_type="daily",
+            enforcement_mode="hard",
+            budget_amount_usd=Decimal("10"),
+            updated_at=NOW,
         )
         db.add(row)
-        db.add(BudgetUsage(org_id=SCOPE["tenant_id"], entity_type="org", entity_id=SCOPE["tenant_id"],
-                           period_type="daily", period_start=NOW.date(), total_cost_usd=Decimal("9999")))
+        db.add(
+            BudgetUsage(
+                org_id=SCOPE["tenant_id"],
+                entity_type="org",
+                entity_id=SCOPE["tenant_id"],
+                period_type="daily",
+                period_start=NOW.date(),
+                total_cost_usd=Decimal("9999"),
+            )
+        )
         await db.flush()
         exposure = await budget.exposure(db, SCOPE, "daily", NOW)
         assert exposure["exposure_usd"] == 8 and exposure["current_period_admissions"] == 3
@@ -118,14 +131,23 @@ async def test_previous_period_code_reviews_remain_reserved_until_matching_nativ
     async with sessions() as db:
         await code_review(db, amount="3", admitted=previous)
         completed = await code_review(db, amount="2", admitted=previous)
-        native = {"tenant_id": SCOPE["tenant_id"], "project_id": SCOPE["project_id"],
-                  "record_id": "native-task", "record_revision": "native-execution"}
+        native = {
+            "tenant_id": SCOPE["tenant_id"],
+            "project_id": SCOPE["project_id"],
+            "record_id": "native-task",
+            "record_revision": "native-execution",
+        }
         completed.native_job_ref, completed.provider_state = native, "completed"
-        db.add(ProviderObservation(
-            tenant_id=completed.tenant_id, observation_id=str(uuid4()), run_id=completed.run_id,
-            work_id=str(uuid4()), observed_at=previous + timedelta(minutes=1),
-            payload={"native_job_ref": native, "outcome": "completed", "status": "COMPLETED"},
-        ))
+        db.add(
+            ProviderObservation(
+                tenant_id=completed.tenant_id,
+                observation_id=str(uuid4()),
+                run_id=completed.run_id,
+                work_id=str(uuid4()),
+                observed_at=previous + timedelta(minutes=1),
+                payload={"native_job_ref": native, "outcome": "completed", "status": "COMPLETED"},
+            )
+        )
         await db.flush()
         exposure = await budget.exposure(db, SCOPE, "daily", NOW)
         assert exposure["retained_allowance_usd"] == 3
