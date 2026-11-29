@@ -1,28 +1,32 @@
 """Product-owned custom SRE setup, bounded admission and native reconciliation."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-import json
 from math import ceil
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
-from sqlalchemy import select
-from starlette.concurrency import run_in_threadpool
-
 from l5_services.adapters.devops.operational_reviews import OperationalReviewAdapter
 from l5_services.api.configuration import view
 from l5_services.devops.operational_reviews import (
-    OperationalReviewDefinition, OperationalReviewSchedule, canonical_digest,
-    review_prompt, scheduled_expression, validate_resources, validate_settings,
+    OperationalReviewDefinition,
+    OperationalReviewSchedule,
+    canonical_digest,
+    review_prompt,
+    scheduled_expression,
+    validate_resources,
+    validate_settings,
 )
 from l5_services.models.devops_operational_review import DevopsOperationalReview, DevopsOperationalReviewRun
 from l5_services.models.run import Run
 from l5_services.models.work import Work
+from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 
-from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_delegation import issue_l5_work_delegation
+from src.auth.l5_execution_scope import require_execution_scope
 from src.budget.devops_budget import require_devops_budget
 from src.l5_backend_devops import DevopsService
 from src.l5_devops_resources import require_workload_refs

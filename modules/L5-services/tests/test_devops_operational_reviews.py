@@ -1,6 +1,5 @@
 """Custom reviews use real Asset/Trigger contracts, scoped reads and one-shot schedules."""
 
-from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock

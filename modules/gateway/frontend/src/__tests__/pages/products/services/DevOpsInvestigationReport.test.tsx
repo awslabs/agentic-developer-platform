@@ -50,6 +50,40 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('retained DevOps investigation report', () => {
+  it.each(['valid', 'source', 'execution', 'journal', 'legacy', 'verification'])('requires the explicit code-risk contract and its exact source/task/report (%s)', async changed => {
+    const value = fixture();
+    const pins = { contract: 'aws-code-risk-mr-v1', provider: 'gitlab', repository: 'demo/workload', hostname: 'gitlab.example',
+      change_number: 3, requested_depth: 'verification-testing', effective_depth: 'verification-testing',
+      base_revision: 'a'.repeat(40), head_revision: 'b'.repeat(40), target_revision: 'a'.repeat(40) };
+    const report = { recommendedAction: 'BLOCK', risks: [{ title: 'Retry can repeat a write', description: 'Use a stable idempotency key.' }] };
+    const verification = { status: 'unqualified', reason: 'Native tests require qualification.' };
+    const native = { ...value.result.native_job_ref, record_type: 'native_job', record_id: 'task', record_revision: 'task' };
+    Object.assign(value.result, { native_job_ref: native, native_execution_id: 'execution', code_review: {
+      contract: pins.contract, request: pins, recommended_action: 'BLOCK', verification } });
+    Object.assign(value.evidence, { kind: changed === 'legacy' ? 'devops_investigation' : 'devops_code_risk_review',
+      native_job_ref: native, rubric_version: pins.contract, native_execution_id: 'execution',
+      task: { taskId: 'task', executionId: changed === 'execution' ? 'foreign-execution' : 'execution', agentSpaceId: 'space',
+        taskType: 'RELEASE_READINESS_REVIEW', status: 'COMPLETED' },
+      review_request: { ...pins, head_revision: changed === 'source' ? 'c'.repeat(40) : pins.head_revision },
+      verification: changed === 'verification' ? { status: 'passed' } : verification, recommended_action: 'BLOCK',
+      native_report: { record_id: 'native-report', sha256: 'd'.repeat(64), report },
+      journal_records: [{ recordId: 'native-report', recordType: 'release_analysis_report', agentSpaceId: 'space',
+        executionId: changed === 'journal' ? 'foreign-execution' : 'execution',
+        content: { type: 'release_analysis_report', report } }] });
+    value.bytes = JSON.stringify(value.evidence);
+    value.artifact.sha256 = createHash('sha256').update(value.bytes).digest('hex');
+    value.artifact.bytes = Buffer.byteLength(value.bytes);
+    queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Read code risk review report' })));
+    if (changed !== 'valid') expect(await screen.findByRole('alert')).toHaveTextContent('does not match');
+    else {
+      expect(await screen.findByText('Use a stable idempotency key.')).toBeVisible();
+      expect(screen.getByText('demo/workload MR #3')).toBeVisible();
+      expect(screen.getByRole('status')).toHaveTextContent('still require verification');
+      expect(screen.getByText('Code risk review summary').closest('details')).toHaveAttribute('open');
+    }
+  });
+
   it.each([false, true])('reads custom reviews only when all native definition pins match (tampered=%s)', async tampered => {
     const value = fixture();
     const selected = { review_id: 'review', definition_hash: 'd'.repeat(64), native_trigger_id: 'trigger',
