@@ -1404,7 +1404,7 @@ async def test_refresh_publication_window_matches_completed_readback(test_client
         pickup = await test_client.post("/internal/v1/collection-jobs/pickup", json={"cell_id": original.cell_id})
         assert pickup.json() == {"job": None}
     if cursor_mode == "pinned":
-        job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+        job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]), populate_existing=True)
         token_hash = job.request["publication_token_hash"]
         for invalid in ["{", "[]", '{"until":null}', '{"until":"2026-01-01T00:00:00"}', json.dumps({"until": "2099-01-01T00:00:00Z"})]:
             job.request = {**job.request, "continuation_cursor": invalid}
