@@ -338,6 +338,11 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 			}
 			items = completedRefreshItems(items, history.Items, current, normalized)
 		}
+		if source.Tool == "github" && source.FeedMode == "pipeline.runs.v1" {
+			// Older pipeline scans also retained legacy issue/PR records. They
+			// belong to the story feed and cannot be published as pipeline evidence.
+			items = githubPipelineItems(items)
+		}
 	}
 	if jiraSnapshotSelection(job.Sources) && result.ContinuationCursor == "" {
 		issues := items[:0]
@@ -583,7 +588,7 @@ type collectionPageKind struct {
 	limit int
 }
 
-func pageKinds(tool string, pageSize int) ([]collectionPageKind, error) {
+func pageKinds(tool string, pageSize int, feedMode ...string) ([]collectionPageKind, error) {
 	if pageSize < 1 || pageSize > 100 {
 		return nil, ErrWork
 	}
@@ -591,6 +596,9 @@ func pageKinds(tool string, pageSize int) ([]collectionPageKind, error) {
 	switch tool {
 	case "github":
 		kinds = []string{"repository", "issue", "pull_request", "workflow_run"}
+		if len(feedMode) == 1 && feedMode[0] == "pipeline.runs.v1" {
+			kinds = []string{"repository", "workflow_run"}
+		}
 	case "jira":
 		kinds = []string{"board", "issue"}
 	case "sonarqube":
@@ -622,6 +630,17 @@ func pageKinds(tool string, pageSize int) ([]collectionPageKind, error) {
 		result = append(result, collectionPageKind{kind: kind, limit: limit})
 	}
 	return result, nil
+}
+
+func githubPipelineItems(items []collection.BatchItem) []collection.BatchItem {
+	result := make([]collection.BatchItem, 0, len(items))
+	for _, item := range items {
+		switch item.Key.Kind {
+		case "repository", "cicd_pipelines", "cicd_tasks":
+			result = append(result, item)
+		}
+	}
+	return result
 }
 
 func storyPageKinds(tool string, pageSize int) ([]collectionPageKind, error) {
@@ -679,7 +698,7 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 	seen := map[collection.NativeKey]bool{}
 	nativePulls := map[string]collection.NativeKey{}
 	nativeReferences := map[collection.NativeKey]string{}
-	kinds, err := pageKinds(source.Tool, job.PageSize)
+	kinds, err := pageKinds(source.Tool, job.PageSize, source.FeedMode)
 	if job.StoryHistory {
 		kinds, err = storyPageKinds(source.Tool, job.PageSize)
 	}

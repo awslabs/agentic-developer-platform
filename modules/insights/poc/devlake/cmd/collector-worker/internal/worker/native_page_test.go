@@ -602,3 +602,22 @@ func TestPartialRefreshIncludesUnchangedAuthorizedObservations(t *testing.T) {
 		t.Fatal("partial batch included excluded observation")
 	}
 }
+
+func TestGithubPipelineFeedDoesNotScanOrRepublishLegacyStories(t *testing.T) {
+	kinds, err := pageKinds("github", 100, "pipeline.runs.v1")
+	if err != nil || !reflect.DeepEqual(kinds, []collectionPageKind{{kind: "repository", limit: 100}, {kind: "workflow_run", limit: 1}}) {
+		t.Fatalf("pipeline feed scans unrelated story history: %+v %v", kinds, err)
+	}
+	var retained []collection.BatchItem
+	for _, kind := range []string{"repository", "issue", "pull_request", "story_issue", "cicd_pipelines", "cicd_tasks"} {
+		retained = append(retained, collection.BatchItem{Key: collection.NativeKey{Kind: kind}, Revision: "sealed"})
+	}
+	got := githubPipelineItems(retained)
+	if len(got) != 3 || got[0].Key.Kind != "repository" || got[1].Key.Kind != "cicd_pipelines" || got[2].Key.Kind != "cicd_tasks" || got[1].Revision != "sealed" {
+		t.Fatalf("pipeline refresh lost its evidence or retained stories: %+v", got)
+	}
+	legacy, err := pageKinds("github", 100)
+	if err != nil || len(legacy) != 4 {
+		t.Fatal("legacy unscoped collection changed")
+	}
+}
