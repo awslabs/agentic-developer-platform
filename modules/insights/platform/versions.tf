@@ -180,6 +180,19 @@ variable "insights_cell_id" {
   }
 }
 
+variable "insights_additional_cell_ids" {
+  type        = set(string)
+  default     = []
+  nullable    = false
+  description = "Additional registered, controller-authorized project cells. Each gets an independent recurring job; source policies still govern collection."
+  validation {
+    condition = length(var.insights_additional_cell_ids) <= 19 && alltrue([
+      for cell in var.insights_additional_cell_ids : can(regex("^[a-z0-9]([a-z0-9-]{0,34}[a-z0-9])?$", cell)) && cell != "primary" && cell != var.insights_cell_id
+    ])
+    error_message = "Provide at most 19 distinct additional cell IDs, excluding the primary cell."
+  }
+}
+
 variable "insights_dataset_publication_enabled" {
   type        = bool
   default     = false

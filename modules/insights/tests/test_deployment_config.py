@@ -28,6 +28,7 @@ class DeploymentConfigTests(unittest.TestCase):
         settings = {name: "" for name in config.SETTINGS.values()}
         settings.update({name: "false" for name in config.BOOLEAN_SETTINGS})
         settings.update({name: "{}" for name in config.JSON_SETTINGS})
+        settings["ADP_INSIGHTS_ADDITIONAL_CELL_IDS"] = "[]"
         self.document = {"schema_version": 1, "account_id": "000000000000",
                          "region": "us-east-1", "environment": "dev", "settings": settings}
         self.parameter = {
@@ -64,6 +65,18 @@ class DeploymentConfigTests(unittest.TestCase):
         self.assertEqual(len(result["sha256"]), 64)
         self.assertNotIn(value, receipt.read_text())
         self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+
+    def test_legacy_snapshot_defaults_to_no_additional_cells(self):
+        del self.document["settings"]["ADP_INSIGHTS_ADDITIONAL_CELL_IDS"]
+        config.configure(self.env, read=self.response)
+        exported = Path(self.env["GITHUB_ENV"]).read_text()
+        self.assertIn("TF_VAR_insights_additional_cell_ids=[]", exported)
+
+    def test_additional_cells_are_validated(self):
+        for value in ('{}', '["cell-a","cell-a"]', '["primary"]', '["../cell"]', '[1]'):
+            with self.subTest(value=value):
+                self.document["settings"]["ADP_INSIGHTS_ADDITIONAL_CELL_IDS"] = value
+                self.assert_blocked()
 
     def test_denied_read_does_not_use_inherited_settings(self):
         self.env["TF_VAR_insights_gateway_url"] = "https://stale.example.invalid"

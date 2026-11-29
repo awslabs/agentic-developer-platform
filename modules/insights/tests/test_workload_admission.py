@@ -48,12 +48,12 @@ class ControllerAdmissionTest(unittest.TestCase):
         versions = (ROOT / "platform" / "versions.tf").read_text()
         image = (ROOT / "worker" / "Dockerfile").read_text()
         self.assertIn('default     = false', versions.split('variable "insights_source_refresh_enabled"')[1].split('}')[0])
-        self.assertIn('count = var.insights_source_refresh_enabled ? 1 : 0', workloads)
+        self.assertIn('for_each = var.insights_source_refresh_enabled ? merge(', workloads)
         self.assertIn('schedule                      = "* * * * *"', workloads)
         self.assertIn('command           = ["python", "/app/controller.py"]', workloads)
         self.assertIn('image             = local.images["worker"]', workloads)
         self.assertIn('service["worker-reader"]', workloads)
-        self.assertIn('INSIGHTS_CELL_ID                = var.insights_cell_id', workloads)
+        self.assertIn('INSIGHTS_CELL_ID                = each.value', workloads)
         self.assertIn('controller.py /app/controller.py', image)
 
     def test_service_selection_uses_workload_identity_without_human_token(self):
@@ -183,6 +183,7 @@ class ContinuousReleaseTest(unittest.TestCase):
         settings = {source: self.env.get(target, "{}" if source in deployment_config.JSON_SETTINGS
                     else "false" if source in deployment_config.BOOLEAN_SETTINGS else "")
                     for target, source in deployment_config.SETTINGS.items()}
+        settings["ADP_INSIGHTS_ADDITIONAL_CELL_IDS"] = "[]"
         parameter = {"Name": "/adp/dev/insights/deployment-config", "Version": 1, "Type": "String",
                      "ARN": "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/deployment-config",
                      "Value": json.dumps({"schema_version": 1, "account_id": "000000000000",

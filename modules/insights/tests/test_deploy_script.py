@@ -79,11 +79,17 @@ if command == "terraform":
                 ("INSIGHTS_SERVICE_GATEWAY_URL", "insights_service_gateway_url", ""),
                 ("INSIGHTS_EXPORT_GATEWAY_URL", "insights_export_gateway_url", ""),
             )]
-            resources.append({"address": "kubernetes_cron_job_v1.continuous[0]", "values": {
+            resources.append({"address": os.environ.get("TEST_PRIMARY_ADDRESS", "kubernetes_cron_job_v1.continuous[0]"), "values": {
                 "spec": [{"job_template": [{"spec": [{"template": [{"spec": [{"container": [
                     {"name": "controller", "env": env}
                 ]}]}]}]}]}]
             }})
+            for cell in json.loads(variables.get("insights_additional_cell_ids", "[]")):
+                extra = json.loads(json.dumps(resources[0]))
+                extra["address"] = "kubernetes_cron_job_v1.continuous[" + json.dumps(cell) + "]"
+                for item in extra["values"]["spec"][0]["job_template"][0]["spec"][0]["template"][0]["spec"][0]["container"][0]["env"]:
+                    if item["name"] == "INSIGHTS_CELL_ID": item["value"] = cell
+                resources.append(extra)
         print(os.environ.get("TEST_STATE_JSON", json.dumps({"format_version": "1.0", "values": {
             "root_module": {"resources": resources}
         }})))
@@ -233,6 +239,31 @@ class DeployScriptTest(unittest.TestCase):
                 if stage[0] == "--worker":
                     self.assertIn("-var=worker_image=" + recovery_image, plan)
                     ordinary["TEST_EXISTING_WORKER_IMAGE"] = recovery_image
+
+    def test_explicit_project_schedule_maintenance_requires_enabled_collection(self):
+        args = ("--infra", "--additional-cells", '["cell-b"]', "--env", "dev", "--region", "us-east-1")
+        result = self.invoke(*args)
+        self.assertNotEqual(result.returncode, 0)
+        state = pathlib.Path(self.env["TEST_STATE"])
+        state.write_text(json.dumps({"insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "false",
+            "insights_cell_id": "cell-a", "insights_service_gateway_url": "https://service.example/dev"}))
+        result = self.invoke(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(state.read_text())["insights_additional_cell_ids"], '["cell-b"]')
+
+    def test_additional_project_schedules_survive_ordinary_releases(self):
+        state = pathlib.Path(self.env["TEST_STATE"])
+        for address in ('kubernetes_cron_job_v1.continuous[0]', 'kubernetes_cron_job_v1.continuous["primary"]'):
+            with self.subTest(address=address):
+                state.write_text(json.dumps({
+                    "insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "false",
+                    "insights_cell_id": "cell-a", "insights_additional_cell_ids": '["cell-b","cell-c"]',
+                    "insights_service_gateway_url": "https://service.example/dev",
+                }))
+                result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1", env=self.env | {
+                    "TEST_PRIMARY_ADDRESS": address, "TF_VAR_insights_additional_cell_ids": "[]"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(state.read_text())["insights_additional_cell_ids"], '["cell-b","cell-c"]')
 
     def test_collection_is_default_off_and_requires_explicit_disable(self):
         result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1",

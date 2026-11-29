@@ -3,7 +3,7 @@ set -euo pipefail
 
 module_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
-  echo 'Usage: deploy.sh [--infra|--emitter|--worker|--distiller|--continuous|--disable-continuous|--verify|--bootstrap-ci] [--plan] --env ENV --region REGION [--image ECR_IMAGE@sha256:DIGEST] [--account ACCOUNT_ID --kms-key-arn EXISTING_KEY_ARN for --bootstrap-ci]' >&2
+  echo 'Usage: deploy.sh [--infra|--emitter|--worker|--distiller|--continuous|--disable-continuous|--verify|--bootstrap-ci] [--plan] --env ENV --region REGION [--image ECR_IMAGE@sha256:DIGEST] [--additional-cells JSON_ARRAY with --infra for an enabled controller] [--account ACCOUNT_ID --kms-key-arn EXISTING_KEY_ARN for --bootstrap-ci]' >&2
   exit 2
 }
 
@@ -14,11 +14,12 @@ region=
 image=
 bootstrap_account=
 kms_key_arn=
+additional_cells=
 while (($#)); do
   case "$1" in
     --infra|--emitter|--worker|--distiller|--continuous|--disable-continuous|--verify|--bootstrap-ci) stage="${1#--}" ;;
     --plan) plan=true ;;
-    --env|--region|--image|--account|--kms-key-arn)
+    --env|--region|--image|--account|--kms-key-arn|--additional-cells)
       (($# >= 2)) || usage
       case "$1" in
         --env) environment="$2" ;;
@@ -26,6 +27,7 @@ while (($#)); do
         --image) image="$2" ;;
         --account) bootstrap_account="$2" ;;
         --kms-key-arn) kms_key_arn="$2" ;;
+        --additional-cells) additional_cells="$2" ;;
       esac
       shift ;;
     *) usage ;;
@@ -34,6 +36,7 @@ while (($#)); do
 done
 [[ "$environment" =~ ^[a-z][a-z0-9-]*$ && "$region" =~ ^[a-z]{2}-[a-z]+-[0-9]+$ ]] || usage
 [[ "$environment" == dev || "$environment" == prod ]] || usage
+[[ -z "$additional_cells" || "$stage" == infra ]] || usage
 
 if [[ "$stage" == bootstrap-ci ]]; then
   [[ "$plan" == false && -z "$image" && "$bootstrap_account" =~ ^[0-9]{12}$ ]] || usage
@@ -132,9 +135,13 @@ import sys
 
 state = json.load(sys.stdin)
 resources = state.get("values", {}).get("root_module", {}).get("resources", [])
-controllers = [resource for resource in resources if resource["address"] == "kubernetes_cron_job_v1.continuous[0]"]
+controllers = [resource for resource in resources if resource["address"] in (
+    "kubernetes_cron_job_v1.continuous[0]", "kubernetes_cron_job_v1.continuous[\"primary\"]")]
+additional = [resource for resource in resources if resource["address"].startswith("kubernetes_cron_job_v1.continuous[") and resource not in controllers]
+if len(controllers) > 1 or (additional and not controllers):
+    raise ValueError("Ambiguous saved continuous configuration")
 if not controllers:
-    print("false|false|||")
+    print("false|false||||[]")
 else:
     containers = controllers[0]["values"]["spec"][0]["job_template"][0]["spec"][0]["template"][0]["spec"][0]["container"]
     controller = next(container for container in containers if container["name"] == "controller")
@@ -149,10 +156,30 @@ else:
     origin = r"https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*"
     if not re.fullmatch(origin, service) or (native == "true" and not re.fullmatch(origin, export)) or (export and not re.fullmatch(origin, export)):
         raise ValueError("Invalid saved continuous authority URLs")
-    print("|".join((source, native, cell, service, export)))
+    cells = []
+    for resource in additional:
+        entries = resource["values"]["spec"][0]["job_template"][0]["spec"][0]["template"][0]["spec"][0]["container"]
+        entry = next(item for item in entries if item["name"] == "controller")
+        extra = {item["name"]: item["value"] for item in entry["env"]}
+        identifier = extra.get("INSIGHTS_CELL_ID", "")
+        if (not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,34}[a-z0-9])?", identifier) or identifier in (cell, "primary")
+                or resource["address"] != "kubernetes_cron_job_v1.continuous[" + json.dumps(identifier) + "]"
+                or any(extra.get(key) != settings.get(key) for key in (
+                    "INSIGHTS_SOURCE_REFRESH_ENABLED", "INSIGHTS_NATIVE_REFRESH_ENABLED",
+                    "INSIGHTS_SERVICE_GATEWAY_URL", "INSIGHTS_EXPORT_GATEWAY_URL"))):
+            raise ValueError("Invalid additional saved continuous configuration")
+        cells.append(identifier)
+    if len(cells) > 19 or len(set(cells)) != len(cells):
+        raise ValueError("Invalid additional saved cells")
+    print("|".join((source, native, cell, service, export, json.dumps(sorted(cells), separators=(",", ":")))))
 ')
-  IFS='|' read -r source_refresh native_refresh cell_id service_gateway_url export_gateway_url <<< "$saved_refresh"
-  vars+=("-var=insights_source_refresh_enabled=${source_refresh}" "-var=insights_native_refresh_enabled=${native_refresh}")
+  IFS='|' read -r source_refresh native_refresh cell_id service_gateway_url export_gateway_url additional_cell_ids <<< "$saved_refresh"
+  if [[ -n "$additional_cells" ]]; then
+    [[ "$source_refresh" == true ]] || usage
+    additional_cell_ids="$additional_cells"
+  fi
+  vars+=("-var=insights_source_refresh_enabled=${source_refresh}" "-var=insights_native_refresh_enabled=${native_refresh}"
+         "-var=insights_additional_cell_ids=${additional_cell_ids}")
   if [[ "$source_refresh" == true ]]; then
     vars+=("-var=insights_cell_id=${cell_id}" "-var=insights_service_gateway_url=${service_gateway_url}"
            "-var=insights_export_gateway_url=${export_gateway_url}")

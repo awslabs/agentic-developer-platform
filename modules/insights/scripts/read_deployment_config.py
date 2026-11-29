@@ -30,6 +30,7 @@ SETTINGS = {
     "ADP_CONTINUOUS_SOURCE_CONFIG": "ADP_INSIGHTS_CONTINUOUS_SOURCE_CONFIG",
     "ADP_CONTINUOUS_CHECKS_SOURCE": "ADP_INSIGHTS_CONTINUOUS_CHECKS_SOURCE",
     "TF_VAR_insights_cell_id": "ADP_INSIGHTS_CELL_ID",
+    "TF_VAR_insights_additional_cell_ids": "ADP_INSIGHTS_ADDITIONAL_CELL_IDS",
     "TF_VAR_insights_controller_tenant_id": "ADP_INSIGHTS_CONTROLLER_TENANT_ID",
     "TF_VAR_insights_continuous_iam_admitted": "ADP_INSIGHTS_CONTINUOUS_IAM_ADMITTED",
     "TF_VAR_deployment_role_boundaries": "ADP_INSIGHTS_ROLE_BOUNDARIES",
@@ -91,14 +92,14 @@ def validate(parameter, *, account, region, environment, stage):
         raise ValueError("Deployment configuration schema or target differs")
     settings = document["settings"]
     supported = set(SETTINGS.values())
-    optional = SERVICE_SETTINGS | REGISTRATION_SETTINGS | IAM_ADMISSION_SETTINGS
+    optional = SERVICE_SETTINGS | REGISTRATION_SETTINGS | IAM_ADMISSION_SETTINGS | {"ADP_INSIGHTS_ADDITIONAL_CELL_IDS"}
     if (not isinstance(settings, dict) or not supported - optional <= set(settings) <= supported
             or len(set(settings) & SERVICE_SETTINGS) not in {0, len(SERVICE_SETTINGS)}):
         raise ValueError("Deployment configuration must contain exactly the supported settings")
     # Existing snapshots can still run ordinary release stages while the new
     # service authorities are staged. Continuous release requires both URLs.
     settings = {**dict.fromkeys(SERVICE_SETTINGS | REGISTRATION_SETTINGS, ""),
-                "ADP_INSIGHTS_CONTINUOUS_IAM_ADMITTED": "false", **settings}
+                "ADP_INSIGHTS_CONTINUOUS_IAM_ADMITTED": "false", "ADP_INSIGHTS_ADDITIONAL_CELL_IDS": "[]", **settings}
     for key, value in settings.items():
         # GITHUB_ENV line framing must never be controlled by parameter values.
         if not isinstance(value, str) or not re.fullmatch(r"[ -~]{0,4096}", value):
@@ -107,6 +108,13 @@ def validate(parameter, *, account, region, environment, stage):
             raise ValueError("Invalid boolean setting: " + key)
         if key in JSON_SETTINGS and not isinstance(decode(value), dict):
             raise ValueError("Invalid JSON object setting: " + key)
+        if key == "ADP_INSIGHTS_ADDITIONAL_CELL_IDS":
+            cells = decode(value)
+            if (not isinstance(cells, list) or len(cells) > 19
+                    or any(not isinstance(cell, str) or not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,34}[a-z0-9])?", cell)
+                           or cell in ("primary", settings.get("ADP_INSIGHTS_CELL_ID")) for cell in cells)
+                    or len(set(cells)) != len(cells)):
+                raise ValueError("Invalid additional collector cell IDs")
     if stage == "continuous":
         missing = [source for target, source in SETTINGS.items()
                    if (target.startswith("ADP_CONTINUOUS_") or source in SERVICE_SETTINGS) and not settings[source]]
