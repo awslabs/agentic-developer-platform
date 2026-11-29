@@ -16,7 +16,7 @@ import pytest
 from fastapi import HTTPException
 from l5_services.adapters.devops.operational_reviews import ReviewTask
 from l5_services.api.configuration import view
-from l5_services.models import AssessmentResult, Binding, Finding, Run, Work
+from l5_services.models import AssessmentResult, Binding, ConfigurationVersion, Finding, Run, Work
 from l5_services.models.devops_operational_review import DevopsOperationalReview
 from l5_services.workers.execution import ExecutionService
 from l5_services.workers.operational_reviews import execute_operational_review
@@ -247,6 +247,96 @@ async def test_review_requires_selected_actions_in_verified_reader_before_creati
     assert response.status_code == 200, response.text
     assert fixture.verified_refs.call_args.kwargs["diagnostic_actions"] == ["ecs:DescribeServices"]
     assert fixture.adapter.create.call_count == 1
+
+
+@pytest.mark.parametrize("changed", ["removed", "replacement", "actions"])
+async def test_schedule_revalidates_retained_review_scope_before_native_reads_or_budget(
+    test_client, db_session, review_fixture, monkeypatch, changed
+):
+    fixture = review_fixture
+    created = await create(test_client, fixture)
+    assert created.status_code == 200, created.text
+
+    async def current_resources(*args, diagnostic_actions=None, **kwargs):
+        if changed == "actions" and diagnostic_actions:
+            assert diagnostic_actions == ["ecs:DescribeServices"]
+            raise HTTPException(409, detail={"code": "diagnostic_read_scope_missing"})
+        return [] if changed == "removed" else [{**fixture.resource, "record_id": "arn:aws:ecs:us-east-1:123456789012:service/other/other"}]
+
+    fixture.verified_refs.side_effect = current_resources
+    budget = AsyncMock()
+    monkeypatch.setattr("src.l5_devops_operational_reviews.require_devops_budget", budget)
+    response = await test_client.post(
+        fixture.root + "/" + created.json()["review_id"] + "/runs",
+        json={
+            "configuration_revision": 1,
+            "scheduled_at": (datetime.now(UTC) + timedelta(minutes=4)).replace(second=0, microsecond=0).isoformat(),
+            "max_cost": "5",
+            "mode": "once",
+        },
+        headers={"If-Match": '"' + fixture.version.hash + '"', "Idempotency-Key": "operational_review_changed_scope_01"},
+    )
+    assert response.status_code == (409 if changed == "actions" else 422), response.text
+    assert ("diagnostic_read_scope_missing" if changed == "actions" else "operational_review_scope_invalid") in response.text
+    fixture.adapter.asset.assert_not_called()
+    fixture.adapter.create_trigger.assert_not_called()
+    budget.assert_not_awaited()
+    assert await db_session.scalar(select(func.count()).select_from(Run)) == 0
+    assert await db_session.scalar(select(func.count()).select_from(Work)) == 0
+
+
+async def test_prior_definition_can_schedule_with_new_configuration_and_fresh_consent(test_client, db_session, review_fixture):
+    fixture = review_fixture
+    created = await create(test_client, fixture)
+    assert created.status_code == 200, created.text
+    original_definition = created.json()["definition"]
+    previous = fixture.version
+    next_version = ConfigurationVersion(
+        tenant_id=previous.tenant_id,
+        configuration_id=previous.configuration_id,
+        revision=2,
+        settings={**previous.settings, "purpose": "Updated Product demo description; unchanged review resources."},
+        inherited_fields=previous.inherited_fields,
+        gaps=previous.gaps,
+        state=previous.state,
+        hash="e" * 64,
+    )
+    fixture.configuration.current_revision = 2
+    fixture.parent.revoked_at = datetime.now(UTC)
+    db_session.add(next_version)
+    await db_session.commit()
+    service_path = fixture.path + "/devops"
+    scope = await test_client.get(service_path + "/delegation-scope", params={"binding_id": fixture.binding.binding_id})
+    assert scope.status_code == 200, scope.text
+    grant = await test_client.post(
+        service_path + "/delegations",
+        json={
+            "scope_digest": scope.json()["scope_digest"],
+            "binding_id": fixture.binding.binding_id,
+            "expires_at": (datetime.now(UTC) + timedelta(hours=2)).isoformat(),
+        },
+        headers={"If-Match": scope.headers["etag"], "Idempotency-Key": "explicit_review_consent_revision_02"},
+    )
+    assert grant.status_code == 200, grant.text
+    response = await test_client.post(
+        fixture.root + "/" + created.json()["review_id"] + "/runs",
+        json={
+            "configuration_revision": 2,
+            "scheduled_at": (datetime.now(UTC) + timedelta(minutes=4)).replace(second=0, microsecond=0).isoformat(),
+            "max_cost": "5",
+            "mode": "once",
+        },
+        headers={"If-Match": '"' + next_version.hash + '"', "Idempotency-Key": "operational_review_new_configuration_01"},
+    )
+    assert response.status_code == 200, response.text
+    assert any(
+        call.kwargs.get("diagnostic_actions") == original_definition["tools"] and call.kwargs["settings"] == next_version.settings
+        for call in fixture.verified_refs.call_args_list
+    )
+    fixture.adapter.create.assert_called_once()
+    fixture.adapter.create_trigger.assert_called_once()
+    retained = await db_session.get(DevopsOperationalReview, (fixture.binding.tenant_id, created.json()["review_id"]), populate_existing=True)
+    assert retained.definition == original_definition and retained.configuration_revision == 1
 
 
 async def test_unknown_create_is_durable_and_same_key_does_not_replay(test_client, db_session, review_fixture):

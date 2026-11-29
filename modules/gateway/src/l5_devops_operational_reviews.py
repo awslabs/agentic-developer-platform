@@ -337,6 +337,21 @@ class OperationalReviewService:
                 raise ValueError("consent must cover the schedule, native one-hour invocation and 15-minute collection window within 24 hours")
         except ValueError as exc:
             raise error("operational_review_schedule_invalid", str(exc), 422) from None
+        # A retained definition can outlive unrelated configuration revisions.
+        # Its resources and actions must still be in the current verified scope.
+        refs = await require_workload_refs(
+            self.db,
+            tenant_id=binding.tenant_id,
+            project_id=project_id,
+            owner_id=config.owner_id,
+            settings=version.settings,
+            binding_id=binding_id,
+            diagnostic_actions=review.definition["tools"],
+        )
+        try:
+            validate_resources(review.definition, binding.provider_identity, [ref["record_id"] for ref in refs])
+        except ValueError as exc:
+            raise error("operational_review_scope_invalid", str(exc), 422) from None
         adapter = await self.adapter(binding, grant, run_id, write=True)
         observed = await run_in_threadpool(adapter.asset, review)
         if observed != review.native_asset_ref:
