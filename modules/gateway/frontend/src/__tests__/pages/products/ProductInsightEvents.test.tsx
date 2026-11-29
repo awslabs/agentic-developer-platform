@@ -19,9 +19,9 @@ const response = { schema_version: 'insights-events/1.0' as const, product_id: '
   generated_at: '2026-11-23T12:01:00Z', window: { start: '', end: '' }, items: rows,
   sources: rows.map(row => row.source_connection_id), event_types: rows.map(row => row.event_type), next_cursor: null as string | null };
 
-function mount() {
+function mount(showCollectionDetails = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><ProductInsightEvents productId="product" projectId="project" /></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><ProductInsightEvents productId="product" projectId="project" showCollectionDetails={showCollectionDetails} /></QueryClientProvider>);
 }
 beforeEach(() => { vi.resetAllMocks(); vi.mocked(getInsightEvents).mockResolvedValue(response); vi.mocked(getInsightSourcesStatus).mockResolvedValue({
   schema_version: 'insights-sources-status/1.0', product_id: 'product', project_id: 'project', enabled: true, sources: [],
@@ -29,6 +29,11 @@ beforeEach(() => { vi.resetAllMocks(); vi.mocked(getInsightEvents).mockResolvedV
 afterEach(() => { vi.useRealTimers(); });
 
 describe('Received Insights events', () => {
+  it('opens collection details when linked from the Profile summary', async () => {
+    mount(true);
+    expect(await screen.findByText('Collection details')).toBeVisible();
+    expect(screen.getByText('Collection details').closest('details')).toHaveAttribute('open');
+  });
   it('matches repository scope when several repositories share a connection', async () => {
     vi.mocked(listSourceBindings).mockResolvedValue({ items: [
       { id: 'one', project_id: 'project', status: 'active', selection: { kind: 'repository', provider: 'gitlab', native_id: '7', namespace: 'other', connection_ref: { kind: 'managed_gitlab', id: 'shared' } } },

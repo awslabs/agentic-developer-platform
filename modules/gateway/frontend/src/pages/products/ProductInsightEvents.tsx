@@ -8,7 +8,7 @@ import { EventIcon, eventTypeLabel, eventTitle, eventStatus, providerLabel, sour
 const date = (value: string | null) => value ? new Date(value).toLocaleString() : 'Not reported';
 
 
-export default function ProductInsightEvents({ productId, projectId }: { productId: string; projectId: string }) {
+export default function ProductInsightEvents({ productId, projectId, showCollectionDetails = false }: { productId: string; projectId: string; showCollectionDetails?: boolean }) {
   const { user } = useAuth();
   const [source, setSource] = useState('');
   const [eventType, setEventType] = useState('');
@@ -127,7 +127,7 @@ export default function ProductInsightEvents({ productId, projectId }: { product
       </table></div> : <p>{diagnostics ? 'No collection checkpoints match this selection.' : 'No received events match this selection.'} Try another source or time window. Check collection details below if expected activity is missing.</p>}
 
     </>}
-    <details className="insights-feed-details">
+    <details className="insights-feed-details" id="insights-collection-details" open={showCollectionDetails}>
       <summary>Collection details</summary>
       <section aria-label="Feed coverage">
         {!diagnostics && <p><button className="product-action-link" onClick={() => changeView('delivery_coverage')}>View collection checkpoints</button> · Diagnostic records are kept separate from project activity.</p>}

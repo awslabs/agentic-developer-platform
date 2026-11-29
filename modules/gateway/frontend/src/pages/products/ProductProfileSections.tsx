@@ -215,7 +215,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
       </div>
     </section>}
     {children}
-    {profile?.can_edit && isOwner && <ProductInsightsPolicy productId={productId} projectId={projectId} />}
+    {profile && <ProductInsightsPolicy key={`${productId}:${projectId}:${isOwner}:${profile.can_edit}`} productId={productId} projectId={projectId} canEdit={profile.can_edit && isOwner} resources={profile.resources} />}
     <section id="product-repositories" className="blueprint-card product-card space-y-3" aria-label="Code repositories">
       <div className="product-section-heading"><div><h2>Code repositories</h2><p className="product-muted">Identify product code and reference repositories. Choose a default when useful.</p></div>
         <div className="flex flex-wrap gap-2"><ProductGitlabHome productId={productId} compact />

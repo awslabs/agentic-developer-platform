@@ -398,7 +398,7 @@ export default function ProductInsights(props: Props) {
       {(['overview', 'deliveries', 'events'] as const).map(value => <button key={value} id={`insights-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls="insights-view-panel" tabIndex={tab === value ? 0 : -1} onClick={() => setTab(value)}>{value === 'events' ? 'Events' : value === 'deliveries' ? 'Deliveries' : 'Overview'}</button>)}
     </nav>
     <div role="tabpanel" id="insights-view-panel" aria-labelledby={`insights-${tab}-tab`}>
-    {tab === 'deliveries' ? <ProductDeliveries key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : tab === 'events' ? <ProductInsightEvents key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : <>
+    {tab === 'deliveries' ? <ProductDeliveries key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : tab === 'events' ? <ProductInsightEvents showCollectionDetails={searchParams.get('collection') === '1'} key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} /> : <>
     <p className="product-muted">Team-level reporting · Current product and project</p>
     <button className="product-action-link" onClick={() => setHistory(value => !value)} aria-expanded={history}>Pipeline history</button>
     {history && <PipelineHistory key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} />}
