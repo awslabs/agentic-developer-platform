@@ -31,6 +31,12 @@ async function inspect() {
   await userEvent.click(screen.getByRole('button', { name: 'Check merge request' }));
   await screen.findByText('Risk analysis with verification testing');
 }
+it('keeps optional repository setup local until a Product repository is selected', () => {
+  render(<DevOpsCodeReviewSetup {...props} options={{ ...options, sources: [] }} />);
+  expect(native.readReviewCredentials).not.toHaveBeenCalled();
+  expect(api.listDevOpsBindings).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Check merge request' })).toBeDisabled();
+});
 it('derives comparison and depth without registering or launching analysis', async () => {
   render(<DevOpsCodeReviewSetup {...props} />);
   await inspect();

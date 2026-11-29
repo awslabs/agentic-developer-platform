@@ -33,6 +33,7 @@ export default function DevOpsCodeReviewSetup({ productId, projectId, tenantId, 
   }, [tenantId, productId, projectId, repository?.record_id, repository?.record_revision]);
   useEffect(() => {
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined;
+    if (!repositoryId) { setBindingId(''); return; }
     async function read() {
       try {
         const [bindings, credentials] = await Promise.all([listDevOpsBindings(productId, projectId), readReviewCredentials(productId, controller.signal)]);
