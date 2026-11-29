@@ -120,6 +120,7 @@ output "runtime_config_map" {
     ADP_GITLAB_AUTOMATION_PRODUCER_ROLE      = data.aws_iam_role.webhook.arn
     ADP_GITLAB_AUTOMATION_WRITER_ROLE        = data.aws_iam_role.home.arn
     ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS = jsonencode(sort(local.readers))
+    ADP_GITLAB_NATIVE_CREDENTIAL_READERS     = jsonencode(sort([data.aws_iam_role.gateway.arn, data.aws_iam_role.home.arn]))
   }
 }
 

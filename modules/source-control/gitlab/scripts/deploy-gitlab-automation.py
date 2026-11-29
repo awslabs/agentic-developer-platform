@@ -123,6 +123,9 @@ def configuration(variables, *, legacy_webhook_secret_enabled=False):
             "ADP_GITLAB_AUTOMATION_PRODUCER_ROLE": roles["webhook_role_name"],
             "ADP_GITLAB_AUTOMATION_WRITER_ROLE": roles["home_reconciler_role_name"],
             "ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS": json.dumps(readers, separators=(",", ":")),
+            "ADP_GITLAB_NATIVE_CREDENTIAL_READERS": json.dumps(
+                sorted(roles[key] for key in ("gateway_role_name", "home_reconciler_role_name")), separators=(",", ":")
+            ),
         },
     }
 
@@ -177,8 +180,8 @@ def verify_worker(record, job, *, account, region, environment, source, lineage)
 
 
 PREPARATION_CONFIG = "adp-gitlab-credential-preparation"
-PREPARATION_KEYS = ("ADP_GITLAB_AUTOMATION_WRITER_ROLE", "ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS")
-PREPARATION_SOURCE = ("home_worker", "automation_worker", "automation_credentials")
+PREPARATION_KEYS = ("ADP_GITLAB_AUTOMATION_WRITER_ROLE", "ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS", "ADP_GITLAB_NATIVE_CREDENTIAL_READERS")
+PREPARATION_SOURCE = ("home_worker", "automation_worker", "automation_credentials", "integration_credentials", "integration_routes")
 
 
 def preparation_manifest(variables, lineage):
