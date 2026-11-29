@@ -166,7 +166,13 @@ async def require_workload_refs(db, *, tenant_id, project_id, owner_id, settings
     if not requested:
         return []
     options = await resource_options(
-        db, tenant_id=tenant_id, project_id=project_id, owner_id=owner_id, settings=settings, binding_id=binding_id, admitted_at=admitted_at,
+        db,
+        tenant_id=tenant_id,
+        project_id=project_id,
+        owner_id=owner_id,
+        settings=settings,
+        binding_id=binding_id,
+        admitted_at=admitted_at,
         diagnostic_actions=diagnostic_actions,
     )
     allowed = [ref for option in options for ref in option["resource_refs"] + option["telemetry_refs"]]
