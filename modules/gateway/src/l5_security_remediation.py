@@ -1,17 +1,12 @@
 """Read Task-owned completion evidence; caller-supplied success is never proof."""
 
-import asyncio
-import re
-from types import SimpleNamespace
-
 from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
-from src.agentauth.task_completion_service import KEY, completion_policy, require_completion_receipt, required_acceptance
+from src.agentauth.task_completion_service import required_acceptance
 from src.agentauth.task_repository_publication import observe_task_change
 from src.l5_continuum_task_source import ensure_continuum_branch_enrollment as ensure_continuum_branch_enrollment
 from src.l5_continuum_task_source import run_target
-from src.tasks.records import payload_digest, task_artifact_partition, task_ops_partition
 from src.tasks.store import TaskStore, TaskStoreError
 
 
@@ -121,267 +116,27 @@ async def remediation_replan_policy(actor, run, alias, paths, criteria, exclusio
 
 
 async def source_repository(db, actor, run, *, github_client=None, lock=True):
-    """Resolve the Product connection UUID through current installation ownership.
+    from src.l5_task_repository import source_repository as resolve
 
-    A Product may already select the candidate commit by verification time. Its
-    current repository/connection must remain authorized; original commit lineage
-    is proven separately from the Task's immutable staging/publication receipts.
-    """
-    from sqlalchemy import or_, select
-
-    from src.admin.connections.github_client import GitHubAppClient, github_account_id
-    from src.products.l5_branch_sources import repository_owned_by_mapping
-    from src.products.models import ProductSourceBinding
-    from src.products.routes import scoped_product
-    from src.products.source_routes import connection_access
-
-    source = run.input["sources"][0]
-    target = await run_target(db, actor, run, lock=lock)
-    denied = HTTPException(404, detail={"code": "not_found"})
-    if source.get("tenant_id") != actor.org_id or source.get("project_id") != run.project_id or source.get("record_type") != "repository_commit":
-        raise denied
-    await scoped_product(db, actor, run.product_id, run.project_id)
-    query = (
-        select(ProductSourceBinding)
-        .where(
-            ProductSourceBinding.tenant_id == actor.org_id,
-            ProductSourceBinding.project_id == run.project_id,
-            or_(
-                (ProductSourceBinding.provider == "github") & (ProductSourceBinding.installation_id == source["source_connection_id"]),
-                (ProductSourceBinding.provider == "gitlab")
-                & (ProductSourceBinding.managed_gitlab_product_id == run.product_id)
-                & (ProductSourceBinding.managed_gitlab_product_id == source["source_connection_id"]),
-            ),
-            ProductSourceBinding.native_id == source["record_id"],
-            ProductSourceBinding.kind == "repository",
-            ProductSourceBinding.unlinked_at.is_(None),
-            ProductSourceBinding.status != "revoked",
-        )
-        .execution_options(populate_existing=True)
+    return await resolve(
+        db, actor, run, run.input["sources"][0], target=await run_target(db, actor, run, lock=lock), github_client=github_client, lock=lock
     )
-    # Only the explicitly read-only Product GET stores omit effect fences.
-    # Fresh reads still validate current source and connection ownership.
-    if lock:
-        query = query.with_for_update()
-    matches = (await db.scalars(query)).all()
-    if len(matches) != 1:
-        raise denied
-    binding = matches[0]
-    if binding.provider == "gitlab":
-        from src.l5_gitlab_remediation_source import repository as gitlab_repository
-
-        if target is not None:
-            raise HTTPException(409, detail={"code": "continuum_target_mismatch"})
-        return await gitlab_repository(db, actor, run, binding, lock=lock)
-    if target is not None and (binding.id != target["source_binding_id"] or binding.generation != target["source_binding_generation"]):
-        raise HTTPException(409, detail={"code": "continuum_target_mismatch"})
-    mapping = await connection_access(db, actor, binding, lock=lock, refresh=True)
-    if mapping is None or not github_account_id(mapping.installation_id) or not github_account_id(binding.native_id):
-        raise denied
-    owned_client = github_client is None
-    if owned_client:
-        from src.admin.connections.service import _get_github_app_credentials
-
-        try:
-            app_id, private_key = _get_github_app_credentials()
-        except Exception:
-            raise HTTPException(503, detail={"code": "remediation_repository_unavailable"}) from None
-        if not app_id or not private_key:
-            raise HTTPException(503, detail={"code": "remediation_repository_unavailable"})
-        github_client = GitHubAppClient(app_id, private_key)
-    try:
-        async with asyncio.timeout(25):
-            repository = await github_client.get_installation_repository(int(mapping.installation_id), int(binding.native_id))
-        name = repository.get("full_name")
-        if (
-            not repository_owned_by_mapping(repository, binding, mapping)
-            or not isinstance(name, str)
-            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", name)
-        ):
-            raise denied
-        return {
-            "provider": "github",
-            "repository_id": binding.native_id,
-            "repository": name,
-            "connection_id": f"installation:{mapping.installation_id}",
-            **({"base_branch": target["selector"]["record_revision"]} if target is not None else {}),
-        }
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(503, detail={"code": "remediation_repository_unavailable"}) from None
-    finally:
-        if owned_client:
-            await github_client.aclose()
 
 
 async def _task_evidence(actor, run, task_id, request, *, db, lock_sources=True):
-    """Read immutable native evidence; provider state must be verified separately."""
-    if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
-        raise HTTPException(404, detail={"code": "not_found"})
-    expected_repository = await source_repository(db, actor, run, lock=lock_sources)
+    from src.l5_task_evidence import task_evidence
 
-    def read():
-        repository = TaskStore()
-        task = repository.read_task(task_id)
-        payload = (task or {}).get("input_payload") or {}
-        grant = (
-            repository._get_authority("TENANT#" + actor.org_id, f"TASK_RUN#{task['invocation_id']}#GEN#{int(task['generation']):010d}")
-            if task
-            else {}
-        )
-        binding = ((grant or {}).get("repository_binding") or {}).get("binding") or {}
-        source = run.input["sources"][0]
-        work_scope = task or {}
-        if (
-            task is None
-            or task.get("scope") != {"tenant": actor.org_id, "canonical_principal": f"human:{actor.user_id}"}
-            or task.get("persona") != request["persona"]
-            or work_scope.get("product_id") != run.product_id
-            or work_scope.get("project_id") != run.project_id
-            or any(payload.get(field) != request[field] for field in ("inputs", "instructions", "acceptance_criteria"))
-            or payload.get("artifact_ids", []) != request.get("artifact_ids", [])
-            or any(binding.get(key) != value for key, value in expected_repository.items())
-        ):
-            raise HTTPException(404, detail={"code": "not_found"})
-        expected_digest = request["inputs"].get("expected_repository_binding_sha256")
-        if expected_digest is not None:
-            from src.agentauth.task_repository_policy import repository_digest
-
-            if expected_digest != repository_digest(grant.get("repository_binding")):
-                raise HTTPException(409, detail={"code": "remediation_replan_policy_mismatch"})
-        board = request["inputs"].get("task_board")
-        ids = request.get("artifact_ids", [])
-        expected = request["inputs"]["continuum_remediation"].get("patch_parts", [])
-        if board:
-            if not ids or ids[-1] != board["artifact_id"]:
-                raise HTTPException(409, detail={"code": "remediation_artifact_unconfirmed"})
-            expected = [*expected, {"content_sha256": board["content_sha256"]}]
-        if len(ids) != len(expected):
-            raise HTTPException(409, detail={"code": "remediation_artifact_unconfirmed"})
-        for artifact_id, part in zip(ids, expected, strict=True):
-            artifact = repository._get(task_artifact_partition(artifact_id), "META") or {}
-            if (
-                artifact.get("content_sha256") != part["content_sha256"]
-                or (
-                    artifact.get("size_bytes") != part["content_length"]
-                    if "content_length" in part
-                    else not isinstance(artifact.get("size_bytes"), int) or not 0 < artifact["size_bytes"] <= 32768
-                )
-                or artifact.get("content_type") != ("application/json" if board else "text/plain")
-                or artifact.get("binding_state") != "bound"
-                or artifact.get("task_id") != task_id
-                or artifact.get("scope") != task["scope"]
-            ):
-                raise HTTPException(409, detail={"code": "remediation_artifact_unconfirmed"})
-        result = {"task_id": task_id, "state": task.get("state"), "validated_commit": None}
-        if task.get("state") == "failed":
-            # The owned Task record is evidence; provider error text is not a
-            # public diagnostic. Recognize only this exact bounded failure.
-            error = task.get("error")
-            exceeded = (
-                isinstance(error, dict)
-                and error.get("code") == "process_failed"
-                and error.get("message") == "Codex Task model bridge failed: request_bound_exceeded."
-                and error.get("child_exit_confirmed") is True
-            )
-            result["error"] = {
-                "code": "request_bound_exceeded" if exceeded else "task_failed",
-                "message": "The Task model request exceeded its supported size limit." if exceeded else "The repair Task stopped before completion.",
-            }
-        if task.get("state") != "completed":
-            return result, None, None
-        identity = SimpleNamespace(task_id=task_id, runtime_attempt_id=task.get("runtime_attempt_id"))
-        try:
-            if completion_policy(repository, task) != "validated-change":
-                raise TaskStoreError("validated completion policy required")
-            require_completion_receipt(repository, identity, task)
-            expected_requirements = required_acceptance(binding, request["acceptance_criteria"])
-        except TaskStoreError:
-            raise HTTPException(409, detail={"code": "detached_validation_unconfirmed"}) from None
-        row = repository._get(task_ops_partition(task_id), KEY)
-        proof = (row or {}).get("result") or {}
-        if (
-            not row
-            or row.get("receipt_id") != payload_digest(proof)
-            or proof.get("status") != "verified"
-            or not proof.get("requirements")
-            or proof.get("requirements") != expected_requirements
-            or proof.get("task_id") != task_id
-            or row.get("runtime_attempt_id") != identity.runtime_attempt_id
-            or not proof.get("provider_head")
-        ):
-            raise HTTPException(409, detail={"code": "detached_validation_unconfirmed"})
-        # Provider commits have different metadata from the detached local
-        # commit. The confirmed publication maps their validated trees; comparing
-        # the commit hashes would reject legitimate publications.
-        from src.agentauth.task_publication_service import KEY as PUBLICATION_KEY
-        from src.agentauth.task_publication_target import publication_branch
-        from src.agentauth.task_repository_publication import publication_url
-
-        publication = repository._get(task_ops_partition(task_id), PUBLICATION_KEY) or {}
-        identity_binding = {
-            "task_id": task_id,
-            "invocation_id": task["invocation_id"],
-            "generation": task["generation"],
-            "runtime_attempt_id": identity.runtime_attempt_id,
-            "tenant": actor.org_id,
-            "canonical_principal": f"human:{actor.user_id}",
-        }
-        source_binding = {"identity": identity_binding, "repository_binding": grant["repository_binding"]}
-        staged = repository._get(task_ops_partition(task_id), "SOURCE#" + payload_digest(source_binding)) or {}
-        published = publication.get("result") or {}
-        scoped_mismatch = bool(binding.get("path_prefixes")) and (
-            binding.get("source_revision") != source["record_revision"]
-            or proof.get("source_revision") != source["record_revision"]
-            or proof.get("source_path_prefixes") != binding["path_prefixes"]
-            or proof.get("provider_tree") != published.get("provider_tree")
-            or not re.fullmatch(r"[a-f0-9]{40}", str(proof.get("provider_tree", "")))
-        )
-        if (
-            publication.get("operation_status") != "confirmed"
-            or publication.get("request_digest") != proof.get("publication_receipt")
-            or publication.get("request_digest") != payload_digest(publication.get("binding"))
-            or (publication.get("binding") or {}).get("identity") != identity_binding
-            or (publication.get("binding") or {}).get("repository_binding") != grant["repository_binding"]
-            or staged.get("binding") != source_binding
-            or staged.get("commit") != source["record_revision"]
-            or published.get("source_revision") != source["record_revision"]
-            or published.get("task_id") != task_id
-            or any(published.get(key) != proof.get(key) for key in ("local_head", "provider_head", "tree", "url"))
-            or not re.fullmatch(r"[a-f0-9]{40}", proof["provider_head"])
-            or type(published.get("number")) is not int
-            or published["number"] < 1
-            or published.get("url") != publication_url(expected_repository, published["number"])
-            or published.get("branch") != publication_branch(task_id, grant.get("publication_target"))
-            or published.get("repair_target") != grant.get("publication_target")
-            or (publication.get("binding") or {}).get("publication_target") != grant.get("publication_target")
-            or published.get("state") != "open"
-            or published.get("draft") is not False
-            or scoped_mismatch
-        ):
-            raise HTTPException(409, detail={"code": "remediation_source_lineage_unconfirmed"})
-        observed = {
-            **result,
-            "validated_commit": proof["provider_head"],
-            "completion_receipt": row["receipt_id"],
-            "publication_url": proof.get("url"),
-            "source_revision": source["record_revision"],
-            "validated_local_commit": proof["local_head"],
-            "requirements": proof["requirements"],
-            "publication": {
-                "provider": expected_repository["provider"],
-                "url": published["url"],
-                "number": published["number"],
-                "branch": published["branch"],
-                "head_revision": proof["provider_head"],
-                "validation_status": "passed",
-                **({"repair_target": published["repair_target"]} if published.get("repair_target") else {}),
-            },
-        }
-        return observed, grant["repository_binding"], published
-
-    return (*await run_in_threadpool(read), expected_repository)
+    expected = await source_repository(db, actor, run, lock=lock_sources)
+    return await task_evidence(
+        actor,
+        run,
+        task_id,
+        request,
+        expected_repository=expected,
+        source_ref=run.input["sources"][0],
+        artifact_parts=request["inputs"]["continuum_remediation"].get("patch_parts", []),
+        repository=TaskStore(),
+    )
 
 
 async def completed_publication_basis(actor, run, task_id, request, *, db, lock_sources=True):

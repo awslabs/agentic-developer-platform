@@ -494,6 +494,9 @@ async def lifespan(app: FastAPI):
     from src.l5_security_automation import maintain as maintain_continuum_automation
 
     continuum_start_task = asyncio.create_task(maintain_continuum_automation(get_session_factory()), name="continuum_automatic_remediation")
+    from src.l5_devops_remediation import maintain as maintain_devops_remediation
+
+    devops_remediation_task = asyncio.create_task(maintain_devops_remediation(get_session_factory()), name="devops_incident_remediation")
     from src.orchestration.supervisor_schedule import maintain_supervisors
 
     supervisor_task = asyncio.create_task(maintain_supervisors(get_session_factory()), name="flow_supervisor")
@@ -548,6 +551,9 @@ async def lifespan(app: FastAPI):
         continuum_start_task.cancel()
         with suppress(asyncio.CancelledError):
             await continuum_start_task
+        devops_remediation_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await devops_remediation_task
         supervisor_task.cancel()
         with suppress(asyncio.CancelledError):
             await supervisor_task

@@ -13183,6 +13183,42 @@
       ]
     },
     {
+      "command": "adp service result remediation",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/devops-remediation"
+        ],
+        "schema": "Scoped DevOps result; read incident Task, merge, deployment and recovery progress"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "DevopsRemediationStatus in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_devops_service.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
       "command": "adp service binding events",
       "helper": "adp-service.py",
       "status": "shipped",

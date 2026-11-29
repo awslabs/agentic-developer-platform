@@ -260,7 +260,7 @@ export type DevOpsBinding = Omit<SecurityBinding, 'readiness'> & {
   assets?: { kind: string; status: string; reason?: string }[];
   readiness: (SecurityReadinessEntry & { configuration_revision?: number; binding_generation?: number; valid_until?: string })[];
 };
-export type DevOpsRun = Omit<SecurityRun, 'input'> & { input?: DevOpsRunInput; origin?: 'adp_submitted' | 'native'; native_job_ref?: RecordReference | null; admission?: SecurityRun['admission'] & { admitted_at?: string } };
+export type DevOpsRun = Omit<SecurityRun, 'input'> & { input?: DevOpsRunInput; origin?: 'adp_submitted' | 'native'; native_job_ref?: RecordReference | null; admission?: SecurityRun['admission'] & { admitted_at?: string; event_kind?: string } };
 export interface DevOpsReportArtifact { artifact_id: string; version: string; sha256: string; media_type: 'application/json'; bytes: number }
 export type DevOpsResult = Omit<SecurityResult, 'provider_outcome' | 'native_job_ref'> & { native_job_ref: RecordReference; origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; native_task_id?: string; evidence_ref?: DevOpsReportArtifact; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
 export interface DevOpsEvent { event_id: string; scope: SecurityScope; binding_id: string; origin: 'native_event'; state: string; received_at: string; result_ref?: RecordReference }
@@ -319,6 +319,20 @@ export const listDevOpsResults = (productId: string, projectId: string, cursor?:
   apiClient.get<{ items: DevOpsResult[]; next_cursor?: string }>(`${devOpsPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const listDevOpsFindings = (productId: string, projectId: string, resultId: string, cursor?: string) =>
   apiClient.get<{ items: DevOpsFinding[]; next_cursor?: string }>(`${devOpsResultPath(productId, projectId, resultId)}/findings${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export interface DevOpsRemediationStatus {
+  state: 'not_requested' | 'queued' | 'running' | 'waiting' | 'blocked' | 'complete' | 'skipped';
+  stage?: string;
+  task_id?: string;
+  reason_code?: string;
+  publication?: { provider: 'github' | 'gitlab'; url: string; number: number; head_revision: string };
+  ci?: { state: 'pending' | 'passed' | 'blocked'; reason_codes: string[] };
+  merge?: { state: string; merge_commit?: string; reason_codes: string[] };
+  recovery?: { state: 'pending' | 'verified' | 'blocked'; reason_code?: string;
+    deployment?: { state: string; commit?: string; url?: string; jobs?: { name: string; status: string }[] };
+    alarm?: { alarm_arn: string; state: string } };
+}
+export const getDevOpsRemediation = (productId: string, projectId: string, resultId: string) =>
+  apiClient.get<DevOpsRemediationStatus>(`${devOpsResultPath(productId, projectId, resultId)}/devops-remediation`);
 export const getDevOpsPublication = (productId: string, projectId: string, publicationId: string) =>
   apiClient.get<SecurityPublication>(`${devOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}`);
 export const retryDevOpsPublication = (productId: string, projectId: string, publicationId: string, reason: string, receipt = productReceipt()) =>

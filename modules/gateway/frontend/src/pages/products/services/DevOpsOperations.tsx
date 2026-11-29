@@ -17,6 +17,7 @@ import { checkInvestigationReadiness, investigationGapAction, investigationReadb
 import { appendReadbackPage } from '@/services/l5ReadbackPages';
 import DevOpsInvestigationReport from './DevOpsInvestigationReport';
 import DevOpsFindings from './DevOpsFindings';
+import DevOpsRemediation from './DevOpsRemediation';
 import { reconcileDevOpsRun } from '@/services/l5Services';
 
 export interface DevOpsOperationSections {
@@ -803,6 +804,8 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
         <DevOpsInvestigationReport key={`${scope.tenant_id}:${productId}:${projectId}:${item.result_id}:${item.revision}`}
           productId={productId} projectId={projectId} scope={scope} result={item} onAccessDenied={reportAccessDenied} />)}
       <DevOpsFindings findings={findings} />
+      {results.some(result => result.result_id === selectedResult && runs.some(run => run.run_id === result.run_id && run.admission?.event_kind === 'native_event'))
+        && <DevOpsRemediation productId={productId} projectId={projectId} resultId={selectedResult} />}
       {findingCursor && <button type="button" disabled={paging.findings || loading} onClick={() => void loadMore('findings')}>Load more DevOps findings</button>}
       {publication && <p>Context publication {publication.publication_id}: {publication.state}.{' '}
         {['retry_wait', 'unavailable'].includes(publication.state) && <button type="button" disabled={busy} onClick={() => void retryPublication()}>Retry publication</button>}

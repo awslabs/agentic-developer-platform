@@ -86,6 +86,7 @@ def parser():
     command(result, "publication", target="result_id")
     command(result, "show", target="result_id")
     command(result, "automatic-remediation", target="result_id")
+    command(result, "remediation", target="result_id")
     command(result, "reconcile-findings", target="result_id", input_file=True)
     command(binding, "events", target="binding_id")
     triage = groups.add_parser("triage").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
@@ -973,6 +974,10 @@ def execute(args, client):
                 if args.service != "security":
                     raise common.CliError("Automatic remediation requires --service security.", "usage_error", 2)
                 path += "/automatic-remediation"
+            if args.verb == "remediation":
+                if args.service != "devops":
+                    raise common.CliError("Incident remediation requires --service devops.", "usage_error", 2)
+                path += "/devops-remediation"
             if args.verb == "reconcile-findings":
                 if args.service != "devops":
                     raise common.CliError("Finding reconciliation requires --service devops.", "usage_error", 2)

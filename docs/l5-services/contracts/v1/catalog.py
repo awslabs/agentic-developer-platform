@@ -181,6 +181,45 @@ def schemas():
                                                        "prevention_state_mismatch", "prevention_cadence_mismatch",
                                                        "prevention_change_pending", "native_schedule_readback_unavailable"),
                                                        {"type": "null"}]}})
+    definitions["DevopsRemediationRecovery"] = obj({
+        "resource_ref": ref("RecordRef"), "alarm_arn": text(2048),
+        "pipeline_jobs": {**array(text(128), 10), "minItems": 2, "uniqueItems": True},
+        "github_workflow": patterned_text(r"^[A-Za-z0-9_.-]+\.ya?ml$", 128),
+        "protected_files": {"type": "object", "minProperties": 1, "maxProperties": 32,
+            "propertyNames": patterned_text(r"^(?!/)(?!.*(?:^|/)\.{1,2}(?:/|$))[A-Za-z0-9_.\-/]+$", 512),
+            "additionalProperties": ref("Hash")},
+    }, optional=("github_workflow",))
+    definitions["DevopsRemediationSettings"] = obj({
+        "enabled": {"type": "boolean", "default": False},
+        "repository_alias": patterned_text("^[a-z][a-z0-9_-]{0,63}$", 64),
+        "source_ref": {"allOf": [ref("RecordRef"), {"properties": {
+            "record_type": {"const": "repository_commit"}, "record_revision": patterned_text("^[a-f0-9]{40}$", 40)}}]},
+        "delivery_mode": enum("pull_request", "auto_merge"),
+        "recovery": ref("DevopsRemediationRecovery"),
+    }, optional=("recovery",))
+    definitions["DevopsRemediationSettings"]["allOf"] = [{
+        "if": {"properties": {"enabled": {"const": True}, "delivery_mode": {"const": "auto_merge"}}},
+        "then": {"required": ["recovery"]},
+    }]
+    definitions["DevopsDeploymentJob"] = obj({"id": ref("Id"), "name": text(128), "status": {"type": ["string", "null"]}})
+    definitions["DevopsDeploymentStatus"] = obj({"state": enum("pending", "passed", "blocked"),
+        "commit": patterned_text("^[a-f0-9]{40}$", 40), "reason_code": text(128), "pipeline_id": ref("Id"),
+        "url": {"type": ["string", "null"], "maxLength": 2048}, "jobs": array(ref("DevopsDeploymentJob"), 10)},
+        optional=("commit", "reason_code", "pipeline_id", "url", "jobs"))
+    definitions["DevopsRecoveryStatus"] = obj({"state": enum("pending", "verified", "blocked"),
+        "deployment": ref("DevopsDeploymentStatus"), "reason_code": text(128),
+        "alarm": obj({"alarm_arn": text(2048), "alarm_revision": ref("Hash"), "state": enum("OK", "ALARM", "INSUFFICIENT_DATA")}),
+        "observed_at": {"type": "string", "format": "date-time"}}, optional=("deployment", "reason_code", "alarm", "observed_at"))
+    definitions["DevopsRemediationStatus"] = obj({
+        "state": enum("not_requested", "queued", "running", "waiting", "blocked", "complete", "skipped"),
+        "stage": text(128), "operation_id": ref("Id"), "task_id": ref("Id"),
+        "updated_at": {"type": "string", "format": "date-time"}, "reason_code": text(128),
+        "publication": ref("ContinuumRemediationPublication"), "ci": ref("DevopsRemediationCI"),
+        "merge": ref("ContinuumMergeReceipt"), "recovery": ref("DevopsRecoveryStatus"),
+    }, optional=("stage", "operation_id", "task_id", "updated_at", "reason_code", "publication", "ci", "merge", "recovery"))
+    definitions["DevopsRemediationCI"] = obj({"head_revision": patterned_text("^[a-f0-9]{40}$", 40),
+        "state": enum("pending", "passed", "blocked"), "reason_codes": array(text(128), 32),
+        "observed_at": {"type": "string", "format": "date-time"}}, optional=("observed_at",))
     definitions["DevopsSettings"] = obj({"hosting_connection_ref": ref("RecordRef"), "region": text(64),
                                            "space_mode": enum("create", "adopt"), "existing_space_id": ref("Id"),
                                            "accounts": array(ref("DevopsAccount")), "integrations": array(ref("DevopsIntegration")),
@@ -188,10 +227,11 @@ def schemas():
                                            "permitted_native_actions": array(text(128)), "knowledge_policy": ref("DevopsKnowledgePolicy"),
                                            "trigger_policies": array(ref("DevopsTriggerPolicy"), 20),
                                            "incident_sources": array(ref("DevopsIncidentSource")),
+                                           "remediation": ref("DevopsRemediationSettings"),
                                            "paused": {"type": "boolean"},
                                            "prevention_enabled": {"type": "boolean"}, "prevention_policy": ref("DevopsPreventionPolicy"),
                                            "retention_days": {"type": "integer", "minimum": 1, "maximum": 3650},
-                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id", "incident_sources", "paused", "prevention_policy"))
+                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id", "incident_sources", "paused", "prevention_policy", "remediation"))
     definitions["DevopsSettings"]["allOf"] = [
         {"if": {"properties": {"space_mode": {"const": "adopt"}}},
          "then": {"required": ["existing_space_id"]}, "else": {"not": {"required": ["existing_space_id"]}}},
@@ -1140,6 +1180,7 @@ OPERATIONS = [
     ("getResultPublicationStatus", "get", "/results/{result_id}/publication-status", None, "ResultPublicationStatus", "read", "result publication", "Publication debt and acknowledged consumer receipts for one result revision"),
     ("listFindings", "get", "/results/{result_id}/findings", None, "FindingList", "read", "findings", "Findings"),
     ("reconcileDevopsFindings", "post", "/results/{result_id}/findings/reconcile", "FindingsReconcileInput", "FindingsReconcileReceipt", "receipt", "result reconcile-findings", "Repair retained DevOps finding index without native execution"),
+    ("getDevopsRemediation", "get", "/results/{result_id}/devops-remediation", None, "DevopsRemediationStatus", "read", "result remediation", "Read the incident Task, CI, deployment and recovery stages"),
     ("prepareContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/prepare", "ContinuumRemediationPrepareInput", "ContinuumRemediationReceipt", "receipt", "remediation prepare", "Retain reviewed patch and authenticated Task handoff"),
     ("getContinuumRemediationContext", "get", "/results/{result_id}/continuum-patches/{artifact_id}/context", None, "ContinuumRemediationContext", "read", "remediation context", "Enrolled Product repository, reviewed defaults and selected native patches"),
     ("getContinuumRemediationStatus", "get", "/results/{result_id}/continuum-patches/{artifact_id}/status", None, "ContinuumRemediationReceipt", "read", "remediation status", "Read current Task, validated PR and rescan proof without starting work"),

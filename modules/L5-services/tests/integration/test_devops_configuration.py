@@ -87,6 +87,52 @@ async def test_configuration_readiness(devops_readiness_scenario):
     assert scenario["provider_attempts"] == []
 
 
+@pytest.mark.asyncio
+async def test_remediation_settings_save_and_edit_through_product_api(devops_readiness_scenario):
+    scenario, products = devops_readiness_scenario
+    product, _environment, _revision = products[0]
+    scenario["switch"](product["actor"])
+    client = scenario["client"]
+    path = product["path"].replace("/security/", "/devops/")
+    source = product["references"][0] | {"record_type": "repository_commit", "record_revision": "a" * 40}
+    remediation = {"enabled": True, "repository_alias": "incident-demo",
+                   "source_ref": source, "delivery_mode": "pull_request"}
+    devops = {"space_mode": "create", "accounts": [], "integrations": [], "remediation": remediation}
+    created = await client.put(path, json={"service_id": "devops", "capabilities": ["investigation"],
+        "enabled": False, "triggers": [], "devops": devops}, headers={
+        "Idempotency-Key": "devops_remediation_draft_0001", "If-None-Match": "*"})
+    assert created.status_code == 201, created.text
+    assert created.json()["settings"]["devops"]["remediation"] == remediation
+
+    remediation = {**remediation, "enabled": False}
+    devops = {**devops, "remediation": remediation}
+    edited = await client.put(path, json={"devops": devops}, headers={
+        "Idempotency-Key": "devops_remediation_edit_0001", "If-Match": created.headers["etag"]})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["settings"]["devops"]["remediation"] == remediation
+    assert edited.json()["state"] == "disabled"
+
+    recovery = {"resource_ref": source | {"record_type": "resource"}, "alarm_arn": "example-alarm",
+                "pipeline_jobs": ["deploy", "verify-recovery"],
+                "protected_files": {".gitlab-ci.yml": "b" * 64}}
+    unverified = await client.put(path, json={"devops": {**devops, "remediation": {
+        **remediation, "enabled": True, "delivery_mode": "auto_merge", "recovery": recovery}}}, headers={
+        "Idempotency-Key": "devops_remediation_unverified_0001", "If-Match": edited.headers["etag"]})
+    assert unverified.status_code == 409, unverified.text
+    assert unverified.json()["detail"]["code"] == "resource_readback_changed"
+
+    for index, (bad, status) in enumerate((
+        ({**devops, "arbitrary_remediation_authority": True}, 422),
+        ({**devops, "remediation": {**remediation, "source_ref": {**source, "record_revision": "main"}}}, 422),
+        ({**devops, "remediation": {**remediation, "source_ref": {**source, "project_id": "other-project"}}}, 404),
+    )):
+        rejected = await client.put(path, json={"devops": bad}, headers={
+            "Idempotency-Key": f"devops_remediation_rejected_{index:04d}", "If-Match": edited.headers["etag"]})
+        assert rejected.status_code == status, rejected.text
+        assert (await client.get(path)).json() == edited.json()
+    assert scenario["provider_attempts"] == []
+
+
 @pytest.fixture
 async def devops_refresh_scenario(configuration_scenario):
     scenario = configuration_scenario

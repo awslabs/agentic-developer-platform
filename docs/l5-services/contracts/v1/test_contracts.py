@@ -310,7 +310,30 @@ class ReviewContractChecks(unittest.TestCase):
                             self.assertEqual(set(definition["required"]), set(definition["properties"]))
                             self.assertEqual(packed_definition["minProperties"],
                                              max(len(definition["properties"]), definition.get("minProperties", 0)))
-        self.assertLess(len(json.dumps(packed_tools, separators=(",", ":")).encode()), 512 * 1024)
+        # The installed CLI omits optional outputSchema metadata from eager
+        # discovery (#10781), while direct L5 discovery retains both contracts.
+        # Exercise the actual bounded transport, including its local tools;
+        # the full input/output equivalence assertions above still apply.
+        import importlib.util
+        import sys
+
+        cli_dir = ROOT.parents[3] / "modules/gateway/cli"
+        spec = importlib.util.spec_from_file_location("l5_contract_cli", cli_dir / "adp-mcp.py")
+        cli = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(cli_dir))
+        try:
+            spec.loader.exec_module(cli)
+        finally:
+            sys.path.pop(0)
+        with patch.object(cli, "gateway_request", side_effect=lambda path, *_: {
+                "tools": packed_tools if path == "/v1/l5/mcp/tools/list" else []}), \
+                patch.object(cli.native_handoff, "ready", side_effect=cli.native_handoff.UnavailableError("not installed")):
+            advertised = cli.handle({"method": "tools/list"})["tools"]
+        self.assertLess(len(json.dumps(advertised, separators=(",", ":")).encode()), 512 * 1024)
+        actual = {tool["name"]: tool for tool in advertised if tool["name"].startswith("l5___")}
+        self.assertEqual(set(actual), {tool["name"] for tool in packed_tools})
+        for tool in packed_tools:
+            self.assertEqual(actual[tool["name"]], {key: value for key, value in tool.items() if key != "outputSchema"})
 
         # Validate real accepted/rejected request fixtures through each applicable
         # full MCP envelope, independently of reference expansion comparisons.

@@ -1289,6 +1289,118 @@
                           },
                           "maxItems": 100
                         },
+                        "remediation": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean",
+                              "default": false,
+                              "$anchor": "e1"
+                            },
+                            "repository_alias": {
+                              "type": "string",
+                              "maxLength": 64,
+                              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                            },
+                            "source_ref": {
+                              "allOf": [
+                                {
+                                  "$ref": "#c"
+                                },
+                                {
+                                  "properties": {
+                                    "record_type": {
+                                      "const": "repository_commit",
+                                      "$anchor": "f1"
+                                    },
+                                    "record_revision": {
+                                      "type": "string",
+                                      "maxLength": 40,
+                                      "pattern": "^[a-f0-9]{40}$"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "delivery_mode": {
+                              "enum": [
+                                "pull_request",
+                                "auto_merge"
+                              ]
+                            },
+                            "recovery": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "resource_ref": {
+                                  "$ref": "#c"
+                                },
+                                "alarm_arn": {
+                                  "$ref": "#c1"
+                                },
+                                "pipeline_jobs": {
+                                  "type": "array",
+                                  "items": {
+                                    "$ref": "#L"
+                                  },
+                                  "maxItems": 10,
+                                  "minItems": 2,
+                                  "uniqueItems": true
+                                },
+                                "github_workflow": {
+                                  "type": "string",
+                                  "maxLength": 128,
+                                  "pattern": "^[A-Za-z0-9_.-]+\\.ya?ml$"
+                                },
+                                "protected_files": {
+                                  "type": "object",
+                                  "minProperties": 1,
+                                  "maxProperties": 32,
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "maxLength": 512,
+                                    "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9_.\\-/]+$"
+                                  },
+                                  "additionalProperties": {
+                                    "$ref": "#d1"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "resource_ref",
+                                "alarm_arn",
+                                "pipeline_jobs",
+                                "protected_files"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "repository_alias",
+                            "source_ref",
+                            "delivery_mode"
+                          ],
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "enabled": {
+                                    "const": true
+                                  },
+                                  "delivery_mode": {
+                                    "const": "auto_merge"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "recovery"
+                                ]
+                              }
+                            }
+                          ]
+                        },
                         "paused": {
                           "$ref": "#i"
                         },
@@ -1358,11 +1470,11 @@
                             "required": [
                               "existing_space_id"
                             ],
-                            "$anchor": "e1"
+                            "$anchor": "g1"
                           },
                           "else": {
                             "not": {
-                              "$ref": "#e1"
+                              "$ref": "#g1"
                             }
                           }
                         }
@@ -1416,7 +1528,7 @@
                               }
                             },
                             "minProperties": 6,
-                            "$anchor": "f1"
+                            "$anchor": "h1"
                           },
                           "maxItems": 100
                         },
@@ -1468,10 +1580,10 @@
                         }
                       },
                       "minProperties": 6,
-                      "$anchor": "g1"
+                      "$anchor": "i1"
                     },
                     "code_review_branch_selector": {
-                      "$ref": "#g1"
+                      "$ref": "#i1"
                     },
                     "continuum": {
                       "type": "object",
@@ -1499,12 +1611,10 @@
                       "minProperties": 2
                     },
                     "continuum_auto_rescan": {
-                      "type": "boolean",
-                      "default": false,
-                      "$anchor": "l1"
+                      "$ref": "#e1"
                     },
                     "continuum_auto_remediate": {
-                      "$ref": "#l1"
+                      "$ref": "#e1"
                     },
                     "continuum_delivery_mode": {
                       "enum": [
@@ -1535,7 +1645,7 @@
                             "const": "devops"
                           }
                         },
-                        "$anchor": "m1"
+                        "$anchor": "n1"
                       },
                       "then": {
                         "required": [
@@ -1545,7 +1655,7 @@
                           "required": [
                             "well_architected"
                           ],
-                          "$anchor": "n1"
+                          "$anchor": "o1"
                         },
                         "properties": {
                           "capabilities": {
@@ -1590,7 +1700,7 @@
                                 "enum": [
                                   "architecture_review"
                                 ],
-                                "$anchor": "o1"
+                                "$anchor": "p1"
                               },
                               "maxItems": 1
                             },
@@ -1598,7 +1708,7 @@
                               "items": {
                                 "oneOf": [
                                   {
-                                    "$ref": "#f1"
+                                    "$ref": "#h1"
                                   },
                                   {
                                     "type": "object",
@@ -1614,7 +1724,7 @@
                                         "$ref": "#a"
                                       },
                                       "record_type": {
-                                        "const": "repository_commit"
+                                        "$ref": "#f1"
                                       },
                                       "record_id": {
                                         "$ref": "#a"
@@ -1624,10 +1734,10 @@
                                       }
                                     },
                                     "minProperties": 6,
-                                    "$anchor": "q1"
+                                    "$anchor": "r1"
                                   }
                                 ],
-                                "$anchor": "p1"
+                                "$anchor": "q1"
                               },
                               "minItems": 1
                             },
@@ -1635,11 +1745,11 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#o1"
+                                    "$ref": "#p1"
                                   },
                                   "source_refs": {
                                     "items": {
-                                      "$ref": "#p1"
+                                      "$ref": "#q1"
                                     }
                                   }
                                 }
@@ -1656,7 +1766,7 @@
                                 ]
                               },
                               {
-                                "$ref": "#n1"
+                                "$ref": "#o1"
                               }
                             ]
                           },
@@ -1711,7 +1821,7 @@
                     },
                     {
                       "if": {
-                        "$ref": "#m1"
+                        "$ref": "#n1"
                       },
                       "then": {
                         "properties": {
@@ -1825,7 +1935,7 @@
                     "source_refs": {
                       "type": "array",
                       "items": {
-                        "$ref": "#q1"
+                        "$ref": "#r1"
                       },
                       "maxItems": 100,
                       "minItems": 1
@@ -2170,7 +2280,7 @@
             "hash"
           ]
         },
-        "s27": {
+        "s29": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -3338,6 +3448,118 @@
                                 },
                                 "maxItems": 100
                               },
+                              "remediation": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "enabled": {
+                                    "type": "boolean",
+                                    "default": false,
+                                    "$anchor": "e1"
+                                  },
+                                  "repository_alias": {
+                                    "type": "string",
+                                    "maxLength": 64,
+                                    "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                                  },
+                                  "source_ref": {
+                                    "allOf": [
+                                      {
+                                        "$ref": "#c"
+                                      },
+                                      {
+                                        "properties": {
+                                          "record_type": {
+                                            "const": "repository_commit",
+                                            "$anchor": "f1"
+                                          },
+                                          "record_revision": {
+                                            "type": "string",
+                                            "maxLength": 40,
+                                            "pattern": "^[a-f0-9]{40}$"
+                                          }
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "delivery_mode": {
+                                    "enum": [
+                                      "pull_request",
+                                      "auto_merge"
+                                    ]
+                                  },
+                                  "recovery": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "resource_ref": {
+                                        "$ref": "#c"
+                                      },
+                                      "alarm_arn": {
+                                        "$ref": "#c1"
+                                      },
+                                      "pipeline_jobs": {
+                                        "type": "array",
+                                        "items": {
+                                          "$ref": "#L"
+                                        },
+                                        "maxItems": 10,
+                                        "minItems": 2,
+                                        "uniqueItems": true
+                                      },
+                                      "github_workflow": {
+                                        "type": "string",
+                                        "maxLength": 128,
+                                        "pattern": "^[A-Za-z0-9_.-]+\\.ya?ml$"
+                                      },
+                                      "protected_files": {
+                                        "type": "object",
+                                        "minProperties": 1,
+                                        "maxProperties": 32,
+                                        "propertyNames": {
+                                          "type": "string",
+                                          "maxLength": 512,
+                                          "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9_.\\-/]+$"
+                                        },
+                                        "additionalProperties": {
+                                          "$ref": "#d1"
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "resource_ref",
+                                      "alarm_arn",
+                                      "pipeline_jobs",
+                                      "protected_files"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "enabled",
+                                  "repository_alias",
+                                  "source_ref",
+                                  "delivery_mode"
+                                ],
+                                "allOf": [
+                                  {
+                                    "if": {
+                                      "properties": {
+                                        "enabled": {
+                                          "const": true
+                                        },
+                                        "delivery_mode": {
+                                          "const": "auto_merge"
+                                        }
+                                      }
+                                    },
+                                    "then": {
+                                      "required": [
+                                        "recovery"
+                                      ]
+                                    }
+                                  }
+                                ]
+                              },
                               "paused": {
                                 "$ref": "#i"
                               },
@@ -3407,11 +3629,11 @@
                                   "required": [
                                     "existing_space_id"
                                   ],
-                                  "$anchor": "e1"
+                                  "$anchor": "g1"
                                 },
                                 "else": {
                                   "not": {
-                                    "$ref": "#e1"
+                                    "$ref": "#g1"
                                   }
                                 }
                               }
@@ -3465,7 +3687,7 @@
                                     }
                                   },
                                   "minProperties": 6,
-                                  "$anchor": "f1"
+                                  "$anchor": "h1"
                                 },
                                 "maxItems": 100
                               },
@@ -3517,10 +3739,10 @@
                               }
                             },
                             "minProperties": 6,
-                            "$anchor": "g1"
+                            "$anchor": "i1"
                           },
                           "code_review_branch_selector": {
-                            "$ref": "#g1"
+                            "$ref": "#i1"
                           },
                           "continuum": {
                             "type": "object",
@@ -3548,12 +3770,10 @@
                             "minProperties": 2
                           },
                           "continuum_auto_rescan": {
-                            "type": "boolean",
-                            "default": false,
-                            "$anchor": "l1"
+                            "$ref": "#e1"
                           },
                           "continuum_auto_remediate": {
-                            "$ref": "#l1"
+                            "$ref": "#e1"
                           },
                           "continuum_delivery_mode": {
                             "enum": [
@@ -3584,7 +3804,7 @@
                                   "const": "devops"
                                 }
                               },
-                              "$anchor": "m1"
+                              "$anchor": "n1"
                             },
                             "then": {
                               "required": [
@@ -3594,7 +3814,7 @@
                                 "required": [
                                   "well_architected"
                                 ],
-                                "$anchor": "n1"
+                                "$anchor": "o1"
                               },
                               "properties": {
                                 "capabilities": {
@@ -3639,7 +3859,7 @@
                                       "enum": [
                                         "architecture_review"
                                       ],
-                                      "$anchor": "o1"
+                                      "$anchor": "p1"
                                     },
                                     "maxItems": 1
                                   },
@@ -3647,7 +3867,7 @@
                                     "items": {
                                       "oneOf": [
                                         {
-                                          "$ref": "#f1"
+                                          "$ref": "#h1"
                                         },
                                         {
                                           "type": "object",
@@ -3663,7 +3883,7 @@
                                               "$ref": "#a"
                                             },
                                             "record_type": {
-                                              "const": "repository_commit"
+                                              "$ref": "#f1"
                                             },
                                             "record_id": {
                                               "$ref": "#a"
@@ -3673,10 +3893,10 @@
                                             }
                                           },
                                           "minProperties": 6,
-                                          "$anchor": "q1"
+                                          "$anchor": "r1"
                                         }
                                       ],
-                                      "$anchor": "p1"
+                                      "$anchor": "q1"
                                     },
                                     "minItems": 1
                                   },
@@ -3684,11 +3904,11 @@
                                     "items": {
                                       "properties": {
                                         "capability": {
-                                          "$ref": "#o1"
+                                          "$ref": "#p1"
                                         },
                                         "source_refs": {
                                           "items": {
-                                            "$ref": "#p1"
+                                            "$ref": "#q1"
                                           }
                                         }
                                       }
@@ -3705,7 +3925,7 @@
                                       ]
                                     },
                                     {
-                                      "$ref": "#n1"
+                                      "$ref": "#o1"
                                     }
                                   ]
                                 },
@@ -3760,7 +3980,7 @@
                           },
                           {
                             "if": {
-                              "$ref": "#m1"
+                              "$ref": "#n1"
                             },
                             "then": {
                               "properties": {
@@ -3874,7 +4094,7 @@
                           "source_refs": {
                             "type": "array",
                             "items": {
-                              "$ref": "#q1"
+                              "$ref": "#r1"
                             },
                             "maxItems": 100,
                             "minItems": 1
@@ -4229,7 +4449,7 @@
             "items"
           ]
         },
-        "s28": {
+        "s30": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -5388,6 +5608,118 @@
                           },
                           "maxItems": 100
                         },
+                        "remediation": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean",
+                              "default": false,
+                              "$anchor": "e1"
+                            },
+                            "repository_alias": {
+                              "type": "string",
+                              "maxLength": 64,
+                              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                            },
+                            "source_ref": {
+                              "allOf": [
+                                {
+                                  "$ref": "#c"
+                                },
+                                {
+                                  "properties": {
+                                    "record_type": {
+                                      "const": "repository_commit",
+                                      "$anchor": "f1"
+                                    },
+                                    "record_revision": {
+                                      "type": "string",
+                                      "maxLength": 40,
+                                      "pattern": "^[a-f0-9]{40}$"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "delivery_mode": {
+                              "enum": [
+                                "pull_request",
+                                "auto_merge"
+                              ]
+                            },
+                            "recovery": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "resource_ref": {
+                                  "$ref": "#c"
+                                },
+                                "alarm_arn": {
+                                  "$ref": "#c1"
+                                },
+                                "pipeline_jobs": {
+                                  "type": "array",
+                                  "items": {
+                                    "$ref": "#L"
+                                  },
+                                  "maxItems": 10,
+                                  "minItems": 2,
+                                  "uniqueItems": true
+                                },
+                                "github_workflow": {
+                                  "type": "string",
+                                  "maxLength": 128,
+                                  "pattern": "^[A-Za-z0-9_.-]+\\.ya?ml$"
+                                },
+                                "protected_files": {
+                                  "type": "object",
+                                  "minProperties": 1,
+                                  "maxProperties": 32,
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "maxLength": 512,
+                                    "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9_.\\-/]+$"
+                                  },
+                                  "additionalProperties": {
+                                    "$ref": "#d1"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "resource_ref",
+                                "alarm_arn",
+                                "pipeline_jobs",
+                                "protected_files"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "repository_alias",
+                            "source_ref",
+                            "delivery_mode"
+                          ],
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "enabled": {
+                                    "const": true
+                                  },
+                                  "delivery_mode": {
+                                    "const": "auto_merge"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "recovery"
+                                ]
+                              }
+                            }
+                          ]
+                        },
                         "paused": {
                           "$ref": "#i"
                         },
@@ -5457,11 +5789,11 @@
                             "required": [
                               "existing_space_id"
                             ],
-                            "$anchor": "e1"
+                            "$anchor": "g1"
                           },
                           "else": {
                             "not": {
-                              "$ref": "#e1"
+                              "$ref": "#g1"
                             }
                           }
                         }
@@ -5515,7 +5847,7 @@
                               }
                             },
                             "minProperties": 6,
-                            "$anchor": "f1"
+                            "$anchor": "h1"
                           },
                           "maxItems": 100
                         },
@@ -5567,10 +5899,10 @@
                         }
                       },
                       "minProperties": 6,
-                      "$anchor": "g1"
+                      "$anchor": "i1"
                     },
                     "code_review_branch_selector": {
-                      "$ref": "#g1"
+                      "$ref": "#i1"
                     },
                     "continuum": {
                       "type": "object",
@@ -5598,12 +5930,10 @@
                       "minProperties": 2
                     },
                     "continuum_auto_rescan": {
-                      "type": "boolean",
-                      "default": false,
-                      "$anchor": "l1"
+                      "$ref": "#e1"
                     },
                     "continuum_auto_remediate": {
-                      "$ref": "#l1"
+                      "$ref": "#e1"
                     },
                     "continuum_delivery_mode": {
                       "enum": [
@@ -5634,7 +5964,7 @@
                             "const": "devops"
                           }
                         },
-                        "$anchor": "m1"
+                        "$anchor": "n1"
                       },
                       "then": {
                         "required": [
@@ -5644,7 +5974,7 @@
                           "required": [
                             "well_architected"
                           ],
-                          "$anchor": "n1"
+                          "$anchor": "o1"
                         },
                         "properties": {
                           "capabilities": {
@@ -5689,7 +6019,7 @@
                                 "enum": [
                                   "architecture_review"
                                 ],
-                                "$anchor": "o1"
+                                "$anchor": "p1"
                               },
                               "maxItems": 1
                             },
@@ -5697,7 +6027,7 @@
                               "items": {
                                 "oneOf": [
                                   {
-                                    "$ref": "#f1"
+                                    "$ref": "#h1"
                                   },
                                   {
                                     "type": "object",
@@ -5713,7 +6043,7 @@
                                         "$ref": "#a"
                                       },
                                       "record_type": {
-                                        "const": "repository_commit"
+                                        "$ref": "#f1"
                                       },
                                       "record_id": {
                                         "$ref": "#a"
@@ -5723,10 +6053,10 @@
                                       }
                                     },
                                     "minProperties": 6,
-                                    "$anchor": "q1"
+                                    "$anchor": "r1"
                                   }
                                 ],
-                                "$anchor": "p1"
+                                "$anchor": "q1"
                               },
                               "minItems": 1
                             },
@@ -5734,11 +6064,11 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#o1"
+                                    "$ref": "#p1"
                                   },
                                   "source_refs": {
                                     "items": {
-                                      "$ref": "#p1"
+                                      "$ref": "#q1"
                                     }
                                   }
                                 }
@@ -5755,7 +6085,7 @@
                                 ]
                               },
                               {
-                                "$ref": "#n1"
+                                "$ref": "#o1"
                               }
                             ]
                           },
@@ -5810,7 +6140,7 @@
                     },
                     {
                       "if": {
-                        "$ref": "#m1"
+                        "$ref": "#n1"
                       },
                       "then": {
                         "properties": {
@@ -5924,7 +6254,7 @@
                     "source_refs": {
                       "type": "array",
                       "items": {
-                        "$ref": "#q1"
+                        "$ref": "#r1"
                       },
                       "maxItems": 100,
                       "minItems": 1
@@ -6269,7 +6599,7 @@
             "hash"
           ]
         },
-        "s27": {
+        "s29": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -6732,7 +7062,7 @@
                   "maxItems": 20
                 },
                 "limits": {
-                  "$ref": "#w1",
+                  "$ref": "#x1",
                   "description": "Manual costs are estimates; automatic work requires a budget policy at admission.",
                   "$anchor": "S"
                 },
@@ -7346,7 +7676,8 @@
                               },
                               "alarm_revision": {
                                 "type": "string",
-                                "pattern": "^[a-f0-9]{64}$"
+                                "pattern": "^[a-f0-9]{64}$",
+                                "$anchor": "c1"
                               },
                               "enabled_at": {
                                 "$ref": "#a1"
@@ -7371,6 +7702,118 @@
                         ]
                       },
                       "maxItems": 100
+                    },
+                    "remediation": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean",
+                          "default": false,
+                          "$anchor": "d1"
+                        },
+                        "repository_alias": {
+                          "type": "string",
+                          "maxLength": 64,
+                          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                        },
+                        "source_ref": {
+                          "allOf": [
+                            {
+                              "$ref": "#a"
+                            },
+                            {
+                              "properties": {
+                                "record_type": {
+                                  "const": "repository_commit",
+                                  "$anchor": "e1"
+                                },
+                                "record_revision": {
+                                  "type": "string",
+                                  "maxLength": 40,
+                                  "pattern": "^[a-f0-9]{40}$"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "delivery_mode": {
+                          "enum": [
+                            "pull_request",
+                            "auto_merge"
+                          ]
+                        },
+                        "recovery": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "resource_ref": {
+                              "$ref": "#a"
+                            },
+                            "alarm_arn": {
+                              "$ref": "#b1"
+                            },
+                            "pipeline_jobs": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#L"
+                              },
+                              "maxItems": 10,
+                              "minItems": 2,
+                              "uniqueItems": true
+                            },
+                            "github_workflow": {
+                              "type": "string",
+                              "maxLength": 128,
+                              "pattern": "^[A-Za-z0-9_.-]+\\.ya?ml$"
+                            },
+                            "protected_files": {
+                              "type": "object",
+                              "minProperties": 1,
+                              "maxProperties": 32,
+                              "propertyNames": {
+                                "type": "string",
+                                "maxLength": 512,
+                                "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9_.\\-/]+$"
+                              },
+                              "additionalProperties": {
+                                "$ref": "#c1"
+                              }
+                            }
+                          },
+                          "required": [
+                            "resource_ref",
+                            "alarm_arn",
+                            "pipeline_jobs",
+                            "protected_files"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "repository_alias",
+                        "source_ref",
+                        "delivery_mode"
+                      ],
+                      "allOf": [
+                        {
+                          "if": {
+                            "properties": {
+                              "enabled": {
+                                "const": true
+                              },
+                              "delivery_mode": {
+                                "const": "auto_merge"
+                              }
+                            }
+                          },
+                          "then": {
+                            "required": [
+                              "recovery"
+                            ]
+                          }
+                        }
+                      ]
                     },
                     "paused": {
                       "$ref": "#h"
@@ -7441,11 +7884,11 @@
                         "required": [
                           "existing_space_id"
                         ],
-                        "$anchor": "c1"
+                        "$anchor": "f1"
                       },
                       "else": {
                         "not": {
-                          "$ref": "#c1"
+                          "$ref": "#f1"
                         }
                       }
                     }
@@ -7499,7 +7942,7 @@
                           }
                         },
                         "minProperties": 6,
-                        "$anchor": "d1"
+                        "$anchor": "g1"
                       },
                       "maxItems": 100
                     },
@@ -7551,10 +7994,10 @@
                     }
                   },
                   "minProperties": 6,
-                  "$anchor": "e1"
+                  "$anchor": "h1"
                 },
                 "code_review_branch_selector": {
-                  "$ref": "#e1"
+                  "$ref": "#h1"
                 },
                 "continuum": {
                   "type": "object",
@@ -7582,12 +8025,10 @@
                   "minProperties": 2
                 },
                 "continuum_auto_rescan": {
-                  "type": "boolean",
-                  "default": false,
-                  "$anchor": "j1"
+                  "$ref": "#d1"
                 },
                 "continuum_auto_remediate": {
-                  "$ref": "#j1"
+                  "$ref": "#d1"
                 },
                 "continuum_delivery_mode": {
                   "enum": [
@@ -7618,7 +8059,7 @@
                         "const": "devops"
                       }
                     },
-                    "$anchor": "k1"
+                    "$anchor": "m1"
                   },
                   "then": {
                     "required": [
@@ -7628,7 +8069,7 @@
                       "required": [
                         "well_architected"
                       ],
-                      "$anchor": "l1"
+                      "$anchor": "n1"
                     },
                     "properties": {
                       "capabilities": {
@@ -7673,7 +8114,7 @@
                             "enum": [
                               "architecture_review"
                             ],
-                            "$anchor": "m1"
+                            "$anchor": "o1"
                           },
                           "maxItems": 1
                         },
@@ -7681,7 +8122,7 @@
                           "items": {
                             "oneOf": [
                               {
-                                "$ref": "#d1"
+                                "$ref": "#g1"
                               },
                               {
                                 "type": "object",
@@ -7697,7 +8138,7 @@
                                     "$ref": "#b"
                                   },
                                   "record_type": {
-                                    "const": "repository_commit"
+                                    "$ref": "#e1"
                                   },
                                   "record_id": {
                                     "$ref": "#b"
@@ -7707,10 +8148,10 @@
                                   }
                                 },
                                 "minProperties": 6,
-                                "$anchor": "o1"
+                                "$anchor": "q1"
                               }
                             ],
-                            "$anchor": "n1"
+                            "$anchor": "p1"
                           },
                           "minItems": 1
                         },
@@ -7718,11 +8159,11 @@
                           "items": {
                             "properties": {
                               "capability": {
-                                "$ref": "#m1"
+                                "$ref": "#o1"
                               },
                               "source_refs": {
                                 "items": {
-                                  "$ref": "#n1"
+                                  "$ref": "#p1"
                                 }
                               }
                             }
@@ -7739,7 +8180,7 @@
                             ]
                           },
                           {
-                            "$ref": "#l1"
+                            "$ref": "#n1"
                           }
                         ]
                       },
@@ -7751,7 +8192,7 @@
                               "code_review",
                               "vulnerability_remediation"
                             ],
-                            "$anchor": "q1"
+                            "$anchor": "r1"
                           },
                           "maxItems": 2
                         },
@@ -7759,7 +8200,7 @@
                           "items": {
                             "properties": {
                               "capability": {
-                                "$ref": "#q1"
+                                "$ref": "#r1"
                               }
                             }
                           }
@@ -7794,7 +8235,7 @@
                 },
                 {
                   "if": {
-                    "$ref": "#k1"
+                    "$ref": "#m1"
                   },
                   "then": {
                     "properties": {
@@ -7806,11 +8247,11 @@
                   "else": {
                     "properties": {
                       "limits": {
-                        "$ref": "#w1",
+                        "$ref": "#x1",
                         "required": [
                           "policy_ref"
                         ],
-                        "$anchor": "r1"
+                        "$anchor": "s1"
                       }
                     }
                   }
@@ -7908,7 +8349,7 @@
                 "source_refs": {
                   "type": "array",
                   "items": {
-                    "$ref": "#o1"
+                    "$ref": "#q1"
                   },
                   "maxItems": 100,
                   "minItems": 1
@@ -7920,7 +8361,7 @@
                       "refactor",
                       "dependency_upgrade"
                     ],
-                    "$anchor": "s1"
+                    "$anchor": "t1"
                   },
                   "maxItems": 2,
                   "minItems": 1,
@@ -7945,10 +8386,10 @@
                           "type": "null"
                         }
                       ],
-                      "$anchor": "t1"
+                      "$anchor": "u1"
                     },
                     "test_policy_ref": {
-                      "$ref": "#t1"
+                      "$ref": "#u1"
                     },
                     "definition_ref": {
                       "$ref": "#a"
@@ -7963,10 +8404,10 @@
                       },
                       "maxItems": 100,
                       "minItems": 1,
-                      "$anchor": "u1"
+                      "$anchor": "v1"
                     },
                     "write_paths": {
-                      "$ref": "#u1"
+                      "$ref": "#v1"
                     },
                     "excluded_paths": {
                       "type": "array",
@@ -7980,7 +8421,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "kind": {
-                          "$ref": "#s1"
+                          "$ref": "#t1"
                         },
                         "summary": {
                           "type": "string",
@@ -8141,7 +8582,7 @@
                   "maxItems": 20
                 },
                 "limits": {
-                  "$ref": "#r1"
+                  "$ref": "#s1"
                 },
                 "purpose": {
                   "$ref": "#q"
@@ -8215,7 +8656,7 @@
             }
           ]
         },
-        "s25": {
+        "s28": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -8228,7 +8669,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 10,
-              "$anchor": "v1"
+              "$anchor": "w1"
             },
             "max_polls": {
               "type": "integer",
@@ -8236,7 +8677,7 @@
               "maximum": 2880
             },
             "concurrency": {
-              "$ref": "#v1"
+              "$ref": "#w1"
             },
             "max_cost": {
               "type": "string",
@@ -8259,7 +8700,7 @@
             "max_cost",
             "currency"
           ],
-          "$anchor": "w1"
+          "$anchor": "x1"
         }
       }
     },
@@ -9336,6 +9777,118 @@
                           },
                           "maxItems": 100
                         },
+                        "remediation": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean",
+                              "default": false,
+                              "$anchor": "e1"
+                            },
+                            "repository_alias": {
+                              "type": "string",
+                              "maxLength": 64,
+                              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                            },
+                            "source_ref": {
+                              "allOf": [
+                                {
+                                  "$ref": "#c"
+                                },
+                                {
+                                  "properties": {
+                                    "record_type": {
+                                      "const": "repository_commit",
+                                      "$anchor": "f1"
+                                    },
+                                    "record_revision": {
+                                      "type": "string",
+                                      "maxLength": 40,
+                                      "pattern": "^[a-f0-9]{40}$"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "delivery_mode": {
+                              "enum": [
+                                "pull_request",
+                                "auto_merge"
+                              ]
+                            },
+                            "recovery": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "resource_ref": {
+                                  "$ref": "#c"
+                                },
+                                "alarm_arn": {
+                                  "$ref": "#c1"
+                                },
+                                "pipeline_jobs": {
+                                  "type": "array",
+                                  "items": {
+                                    "$ref": "#L"
+                                  },
+                                  "maxItems": 10,
+                                  "minItems": 2,
+                                  "uniqueItems": true
+                                },
+                                "github_workflow": {
+                                  "type": "string",
+                                  "maxLength": 128,
+                                  "pattern": "^[A-Za-z0-9_.-]+\\.ya?ml$"
+                                },
+                                "protected_files": {
+                                  "type": "object",
+                                  "minProperties": 1,
+                                  "maxProperties": 32,
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "maxLength": 512,
+                                    "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9_.\\-/]+$"
+                                  },
+                                  "additionalProperties": {
+                                    "$ref": "#d1"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "resource_ref",
+                                "alarm_arn",
+                                "pipeline_jobs",
+                                "protected_files"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "repository_alias",
+                            "source_ref",
+                            "delivery_mode"
+                          ],
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "enabled": {
+                                    "const": true
+                                  },
+                                  "delivery_mode": {
+                                    "const": "auto_merge"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "recovery"
+                                ]
+                              }
+                            }
+                          ]
+                        },
                         "paused": {
                           "$ref": "#i"
                         },
@@ -9405,11 +9958,11 @@
                             "required": [
                               "existing_space_id"
                             ],
-                            "$anchor": "e1"
+                            "$anchor": "g1"
                           },
                           "else": {
                             "not": {
-                              "$ref": "#e1"
+                              "$ref": "#g1"
                             }
                           }
                         }
@@ -9463,7 +10016,7 @@
                               }
                             },
                             "minProperties": 6,
-                            "$anchor": "f1"
+                            "$anchor": "h1"
                           },
                           "maxItems": 100
                         },
@@ -9515,10 +10068,10 @@
                         }
                       },
                       "minProperties": 6,
-                      "$anchor": "g1"
+                      "$anchor": "i1"
                     },
                     "code_review_branch_selector": {
-                      "$ref": "#g1"
+                      "$ref": "#i1"
                     },
                     "continuum": {
                       "type": "object",
@@ -9546,12 +10099,10 @@
                       "minProperties": 2
                     },
                     "continuum_auto_rescan": {
-                      "type": "boolean",
-                      "default": false,
-                      "$anchor": "l1"
+                      "$ref": "#e1"
                     },
                     "continuum_auto_remediate": {
-                      "$ref": "#l1"
+                      "$ref": "#e1"
                     },
                     "continuum_delivery_mode": {
                       "enum": [
@@ -9582,7 +10133,7 @@
                             "const": "devops"
                           }
                         },
-                        "$anchor": "m1"
+                        "$anchor": "n1"
                       },
                       "then": {
                         "required": [
@@ -9592,7 +10143,7 @@
                           "required": [
                             "well_architected"
                           ],
-                          "$anchor": "n1"
+                          "$anchor": "o1"
                         },
                         "properties": {
                           "capabilities": {
@@ -9637,7 +10188,7 @@
                                 "enum": [
                                   "architecture_review"
                                 ],
-                                "$anchor": "o1"
+                                "$anchor": "p1"
                               },
                               "maxItems": 1
                             },
@@ -9645,7 +10196,7 @@
                               "items": {
                                 "oneOf": [
                                   {
-                                    "$ref": "#f1"
+                                    "$ref": "#h1"
                                   },
                                   {
                                     "type": "object",
@@ -9661,7 +10212,7 @@
                                         "$ref": "#a"
                                       },
                                       "record_type": {
-                                        "const": "repository_commit"
+                                        "$ref": "#f1"
                                       },
                                       "record_id": {
                                         "$ref": "#a"
@@ -9671,10 +10222,10 @@
                                       }
                                     },
                                     "minProperties": 6,
-                                    "$anchor": "q1"
+                                    "$anchor": "r1"
                                   }
                                 ],
-                                "$anchor": "p1"
+                                "$anchor": "q1"
                               },
                               "minItems": 1
                             },
@@ -9682,11 +10233,11 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#o1"
+                                    "$ref": "#p1"
                                   },
                                   "source_refs": {
                                     "items": {
-                                      "$ref": "#p1"
+                                      "$ref": "#q1"
                                     }
                                   }
                                 }
@@ -9703,7 +10254,7 @@
                                 ]
                               },
                               {
-                                "$ref": "#n1"
+                                "$ref": "#o1"
                               }
                             ]
                           },
@@ -9758,7 +10309,7 @@
                     },
                     {
                       "if": {
-                        "$ref": "#m1"
+                        "$ref": "#n1"
                       },
                       "then": {
                         "properties": {
@@ -9872,7 +10423,7 @@
                     "source_refs": {
                       "type": "array",
                       "items": {
-                        "$ref": "#q1"
+                        "$ref": "#r1"
                       },
                       "maxItems": 100,
                       "minItems": 1
@@ -10217,7 +10768,7 @@
             "hash"
           ]
         },
-        "s27": {
+        "s29": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -11819,6 +12370,118 @@
                           },
                           "maxItems": 100
                         },
+                        "remediation": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean",
+                              "default": false,
+                              "$anchor": "e1"
+                            },
+                            "repository_alias": {
+                              "type": "string",
+                              "maxLength": 64,
+                              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                            },
+                            "source_ref": {
+                              "allOf": [
+                                {
+                                  "$ref": "#c"
+                                },
+                                {
+                                  "properties": {
+                                    "record_type": {
+                                      "const": "repository_commit",
+                                      "$anchor": "f1"
+                                    },
+                                    "record_revision": {
+                                      "type": "string",
+                                      "maxLength": 40,
+                                      "pattern": "^[a-f0-9]{40}$"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "delivery_mode": {
+                              "enum": [
+                                "pull_request",
+                                "auto_merge"
+                              ]
+                            },
+                            "recovery": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "resource_ref": {
+                                  "$ref": "#c"
+                                },
+                                "alarm_arn": {
+                                  "$ref": "#c1"
+                                },
+                                "pipeline_jobs": {
+                                  "type": "array",
+                                  "items": {
+                                    "$ref": "#L"
+                                  },
+                                  "maxItems": 10,
+                                  "minItems": 2,
+                                  "uniqueItems": true
+                                },
+                                "github_workflow": {
+                                  "type": "string",
+                                  "maxLength": 128,
+                                  "pattern": "^[A-Za-z0-9_.-]+\\.ya?ml$"
+                                },
+                                "protected_files": {
+                                  "type": "object",
+                                  "minProperties": 1,
+                                  "maxProperties": 32,
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "maxLength": 512,
+                                    "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9_.\\-/]+$"
+                                  },
+                                  "additionalProperties": {
+                                    "$ref": "#d1"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "resource_ref",
+                                "alarm_arn",
+                                "pipeline_jobs",
+                                "protected_files"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "repository_alias",
+                            "source_ref",
+                            "delivery_mode"
+                          ],
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "enabled": {
+                                    "const": true
+                                  },
+                                  "delivery_mode": {
+                                    "const": "auto_merge"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "required": [
+                                  "recovery"
+                                ]
+                              }
+                            }
+                          ]
+                        },
                         "paused": {
                           "$ref": "#i"
                         },
@@ -11888,11 +12551,11 @@
                             "required": [
                               "existing_space_id"
                             ],
-                            "$anchor": "e1"
+                            "$anchor": "g1"
                           },
                           "else": {
                             "not": {
-                              "$ref": "#e1"
+                              "$ref": "#g1"
                             }
                           }
                         }
@@ -11946,7 +12609,7 @@
                               }
                             },
                             "minProperties": 6,
-                            "$anchor": "f1"
+                            "$anchor": "h1"
                           },
                           "maxItems": 100
                         },
@@ -11998,10 +12661,10 @@
                         }
                       },
                       "minProperties": 6,
-                      "$anchor": "g1"
+                      "$anchor": "i1"
                     },
                     "code_review_branch_selector": {
-                      "$ref": "#g1"
+                      "$ref": "#i1"
                     },
                     "continuum": {
                       "type": "object",
@@ -12029,12 +12692,10 @@
                       "minProperties": 2
                     },
                     "continuum_auto_rescan": {
-                      "type": "boolean",
-                      "default": false,
-                      "$anchor": "l1"
+                      "$ref": "#e1"
                     },
                     "continuum_auto_remediate": {
-                      "$ref": "#l1"
+                      "$ref": "#e1"
                     },
                     "continuum_delivery_mode": {
                       "enum": [
@@ -12065,7 +12726,7 @@
                             "const": "devops"
                           }
                         },
-                        "$anchor": "m1"
+                        "$anchor": "n1"
                       },
                       "then": {
                         "required": [
@@ -12075,7 +12736,7 @@
                           "required": [
                             "well_architected"
                           ],
-                          "$anchor": "n1"
+                          "$anchor": "o1"
                         },
                         "properties": {
                           "capabilities": {
@@ -12120,7 +12781,7 @@
                                 "enum": [
                                   "architecture_review"
                                 ],
-                                "$anchor": "o1"
+                                "$anchor": "p1"
                               },
                               "maxItems": 1
                             },
@@ -12128,7 +12789,7 @@
                               "items": {
                                 "oneOf": [
                                   {
-                                    "$ref": "#f1"
+                                    "$ref": "#h1"
                                   },
                                   {
                                     "type": "object",
@@ -12144,7 +12805,7 @@
                                         "$ref": "#a"
                                       },
                                       "record_type": {
-                                        "const": "repository_commit"
+                                        "$ref": "#f1"
                                       },
                                       "record_id": {
                                         "$ref": "#a"
@@ -12154,10 +12815,10 @@
                                       }
                                     },
                                     "minProperties": 6,
-                                    "$anchor": "q1"
+                                    "$anchor": "r1"
                                   }
                                 ],
-                                "$anchor": "p1"
+                                "$anchor": "q1"
                               },
                               "minItems": 1
                             },
@@ -12165,11 +12826,11 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#o1"
+                                    "$ref": "#p1"
                                   },
                                   "source_refs": {
                                     "items": {
-                                      "$ref": "#p1"
+                                      "$ref": "#q1"
                                     }
                                   }
                                 }
@@ -12186,7 +12847,7 @@
                                 ]
                               },
                               {
-                                "$ref": "#n1"
+                                "$ref": "#o1"
                               }
                             ]
                           },
@@ -12241,7 +12902,7 @@
                     },
                     {
                       "if": {
-                        "$ref": "#m1"
+                        "$ref": "#n1"
                       },
                       "then": {
                         "properties": {
@@ -12355,7 +13016,7 @@
                     "source_refs": {
                       "type": "array",
                       "items": {
-                        "$ref": "#q1"
+                        "$ref": "#r1"
                       },
                       "maxItems": 100,
                       "minItems": 1
@@ -12700,7 +13361,7 @@
             "hash"
           ]
         },
-        "s27": {
+        "s29": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -38438,6 +39099,357 @@
       "destructiveHint": false
     },
     "x-http-operation": "listFindings"
+  },
+  {
+    "name": "l5___get_devops_remediation",
+    "description": "Read the incident Task, CI, deployment and recovery stages",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "result_id"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/DevopsRemediationStatus"
+        },
+        "http_status": {
+          "const": 200
+        },
+        "etag": {
+          "$ref": "#/$defs/ETag"
+        }
+      },
+      "required": [
+        "data",
+        "http_status"
+      ],
+      "$defs": {
+        "ETag": {
+          "type": "string",
+          "pattern": "^\"[!#-~]+\"$",
+          "maxLength": 128
+        },
+        "DevopsRemediationStatus": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "not_requested",
+                "queued",
+                "running",
+                "waiting",
+                "blocked",
+                "complete",
+                "skipped"
+              ]
+            },
+            "stage": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "$anchor": "a"
+            },
+            "operation_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "$anchor": "b"
+            },
+            "task_id": {
+              "$ref": "#b"
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time",
+              "$anchor": "c"
+            },
+            "reason_code": {
+              "$ref": "#a"
+            },
+            "publication": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "provider": {
+                  "const": "github"
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "branch": {
+                  "$ref": "#b"
+                },
+                "head_revision": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$",
+                  "$anchor": "d"
+                },
+                "validation_status": {
+                  "const": "passed"
+                },
+                "repair_target": {
+                  "type": "object",
+                  "description": "Protected publication evidence."
+                }
+              },
+              "required": [
+                "provider",
+                "url",
+                "number",
+                "branch",
+                "head_revision",
+                "validation_status"
+              ]
+            },
+            "ci": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "head_revision": {
+                  "type": "string",
+                  "maxLength": 40,
+                  "pattern": "^[a-f0-9]{40}$",
+                  "$anchor": "e"
+                },
+                "state": {
+                  "enum": [
+                    "pending",
+                    "passed",
+                    "blocked"
+                  ],
+                  "$anchor": "f"
+                },
+                "reason_codes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#a"
+                  },
+                  "maxItems": 32,
+                  "$anchor": "g"
+                },
+                "observed_at": {
+                  "$ref": "#c"
+                }
+              },
+              "required": [
+                "head_revision",
+                "state",
+                "reason_codes"
+              ]
+            },
+            "merge": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "state": {
+                  "enum": [
+                    "pending",
+                    "waiting",
+                    "blocked",
+                    "outcome_unknown",
+                    "queued",
+                    "merged"
+                  ]
+                },
+                "head_revision": {
+                  "$ref": "#d"
+                },
+                "reason_codes": {
+                  "$ref": "#g"
+                },
+                "observed_at": {
+                  "$ref": "#c"
+                },
+                "merge_commit": {
+                  "$ref": "#d"
+                },
+                "method": {
+                  "enum": [
+                    "squash",
+                    "merge",
+                    "rebase",
+                    "queue"
+                  ]
+                },
+                "queue_entry_id": {
+                  "$ref": "#b"
+                }
+              },
+              "required": [
+                "state",
+                "head_revision",
+                "reason_codes"
+              ],
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "state": {
+                        "const": "merged"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "merge_commit",
+                      "observed_at"
+                    ]
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "merge_commit"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "recovery": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "state": {
+                  "enum": [
+                    "pending",
+                    "verified",
+                    "blocked"
+                  ]
+                },
+                "deployment": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "state": {
+                      "$ref": "#f"
+                    },
+                    "commit": {
+                      "$ref": "#e"
+                    },
+                    "reason_code": {
+                      "$ref": "#a"
+                    },
+                    "pipeline_id": {
+                      "$ref": "#b"
+                    },
+                    "url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 2048
+                    },
+                    "jobs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "$ref": "#b"
+                          },
+                          "name": {
+                            "$ref": "#a"
+                          },
+                          "status": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "minProperties": 3
+                      },
+                      "maxItems": 10
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                },
+                "reason_code": {
+                  "$ref": "#a"
+                },
+                "alarm": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "alarm_arn": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "alarm_revision": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "state": {
+                      "enum": [
+                        "OK",
+                        "ALARM",
+                        "INSUFFICIENT_DATA"
+                      ]
+                    }
+                  },
+                  "minProperties": 3
+                },
+                "observed_at": {
+                  "$ref": "#c"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getDevopsRemediation"
   },
   {
     "name": "l5___prepare_continuum_remediation",

@@ -1365,6 +1365,339 @@
         "reason"
       ]
     },
+    "DevopsRemediationRecovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "resource_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "alarm_arn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "pipeline_jobs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 10,
+          "minItems": 2,
+          "uniqueItems": true
+        },
+        "github_workflow": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.-]+\\.ya?ml$"
+        },
+        "protected_files": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9_.\\-/]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Hash"
+          }
+        }
+      },
+      "required": [
+        "resource_ref",
+        "alarm_arn",
+        "pipeline_jobs",
+        "protected_files"
+      ]
+    },
+    "DevopsRemediationSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "repository_alias": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "source_ref": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/RecordRef"
+            },
+            {
+              "properties": {
+                "record_type": {
+                  "const": "repository_commit"
+                },
+                "record_revision": {
+                  "type": "string",
+                  "maxLength": 40,
+                  "pattern": "^[a-f0-9]{40}$"
+                }
+              }
+            }
+          ]
+        },
+        "delivery_mode": {
+          "type": "string",
+          "enum": [
+            "pull_request",
+            "auto_merge"
+          ]
+        },
+        "recovery": {
+          "$ref": "#/$defs/DevopsRemediationRecovery"
+        }
+      },
+      "required": [
+        "enabled",
+        "repository_alias",
+        "source_ref",
+        "delivery_mode"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              },
+              "delivery_mode": {
+                "const": "auto_merge"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "recovery"
+            ]
+          }
+        }
+      ]
+    },
+    "DevopsDeploymentJob": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "status"
+      ]
+    },
+    "DevopsDeploymentStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "passed",
+            "blocked"
+          ]
+        },
+        "commit": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "pipeline_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DevopsDeploymentJob"
+          },
+          "maxItems": 10
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "DevopsRecoveryStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "verified",
+            "blocked"
+          ]
+        },
+        "deployment": {
+          "$ref": "#/$defs/DevopsDeploymentStatus"
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "alarm": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "alarm_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "alarm_revision": {
+              "$ref": "#/$defs/Hash"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "OK",
+                "ALARM",
+                "INSUFFICIENT_DATA"
+              ]
+            }
+          },
+          "required": [
+            "alarm_arn",
+            "alarm_revision",
+            "state"
+          ]
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "DevopsRemediationStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "not_requested",
+            "queued",
+            "running",
+            "waiting",
+            "blocked",
+            "complete",
+            "skipped"
+          ]
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "operation_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "task_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "publication": {
+          "$ref": "#/$defs/ContinuumRemediationPublication"
+        },
+        "ci": {
+          "$ref": "#/$defs/DevopsRemediationCI"
+        },
+        "merge": {
+          "$ref": "#/$defs/ContinuumMergeReceipt"
+        },
+        "recovery": {
+          "$ref": "#/$defs/DevopsRecoveryStatus"
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "DevopsRemediationCI": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "head_revision": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "passed",
+            "blocked"
+          ]
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 32
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "head_revision",
+        "state",
+        "reason_codes"
+      ]
+    },
     "DevopsSettings": {
       "type": "object",
       "additionalProperties": false,
@@ -1435,6 +1768,9 @@
             "$ref": "#/$defs/DevopsIncidentSource"
           },
           "maxItems": 100
+        },
+        "remediation": {
+          "$ref": "#/$defs/DevopsRemediationSettings"
         },
         "paused": {
           "type": "boolean"
