@@ -5,9 +5,41 @@ import (
 	"encoding/hex"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
+	"github.com/apache/devlake/cmd/adp-collector-worker/internal/sourceapi"
 )
+
+func TestGithubRefreshWindowKeepsRunAndJobsTogether(t *testing.T) {
+	until := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	later := until.Add(time.Minute)
+	records := []sourceapi.Record{
+		{Kind: "workflow_run", ID: "91:1", Updated: &later},
+		{Kind: "workflow_job", ID: "91:1:101", Updated: &until},
+		{Kind: "workflow_run", ID: "92:1", Updated: &until},
+		{Kind: "workflow_job", ID: "92:1:102", Updated: &later},
+		{Kind: "workflow_run", ID: "93:1", Updated: &until},
+		{Kind: "workflow_job", ID: "93:1:103"},
+	}
+	excluded := githubWindowExclusions(records, until)
+	var allowed []collection.NativeRecord
+	for index, record := range records {
+		if excluded[record.ID] != (index < 4) {
+			t.Fatalf("attempt crossed the scan window: %s excluded=%v", record.ID, excluded)
+		}
+		if !excluded[record.ID] {
+			allowed = append(allowed, collection.NativeRecord{Key: collection.NativeKey{Kind: record.Kind, NativeID: record.ID}})
+		}
+	}
+	groups, err := githubAttemptGroups(allowed)
+	if err != nil || len(groups) != 1 || len(groups[0].records) != 2 {
+		t.Fatalf("window produced an incomplete attempt: %+v %v", groups, err)
+	}
+	if got := githubWindowExclusions(records, later); len(got) != 0 {
+		t.Fatalf("next window did not recover deferred attempts: %v", got)
+	}
+}
 
 func TestPipelineSnapshotPreservesUnchangedRecordsAndRemovals(test *testing.T) {
 	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")

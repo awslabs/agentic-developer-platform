@@ -834,6 +834,10 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 				if !response.Complete && (len(records) == 0 || !refresh && used == job.PageLimit) {
 					return result, nil, "", traceError("source_page_731", collection.ErrIncomplete)
 				}
+				windowExcluded := map[string]bool{}
+				if refresh && kind == "workflow_run" {
+					windowExcluded = githubWindowExclusions(records, start.Until)
+				}
 				for _, record := range records {
 					key := collection.NativeKey{CellID: source.CellID, TenantID: source.TenantID, ProjectID: source.ProjectID,
 						Tool: source.Tool, ConnectionID: source.ConnectionID, Scope: source.Scope, Kind: record.Kind, NativeID: record.ID}
@@ -841,7 +845,7 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 					if total > byteLimit || seen[key] && !refresh {
 						return result, nil, "", traceError("source_page_738", collection.ErrIncomplete)
 					}
-					if refresh && record.Updated != nil && record.Updated.After(start.Until) {
+					if refresh && (record.Updated != nil && record.Updated.After(start.Until) || windowExcluded[record.ID]) {
 						if !seen[key] {
 							result.Exclusions = append(result.Exclusions, collection.Exclusion{Key: key, Reason: "out_of_scope"})
 							seen[key] = true

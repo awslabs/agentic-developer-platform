@@ -4,9 +4,37 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
+	"github.com/apache/devlake/cmd/adp-collector-worker/internal/sourceapi"
 )
+
+// A run and its jobs form one native attempt. Defer the whole attempt when
+// any member changed after the scan window, rather than exporting orphan jobs
+// or an incomplete job list. The next refresh observes it under a newer window.
+func githubWindowExclusions(records []sourceapi.Record, until time.Time) map[string]bool {
+	blocked := map[string]bool{}
+	identity := func(record sourceapi.Record) string {
+		parts := strings.SplitN(record.ID, ":", 3)
+		if len(parts) < 2 {
+			return ""
+		}
+		return parts[0] + ":" + parts[1]
+	}
+	for _, record := range records {
+		if record.Updated != nil && record.Updated.After(until) {
+			blocked[identity(record)] = true
+		}
+	}
+	excluded := map[string]bool{}
+	for _, record := range records {
+		if blocked[identity(record)] {
+			excluded[record.ID] = true
+		}
+	}
+	return excluded
+}
 
 type githubAttemptGroup struct {
 	runID   string
