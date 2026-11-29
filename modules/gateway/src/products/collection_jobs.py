@@ -565,9 +565,7 @@ async def pickup_job(body: PickupInput, request: Request, response: Response, db
                         ProductOperation.receipt["continuation_cursor"].as_string().is_(None),
                         and_(
                             ProductOperation.request["source_refresh"].as_boolean().is_(True),
-                            ProductOperation.request["insights_admission"]["mode"].as_string().in_(
-                                ("pipeline.runs.v1", "repository.deployments.v1")
-                            ),
+                            ProductOperation.request["insights_admission"]["mode"].as_string().in_(("pipeline.runs.v1", "repository.deployments.v1")),
                         ),
                     ),
                 ),
@@ -1349,7 +1347,8 @@ async def finish_job(tenant: str, job_id: str, body: FinishInput, request: Reque
 def incremental_batch_publication(job):
     """Versioned run/deployment observations can publish before scan completion."""
     return job.request.get("source_refresh") is True and job.request.get("insights_admission", {}).get("mode") in (
-        "pipeline.runs.v1", "repository.deployments.v1"
+        "pipeline.runs.v1",
+        "repository.deployments.v1",
     )
 
 
