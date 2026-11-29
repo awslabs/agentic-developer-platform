@@ -3,6 +3,7 @@
 # ruff: noqa: F811
 
 from copy import deepcopy
+from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -120,6 +121,65 @@ async def test_retry_transports_retained_checkpoint_and_historical_checks_withou
     if with_uncommitted_work:
         assert "have NOT been applied" in ready["task_request"]["instructions"]
         assert all(any(ref["pointer"] == "/retained_checkpoint/uncommitted_work" for ref in item["input_refs"]) for item in board["items"])
+    row = await store.session.get(remediation.SecurityRemediation, ("tenant", "original", "patch"))
+    assert row.receipt == saved
+
+
+@pytest.mark.parametrize("with_uncommitted_work", [False, True])
+async def test_shared_file_retry_fits_board_without_losing_findings_or_checkpoint(store, with_uncommitted_work):
+    from l5_services.continuum_task_board import MAX_BOARD
+    from src.tasks.board import BoardDefinition
+
+    artifact = deepcopy(store.results["original"]["continuum"]["artifacts"][0])
+    finding = deepcopy(store.finding_rows[0])
+    artifacts, findings = [], []
+    for index in range(19):
+        selected, row = deepcopy(artifact), deepcopy(finding)
+        selected.update(artifactId="patch" if index == 0 else f"patch-{index}", issue_id=f"issue-{index}")
+        patch = f"diff --git a/shared.py b/shared.py\n--- a/shared.py\n+++ b/shared.py\n@@ -1 +1 @@\n-unsafe\n+safe{index}\n"
+        selected["body"]["patch"] = {"patch": patch, "patchSha256": sha256(patch.encode()).hexdigest()}
+        row.update(finding_id=f"finding-{index}", claim=f"Original provider description for finding {index}.")
+        row["continuum"]["issue_id"] = selected["issue_id"]
+        artifacts.append(selected)
+        findings.append(row)
+    store.results["original"]["continuum"]["artifacts"] = artifacts
+    store.finding_rows[:] = findings
+    body = {"repository_alias": "product-repo", "acceptance_criteria": ["All original checks pass without skips."],
+            "review_constraints": ["Preserve complete original evidence."], "task_board": True,
+            "patch_artifact_ids": [item["artifactId"] for item in artifacts]}
+    _, saved = await failed(store, body)
+    original_board = json.loads(saved["board_upload"]["content"])
+    checkpoint = {"schema_version": "1.0", "predecessor_task_id": TASK,
+                  "manifest": {"tree": "b" * 40, "changes": [{"path": "shared.py"}]},
+                  "board": {"items": [{"id": item["id"], "status": "validating"} for item in original_board["items"]]},
+                  "validation": [{"check": "regression", "result": {"status": "failed", "reason": "timeout"}}]}
+    if with_uncommitted_work:
+        checkpoint["uncommitted_work"] = {"requires_review": True, "edits": [{"call_id": "retained-write"}]}
+    store.security_remediation_recovery.return_value["retained_checkpoint"] = checkpoint
+    child = await attempts.retry(store, "original", "patch", BODY, KEY)
+    ready = await child_ready(store, child)
+    assert MAX_BOARD == 32768
+    assert ready["board_upload"]["content_length"] <= MAX_BOARD
+    board = json.loads(ready["board_upload"]["content"])
+    BoardDefinition.model_validate(board)
+    assert len(board["items"]) == 19
+    assert board["acceptance_criteria"] == original_board["acceptance_criteria"]
+    assert [{key: item[key] for key in ("id", "title", "dependencies", "acceptance_criteria")} for item in board["items"]] == [
+        {key: item[key] for key in ("id", "title", "dependencies", "acceptance_criteria")} for item in original_board["items"]]
+    document = json.loads(ready["patch_upload"]["patch"])
+    assert document["retained_checkpoint"] == checkpoint
+    assert {entry["patch"]["issue_id"]: entry["patch"]["patch"] for entry in document["items"]} == {
+        item["issue_id"]: item["body"]["patch"]["patch"] for item in artifacts}
+    assert {entry["issue"]["issue_id"]: entry["issue"]["findings"][0]["claim"] for entry in document["items"]} == {
+        item["continuum"]["issue_id"]: item["claim"] for item in findings}
+    for index, item in enumerate(board["items"]):
+        assert "shared.py" in item["description"]
+        assert {ref["pointer"] for ref in item["input_refs"]} == {
+            f"/items/{index}", "/owner_constraints", "/retained_checkpoint/board", "/retained_checkpoint/validation",
+            *(["/retained_checkpoint/uncommitted_work"] if with_uncommitted_work else []),
+        }
+        assert all(ref["content_sha256"] == ready["patch_upload"]["parts"][0]["content_sha256"] for ref in item["input_refs"])
+    assert await remediation.prepare(store, "original", "patch", {}, attempt_id=child["attempt_id"]) == ready
     row = await store.session.get(remediation.SecurityRemediation, ("tenant", "original", "patch"))
     assert row.receipt == saved
 

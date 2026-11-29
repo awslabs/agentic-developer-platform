@@ -152,6 +152,35 @@ async def test_existing_remediation_cannot_be_replaced_by_a_new_board(store):
     assert await prepared(store) == original
 
 
+async def test_board_compaction_preserves_limit_and_refuses_oversized_required_metadata(store):
+    artifact = deepcopy(store.results['original']['continuum']['artifacts'][0])
+    finding = deepcopy(store.finding_rows[0])
+    artifacts, findings = [], []
+    path = 'nested/' * 100 + 'shared.py'
+    for index in range(20):
+        selected, row = deepcopy(artifact), deepcopy(finding)
+        selected.update(artifactId='patch' if index == 0 else f'patch-{index}', issue_id=f'issue-{index}')
+        patch = f'--- a/{path}\n+++ b/{path}\n+repair{index}\n'
+        selected['body']['patch'] = {'patch': patch, 'patchSha256': sha256(patch.encode()).hexdigest()}
+        row.update(finding_id=f'finding-{index}', claim=f'Original finding {index}: ' + 'detail ' * 25)
+        row['continuum']['issue_id'] = selected['issue_id']
+        artifacts.append(selected)
+        findings.append(row)
+    store.results['original']['continuum']['artifacts'] = artifacts
+    store.finding_rows[:] = findings
+    body = {'repository_alias': 'product-repo', 'task_board': True,
+            'acceptance_criteria': [f'Required check {index}: ' + 'required ' * 108 for index in range(10)],
+            'patch_artifact_ids': [item['artifactId'] for item in artifacts]}
+    original = await remediation.prepare(store, 'original', 'patch', body)
+    assert original['state'] == 'awaiting_artifacts'
+    ids = ['art_' + str(uuid4()) for _ in original['patch_upload']['parts']]
+    with pytest.raises(HTTPException) as error:
+        await remediation.prepare(store, 'original', 'patch', {**body, 'artifact_ids': ids})
+    assert error.value.status_code == 422 and error.value.detail['code'] == 'remediation_board_too_large'
+    assert await remediation.prepare(store, 'original', 'patch', body) == original
+    assert original['task_request']['acceptance_criteria'] == body['acceptance_criteria']
+
+
 async def test_board_refuses_a_single_oversized_finding_without_truncation(store):
     patch = store.results['original']['continuum']['artifacts'][0]['body']['patch']
     patch['patch'] = 'x' * 262144

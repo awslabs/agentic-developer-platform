@@ -4,6 +4,7 @@ The original proposals and finding descriptions remain evidence. This producer
 does not grant tools, change scan authority, or mark a vulnerability resolved.
 """
 
+from collections import Counter
 from copy import deepcopy
 from hashlib import sha256
 import re
@@ -51,6 +52,7 @@ def evidence_parts(patches, context, checkpoint=None):
 
 def board_definition(documents, artifact_ids, acceptance_criteria):
     items, item_files = [], {}
+    descriptions = {}
     checkpoints = [
         {"artifact_id": identifier, "content_sha256": sha256(encoded(document)).hexdigest(), "pointer": "/retained_checkpoint/" + part}
         for document, identifier in zip(documents, artifact_ids, strict=True) if "retained_checkpoint" in document
@@ -81,6 +83,7 @@ def board_definition(documents, artifact_ids, acceptance_criteria):
                                         "Provide change and validation evidence; report an incompatible proposal as blocked."],
             })
             item_files[item_id] = files
+            descriptions[item_id] = items[-1]["description"]
     # Shared files require coordinated review, not an invented prerequisite that
     # forces one vulnerability to pass combined checks before another is edited.
     for item in items:
@@ -88,8 +91,22 @@ def board_definition(documents, artifact_ids, acceptance_criteria):
                    and item_files[item["id"]] & item_files[other["id"]]]
         if related:
             item["description"] += " The proposed changes share files with these items; review them together: " + ", ".join(related) + "."
-    return {"schema_version": "1.0", "kind": "task_board", "title": "Review and repair selected security findings",
-            "acceptance_criteria": acceptance_criteria, "items": items}
+    board = {"schema_version": "1.0", "kind": "task_board", "title": "Review and repair selected security findings",
+             "acceptance_criteria": acceptance_criteria, "items": items}
+    if len(encoded(board)) > MAX_BOARD:
+        # Repeated lists of related item IDs grow quadratically. Name their
+        # shared files instead, keeping every finding and evidence reference.
+        # Boards that already fit remain byte-identical for prepared uploads.
+        counts = Counter(path for files in item_files.values() for path in files)
+        for item in items:
+            shared = sorted(path for path in item_files[item["id"]] if counts[path] > 1)
+            if not shared:
+                continue
+            compact = (descriptions[item["id"]] + " The proposed changes share these files with other board items; "
+                       "review their edits together: " + ", ".join(shared) + ".")
+            if len(encoded(compact)) < len(encoded(item["description"])):
+                item["description"] = compact
+    return board
 
 
 def board_plan(request, patches, context, *, checkpoint=None):
