@@ -535,7 +535,7 @@ def connection(context):
             process.wait()
 
 
-def management_node_request(request, executions, receipt):
+def management_node_request(request, executions, receipt, *, refresh=False):
     """Fresh service-owned Node reads; namespace kubeconfigs never list Nodes."""
     originals = []
     for value in executions:
@@ -553,18 +553,9 @@ def management_node_request(request, executions, receipt):
         )
         originals.append(value)
 
-    def current(method, path, body=None):
-        if not path.startswith("/api/v1/nodes/"):
-            return request(method, path, body)
-        require(method == "GET" and body is None, "Node access is observation-only")
-        name = path.removeprefix("/api/v1/nodes/")
-        selected = [
-            value
-            for value in originals
-            if any(n["name"] == name for n in value.get("nodes", []))
-        ]
-        require(len(selected) == 1, "Node lacks one original child execution")
-        original = selected[0]
+    observed = {}
+
+    def execution(original):
         result = subprocess.run(
             [
                 "adp",
@@ -594,6 +585,30 @@ def management_node_request(request, executions, receipt):
             ),
             "Original execution identity changed",
         )
+        return value
+
+    if refresh:
+        # Loading Pods are not Ready, so observe() may never request their Nodes.
+        # Refresh every child on each finite status poll to keep its native lease
+        # alive through model loading. Cleanup must not depend on these reads.
+        for original in originals:
+            observed[original["deployment_id"]] = execution(original)
+
+    def current(method, path, body=None):
+        if not path.startswith("/api/v1/nodes/"):
+            return request(method, path, body)
+        require(method == "GET" and body is None, "Node access is observation-only")
+        name = path.removeprefix("/api/v1/nodes/")
+        selected = [
+            value
+            for value in originals
+            if any(n["name"] == name for n in value.get("nodes", []))
+        ]
+        require(len(selected) == 1, "Node lacks one original child execution")
+        original = selected[0]
+        value = observed.get(original["deployment_id"])
+        if value is None:
+            value = execution(original)
         found = [
             node
             for node in value.get("node_observations", [])
@@ -687,6 +702,7 @@ def main():
                 request,
                 [json.loads(Path(p).read_text()) for p in args.execution_file],
                 value or receipt,
+                refresh=args.action == "status",
             )
         if value:
             result = apply(value, receipt, request, persist)

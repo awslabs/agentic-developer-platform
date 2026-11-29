@@ -420,6 +420,16 @@ serving replicas as soon as their original nodes are usable, using the shared
 workload path for a capacity group. Coupled distributed jobs still require all
 their requested ranks to be ready.
 
+While workloads download models, initialize or run benchmarks, continue reading
+**every original child execution** at least once per minute. Kubernetes Pod polls
+alone do not renew execution leases. The grouped-serving status helper refreshes
+all supplied `--execution-file` children on each status call, including children
+whose Pods are not Ready. Use real UTC time for deadlines; never estimate the clock
+by adding intended sleep durations. On setup failure, inspect its specific stage
+and error, repair the original node where supported and retry within the existing
+runtime and budget. If repair fails, tear down the original allocation and verify
+absence before requesting a replacement; do not leave it running while starting over.
+
 For a native EKS profile, the approved task already contains its join setup.
 Observe its result (hybrid profiles use the provider sequence above):
 

@@ -70,7 +70,13 @@ PY
    `nodeadm_validation_skips` below. The script uses a private memory file for
    NodeConfig, records the original join attempt and returns the managed-node ID.
    It sets NVIDIA as containerd's default runtime, correcting the upstream
-   `--set-as-default=false` failure. A pre-existing SSM identity is not registered
+   `--set-as-default=false` failure. Before registering, it prepares Fabric Manager
+   on NVSwitch hosts using the exact running driver version (Ubuntu 22.04/24.04
+   amd64), then initializes CUDA and allocates/clears device memory on every GPU.
+   It waits up to two minutes for CUDA initialization after service preparation.
+   A failed probe reports its CUDA error before model downloads or node registration;
+   package installation alone is never reported as GPU readiness. It does not reset
+   GPUs or reboot an instance. A pre-existing SSM identity is not registered
    again; inspect the original join before deciding its next step.
 2. Run `hybrid_wireguard.py` on the GPU node with `role: node`, `action: add`,
    the same `operation_id`, `gateway_vpc_ip`, `gateway_vpc_cidr`,

@@ -609,6 +609,9 @@ Path("""
         return "GPU-fixture" if args[0] == "nvidia-smi" else None
 
     monkeypatch.setattr(node, "run", runtime)
+    monkeypatch.setattr(
+        node, "prepare_gpu_runtime", lambda count: {"ready": True, "gpu_count": count}
+    )
     value = input_value() | {
         "cluster_name": "fixture-cluster",
         "region": "us-east-1",
@@ -617,7 +620,15 @@ Path("""
         "nodeadm_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
         "expected_gpus": 1,
     }
-    assert node.join(value)["managed_node_id"] == "mi-0123456789abcdef0"
+    joined = node.join(value)
+    assert joined["managed_node_id"] == "mi-0123456789abcdef0"
+    assert set(joined) == {"status", "managed_node_id", "workload_verified"}
+    assert (
+        json.loads((state / (value["operation_id"] + ".json")).read_text())[
+            "gpu_runtime"
+        ]["ready"]
+        is True
+    )
     captured = capfd.readouterr()
     assert secret not in captured.out + captured.err
     assert secret not in next(state.glob("*.json")).read_text()
@@ -630,6 +641,135 @@ Path("""
     ] in runtime_commands
     with pytest.raises(node.Refusal, match="already has an SSM identity"):
         node.join(value)
+
+
+def test_single_gpu_without_nvswitch_does_not_install_fabric_manager(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(node, "Path", lambda _: tmp_path)
+    monkeypatch.setattr(
+        node, "run", lambda *a, **kw: pytest.fail("unexpected installation")
+    )
+    assert node.fabric_manager() is False
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_nvswitch_prepares_matching_package_and_service(
+    monkeypatch, tmp_path, installed
+):
+    (tmp_path / "nvidia-nvswitch0").touch()
+    release = tmp_path / "os-release"
+    release.write_text('ID=ubuntu\nVERSION_ID="22.04"\n')
+    monkeypatch.setattr(
+        node,
+        "Path",
+        lambda p: tmp_path
+        if p == "/dev"
+        else release
+        if p == "/etc/os-release"
+        else Path(p),
+    )
+    monkeypatch.setattr(
+        node.subprocess,
+        "run",
+        lambda *a, **kw: SimpleNamespace(
+            returncode=0 if installed else 1,
+            stdout="install ok installed 535.216.01-1" if installed else "",
+        ),
+    )
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        if args[0] == "nvidia-smi":
+            return "\n".join(["535.216.01"] * 8)
+        if args[:2] == ["dpkg", "--print-architecture"]:
+            return "amd64"
+        if args[0] == "dpkg-deb":
+            return (
+                "nvidia-fabricmanager-535" if args[-1] == "Package" else "535.216.01-1"
+            )
+
+    monkeypatch.setattr(node, "run", run)
+    assert node.fabric_manager() is True
+    downloads = [a for a in calls if a[0] == "curl"]
+    assert len(downloads) == (0 if installed else 1)
+    if downloads:
+        assert (
+            downloads[0][-1]
+            == "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/nvidia-fabricmanager-535_535.216.01-1_amd64.deb"
+        )
+        assert any(a[:2] == ["dpkg", "--install"] for a in calls)
+    assert calls[-1] == ["systemctl", "restart", "nvidia-fabricmanager"]
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_cuda_readiness_retries_without_reinstall_and_reports_real_error(
+    monkeypatch, recovers
+):
+    now, attempts, preparations = [0], [], []
+    monkeypatch.setattr(node.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(
+        node.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + 60)
+    )
+    monkeypatch.setattr(node, "fabric_manager", lambda: preparations.append(1) or True)
+
+    def probe(args, **kwargs):
+        attempts.append(args)
+        ready = recovers and len(attempts) > 1
+        return SimpleNamespace(
+            returncode=0 if ready else 1,
+            stdout=json.dumps(
+                {"ready": True, "gpu_count": 8}
+                if ready
+                else {"ready": False, "reason": "cuInit: CUDA error 802"}
+            ),
+        )
+
+    monkeypatch.setattr(node.subprocess, "run", probe)
+    if recovers:
+        assert node.prepare_gpu_runtime(8)["ready"] is True
+        assert len(attempts) == 2
+    else:
+        with pytest.raises(node.Refusal, match="CUDA error 802"):
+            node.prepare_gpu_runtime(8)
+        assert len(attempts) == 2
+    assert preparations == [1]
+
+
+def test_healthy_dlami_cuda_does_not_modify_fabric_packages(monkeypatch):
+    monkeypatch.setattr(
+        node, "fabric_manager", lambda: pytest.fail("healthy runtime was changed")
+    )
+    monkeypatch.setattr(
+        node.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=0, stdout=json.dumps({"ready": True, "gpu_count": 8})
+        ),
+    )
+    assert node.prepare_gpu_runtime(8) == {
+        "ready": True,
+        "gpu_count": 8,
+        "fabric_manager": False,
+    }
+
+
+def test_actual_probe_process_reports_cuda_initialization_failure():
+    import sys
+
+    fake_driver = "import ctypes\nfrom types import SimpleNamespace\nctypes.CDLL = lambda _: SimpleNamespace(cuInit=lambda flags: 802)\n"
+    result = subprocess.run(
+        [sys.executable, "-c", fake_driver + node.CUDA_PROBE, "8"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 1
+    assert json.loads(result.stdout) == {
+        "ready": False,
+        "reason": "cuInit: CUDA error 802",
+    }
 
 
 @pytest.mark.parametrize("outcome", ["success", "failure", "timeout"])

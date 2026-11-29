@@ -17,12 +17,48 @@ import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
 
 STATE = Path("/var/lib/adp-superplane-hybrid")
 ENVIRONMENT = Path("/etc/eks/kubelet/environment")
+
+# Use the installed driver directly; testing CUDA must not download a model or
+# require PyTorch. A separate process bounds driver initialization on bad hosts.
+CUDA_PROBE = """
+import ctypes as c, json, sys
+try:
+    driver = c.CDLL('libcuda.so.1')
+    def call(name, *args):
+        result = getattr(driver, name)(*args)
+        if result:
+            raise RuntimeError(f'{name}: CUDA error {result}')
+    call('cuInit', 0)
+    count = c.c_int()
+    call('cuDeviceGetCount', c.byref(count))
+    if count.value != int(sys.argv[1]):
+        raise RuntimeError(f'CUDA sees {count.value} GPUs; expected {sys.argv[1]}')
+    for index in range(count.value):
+        device, context, memory = c.c_int(), c.c_void_p(), c.c_uint64()
+        call('cuDeviceGet', c.byref(device), index)
+        call('cuDevicePrimaryCtxRetain', c.byref(context), device)
+        try:
+            call('cuCtxSetCurrent', context)
+            call('cuMemAlloc_v2', c.byref(memory), c.c_size_t(4096))
+            try:
+                call('cuMemsetD8_v2', memory, 0, c.c_size_t(4096))
+                call('cuCtxSynchronize')
+            finally:
+                call('cuMemFree_v2', memory)
+        finally:
+            call('cuDevicePrimaryCtxRelease', device)
+    print(json.dumps({'ready': True, 'gpu_count': count.value}))
+except Exception as error:
+    print(json.dumps({'ready': False, 'reason': str(error)}))
+    sys.exit(1)
+"""
 
 
 class Refusal(ValueError):
@@ -236,6 +272,122 @@ def managed_id():
     return result, value.get("Region")
 
 
+def fabric_manager():
+    """Install the exact driver-matched NVIDIA package on NVSwitch hosts."""
+    if not list(Path("/dev").glob("nvidia-nvswitch[0-9]*")):
+        return False
+    versions = set(
+        run(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+            capture=True,
+        ).splitlines()
+    )
+    require(len(versions) == 1, "NVSwitch GPU driver versions differ")
+    driver = versions.pop().strip()
+    require(
+        re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", driver), "Unknown NVIDIA driver version"
+    )
+    package = "nvidia-fabricmanager-" + driver.split(".")[0]
+    version = driver + "-1"
+    installed = subprocess.run(
+        ["dpkg-query", "-W", "-f=${Status} ${Version}", package],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    if (
+        installed.returncode != 0
+        or installed.stdout.strip() != "install ok installed " + version
+    ):
+        release = dict(
+            line.split("=", 1)
+            for line in Path("/etc/os-release").read_text().splitlines()
+            if "=" in line
+        )
+        ubuntu = release.get("VERSION_ID", "").strip('"')
+        require(
+            release.get("ID", "").strip('"') == "ubuntu"
+            and ubuntu in {"22.04", "24.04"}
+            and run(["dpkg", "--print-architecture"], capture=True) == "amd64",
+            "Automatic Fabric Manager installation requires Ubuntu 22.04/24.04 amd64",
+        )
+        filename = package + "_" + version + "_amd64.deb"
+        url = (
+            "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu"
+            + ubuntu.replace(".", "")
+            + "/x86_64/"
+            + filename
+        )
+        with tempfile.TemporaryDirectory(prefix="adp-fabric-") as directory:
+            path = str(Path(directory) / filename)
+            run(
+                [
+                    "curl",
+                    "--fail",
+                    "--location",
+                    "--max-time",
+                    "120",
+                    "--output",
+                    path,
+                    url,
+                ],
+                timeout=130,
+            )
+            require(
+                run(["dpkg-deb", "-f", path, "Package"], capture=True) == package
+                and run(["dpkg-deb", "-f", path, "Version"], capture=True) == version,
+                "Fabric Manager package differs from the running driver",
+            )
+            run(["dpkg", "--install", path], timeout=120)
+    run(["systemctl", "enable", "--now", "nvidia-fabricmanager"], timeout=60)
+    # Restart only this node-local prerequisite, before kubelet starts workloads.
+    run(["systemctl", "restart", "nvidia-fabricmanager"], timeout=60)
+    return True
+
+
+def prepare_gpu_runtime(expected):
+    # DLAMIs may already have a healthy driver/fabric stack, with different
+    # package naming. Verify it before changing any installed prerequisite.
+    fabric = None
+    deadline = time.monotonic() + 120
+    report = {"reason": "CUDA probe has not completed"}
+    while True:
+        remaining = deadline - time.monotonic()
+        require(
+            remaining > 0,
+            "GPU runtime is not ready after preparation: "
+            + report.get("reason", "CUDA probe failed"),
+        )
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", CUDA_PROBE, str(expected)],
+                capture_output=True,
+                text=True,
+                timeout=min(20, remaining),
+            )
+            report = json.loads(result.stdout)
+        except (subprocess.TimeoutExpired, ValueError):
+            result = None
+            report = {
+                "ready": False,
+                "reason": "CUDA probe timed out or returned no result",
+            }
+        if (
+            result is not None
+            and result.returncode == 0
+            and report.get("ready") is True
+        ):
+            return {
+                "ready": True,
+                "gpu_count": expected,
+                "fabric_manager": bool(fabric),
+            }
+        if fabric is None:
+            fabric = fabric_manager()
+            deadline = time.monotonic() + 120
+        time.sleep(min(5, max(0, deadline - time.monotonic())))
+
+
 def join(value):
     require(
         re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", value["cluster_name"]),
@@ -279,12 +431,17 @@ def join(value):
         "Actual GPU count differs from the approved allocation",
     )
     run(["nvidia-ctk", "--version"], timeout=15)
+    # Fail before registering the node or downloading any model; nvidia-smi
+    # visibility alone does not establish usable CUDA (notably on NVSwitch).
+    gpu_runtime = prepare_gpu_runtime(value["expected_gpus"])
     marker = STATE / (value["operation_id"] + ".json")
     public = {
         key: value[key]
         for key in ("operation_id", "cluster_name", "region", "gateway_node_ip")
     }
-    private_write(marker, {**public, "status": "initializing"})
+    private_write(
+        marker, {**public, "status": "initializing", "gpu_runtime": gpu_runtime}
+    )
     config = {
         "apiVersion": "node.eks.aws/v1alpha1",
         "kind": "NodeConfig",

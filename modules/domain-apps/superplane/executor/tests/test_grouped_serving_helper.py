@@ -334,6 +334,44 @@ def test_management_status_reads_live_node_from_original_execution(monkeypatch):
         helper.observe(receipt, nodes, shared, value)
 
 
+def test_loading_pods_still_refresh_every_child_execution(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    value, receipt, request, pod, node, rs = status_fixture()
+    pod["status"]["conditions"] = [{"type": "Ready", "status": "False"}]
+    originals = [
+        {
+            "deployment_id": f"child-{i}",
+            "operation_id": f"original-{i}",
+            "cluster_name": f"capacity-{i}",
+            "management_namespace": True,
+            "target": receipt["target"],
+            "nodes": [],
+        }
+        for i in range(2)
+    ]
+    calls = []
+
+    def run(command, **kwargs):
+        ident = command[command.index("--id") + 1]
+        calls.append(ident)
+        assert "--action" not in command
+        original = next(v for v in originals if v["deployment_id"] == ident)
+        return SimpleNamespace(returncode=0, stdout=json.dumps(original))
+
+    monkeypatch.setattr(helper.subprocess, "run", run)
+    shared = helper.management_node_request(request, originals, receipt, refresh=True)
+    nodes = [{"name": "node", "uid": "node-uid", "provider_id": "original-provider-id"}]
+    assert helper.observe(receipt, nodes, shared, value)["ready_replicas"] == 0
+    assert calls == ["child-0", "child-1"]
+    # Cleanup must remain possible after an execution expires; no heartbeat gate.
+    calls.clear()
+    shared = helper.management_node_request(request, originals, receipt)
+    helper.cleanup(receipt, shared, lambda _: None)
+    assert calls == []
+
+
 def test_namespace_kubeconfig_export_is_private_and_does_not_overwrite(tmp_path):
     from types import SimpleNamespace
 
