@@ -1,4 +1,4 @@
-"""Product/project DevOps automatic investigation allowances, separate from model spend.
+"""Product/project native DevOps allowances, separate from model spend.
 
 Durable runs reserve their admitted upper allowance. Native completion is not a
 billing settlement; unobserved outcomes retain exposure across calendar periods.
@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from l5_services.devops.results import TERMINAL_STATUS
 from l5_services.models.evidence import ProviderObservation
 from l5_services.models.run import Run
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from src.budget.native_service_budget import ENTITY_TYPE, PERIODS, aware, lock_native_budget, policy_reference
 from src.budget.utils import get_period_start_end
@@ -27,7 +27,7 @@ def unavailable():
         409,
         detail={
             "code": "devops_budget_unavailable",
-            "message": "Review this Product project's DevOps automatic investigation allowance and current policy reference.",
+            "message": "Review this Product project's native DevOps allowance and current policy reference.",
         },
     )
 
@@ -107,7 +107,15 @@ async def exposure(db, scope, period, now):
         Run.product_id == scope["product_id"],
         Run.project_id == scope["project_id"],
         Run.service_id == SERVICE_ID,
-        Run.admission["causal_origin"].as_string().in_(("incident", "operational_review")),
+        or_(
+            Run.admission["causal_origin"].as_string().in_(("incident", "operational_review")),
+            and_(
+                Run.admission["causal_origin"].as_string() == "manual",
+                Run.input["capability"].as_string() == "release_readiness",
+                Run.input["devops_input"]["kind"].as_string() == "release_readiness",
+                Run.input["devops_input"]["code_review"].as_string().is_not(None),
+            ),
+        ),
         Run.origin == "adp_submitted",
     )
     runs = (await db.scalars(select(Run).where(*filters).execution_options(populate_existing=True))).all()
@@ -186,7 +194,7 @@ async def require_devops_budget(db, limits, scope, now, replay):
                     "product_id": scope["product_id"],
                     "project_id": scope["project_id"],
                     "period_type": current.period_type,
-                    "message": "This Product project's DevOps automatic investigation allowance cannot cover the investigation.",
+                    "message": "This Product project's native DevOps allowance cannot cover the run.",
                 },
             )
     return None

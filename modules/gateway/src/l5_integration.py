@@ -2018,7 +2018,7 @@ class GatewayConfigurationBackend:
             None,
         )
 
-    def budget_guard(self, service_id):
+    def budget_guard(self, service_id, run_input=None):
         if service_id == "transform":
             from src.budget.transform_budget import require_transform_budget
 
@@ -2027,6 +2027,17 @@ class GatewayConfigurationBackend:
             from src.budget.well_architected_budget import require_well_architected_budget
 
             return require_well_architected_budget
+        if (
+            service_id == "devops"
+            and isinstance(run_input, dict)
+            and run_input.get("capability") == "release_readiness"
+            and isinstance(run_input.get("devops_input"), dict)
+            and run_input["devops_input"].get("kind") == "release_readiness"
+            and isinstance(run_input["devops_input"].get("code_review"), dict)
+        ):
+            from src.budget.devops_budget import require_devops_budget
+
+            return require_devops_budget
         return self._require_devops_budget
 
     async def _require_devops_budget(self, session, limits, scope, now, replay):
@@ -2196,7 +2207,7 @@ class GatewayConfigurationBackend:
             run_input,
             verified,
             idempotency_key,
-            budget_guard=self.budget_guard(service_id),
+            budget_guard=self.budget_guard(service_id, run_input),
             verification_reader=reader,
             **({"admission_guard": self.final_security_admission} if service_id == "security" else {}),
             **({"replay_only": True} if replay_only else {}),
@@ -2681,7 +2692,7 @@ class GatewayConfigurationBackend:
             run_id,
             reason,
             idempotency_key,
-            budget_guard=self.budget_guard(service_id),
+            budget_guard=self.budget_guard(service_id, original.input),
             verification_reader=self.admission_reader(verified, original.input),
             **({"admission_guard": self.final_security_admission} if service_id == "security" else {}),
         )
