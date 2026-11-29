@@ -384,8 +384,23 @@ export interface ProfileEnvironment {
 export interface ProfileLink {
   id: string; label: string; provider: 'jira' | 'github' | 'gitlab'; url: string;
 }
+export interface DeliveryPipeline {
+  id: string; name: string; repository_id: string; workflow_id: string;
+  purpose: 'build' | 'test' | 'deployment' | 'promotion'; environment_id: string | null;
+  deployment_environment: string;
+}
+export interface PromotionStage { environment_id: string; approval_required: boolean }
+export interface ProductDelivery {
+  schema_version: 'product-delivery/1.0'; pipelines: DeliveryPipeline[]; promotion: PromotionStage[];
+  artifact_strategy: 'same_artifact' | 'rebuild'; editable: boolean;
+}
+export interface DeliveryPatch {
+  pipelines?: Record<string, Omit<DeliveryPipeline, 'id'> | null>;
+  promotion?: PromotionStage[]; artifact_strategy?: ProductDelivery['artifact_strategy'];
+}
 export interface SharedProductProfile {
   product_id: string; revision: number; base_project_id: string | null; can_edit: boolean;
+  delivery?: ProductDelivery;
   resources: ProfileResource[]; environments: ProfileEnvironment[]; not_applicable: ProfileSection[]; knowledge_count: number | null;
   backlog_links?: ProfileLink[];
   plan_links?: ProfileLink[];
@@ -394,6 +409,7 @@ export interface SharedProductProfile {
     sections: { id: 'details' | ProfileSection; status: 'complete' | 'missing' | 'not_applicable' | 'unavailable' }[] };
 }
 export interface SharedProfilePatch {
+  delivery?: DeliveryPatch;
   repositories?: Record<string, { purpose: 'product_code' | 'reference'; label?: string }>;
   default_repository?: string | null;
   environments?: Record<string, Omit<ProfileEnvironment, 'id'> | null>;

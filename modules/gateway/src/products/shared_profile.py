@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, mod
 from sqlalchemy import select
 
 from src.gitlab.ci_schema import CiSettings
+from src.products.delivery_profile import DeliveryPatch
 from src.products.models import ProductProjectBinding, ProductSourceBinding, Project
 
 ResourceID = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
@@ -59,6 +60,7 @@ class SharedProfilePatch(BaseModel):
     plan_links: dict[ProfileLinkID, ProfileLink | None] = Field(default_factory=dict, max_length=200)
     not_applicable: list[Section] | None = Field(default=None, max_length=4)
     gitlab_ci: CiSettings | None = None
+    delivery: DeliveryPatch | None = None
 
     @model_validator(mode="after")
     def distinct_sections(self):
@@ -221,6 +223,10 @@ async def apply_patch(db, actor, product, patch):
     named = environments(settings, resources)
     if patch.get("environments") and (len(named) > 200 or len({v["name"].casefold() for v in named.values()}) != len(named)):
         raise HTTPException(422, detail={"code": "profile_environment_names_must_be_unique"})
+    if patch.get("delivery") is not None or patch.get("environments"):
+        from src.products.delivery_profile import apply as apply_delivery
+
+        apply_delivery(settings, patch.get("delivery") or {}, resources, current_environments, named)
     for field, error_code in (
         ("backlog_links", "profile_backlog_labels_must_be_unique"),
         ("plan_links", "profile_plan_labels_must_be_unique"),
@@ -296,6 +302,7 @@ async def shared_profile(db, actor, product, *, service_grant=None, settings=Non
         ]
     configured_environments = environments(settings, configured_resources)
     from src.gitlab.ci_config import view as ci_view
+    from src.products.delivery_profile import view as delivery_view
 
     return {
         "product_id": product.id,
@@ -309,6 +316,7 @@ async def shared_profile(db, actor, product, *, service_grant=None, settings=Non
         "backlog_links": [{"id": lid, **value} for lid, value in settings.get("backlog_links", {}).items()],
         "plan_links": [{"id": lid, **value} for lid, value in settings.get("plan_links", {}).items()],
         "not_applicable": settings.get("not_applicable", []),
+        "delivery": delivery_view(settings, resources, named),
         "gitlab_ci": await ci_view(db, actor, product, resources, settings),
         "completion": completion(product, configured_resources, settings, configured_environments, knowledge_count),
     }

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
-import { listSourceBindings } from '@/services/products';
+import { getSharedProductProfile, listSourceBindings } from '@/services/products';
 import { doraNames, formatDora, getDoraReport } from '@/services/dora';
 import type { DoraSubject } from '@/services/dora';
 import { workspacePath } from './productWorkspaceNavigation';
@@ -19,6 +19,9 @@ const reasons: Record<string, string> = {
 
 export default function ProductDora({ productId, projectId }: { productId: string; projectId: string }) {
   const { user } = useAuth();
+  const [mappingId, setMappingId] = useState('');
+  const profile = useQuery({ queryKey: ['dora-profile', user?.orgId, user?.id, productId],
+    queryFn: () => getSharedProductProfile(productId), enabled: !!user, retry: false, gcTime: 0 });
   const [bindingId, setBindingId] = useState('');
   const [environment, setEnvironment] = useState('production');
   const [days, setDays] = useState(14);
@@ -29,34 +32,44 @@ export default function ProductDora({ productId, projectId }: { productId: strin
   const eligible = bindings.data?.items.filter(item => item.selection?.kind === 'repository'
     && ['github', 'gitlab'].includes(item.selection.provider) && item.selection.connection_ref?.id
     && /^[1-9][0-9]*$/.test(item.selection.native_id) && ['healthy', 'degraded', 'unverified'].includes(item.status)) ?? [];
-  const selected = eligible.find(item => item.id === bindingId)?.selection;
+  const mappings = (profile.data?.delivery?.pipelines ?? []).filter(pipeline => pipeline.purpose === 'deployment' && pipeline.deployment_environment
+    && profile.data?.resources.find(repo => repo.id === pipeline.repository_id)?.bindings.some(binding => eligible.some(item => item.id === binding.id)));
+  const mapping = mappings.find(item => item.id === mappingId);
+  const mappedRepository = profile.data?.resources.find(repo => repo.id === mapping?.repository_id);
+  const mappedEnvironment = profile.data?.environments.find(env => env.id === mapping?.environment_id);
+  const selected = eligible.find(item => mapping ? mappedRepository?.bindings.some(binding => binding.id === item.id) : item.id === bindingId)?.selection;
+  const selectedEnvironment = mapping?.deployment_environment ?? environment;
   const result = useQuery({ queryKey: ['dora', user?.orgId, user?.id, productId, projectId, requested],
     queryFn: ({ signal }) => getDoraReport(productId, projectId, requested!.subject, requested!.environment,
       requested!.start, requested!.end, signal), enabled: !!user && !!requested, retry: false, gcTime: 0 });
   function read() {
-    if (!selected?.connection_ref?.id || !environment.trim()) return;
+    if (!selected?.connection_ref?.id || !selectedEnvironment.trim()) return;
     const end = new Date();
     if (!includeToday) end.setUTCHours(0, 0, 0, 0);
     setRequested({ subject: { source_connection_id: selected.connection_ref.id,
       source_system: selected.provider as 'github' | 'gitlab', source_scope: selected.native_id },
-      environment: environment.trim(), start: new Date(end.getTime() - days * 86400000).toISOString(), end: end.toISOString() });
+      environment: selectedEnvironment.trim(), start: new Date(end.getTime() - days * 86400000).toISOString(), end: end.toISOString() });
   }
   const status = (result.error as { status?: number } | null)?.status;
   const data = !result.isFetching && !result.isError ? result.data : undefined;
   return <section className="product-lifecycle" aria-label="DORA metrics">
     <h3>DORA metrics</h3>
     <p>How often changes ship, how long they take, and how reliably they reach the selected environment.</p>
+    {!!mappings.length && <label>Saved deployment <select value={mappingId} onChange={event => { setMappingId(event.target.value); setRequested(null); }}>
+      <option value="">Choose manually</option>{mappings.map(item => <option key={item.id} value={item.id}>{item.name} → {profile.data?.environments.find(env => env.id === item.environment_id)?.name}</option>)}
+    </select></label>}
+    {mapping ? <p>Using Product profile: {mappedRepository?.label} → {mappedEnvironment?.name}{mappedEnvironment?.environment_class === 'production' ? ' (Production)' : ''}. Metrics still require verified deployment evidence.</p> : <>
     <label>Repository <select value={bindingId} onChange={event => { setBindingId(event.target.value); setRequested(null); }}>
       <option value="">Select a repository</option>{eligible.map(item => <option value={item.id} key={item.id}>
         {item.selection?.provider} · {item.selection?.namespace}/{item.selection?.native_id}
       </option>)}</select></label>
-    <label>Deployment environment <input value={environment} onChange={event => { setEnvironment(event.target.value); setRequested(null); }} /></label>
+    <label>Deployment environment <input value={environment} onChange={event => { setEnvironment(event.target.value); setRequested(null); }} /></label></>}
     <label>Reporting window <select value={days} onChange={event => { setDays(Number(event.target.value)); setRequested(null); }}>
       <option value={7}>Last 7 days</option><option value={14}>Last 14 days</option><option value={30}>Last 30 days</option>
     </select></label>
     <label><input type="checkbox" checked={includeToday} onChange={event => { setIncludeToday(event.target.checked); setRequested(null); }} /> Include activity through now</label>
     <p className="product-muted">{includeToday ? 'Includes today. Values can change as more evidence arrives.' : 'Uses complete days ending at midnight UTC.'}</p>
-    <button disabled={!selected || !environment.trim() || result.isFetching} onClick={read}>Read DORA metrics</button>
+    <button disabled={!selected || !selectedEnvironment.trim() || result.isFetching} onClick={read}>Read DORA metrics</button>
     {bindings.isSuccess && !eligible.length && <p>Connect a GitHub or GitLab repository to this project.</p>}
     {bindings.isError && <p role="alert">Repository connections are unavailable.</p>}
     {requested && result.isFetching && <p role="status">Reading deployment evidence…</p>}
@@ -64,6 +77,7 @@ export default function ProductDora({ productId, projectId }: { productId: strin
       : status === 409 ? 'A complete metric snapshot is not published yet.'
         : 'DORA evidence is unavailable. Check source collection and try again.'}</p>}
     <Link to={`${workspacePath(productId, projectId, 'profile')}#product-connections`}>Review source connections</Link>
+    <p><Link to={`${workspacePath(productId, projectId, 'profile')}#product-environments`}>Manage delivery settings in Product profile</Link></p>
     {data && <>
       {!data.production_qualified && <p role="status">This environment has no qualified production population. Treat these as demo or environment measurements.</p>}
       <p>Coverage: {data.coverage} · Observed deployments: {data.observed_deployments} · Successful: {data.successful_deployments}</p>

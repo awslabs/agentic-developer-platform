@@ -38,6 +38,7 @@ async def test_shared_profile_across_projects_replay_conflict_and_redaction(test
         "profile_configuration": {
             "repositories": {rid: {"purpose": "product_code", "label": "Main code"}},
             "default_repository": rid,
+            "delivery": {"pipelines": {"build": {"name": "Build release", "repository_id": rid, "workflow_id": "123", "purpose": "build"}}},
             "not_applicable": ["environments"],
         }
     }
@@ -56,6 +57,7 @@ async def test_shared_profile_across_projects_replay_conflict_and_redaction(test
         profile = (await test_client.get(scope)).json()
         assert "profile_configuration" not in profile
         assert profile["shared_profile"]["resources"][0]["label"] == "Main code"
+        assert profile["shared_profile"]["delivery"]["pipelines"][0]["name"] == "Build release"
         assert len(profile["shared_profile"]["resources"]) == 1
         assert len(profile["shared_profile"]["resources"][0]["bindings"]) == 2
         assert all(binding["relationship_revision"] >= 1 for binding in profile["shared_profile"]["resources"][0]["bindings"])
@@ -70,6 +72,9 @@ async def test_shared_profile_across_projects_replay_conflict_and_redaction(test
     assert redacted["resources"] == []
     assert redacted["completion"] == prior
     assert "Main code" not in str(redacted)
+    assert redacted["delivery"]["pipelines"] == []
+    assert redacted["delivery"]["editable"] is False
+    assert "Build release" not in str(redacted)
     replay = await test_client.patch(shared, json=patch, headers=headers)
     assert replay.json()["shared_profile"]["resources"] == []
     stranger = source_member.model_copy(update={"user_id": "other-user", "org_id": "other-tenant"})
