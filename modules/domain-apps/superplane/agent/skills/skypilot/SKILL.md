@@ -29,7 +29,10 @@ If the issue or run supplies a registered workspace, installed profile, operatio
 UUID, handoff file and workload settings, use those inputs directly with the
 hosted [preview/create flow](#execute-from-the-original-github-agent). Verify the
 workspace readiness and that the inputs match the requested workload and existing
-authorization. For batch, use the supplied batch-options file; for serving, use
+authorization, including the [node image choice](#research-the-node-image-for-the-workload).
+Reuse current image research when it covers the same workload and hardware;
+do not silently replace an image already bound to an approved plan.
+For batch, use the supplied batch-options file; for serving, use
 the supplied model settings. Preserve the operation UUID and inputs through
 preview and create, and reuse only an owner approval for that exact plan.
 
@@ -107,6 +110,28 @@ path, or missing credentials, are installation gaps;
 never put keys, activation codes or WireGuard private keys in issue text or task
 YAML. Source-only work does not authorize live commands.
 
+## Research the node image for the workload
+
+Before proposing capacity, research and recommend a suitable host image for the
+actual workload: inference, training or another batch program. Consider the
+runtime's driver/CUDA requirements, CPU architecture, GPU type and topology,
+cluster-join OS support and storage needs. Check NVSwitch/Fabric Manager for
+hardware that needs it, and EFA/NCCL compatibility for distributed workloads
+that use them. Separate the host AMI from the workload's container image: a
+container already carrying PyTorch does not need host PyTorch just to run it.
+
+Use current provider image catalogs and official release notes. For AWS, follow
+[AMI discovery and selection](references/aws-hybrid-issue-execution.md#research-and-select-an-ami).
+Include the image family/release, why it fits, sources and uncertainty in the
+normal capacity proposal, then select it through supported execution inputs.
+Keep compatible regions and machines eligible; do not hardcode one AMI, OS or
+framework for all workloads or add a separate approval round for image research.
+
+After launch, verify the actual provider image and GPU runtime before downloading
+large model artifacts or starting the full job. Run a small real CUDA operation
+on the allocated GPUs; enumeration alone does not prove CUDA readiness. Diagnose
+and correct a mismatch or failure through the original operation before proceeding.
+
 ## Let SkyPilot select machines
 
 Before proposing AWS capacity or asking for its approval, run the read-only
@@ -152,7 +177,10 @@ matching installed native profile. Never change the mode of an existing approval
 For registered AWS hybrid execution, use the
 [AWS execution path](references/aws-hybrid-issue-execution.md). For unrestricted
 AWS requests, prefer the installed `native-aws-v1` profile and omit region,
-AMI and networking inputs; SkyPilot chooses placement. Use regional profiles
+AMI and networking overrides that this path does not accept; SkyPilot chooses
+placement. This does not waive image research: verify its image-selection
+capability against the recommendation as described in the AWS reference.
+Use regional profiles
 for a user-imposed hard regional restriction or as an explicitly approved
 shared-parent alternative when native placement is unavailable. A catalog entry
 does not override an actual admission refusal. The

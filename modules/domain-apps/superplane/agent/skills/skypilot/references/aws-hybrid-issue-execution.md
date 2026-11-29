@@ -5,7 +5,9 @@ registered profile whose `placement` is `native-aws-v1`. The user does not need
 to name a region, AMI, VPC or instance type. Build one AWS/Spot resource request
 with no region restriction. SkyPilot selects the instance, region, native GPU
 image and default networking, and performs its own capacity fallback. The agent
-does not run a manual sequence of regional launches.
+still researches whether that image suits the workload; automatic placement is
+not image compatibility evidence. The agent does not run a manual sequence of
+regional launches.
 
 The registered EKS cluster remains fixed. After SkyPilot launches capacity, the
 execution API records its actual compute region and owned instance/network
@@ -18,6 +20,34 @@ credentials still come from the existing hybrid activation. The API requires the
 native guard and cleanup capability before launch; missing capability or AWS
 permission is an execution prerequisite failure, not a reason to fall back to a
 parallel EC2 launcher.
+
+## Research and select an AMI
+
+- Consult the [AWS GPU instance guidance](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/gpu-instances-started.html)
+  and [DLAMI release notes](https://docs.aws.amazon.com/dlami/latest/devguide/appendix-ami-release-notes.html).
+  For container workloads, evaluate an AWS Deep Learning Base GPU AMI; a
+  framework-specific AMI is useful when the workload uses its host environment.
+  Respect an explicit user image requirement and consider other images as needed.
+- Query EC2 `describe-images` in eligible compute regions, checking publisher,
+  availability, architecture, release date and deprecation. For AWS DLAMIs use
+  `Owners=amazon`; public SSM parameters documented by the selected image family
+  can resolve its current regional IDs. Resolve and record the concrete release
+  and IDs for the plan rather than relying on an unrecorded moving `latest` value.
+
+In the proposal, identify the family/release, publisher and regional IDs where
+known, with sources explaining workload compatibility and any uncertainty.
+Keep exact launch configuration in the existing private handoff. Regional AMI IDs
+must not force a single region when the user permits flexible placement.
+
+Check what the installed execution path supports before claiming the image is
+selected. The current `native-aws-v1` path delegates the image to SkyPilot and
+rejects caller `image_id` overrides; putting a recommended AMI in issue text does
+not change that selection. Use a compatible installed image-selection path where
+available. If the chosen image cannot be expressed, report that specific gap in
+the proposal; do not silently launch a known-incompatible default or bypass the
+existing execution API with a separate EC2 launcher. Record the actual instance's
+`ImageId` after placement and verify CUDA before loading the full workload;
+published package support does not establish that a booted node is ready.
 
 ## Interpret regional preferences
 
