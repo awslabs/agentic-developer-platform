@@ -324,6 +324,7 @@ export interface DevOpsRemediationStatus {
   stage?: string;
   task_id?: string;
   reason_code?: string;
+  completion_reconciliation?: { state: 'verified'; task_state: 'failed'; task_resumed: false; accepted_at: string };
   publication?: { provider: 'github' | 'gitlab'; url: string; number: number; head_revision: string };
   ci?: { state: 'pending' | 'passed' | 'blocked'; reason_codes: string[] };
   merge?: { state: string; merge_commit?: string; reason_codes: string[] };

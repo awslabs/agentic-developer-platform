@@ -2489,6 +2489,11 @@ class GatewayConfigurationBackend:
 
         return await resume(self, product_id, project_id, result_id)
 
+    async def devops_reconcile_completion(self, product_id, project_id, result_id, body):
+        from src.l5_devops_completion_reconciliation import reconcile
+
+        return await reconcile(self, product_id, project_id, result_id, body)
+
     async def result_store(self, product_id, project_id, service_id, *, remediation_read_only=False):
         if service_id == "transform" and not self.transform_result_reader_ready:
             raise HTTPException(503, detail={"code": "capability_unavailable"})

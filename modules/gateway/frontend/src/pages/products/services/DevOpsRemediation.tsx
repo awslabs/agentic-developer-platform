@@ -61,6 +61,7 @@ function IncidentDelivery({ productId, projectId, resultId }: { productId: strin
       <ol className="flex flex-wrap gap-4" aria-label="Incident delivery stages">{stages.map(([label, state]) =>
         <li key={label}><strong>{label}</strong>: {state === 'in progress' && status.state === 'blocked' ? 'stopped' : state}</li>)}</ol>
       {status.stage === 'ready_for_review' && <p>CI passed. The selected delivery mode leaves this request open for review.</p>}
+      {status.completion_reconciliation?.state === 'verified' && <p>The Task stopped during final reporting. ADP verified its retained report and published change, then continued delivery. The original Task history is preserved.</p>}
       {publication && <p><a href={publication} target="_blank" rel="noreferrer">{status.publication?.provider === 'gitlab' ? 'Merge request' : 'Pull request'} #{status.publication?.number}</a></p>}
       {deployment && <p><a href={deployment} target="_blank" rel="noreferrer">Deployment and recovery pipeline</a></p>}
       {status.recovery?.alarm && <p>Incident alarm: {status.recovery.alarm.state}</p>}

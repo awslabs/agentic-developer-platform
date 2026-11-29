@@ -39,3 +39,12 @@ it('keeps PR-only delivery distinct from deployment and recovery', async () => {
   expect(screen.getByText('Deployment').closest('li')).toHaveTextContent('pending');
   expect(screen.queryByText('Recovery verified')).not.toBeInTheDocument();
 });
+
+it('explains reconciled completion while preserving the original Task timeline', async () => {
+  vi.mocked(getDevOpsRemediation).mockResolvedValue({ state: 'waiting', stage: 'ci', task_id: 'original-task',
+    completion_reconciliation: { state: 'verified', task_state: 'failed', task_resumed: false, accepted_at: '2026-01-01T00:00:00Z' } });
+  render(<DevOpsRemediation productId="p" projectId="j" resultId="r" />);
+  expect(await screen.findByText(/The Task stopped during final reporting/)).toBeVisible();
+  expect(screen.getByText('Live Task original-task')).toBeVisible();
+  expect(screen.queryByText('Recovery verified')).not.toBeInTheDocument();
+});

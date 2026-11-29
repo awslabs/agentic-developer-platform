@@ -216,7 +216,17 @@ def schemas():
         "updated_at": {"type": "string", "format": "date-time"}, "reason_code": text(128),
         "publication": ref("ContinuumRemediationPublication"), "ci": ref("DevopsRemediationCI"),
         "merge": ref("ContinuumMergeReceipt"), "recovery": ref("DevopsRecoveryStatus"),
-    }, optional=("stage", "operation_id", "task_id", "updated_at", "reason_code", "publication", "ci", "merge", "recovery"))
+        "completion_reconciliation": obj({"state": enum("verified"), "task_state": enum("failed"),
+            "task_resumed": {"const": False}, "accepted_at": {"type": "string", "format": "date-time"}}),
+    }, optional=("stage", "operation_id", "task_id", "updated_at", "reason_code", "publication", "ci", "merge", "recovery", "completion_reconciliation"))
+    definitions["DevopsCompletionReconciliationRequest"] = obj({"task_id": patterned_text("^tsk_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", 40), "apply": {"type": "boolean"},
+        "expected_snapshot": ref("Hash")}, optional=("expected_snapshot",))
+    definitions["DevopsCompletionReconciliationRequest"]["allOf"] = [{"if": {"properties": {"apply": {"const": True}}},
+        "then": {"required": ["expected_snapshot"]}}]
+    definitions["DevopsCompletionReconciliation"] = obj({"state": enum("ready", "accepted"), "snapshot": ref("Hash"),
+        "task_id": ref("Id"), "task_state": enum("failed"), "task_resumed": {"const": False},
+        "publication": ref("ContinuumRemediationPublication"), "report_summary": text(4000), "remediation": ref("DevopsRemediationStatus")},
+        optional=("task_id", "task_state", "task_resumed", "publication", "report_summary", "remediation"))
     definitions["DevopsRemediationCI"] = obj({"head_revision": patterned_text("^[a-f0-9]{40}$", 40),
         "state": enum("pending", "passed", "blocked"), "reason_codes": array(text(128), 32),
         "observed_at": {"type": "string", "format": "date-time"}}, optional=("observed_at",))
@@ -1184,6 +1194,7 @@ OPERATIONS = [
     ("listFindings", "get", "/results/{result_id}/findings", None, "FindingList", "read", "findings", "Findings"),
     ("reconcileDevopsFindings", "post", "/results/{result_id}/findings/reconcile", "FindingsReconcileInput", "FindingsReconcileReceipt", "receipt", "result reconcile-findings", "Repair retained DevOps finding index without native execution"),
     ("getDevopsRemediation", "get", "/results/{result_id}/devops-remediation", None, "DevopsRemediationStatus", "read", "result remediation", "Read the incident Task, CI, deployment and recovery stages"),
+    ("reconcileDevopsRemediationCompletion", "post", "/results/{result_id}/devops-remediation/reconcile", "DevopsCompletionReconciliationRequest", "DevopsCompletionReconciliation", "receipt", "-", "Verify retained Task completion and continue the same incident delivery"),
     ("prepareContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/prepare", "ContinuumRemediationPrepareInput", "ContinuumRemediationReceipt", "receipt", "remediation prepare", "Retain reviewed patch and authenticated Task handoff"),
     ("getContinuumRemediationContext", "get", "/results/{result_id}/continuum-patches/{artifact_id}/context", None, "ContinuumRemediationContext", "read", "remediation context", "Enrolled Product repository, reviewed defaults and selected native patches"),
     ("getContinuumRemediationStatus", "get", "/results/{result_id}/continuum-patches/{artifact_id}/status", None, "ContinuumRemediationReceipt", "read", "remediation status", "Read current Task, validated PR and rescan proof without starting work"),
@@ -1212,7 +1223,7 @@ SERVER_IDEMPOTENT = {"reconcileDevopsFindings", "prepareContinuumRemediationResc
 ATTEMPT_SCOPED = {"prepareContinuumRemediation", "getContinuumRemediationStatus", "prepareContinuumRemediationRescan",
                   "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"}
 # These use Gateway's human Product routes, outside the installed L5 MCP router.
-MCP_UNAVAILABLE = {"reconcileDevopsFindings", "launchNativeBrowser", "listContinuumBranches", "prepareContinuumTarget"}
+MCP_UNAVAILABLE = {"reconcileDevopsFindings", "reconcileDevopsRemediationCompletion", "launchNativeBrowser", "listContinuumBranches", "prepareContinuumTarget"}
 
 
 def compact_mcp_schema(value):

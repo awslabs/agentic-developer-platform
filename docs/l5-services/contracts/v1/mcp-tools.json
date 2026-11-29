@@ -39443,6 +39443,29 @@
               "required": [
                 "state"
               ]
+            },
+            "completion_reconciliation": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "state": {
+                  "enum": [
+                    "verified"
+                  ]
+                },
+                "task_state": {
+                  "enum": [
+                    "failed"
+                  ]
+                },
+                "task_resumed": {
+                  "const": false
+                },
+                "accepted_at": {
+                  "$ref": "#c"
+                }
+              },
+              "minProperties": 4
             }
           },
           "required": [

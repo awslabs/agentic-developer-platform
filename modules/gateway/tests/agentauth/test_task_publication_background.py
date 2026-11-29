@@ -292,6 +292,70 @@ async def test_completion_confirmation_racing_poll_returns_exact_committed_recei
     assert len(b.launch.work) == 1
 
 
+@pytest.mark.parametrize("elapsed", [0, 16])
+@pytest.mark.asyncio
+async def test_report_repair_requires_new_observation_after_confirmed_operations(observation, elapsed):
+    o, b = observation, observation.b
+    first = await o.service.request(o.s.identity, **b.parameters)
+    await b.launch.work[0][1]()
+    verified = await o.service.request(o.s.identity, **b.parameters)
+    # A report correction adds confirmed model/tool reads after completion was
+    # observed. The same publication needs a NEW observation, not the old proof
+    # or a permanently unverified result.
+    b.current[0] += timedelta(seconds=elapsed)
+    o.prepared[2] = "a" * 64
+    pending = await o.service.request(o.s.identity, **b.parameters)
+    assert pending["operation_status"] == "pending"
+    assert pending["operation_id"] != first["operation_id"]
+    assert pending["deadline_at"] == first["deadline_at"]
+    assert len(b.launch.work) == 2
+    assert await o.service.request(o.s.identity, **b.parameters) == pending
+    assert len(b.launch.work) == 2
+    request = {"identity": o.prepared[0]["binding"]["identity"], "operation": "repository-completion", "request_digest": None}
+    row = o.s.service.repository._get(task_ops_partition(o.s.identity.task_id), PREPARATION_PREFIX + payload_digest(request))
+    assert row["observation_generation"] == 2
+    assert row["observation_history"][0]["result"] == verified
+    assert row["observation_history"][0]["binding"]["operations_digest"] == payload_digest([])
+    await b.launch.work[1][1]()
+    refreshed = await o.service.request(o.s.identity, **b.parameters)
+    assert refreshed["status"] == "verified"
+    assert refreshed["operations_digest"] == "a" * 64
+    assert refreshed["receipt_id"] != verified["receipt_id"]
+    assert o.service.observe.await_count == 2
+    o.s.publisher.assert_awaited_once()
+
+
+@pytest.mark.parametrize("state", ["pending", "failed"])
+@pytest.mark.asyncio
+async def test_report_repair_cannot_replace_unconfirmed_observation(observation, state):
+    o, b = observation, observation.b
+    await o.service.request(o.s.identity, **b.parameters)
+    if state == "failed":
+        o.service.observe.side_effect = RuntimeError("provider read unavailable")
+        with pytest.raises(RuntimeError):
+            await b.launch.work[0][1]()
+    o.prepared[2] = "a" * 64
+    with pytest.raises(TaskStoreError, match="evidence changed"):
+        await o.service.request(o.s.identity, **b.parameters)
+    assert len(b.launch.work) == 1
+
+
+@pytest.mark.parametrize("changed", ["publication", "requirements"])
+@pytest.mark.asyncio
+async def test_report_repair_cannot_rebind_publication_or_acceptance(observation, changed):
+    o, b = observation, observation.b
+    await o.service.request(o.s.identity, **b.parameters)
+    await b.launch.work[0][1]()
+    if changed == "publication":
+        o.prepared[0]["request_digest"] = "b" * 64
+    else:
+        o.prepared[1] = {"other-criterion": "approved-check"}
+    o.prepared[2] = "a" * 64
+    with pytest.raises(TaskStoreError, match="evidence changed"):
+        await o.service.request(o.s.identity, **b.parameters)
+    assert len(b.launch.work) == 1
+
+
 @pytest.mark.asyncio
 async def test_stale_confirmed_completion_is_not_a_fresh_finalization_check(observation):
     o, b = observation, observation.b

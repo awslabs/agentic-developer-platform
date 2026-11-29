@@ -260,6 +260,7 @@ async def incident(pg_url, monkeypatch):  # noqa: F811
         repository=repo_reader,
         observation=observation,
         resume=resume,
+        backend_factory=Backend,
     )
     await engine.dispose()
 

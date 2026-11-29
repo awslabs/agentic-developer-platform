@@ -15,7 +15,9 @@ from src.tasks.records import payload_digest, task_artifact_partition, task_ops_
 from src.tasks.store import TaskStore, TaskStoreError
 
 
-async def task_evidence(actor, run, task_id, request, *, expected_repository, source_ref, artifact_parts, repository=None):
+async def task_evidence(
+    actor, run, task_id, request, *, expected_repository, source_ref, artifact_parts, repository=None, reconcile_completion=False
+):
     """Read immutable native evidence; provider state must be verified separately."""
     if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
         raise HTTPException(404, detail={"code": "not_found"})
@@ -89,13 +91,22 @@ async def task_evidence(actor, run, task_id, request, *, expected_repository, so
                 "code": "request_bound_exceeded" if exceeded else "task_failed",
                 "message": "The Task model request exceeded its supported size limit." if exceeded else "The repair Task stopped before completion.",
             }
-        if task.get("state") != "completed":
+        reconciled = None
+        if task.get("state") == "failed" and reconcile_completion:
+            import os
+
+            from src.agentauth.task_completion_reconciliation import inspect
+            from src.tasks.routes import get_store
+
+            reconciled = inspect(repository, task, grant, artifacts=get_store(), validation_table=os.environ.get("ADP_VALIDATION_TABLE", ""))
+        if task.get("state") != "completed" and reconciled is None:
             return result, None, None
         identity = SimpleNamespace(task_id=task_id, runtime_attempt_id=task.get("runtime_attempt_id"))
         try:
             if completion_policy(repository, task) != "validated-change":
                 raise TaskStoreError("validated completion policy required")
-            require_completion_receipt(repository, identity, task)
+            if reconciled is None:
+                require_completion_receipt(repository, identity, task)
             expected_requirements = required_acceptance(binding, request["acceptance_criteria"])
         except TaskStoreError:
             raise HTTPException(409, detail={"code": "detached_validation_unconfirmed"}) from None
@@ -179,6 +190,28 @@ async def task_evidence(actor, run, task_id, request, *, expected_repository, so
                 **({"repair_target": published["repair_target"]} if published.get("repair_target") else {}),
             },
         }
+        if reconciled is not None:
+            observed["completion_reconciliation"] = reconciled
         return observed, grant["repository_binding"], published
 
-    return (*await run_in_threadpool(read), expected_repository)
+    if not reconcile_completion:
+        return (*await run_in_threadpool(read), expected_repository)
+    import os
+    from decimal import InvalidOperation
+
+    from botocore.exceptions import BotoCoreError, ClientError
+    from redis.exceptions import RedisError
+
+    from src.agentauth.task_budget import TaskBudgetError
+    from src.agentauth.task_completion_reconciliation import verify_accounting
+
+    try:
+        evidence = await run_in_threadpool(read)
+        proof = evidence[0].get("completion_reconciliation")
+        if proof:
+            await verify_accounting(
+                repository, task_id=task_id, snapshot=proof["native_snapshot"], validation_table=os.environ.get("ADP_VALIDATION_TABLE", "")
+            )
+        return (*evidence, expected_repository)
+    except (TaskStoreError, TaskBudgetError, InvalidOperation, BotoCoreError, ClientError, RedisError, KeyError, TypeError, ValueError):
+        raise HTTPException(409, detail={"code": "devops_completion_proof_unconfirmed"}) from None

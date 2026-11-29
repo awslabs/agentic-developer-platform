@@ -97,6 +97,22 @@ publication and merge gates still apply. Repeated requests observe the same
 operation. This option never retries a failed Task or starts another AWS
 investigation.
 
+If a developer Task published a validated change but then failed because final
+report corrections changed its completion ledger, the owner can preview
+`POST /results/{result_id}/devops-remediation/reconcile` with
+`{"task_id": "tsk_11111111-1111-4111-8111-111111111111", "apply": false}` and an
+`Idempotency-Key`. Apply requires the same request with `apply: true` and the
+returned `expected_snapshot`. ADP verifies the original completed observation,
+retained model-authored report and artifact bytes, settled usage, closed worker
+and validation execution, current source access and unchanged PR/MR. Only
+confirmed report work and diagnostic reads after publication qualify. Uncertain
+operations, later code changes and other Task failures remain blocked.
+
+Acceptance continues the same Product operation through its ordinary CI,
+merge and recovery checks within its original deadline. It does not retry the
+Task, create another PR/MR or change the terminal failure. Results retain the
+original Task timeline and explicitly explain the accepted reconciliation.
+
 ## Execution bounds
 
 One Product operation belongs to each eligible investigation. It retains the

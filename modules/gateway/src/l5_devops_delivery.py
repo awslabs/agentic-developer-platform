@@ -44,10 +44,14 @@ async def observe(backend, job, run, selected, saved):
         expected_repository=expected,
         source_ref=selected["source_ref"],
         artifact_parts=saved["evidence_parts"],
+        reconcile_completion=bool(saved.get("completion_reconciliation")),
     )
-    if observed["state"] in {"failed", "cancelled"}:
+    reconciled = saved.get("completion_reconciliation")
+    if reconciled is not None and observed.get("completion_reconciliation") != reconciled["proof"]:
+        raise HTTPException(409, detail={"code": "devops_completion_reconciliation_changed"})
+    if observed["state"] in {"failed", "cancelled"} and not reconciled:
         return {**saved, "stage": "remediation_stopped", "reason_code": "devops_remediation_task_" + observed["state"]}, "blocked"
-    if observed["state"] != "completed":
+    if observed["state"] != "completed" and not reconciled:
         return {**saved, "stage": "remediation"}, "waiting"
     if actual != frozen or not published or not observed.get("validated_commit"):
         raise HTTPException(409, detail={"code": "devops_remediation_validation_unconfirmed"})

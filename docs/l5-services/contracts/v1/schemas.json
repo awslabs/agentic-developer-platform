@@ -1655,10 +1655,121 @@
         },
         "recovery": {
           "$ref": "#/$defs/DevopsRecoveryStatus"
+        },
+        "completion_reconciliation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "verified"
+              ]
+            },
+            "task_state": {
+              "type": "string",
+              "enum": [
+                "failed"
+              ]
+            },
+            "task_resumed": {
+              "const": false
+            },
+            "accepted_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "state",
+            "task_state",
+            "task_resumed",
+            "accepted_at"
+          ]
         }
       },
       "required": [
         "state"
+      ]
+    },
+    "DevopsCompletionReconciliationRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^tsk_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "apply": {
+          "type": "boolean"
+        },
+        "expected_snapshot": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "task_id",
+        "apply"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "apply": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "expected_snapshot"
+            ]
+          }
+        }
+      ]
+    },
+    "DevopsCompletionReconciliation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "accepted"
+          ]
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Hash"
+        },
+        "task_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "task_state": {
+          "type": "string",
+          "enum": [
+            "failed"
+          ]
+        },
+        "task_resumed": {
+          "const": false
+        },
+        "publication": {
+          "$ref": "#/$defs/ContinuumRemediationPublication"
+        },
+        "report_summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "remediation": {
+          "$ref": "#/$defs/DevopsRemediationStatus"
+        }
+      },
+      "required": [
+        "state",
+        "snapshot"
       ]
     },
     "DevopsRemediationCI": {

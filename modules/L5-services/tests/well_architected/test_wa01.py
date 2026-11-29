@@ -350,9 +350,9 @@ def test_ac_03_operation_parity_and_catalog_block():
     tools = json.loads((contract / "mcp-tools.json").read_text())
     tool_operations = {tool["x-http-operation"]: tool for tool in tools}
     names = {entry["operation_id"] for entry in matrix}
-    assert len(names) == len(matrix) == 52
+    assert len(names) == len(matrix) == 53
     assert names == set(http_operations)
-    assert names - {"reconcileDevopsFindings", "launchNativeBrowser", "listContinuumBranches", "prepareContinuumTarget"} == set(tool_operations)
+    assert names - {"reconcileDevopsFindings", "reconcileDevopsRemediationCompletion", "launchNativeBrowser", "listContinuumBranches", "prepareContinuumTarget"} == set(tool_operations)
     for entry in matrix:
         operation = http_operations[entry["operation_id"]]
         if entry["input"] != "-":

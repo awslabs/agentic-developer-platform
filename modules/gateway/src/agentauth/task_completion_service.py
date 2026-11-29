@@ -134,15 +134,26 @@ class TaskCompletionService:
         task = self.publication.current(identity)
         prior = self.repository._get(task_ops_partition(identity.task_id), key)
         if prior:
-            if prior.get("binding") != binding or prior.get("request_digest") != digest:
+            changed = prior.get("binding") != binding or prior.get("request_digest") != digest
+            # Report repair can add confirmed model/tool operations after a
+            # successful observation. Re-observe the same publication against
+            # that new ledger; never adopt an in-flight or failed observation,
+            # or change its authority, requirements or publication identity.
+            previous_binding = prior.get("binding") or {}
+            operations_advanced = (
+                prior.get("operation_status") == "confirmed"
+                and prior.get("request_digest") == payload_digest(previous_binding)
+                and {**previous_binding, "operations_digest": binding["operations_digest"]} == binding
+            )
+            if changed and not operations_advanced:
                 raise TaskStoreError("Completion evidence changed while observing provider")
             if prior.get("operation_status") == "confirmed":
                 try:
                     expiry = datetime.fromisoformat(prior["observation_expires_at"].replace("Z", "+00:00"))
                 except (KeyError, AttributeError, TypeError, ValueError):
                     raise TaskStoreError("Task completion observation is invalid") from None
-                if expiry <= self.publication.clock():
-                    return self._refresh_observation(identity, task, prior)
+                if changed or expiry <= self.publication.clock():
+                    return self._refresh_observation(identity, task, prior, binding, digest)
             return prior, False
         row = {
             "event_id": task_ops_partition(identity.task_id),
@@ -178,7 +189,7 @@ class TaskCompletionService:
             raise TaskStoreError("Task completion claim could not be confirmed") from None
         return row, True
 
-    def _refresh_observation(self, identity, task, prior):
+    def _refresh_observation(self, identity, task, prior, binding, digest):
         """Repeat only provider reads; publication ownership is never reclaimed."""
         now = self.publication.clock()
         require_before_deadline(prior, now)
@@ -193,6 +204,8 @@ class TaskCompletionService:
             raise TaskStoreError("Task completion observation limit reached")
         row = {key: value for key, value in prior.items() if key not in {"result", "observation_expires_at"}}
         row.update(
+            binding=binding,
+            request_digest=digest,
             operation_status="pending",
             observation_generation=generation + 1,
             observation_history=[
@@ -201,6 +214,8 @@ class TaskCompletionService:
                     "generation": generation,
                     "owner_token": prior["owner_token"],
                     "observation_expires_at": prior["observation_expires_at"],
+                    "binding": prior["binding"],
+                    "request_digest": prior["request_digest"],
                     "result": prior["result"],
                 },
             ],
@@ -235,7 +250,7 @@ class TaskCompletionService:
             )
         except ClientError:
             current = self.repository._get(prior["event_id"], prior["arrived_at"])
-            if current and current.get("binding") == prior["binding"] and current.get("request_digest") == prior["request_digest"]:
+            if current and current.get("binding") == binding and current.get("request_digest") == digest:
                 if current.get("owner_token") != prior["owner_token"]:
                     return current, False
             raise TaskStoreError("Task completion observation refresh could not be confirmed") from None

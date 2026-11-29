@@ -67,6 +67,18 @@ def status(job):
         "operation_id": job.id,
         "updated_at": aware(job.updated_at).isoformat(),
         **{key: saved[key] for key in ("reason_code", "task_id", "publication", "ci", "merge", "recovery") if saved.get(key)},
+        **(
+            {
+                "completion_reconciliation": {
+                    "state": "verified",
+                    "task_state": "failed",
+                    "task_resumed": False,
+                    "accepted_at": saved["completion_reconciliation"]["accepted_at"],
+                }
+            }
+            if saved.get("completion_reconciliation")
+            else {}
+        ),
     }
 
 

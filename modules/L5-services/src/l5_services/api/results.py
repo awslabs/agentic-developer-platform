@@ -291,6 +291,23 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return await backend.devops_remediation_status(product_id, project_id, result_id)
 
+    @router.post("/results/{result_id}/devops-remediation/reconcile", operation_id="reconcileDevopsRemediationCompletion")
+    async def reconcile_devops_completion(product_id: str, project_id: str, service_id: str,
+                                          result_id: str, body: dict, response: Response,
+                                          backend=Depends(backend_dependency),
+                                          idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=255)):
+        if service_id != "devops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if (set(body) - {"task_id", "apply", "expected_snapshot"}
+                or not isinstance(body.get("task_id"), str)
+                or re.fullmatch(r"tsk_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", body["task_id"]) is None
+                or type(body.get("apply")) is not bool
+                or "expected_snapshot" in body and re.fullmatch(r"[a-f0-9]{64}", str(body["expected_snapshot"])) is None
+                or body["apply"] and re.fullmatch(r"[a-f0-9]{64}", str(body.get("expected_snapshot", ""))) is None):
+            raise HTTPException(422, detail={"code": "validation_error"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.devops_reconcile_completion(product_id, project_id, result_id, body)
+
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/prepare", operation_id="prepareContinuumRemediation")
     async def prepare_continuum_remediation(product_id: str, project_id: str, service_id: str,
                                             result_id: str, artifact_id: str, body: dict, response: Response,
