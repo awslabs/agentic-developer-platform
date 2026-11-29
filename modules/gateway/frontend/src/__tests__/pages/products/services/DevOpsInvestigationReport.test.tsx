@@ -50,6 +50,22 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('retained DevOps investigation report', () => {
+  it.each([false, true])('reads custom reviews only when all native definition pins match (tampered=%s)', async tampered => {
+    const value = fixture();
+    const selected = { review_id: 'review', definition_hash: 'd'.repeat(64), native_trigger_id: 'trigger',
+      native_asset_ref: { asset_id: 'asset', version: 1, definition_hash: 'd'.repeat(64), prompt_sha256: 'p'.repeat(64) } };
+    Object.assign(value.result, { operational_review: selected });
+    Object.assign(value.evidence, { kind: 'devops_operational_review', ...selected,
+      native_trigger_id: tampered ? 'foreign-trigger' : selected.native_trigger_id });
+    value.bytes = JSON.stringify(value.evidence);
+    value.artifact.sha256 = createHash('sha256').update(value.bytes).digest('hex');
+    value.artifact.bytes = Buffer.byteLength(value.bytes);
+    queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Read operational review report' })));
+    if (tampered) expect(await screen.findByRole('alert')).toHaveTextContent('does not match');
+    else expect(await screen.findByText('Restore the previous timeout')).toBeVisible();
+  });
+
   it('reads the actual zero-findings investigation through authenticated scoped endpoints and renders human-readable observations', async () => {
     const value = fixture(); queue(responses(value));
     render(<StrictMode><DevOpsInvestigationReport {...props(value.result)} /></StrictMode>);

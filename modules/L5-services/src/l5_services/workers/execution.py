@@ -221,6 +221,7 @@ class ExecutionService:
         from sqlalchemy import select
 
         from l5_services.models.setup import SetupWork
+        from l5_services.models.work import Work
         from l5_services.dispatcher import service_work_condition
         from l5_services.workers.bindings import execute_setup_work
 
@@ -235,6 +236,14 @@ class ExecutionService:
                 return await execute_setup_work(self.sessions, envelope, self.binding_authorize,
                                                 now=self.clock(), clock=self.clock, knowledge_execute=self.knowledge_execute,
                                                 transform_qualification_execute=self.transform_qualification_execute)
+            async with self.sessions() as session:
+                review_work = await session.scalar(select(Work.work_id).where(
+                    Work.work_id == envelope["work_id"], Work.kind == "operational_review",
+                    service_work_condition(Work, self.service_id)))
+            if review_work is not None:
+                from l5_services.workers.operational_reviews import execute_operational_review
+
+                return await execute_operational_review(self, envelope)
         now = self.clock()
 
         active_claim = None

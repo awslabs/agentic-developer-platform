@@ -107,7 +107,7 @@ async def exposure(db, scope, period, now):
         Run.product_id == scope["product_id"],
         Run.project_id == scope["project_id"],
         Run.service_id == SERVICE_ID,
-        Run.admission["causal_origin"].as_string() == "incident",
+        Run.admission["causal_origin"].as_string().in_(("incident", "operational_review")),
         Run.origin == "adp_submitted",
     )
     runs = (await db.scalars(select(Run).where(*filters).execution_options(populate_existing=True))).all()

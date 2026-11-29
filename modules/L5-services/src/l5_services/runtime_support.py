@@ -273,7 +273,8 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
     connection = admission.get("connection_ref")
     source_free_devops = (
         service_id == "devops"
-        and run.input.get("capability") in {"investigation", "release_verification"}
+        and (run.input.get("capability") in {"investigation", "release_verification"}
+             or run.input.get("capability") == "prevention" and admission.get("causal_origin") == "operational_review")
         and run.input.get("sources", []) == []
         and not admission.get("source_snapshots")
         and isinstance(native_space, dict)

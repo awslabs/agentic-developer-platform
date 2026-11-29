@@ -70,6 +70,8 @@ function Content({ value }: { value: unknown }) {
 }
 
 export default function DevOpsInvestigationReport({ productId, projectId, scope, result, onAccessDenied }: Props) {
+  const operationalReview = 'operational_review' in result;
+  const reportName = operationalReview ? 'Operational review report' : 'Investigation report';
   const selection = JSON.stringify([productId, projectId, scope, result.result_id, result.run_id, result.revision,
     result.origin, result.native_job_ref, result.native_task_id, result.evidence_ref]);
   const generation = useRef(0);
@@ -108,10 +110,10 @@ export default function DevOpsInvestigationReport({ productId, projectId, scope,
     }
   }
 
-  return <section aria-label="DevOps investigation report" className="devops-report space-y-3">
-    <h4 className="text-base font-semibold">Investigation report</h4>
+  return <section aria-label={`DevOps ${reportName.toLowerCase()}`} className="devops-report space-y-3">
+    <h4 className="text-base font-semibold">{reportName}</h4>
     <p>Read the retained native observations and operational recommendations for this result.</p>
-    <button type="button" onClick={() => void read()} disabled={current?.busy}>Read investigation report</button>
+    <button type="button" onClick={() => void read()} disabled={current?.busy}>Read {reportName.toLowerCase()}</button>
     {current?.busy && <p role="status">Reading and verifying retained report…</p>}
     {current?.error && <p role="alert">{current.error}</p>}
     {current?.report && <>

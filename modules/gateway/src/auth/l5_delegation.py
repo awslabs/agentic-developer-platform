@@ -22,7 +22,7 @@ from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
 
 def required_l5_work_operations(service_id, sources, capability=None):
-    if not sources and (service_id == "finops" or (service_id == "devops" and capability in {"investigation", "release_verification"})):
+    if not sources and (service_id == "finops" or (service_id == "devops" and capability in {"investigation", "release_verification", "prevention"})):
         return ["product:read", "credential:session"]
     return ["product:read", "source:pin", "source:read", "credential:session"]
 

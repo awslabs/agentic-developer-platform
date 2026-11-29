@@ -43,6 +43,24 @@ def space_arn(binding):
 
 
 def run_policy(binding, run, expires_at, *, work_kind=None):
+    if run.service_id == "devops" and run.input.get("capability") == "prevention":
+        # Custom SRE collection never submits another task or repeats a schedule.
+        # AWS scopes triggers to the space; the adapter verifies the exact
+        # admitted action and dated expression before retiring the owned trigger.
+        if (work_kind != "operational_review" or run.admission.get("causal_origin") != "operational_review"
+                or not run.admission.get("review_id") or not run.admission.get("native_asset_ref")
+                or run.admission.get("native_space_ref") != binding.native_resource_ref
+                or run.admission.get("provider_identity") != binding.provider_identity
+                or run.input.get("sources", []) or run.admission.get("source_snapshots")):
+            raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+        return json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow",
+            "Action": ["aidevops:" + action for action in (
+                "GetAgentSpace", "GetAsset", "GetAssetFile", "ListAssets", "GetTrigger", "ListTriggers",
+                "GetBacklogTask", "ListBacklogTasks", "ListJournalRecords", "ListRecommendations",
+                "GetRecommendation", "UpdateTrigger")],
+            "Resource": space_arn(binding), "Condition": {
+                "DateLessThan": {"aws:CurrentTime": expires_at.isoformat()},
+                "StringEquals": {"aws:RequestedRegion": binding.provider_identity["region"]}}}]}, separators=(",", ":"))
     if (
         run.service_id != "devops"
         or run.input.get("capability") not in {"investigation", "release_readiness", "release_verification"}

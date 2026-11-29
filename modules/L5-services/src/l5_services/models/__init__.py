@@ -8,6 +8,7 @@ from .devops_knowledge import DevopsKnowledgePublication
 from .devops_event import NativeEventReceipt
 from .devops_observation import NativeRunIdentity
 from .devops_space import DevopsSpaceIntent
+from .devops_operational_review import DevopsOperationalReview, DevopsOperationalReviewRun
 from .event import EventReceipt
 from .schedule import EventObservation, ScheduleState
 from .evidence import AssessmentResult, ProviderObservation
@@ -34,3 +35,5 @@ from .wa_qualification import WellArchitectedQualification
 from .wa_periodic import WAPeriodicCheckpoint, WATransportObservation
 
 __all__ = ("SecurityRemediationAttempt", "SecurityRemediation", "KnowledgeEffect", "KnowledgeOwnership", "WAPeriodicCheckpoint", "WATransportObservation", "EventObservation", "ScheduleState", "NativeEventReceipt", "NativeRunIdentity", "AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "CostCollection", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "GenerationCollection", "Publication", "PublicationRetryReceipt", "ProfileClaim", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupDraft", "SetupIntent", "SetupResourceReceipt", "SetupWork", "SourceRetention", "Triage", "WellArchitectedUsage", "WellArchitectedReuseAuthorization", "WellArchitectedQualification", "Work", "WorkerAttempt")
+
+__all__ += ("DevopsOperationalReview", "DevopsOperationalReviewRun")

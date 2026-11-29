@@ -1,0 +1,189 @@
+"""Supported Asset/Trigger APIs for read-only AWS custom SRE reviews."""
+
+from datetime import UTC, datetime, timedelta
+import json
+
+from l5_services.devops.operational_reviews import canonical_digest, scheduled_expression
+from l5_services.devops.results import evidence_bytes
+
+
+class ReviewContractError(ValueError):
+    pass
+
+
+def pages(method, field, *, size_key="maxResults", **selection):
+    result, seen, token = [], set(), None
+    for _ in range(10):
+        page = method(**selection, **{size_key: 100}, **({"nextToken": token} if token else {}))
+        items = page.get(field)
+        if not isinstance(items, list) or len(items) > 100 or any(not isinstance(item, dict) for item in items):
+            raise ReviewContractError("native review listing is not a bounded page")
+        result.extend(items)
+        token = page.get("nextToken")
+        if not token:
+            return result
+        if not isinstance(token, str) or token in seen:
+            raise ReviewContractError("native review listing repeats a cursor")
+        seen.add(token)
+    raise ReviewContractError("native review listing exceeds ten pages")
+
+
+class OperationalReviewAdapter:
+    def __init__(self, client, space_id, *, clock=None):
+        self.client, self.space_id = client, space_id
+        self.clock = clock or (lambda: datetime.now(UTC))
+
+    def check_space(self):
+        space = self.client.get_agent_space(agentSpaceId=self.space_id).get("agentSpace") or {}
+        if space.get("agentSpaceId") != self.space_id:
+            raise ReviewContractError("custom review space changed")
+
+    @staticmethod
+    def metadata(review):
+        return {"name": review.name, "tools": review.definition["tools"], "skills": [], "memory_stores": []}
+
+    def asset(self, review, asset_id=None):
+        self.check_space()
+        asset_id = asset_id or (review.native_asset_ref or {}).get("asset_id")
+        if not asset_id:
+            raise ReviewContractError("custom review asset identity unavailable")
+        asset = self.client.get_asset(agentSpaceId=self.space_id, assetId=asset_id).get("asset") or {}
+        metadata = asset.get("metadata")
+        if (asset.get("assetId") != asset_id or asset.get("assetType") != "custom_agent"
+                or type(asset.get("version")) is not int or asset["version"] < 1
+                or not isinstance(metadata, dict)
+                or any(metadata.get(key, []) != value for key, value in self.metadata(review).items())):
+            raise ReviewContractError("custom review asset differs from the admitted definition")
+        file = self.client.get_asset_file(agentSpaceId=self.space_id, assetId=asset_id,
+                                          assetVersion=asset["version"], path="AGENT.md").get("file") or {}
+        if file.get("path") != "AGENT.md" or file.get("content") != {"text": review.prompt}:
+            raise ReviewContractError("custom review prompt differs from the admitted definition")
+        return {"asset_id": asset_id, "version": asset["version"],
+                "definition_hash": review.definition_hash, "prompt_sha256": canonical_digest(review.prompt)}
+
+    def create(self, review):
+        self.check_space()
+        response = self.client.create_asset(agentSpaceId=self.space_id, assetType="custom_agent",
+            metadata=self.metadata(review), content={"file": {"path": "AGENT.md", "body": {"text": review.prompt}}},
+            clientToken=review.review_id)
+        asset_id = (response.get("asset") or {}).get("assetId")
+        if not asset_id:
+            raise ReviewContractError("native custom review creation outcome is unknown")
+        return self.asset(review, asset_id)
+
+    def reconcile(self, review):
+        candidates = [item for item in pages(self.client.list_assets, "items", agentSpaceId=self.space_id,
+            assetType="custom_agent") if (item.get("metadata") or {}).get("name") == review.name]
+        if not candidates:
+            return None
+        if len(candidates) != 1:
+            raise ReviewContractError("multiple native assets match the review identity")
+        return self.asset(review, candidates[0].get("assetId"))
+
+    @staticmethod
+    def action(review):
+        return {"actionType": "create:task", "task": {"agent": "custom:" + review.native_asset_ref["asset_id"]}}
+
+    def trigger(self, review, scheduled, trigger_id, *, status=None):
+        value = self.client.get_trigger(agentSpaceId=self.space_id, triggerId=trigger_id).get("trigger") or {}
+        expected = {"schedule": {"expression": scheduled_expression(scheduled.scheduled_at, self.clock(), admission=False)}}
+        if (value.get("triggerId") != trigger_id or value.get("agentSpaceId") != self.space_id
+                or value.get("type") != "TIME_BASED" or value.get("condition") != expected
+                or value.get("action") != self.action(review) or value.get("status") not in {"Active", "Inactive"}
+                or status is not None and value.get("status") != status):
+            raise ReviewContractError("native trigger differs from the owned single review schedule")
+        return value
+
+    def create_trigger(self, review, scheduled):
+        if self.asset(review) != review.native_asset_ref:
+            raise ReviewContractError("custom review changed before scheduling")
+        expression = scheduled_expression(scheduled.scheduled_at, self.clock())
+        response = self.client.create_trigger(agentSpaceId=self.space_id, type="TIME_BASED",
+            condition={"schedule": {"expression": expression}}, action=self.action(review), status="Active",
+            clientToken=scheduled.run_id)
+        identifier = (response.get("trigger") or {}).get("triggerId")
+        if not identifier:
+            raise ReviewContractError("native scheduled review creation outcome is unknown")
+        self.trigger(review, scheduled, identifier, status="Active")
+        return identifier
+
+    def reconcile_trigger(self, review, scheduled):
+        expression = scheduled_expression(scheduled.scheduled_at, self.clock(), admission=False)
+        matches = [item for item in pages(self.client.list_triggers, "items", agentSpaceId=self.space_id)
+                   if item.get("condition") == {"schedule": {"expression": expression}}
+                   and item.get("action") == self.action(review) and item.get("type") == "TIME_BASED"]
+        if not matches:
+            return None
+        if len(matches) != 1:
+            raise ReviewContractError("multiple native triggers match the owned review")
+        identifier = matches[0].get("triggerId")
+        self.trigger(review, scheduled, identifier)
+        return identifier
+
+    @staticmethod
+    def linked_task(task, review, scheduled):
+        """Require provider linkage; timestamps, titles and prose are not identity."""
+        metadata = task.get("metadata") or {}
+        return (isinstance(metadata, dict)
+                and metadata.get("triggerId") == scheduled.native_trigger_id
+                and metadata.get("agent") == "custom:" + review.native_asset_ref["asset_id"])
+
+    def task(self, review, scheduled):
+        if not scheduled.native_trigger_id:
+            return None
+        self.trigger(review, scheduled, scheduled.native_trigger_id)
+        since = scheduled.scheduled_at.replace(tzinfo=scheduled.scheduled_at.tzinfo or UTC) - timedelta(minutes=1)
+        candidates = pages(self.client.list_backlog_tasks, "tasks", size_key="limit", agentSpaceId=self.space_id,
+                           filter={"createdAfter": since})
+        matches = [item for item in candidates if self.linked_task(item, review, scheduled)]
+        if not matches:
+            return None
+        if len(matches) != 1:
+            raise ReviewContractError("one native review trigger produced multiple tasks")
+        task_id = matches[0].get("taskId")
+        task = self.client.get_backlog_task(agentSpaceId=self.space_id, taskId=task_id).get("task") or {}
+        if (task.get("agentSpaceId") != self.space_id or task.get("taskId") != task_id
+                or not self.linked_task(task, review, scheduled)
+                or not isinstance(task.get("executionId"), str) or not task["executionId"]
+                or scheduled.native_task_id is not None and task_id != scheduled.native_task_id
+                or scheduled.native_execution_id is not None and task["executionId"] != scheduled.native_execution_id):
+            raise ReviewContractError("native review task changed or is not attributable to this trigger")
+        return task
+
+    def pause_trigger(self, review, scheduled):
+        observed = self.trigger(review, scheduled, scheduled.native_trigger_id)
+        if observed["status"] == "Active":
+            self.client.update_trigger(agentSpaceId=self.space_id, triggerId=scheduled.native_trigger_id,
+                                       status="Inactive", clientToken=canonical_digest([scheduled.run_id, "retire"]))
+        return self.trigger(review, scheduled, scheduled.native_trigger_id, status="Inactive")
+
+    def collect(self, review, scheduled, task):
+        if task.get("status") != "COMPLETED" or not self.linked_task(task, review, scheduled):
+            raise ReviewContractError("native custom review has not completed")
+        records = pages(self.client.list_journal_records, "records", size_key="limit",
+                        agentSpaceId=self.space_id, executionId=task["executionId"], order="ASC")
+        if any(item.get("agentSpaceId") != self.space_id or item.get("executionId") != task["executionId"] for item in records):
+            raise ReviewContractError("review trajectory contains another execution")
+        summaries = pages(self.client.list_recommendations, "recommendations", size_key="limit",
+                          agentSpaceId=self.space_id, taskId=task["taskId"])
+        recommendations = []
+        for summary in summaries:
+            identifier, version = summary.get("recommendationId"), summary.get("version")
+            if not identifier or type(version) is not int or summary.get("taskId") != task["taskId"]:
+                raise ReviewContractError("review recommendation lacks exact native task identity")
+            detail = self.client.get_recommendation(agentSpaceId=self.space_id, recommendationId=identifier,
+                                                    recommendationVersion=version).get("recommendation") or {}
+            if (detail.get("recommendationId") != identifier or detail.get("version") != version
+                    or detail.get("taskId") != task["taskId"]):
+                raise ReviewContractError("review recommendation readback differs from its task")
+            recommendations.append(detail)
+        result = {"kind": "devops_operational_review", "review_id": review.review_id,
+                  "definition_hash": review.definition_hash, "native_asset_ref": review.native_asset_ref,
+                  "native_trigger_id": scheduled.native_trigger_id, "task": task,
+                  "journal_records": records, "operational_recommendations": recommendations,
+                  "observed_at": self.clock().astimezone(UTC).isoformat(),
+                  "costs": [{"kind": "unknown", "currency": "USD"}]}
+        encoded = evidence_bytes(result)
+        if len(encoded) > 8 * 1024 * 1024:
+            raise ReviewContractError("native custom review evidence exceeds collection bounds")
+        return json.loads(encoded)

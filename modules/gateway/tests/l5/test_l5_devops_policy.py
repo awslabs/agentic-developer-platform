@@ -73,6 +73,25 @@ def test_known_native_job_cannot_start_another_investigation(selected_work, kind
     assert {"aidevops:GetBacklogTask", "aidevops:ListJournalRecords", "aidevops:GetRecommendation"}.issubset(actions)
 
 
+def test_custom_review_worker_can_only_observe_and_retire_exact_space(selected_work):
+    binding, run = selected_work
+    run.input = {"capability": "prevention", "sources": []}
+    run.admission.update(causal_origin="operational_review", review_id="review", native_asset_ref={"asset_id": "asset"})
+    policy = json.loads(run_policy(binding, run, datetime.now(UTC) + timedelta(seconds=30), work_kind="operational_review"))
+    statement = policy["Statement"][0]
+    assert statement["Resource"] == "arn:aws:aidevops:us-east-1:123456789012:agentspace/space-one"
+    assert statement["Condition"]["StringEquals"] == {"aws:RequestedRegion": "us-east-1"}
+    assert "aidevops:UpdateTrigger" in statement["Action"]
+    assert not any(action.startswith("aidevops:Create") for action in statement["Action"])
+    assert len(policy["Statement"]) == 1
+    for kind in ("submit", "reconcile", "poll", "cancel"):
+        with pytest.raises(HTTPException):
+            run_policy(binding, run, datetime.now(UTC), work_kind=kind)
+    run.admission["causal_origin"] = "incident"
+    with pytest.raises(HTTPException):
+        run_policy(binding, run, datetime.now(UTC), work_kind="operational_review")
+
+
 @pytest.mark.parametrize(
     ("target", "field", "value"),
     [
