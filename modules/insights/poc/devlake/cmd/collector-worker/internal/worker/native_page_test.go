@@ -587,3 +587,37 @@ func TestCompletedRefreshPrefersCurrentOriginForUnchangedRecord(t *testing.T) {
 		t.Fatal("unchanged record reused stale origin")
 	}
 }
+
+func TestPartialRefreshIncludesUnchangedAuthorizedObservations(t *testing.T) {
+	key := collection.NativeKey{Tool: "github", Kind: "deployment_observation", NativeID: "91:101"}
+	item := collection.BatchItem{Key: key, Revision: "unchanged", NativeConnectionID: 2}
+	current := collection.Reconciled{Allowed: []collection.NativeRecord{{Key: key}}}
+	got := completedRefreshItems(nil, nil, current, map[collection.NativeKey]collection.BatchItem{key: item})
+	if len(got) != 1 || got[0].Revision != item.Revision || got[0].NativeConnectionID != 2 {
+		t.Fatal("partial batch lost unchanged observation or its current authority")
+	}
+	current.Allowed = nil
+	current.Exclusions = []collection.Exclusion{{Key: key}}
+	if got := completedRefreshItems(nil, nil, current, map[collection.NativeKey]collection.BatchItem{key: item}); len(got) != 0 {
+		t.Fatal("partial batch included excluded observation")
+	}
+}
+
+func TestGithubPipelineFeedDoesNotScanOrRepublishLegacyStories(t *testing.T) {
+	kinds, err := pageKinds("github", 100, "pipeline.runs.v1")
+	if err != nil || !reflect.DeepEqual(kinds, []collectionPageKind{{kind: "repository", limit: 100}, {kind: "workflow_run", limit: 1}}) {
+		t.Fatalf("pipeline feed scans unrelated story history: %+v %v", kinds, err)
+	}
+	var retained []collection.BatchItem
+	for _, kind := range []string{"repository", "issue", "pull_request", "story_issue", "cicd_pipelines", "cicd_tasks"} {
+		retained = append(retained, collection.BatchItem{Key: collection.NativeKey{Kind: kind}, Revision: "sealed"})
+	}
+	got := githubPipelineItems(retained)
+	if len(got) != 3 || got[0].Key.Kind != "repository" || got[1].Key.Kind != "cicd_pipelines" || got[2].Key.Kind != "cicd_tasks" || got[1].Revision != "sealed" {
+		t.Fatalf("pipeline refresh lost its evidence or retained stories: %+v", got)
+	}
+	legacy, err := pageKinds("github", 100)
+	if err != nil || len(legacy) != 4 {
+		t.Fatal("legacy unscoped collection changed")
+	}
+}

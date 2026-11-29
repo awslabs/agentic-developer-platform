@@ -127,6 +127,18 @@ func TestDeploymentPageContinuationSurvivesRestartWithoutReleasingRevokedScope(t
 	if err != nil || len(secondBatch.Allowed) != 1 || next != "" || reads != 6 {
 		t.Fatalf("replay diverged: %v items=%d next=%s reads=%d", err, len(secondBatch.Allowed), next, reads)
 	}
+	// Newer entries ahead of the saved identity must not invalidate a scan.
+	prepended := strings.ReplaceAll(first, "91", "93")
+	changedRead := func(kind string, page int, id string) (Page, error) {
+		if kind == "deployment" {
+			return Page{Payload: []byte("[" + prepended + "," + first + "," + second + "]"), SourceNativeID: "42", SourceRepositoryURL: url, Complete: true}, nil
+		}
+		return read(kind, page, id)
+	}
+	resumed, _, next, err := collectDeploymentPages(source, collection.Job{PageLimit: 2, PageSize: 3}, cursor, changedRead)
+	if err != nil || len(resumed.Allowed) != 1 || next != "" || resumed.Allowed[0].Key != secondBatch.Allowed[0].Key {
+		t.Fatalf("new deployment invalidated retained anchor: %v %+v", err, resumed)
+	}
 	denied, _, _, err := collectDeploymentPages(source, job, cursor, func(string, int, string) (Page, error) {
 		return Page{}, collection.ErrUnauthorized
 	})
@@ -209,13 +221,20 @@ func TestDeploymentContinuationPinsIdentitiesRatherThanMutableFields(t *testing.
 		t.Fatalf("mutable fields blocked continuation: %v %s %+v", err, next, resumed)
 	}
 	for _, changed := range []string{
-		`[{"id":13},{"id":10}]`, `[{"id":10},{"id":14}]`, `[{"id":10}]`, `[{"id":10},{"id":10}]`, `[{"id":10},{"id":13,"project_id":6}]`,
+		`[{"id":10},{"id":14}]`, `[{"id":10}]`, `[{"id":10},{"id":10}]`, `[{"id":10},{"id":13,"project_id":6}]`,
 	} {
 		listing = changed
 		denied, _, _, err := collectDeploymentPages(source, job, cursor, read)
 		if !errors.Is(err, collection.ErrIncomplete) || len(denied.Allowed) != 0 {
 			t.Fatalf("changed identities accepted: %s %v", changed, err)
 		}
+	}
+	// Reordering may replay an already collected identity, but must retain the
+	// pending native anchor and a continuation for the remaining observation.
+	listing = `[{"id":13},{"id":10}]`
+	resumed, _, next, err = collectDeploymentPages(source, job, cursor, read)
+	if err != nil || len(resumed.Allowed) != 1 || !strings.HasPrefix(resumed.Allowed[0].Key.NativeID, "13:") || next == "" {
+		t.Fatalf("reordered anchor lost pending observation: %v %s %+v", err, next, resumed)
 	}
 	// A legacy cursor cannot prove stable identities. Recollect from the start;
 	// do not silently drop earlier identities when upgrading its digest format.
