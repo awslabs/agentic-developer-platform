@@ -10,10 +10,11 @@ import ProductGitlabCi from './ProductGitlabCi';
 import ProductAddResource from './ProductAddResource';
 import ProductAwsAccess from './ProductAwsAccess';
 import ProductInsightsPolicy from './ProductInsightsPolicy';
+import ProductDeliveryProfile from './ProductDeliveryProfile';
 import { workspacePath } from './productWorkspaceNavigation';
 
-const sectionNames = { details: 'Product details', repositories: 'Code repositories', environments: 'Environments', backlog: 'Backlog', knowledge: 'Knowledge' };
-const environmentClasses = [['development', 'Dev'], ['test', 'Test'], ['staging', 'Staging'], ['production', 'Prod'], ['other', 'Other']] as const;
+const sectionNames = { details: 'Product details', repositories: 'Code repositories', environments: 'Delivery & releases', backlog: 'Backlog', knowledge: 'Knowledge' };
+const environmentClasses = [['development', 'Dev'], ['test', 'Test'], ['staging', 'Staging'], ['production', 'Production'], ['other', 'Other']] as const;
 const linkProviders = { jira: 'Jira', github: 'GitHub', gitlab: 'GitLab' };
 const linkSections = {
   backlog_links: {
@@ -81,7 +82,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
   }, [location.hash, location.search, profile?.base_project_id]);
 
   async function save(patch: SharedProfilePatch) {
-    if (!profile || saving) return;
+    if (!profile || saving) return false;
     const write = pending.current ?? { revision: profile.revision, patch, receipt: productReceipt() };
     pending.current = write;
     setSaving(true); setMessage(''); setRetryWrite(false);
@@ -92,16 +93,19 @@ export default function ProductProfileSections({ productId, projectId, revision,
       setMessage('Product Profile saved.');
       onSaved();
       await refresh();
+      return true;
     } catch (failure) {
       const status = (failure as { status?: number }).status;
       if (status && status >= 400 && status < 500) {
         pending.current = null;
-        setMessage(status === 412 ? 'The Profile changed. Your edits are kept; review them and save again.' : 'Could not save these changes. Check the names and selected resources, then try again.');
+        const code = (failure as { error?: { code?: string }; detail?: { code?: string } }).error?.code ?? (failure as { detail?: { code?: string } }).detail?.code;
+        setMessage(code === 'delivery_environment_in_use' ? 'This environment is used by delivery settings. Remove it from its pipelines and promotion order first.' : code === 'delivery_sources_unavailable' ? 'Some saved delivery sources are unavailable. Restore access before changing delivery settings.' : status === 412 ? 'The Profile changed. Your edits are kept; review them and save again.' : 'Could not save these changes. Check the names and selected resources, then try again.');
         await refresh();
       } else {
         setRetryWrite(true);
         setMessage('The save could not be confirmed. Check its status before making another change.');
       }
+      return false;
     } finally { setSaving(false); }
   }
 
@@ -222,15 +226,17 @@ export default function ProductProfileSections({ productId, projectId, revision,
       {filtered.length > 8 && <button className="product-text-button" onClick={() => setShowAll(value => !value)}>{showAll ? 'Show fewer' : `Show all ${filtered.length} repositories`}</button>}
       {!repositories.length && <p className="product-muted">No accessible repositories linked yet.</p>}{applicability('repositories')}
     </section>
-    <section id="product-environments" className="blueprint-card product-card space-y-3" aria-label="Environments">
-      <div className="product-section-heading"><div><h2>Environments</h2><p className="product-muted">Name your Dev, Test, Prod or custom environments and map them to connected accounts.</p></div>
+    <section id="product-environments" className="blueprint-card product-card space-y-3" aria-label="Delivery & releases">
+      <div className="product-section-heading"><div><h2>Delivery &amp; releases</h2><p className="product-muted">Where your product runs, how it gets there and how releases move to production.</p></div>
         <div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={disabled} onClick={event => openResource(event.currentTarget, 'aws')}>Add AWS account</Button>
         {targets.length > 0 && <Button variant="secondary" disabled={disabled} onClick={() => setEnvironment({ id: crypto.randomUUID(), name: '', environment_class: 'development', resource_id: targets[0]?.id ?? '', deployment_target: '' })}>Add environment</Button>}</div></div>
+      <h3>Environments</h3>
       <ProductAwsAccess key={productId} productId={productId} projectId={projectId} revision={revision + awsRevision} />
       <ul>{profile?.environments.map(env => <li key={env.id} className="product-profile-resource"><ProviderIcon provider={targets.find(target => target.id === env.resource_id)?.provider ?? ''} />
         <div className="min-w-0 flex-1"><strong>{env.name}</strong><p className="product-muted">{environmentClasses.find(([value]) => value === env.environment_class)?.[1]} · {targets.find(target => target.id === env.resource_id)?.label}</p>
           {env.deployment_target && <p className="break-words">{env.deployment_target}</p>}</div><Button variant="secondary" disabled={disabled} onClick={() => setEnvironment({ ...env })}>Edit</Button></li>)}</ul>
       {!profile?.environments.length && <p className="product-muted">No accessible environments configured yet. Multiple environments can share an account.</p>}{applicability('environments')}
+      {profile && <ProductDeliveryProfile productId={productId} profile={profile} disabled={disabled} onSave={save} message={message} retryWrite={retryWrite} saving={saving} onRetry={() => save(pending.current!.patch)} />}
     </section>
     <ProductGitlabCi configuration={profile?.gitlab_ci} disabled={disabled} onSave={environments => void save({ gitlab_ci: { environments } })} />
     <section id="product-backlog" className="blueprint-card product-card space-y-3" aria-label="Backlog">

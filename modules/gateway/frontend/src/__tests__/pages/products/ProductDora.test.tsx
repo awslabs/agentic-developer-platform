@@ -3,12 +3,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ProductDora from '@/pages/products/ProductDora';
-import { listSourceBindings } from '@/services/products';
+import { getSharedProductProfile, listSourceBindings } from '@/services/products';
 import { getDoraReport } from '@/services/dora';
 import type { DoraReport } from '@/services/dora';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'owner', orgId: 'tenant' } }) }));
-vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), listSourceBindings: vi.fn() }));
+vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), listSourceBindings: vi.fn(), getSharedProductProfile: vi.fn() }));
 vi.mock('@/services/dora', async original => ({ ...await original<typeof import('@/services/dora')>(), getDoraReport: vi.fn() }));
 
 function renderPanel() {
@@ -18,6 +18,7 @@ function renderPanel() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getSharedProductProfile).mockResolvedValue({ resources: [], environments: [] } as never);
   vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ id: 'github-binding', project_id: 'coach-project',
     generation: 1, revision: 1, status: 'healthy', selection: { kind: 'repository', provider: 'github', namespace: 'example', native_id: '42',
       connection_ref: { kind: 'github_installation', id: 'connection' } } }], next_cursor: null });
@@ -51,6 +52,23 @@ describe('DORA metrics', () => {
     }, 'production']);
     fireEvent.change(screen.getByLabelText('Deployment environment'), { target: { value: 'demo' } });
     await waitFor(() => expect(screen.queryByText('0.40 / day')).not.toBeInTheDocument());
+  });
+
+  it('reuses the profile deployment mapping and excludes build and test workflows', async () => {
+    const base = { id: 'deploy', name: 'Ship release', repository_id: 'repo', workflow_id: '123', purpose: 'deployment', environment_id: 'prod', deployment_environment: 'customer-demo' };
+    vi.mocked(getSharedProductProfile).mockResolvedValue({
+      resources: [{ id: 'repo', label: 'example/product', bindings: [{ id: 'github-binding' }] }],
+      environments: [{ id: 'prod', name: 'Customer demo', environment_class: 'production' }],
+      delivery: { pipelines: [base, { ...base, id: 'test', name: 'Smoke checks', purpose: 'test' }] },
+    } as never);
+    renderPanel();
+    await screen.findByRole('option', { name: 'Ship release → Customer demo' });
+    expect(screen.queryByRole('option', { name: /Smoke checks/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Saved deployment'), { target: { value: 'deploy' } });
+    expect(screen.queryByLabelText('Repository')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Read DORA metrics' }));
+    await screen.findByText('0.40 / day');
+    expect(vi.mocked(getDoraReport).mock.lastCall?.[3]).toBe('customer-demo');
   });
 
   it('does not show a zero scorecard when a snapshot is missing', async () => {
