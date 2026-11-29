@@ -75,6 +75,7 @@ def run_policy(binding, run, expires_at, *, work_kind=None):
                                 "ListTriggers",
                                 "GetBacklogTask",
                                 "ListBacklogTasks",
+                                "ListExecutions",
                                 "ListJournalRecords",
                                 "ListRecommendations",
                                 "GetRecommendation",

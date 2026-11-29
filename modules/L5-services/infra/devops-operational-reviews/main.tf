@@ -36,7 +36,7 @@ resource "aws_iam_policy" "connection" {
     Action = [
       "aidevops:GetAgentSpace", "aidevops:CreateAsset", "aidevops:GetAsset", "aidevops:GetAssetFile", "aidevops:ListAssets",
       "aidevops:CreateTrigger", "aidevops:GetTrigger", "aidevops:ListTriggers", "aidevops:UpdateTrigger",
-      "aidevops:ListBacklogTasks", "aidevops:GetBacklogTask", "aidevops:ListJournalRecords",
+      "aidevops:ListBacklogTasks", "aidevops:GetBacklogTask", "aidevops:ListExecutions", "aidevops:ListJournalRecords",
       "aidevops:ListRecommendations", "aidevops:GetRecommendation"
     ]
     Resource  = local.space

@@ -1,14 +1,24 @@
 """Supported Asset/Trigger APIs for read-only AWS custom SRE reviews."""
 
 from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
 import json
 
 from l5_services.devops.operational_reviews import OperationalReviewDefinition, canonical_digest, scheduled_expression
 from l5_services.devops.results import evidence_bytes
+from l5_services.devops.task_execution import review_execution
 
 
 class ReviewContractError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class ReviewTask:
+    """Resolved execution evidence beside the unchanged provider task."""
+    native: dict
+    execution_id: str
+    execution_lookup: dict | None = None
 
 
 def has_output(value):
@@ -165,11 +175,30 @@ class OperationalReviewAdapter:
         task = self.client.get_backlog_task(agentSpaceId=self.space_id, taskId=task_id).get("task") or {}
         if (task.get("agentSpaceId") != self.space_id or task.get("taskId") != task_id
                 or not self.linked_task(task, review, scheduled)
-                or not isinstance(task.get("executionId"), str) or not task["executionId"]
-                or scheduled.native_task_id is not None and task_id != scheduled.native_task_id
-                or scheduled.native_execution_id is not None and task["executionId"] != scheduled.native_execution_id):
+                or scheduled.native_task_id is not None and task_id != scheduled.native_task_id):
             raise ReviewContractError("native review task changed or is not attributable to this trigger")
-        return task
+        lookup = None
+        if task.get("executionId") in (None, ""):
+            lookup = {"agent_space_id": self.space_id, "task_id": task_id, "pages": []}
+            token, seen = None, set()
+            for _ in range(20):
+                page = self.client.list_executions(agentSpaceId=self.space_id, taskId=task_id, limit=100,
+                                                  **({"nextToken": token} if token else {}))
+                if not isinstance(page, dict):
+                    raise ReviewContractError("native review execution listing is not a page")
+                lookup["pages"].append(page)
+                token = page.get("nextToken")
+                if not token:
+                    break
+                if not isinstance(token, str) or len(token) > 2048 or token in seen:
+                    raise ReviewContractError("native review execution listing has an invalid cursor")
+                seen.add(token)
+            else:
+                raise ReviewContractError("native review execution listing exceeds twenty pages")
+        execution = review_execution(task, lookup)
+        if scheduled.native_execution_id is not None and execution != scheduled.native_execution_id:
+            raise ReviewContractError("native review execution changed after admission")
+        return ReviewTask(task, execution, lookup)
 
     def pause_trigger(self, review, scheduled):
         observed = self.trigger(review, scheduled, scheduled.native_trigger_id)
@@ -178,12 +207,16 @@ class OperationalReviewAdapter:
                                        status="Inactive", clientToken=canonical_digest([scheduled.run_id, "retire"]))
         return self.trigger(review, scheduled, scheduled.native_trigger_id, status="Inactive")
 
-    def collect(self, review, scheduled, task):
-        if task.get("status") != "COMPLETED" or not self.linked_task(task, review, scheduled):
+    def collect(self, review, scheduled, observed):
+        task = observed.native
+        execution = review_execution(task, observed.execution_lookup)
+        if (task.get("agentSpaceId") != self.space_id or task.get("status") != "COMPLETED"
+                or not self.linked_task(task, review, scheduled) or execution != observed.execution_id
+                or scheduled.native_execution_id is not None and execution != scheduled.native_execution_id):
             raise ReviewContractError("native custom review has not completed")
         records = pages(self.client.list_journal_records, "records", size_key="limit",
-                        agentSpaceId=self.space_id, executionId=task["executionId"], order="ASC")
-        if any(item.get("agentSpaceId") != self.space_id or item.get("executionId") != task["executionId"] for item in records):
+                        agentSpaceId=self.space_id, executionId=execution, order="ASC")
+        if any(item.get("agentSpaceId") != self.space_id or item.get("executionId") != execution for item in records):
             raise ReviewContractError("review trajectory contains another execution")
         summaries = pages(self.client.list_recommendations, "recommendations", size_key="limit",
                           agentSpaceId=self.space_id, taskId=task["taskId"])
@@ -203,6 +236,8 @@ class OperationalReviewAdapter:
         result = {"kind": "devops_operational_review", "review_id": review.review_id,
                   "definition_hash": review.definition_hash, "native_asset_ref": review.native_asset_ref,
                   "native_trigger_id": scheduled.native_trigger_id, "task": task,
+                  "native_execution_id": execution,
+                  **({"execution_lookup": observed.execution_lookup} if observed.execution_lookup is not None else {}),
                   "journal_records": records, "operational_recommendations": recommendations,
                   "observed_at": self.clock().astimezone(UTC).isoformat(),
                   "costs": [{"kind": "unknown", "currency": "USD"}]}

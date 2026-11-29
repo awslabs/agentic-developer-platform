@@ -14,7 +14,8 @@ run "exact_native_scope" {
   assert {
     condition = (
       length(jsondecode(aws_iam_policy.connection.policy).Statement) == 1 &&
-      length(jsondecode(aws_iam_policy.connection.policy).Statement[0].Action) == 14 &&
+      length(jsondecode(aws_iam_policy.connection.policy).Statement[0].Action) == 15 &&
+      contains(jsondecode(aws_iam_policy.connection.policy).Statement[0].Action, "aidevops:ListExecutions") &&
       !contains(jsondecode(aws_iam_policy.connection.policy).Statement[0].Action, "aidevops:CreateBacklogTask") &&
       jsondecode(aws_iam_policy.connection.policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-east-1"
     )

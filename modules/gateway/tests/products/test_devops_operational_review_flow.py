@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from l5_services.adapters.devops.operational_reviews import ReviewTask
 from l5_services.api.configuration import view
 from l5_services.models import AssessmentResult, Binding, Finding, Run, Work
 from l5_services.models.devops_operational_review import DevopsOperationalReview
@@ -172,7 +173,7 @@ async def test_owner_schedule_is_collected_by_real_scoped_worker_and_retains_ide
     task = {"taskId": "task", "executionId": "execution", "status": "COMPLETED"}
     collector = Mock(
         asset=Mock(return_value=fixture.adapter.create.return_value),
-        task=Mock(return_value=task),
+        task=Mock(return_value=ReviewTask(task, "execution")),
         collect=Mock(
             return_value={
                 "kind": "devops_operational_review",
@@ -213,6 +214,7 @@ async def test_owner_schedule_is_collected_by_real_scoped_worker_and_retains_ide
     assert scheduled["run_id"] == run_id and scheduled["state"] == "completed" and scheduled["result_id"]
     assert scheduled["cleanup_state"] == "paused" and scheduled["native_execution_id"] == "execution"
     assert len(permits) == 1 and "aidevops:CreateTrigger" not in permits[0]["Statement"][0]["Action"]
+    assert "aidevops:ListExecutions" in permits[0]["Statement"][0]["Action"]
     assert await db_session.scalar(select(func.count()).select_from(AssessmentResult)) == 1
     assert await db_session.scalar(select(func.count()).select_from(Finding)) == 1
     assert await db_session.scalar(select(func.count()).select_from(BudgetConfig).where(BudgetConfig.entity_type == "org")) == 0

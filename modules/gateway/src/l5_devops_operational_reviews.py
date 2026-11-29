@@ -95,6 +95,7 @@ def native_policy(binding, expires, *, write=False):
         "ListTriggers",
         "ListBacklogTasks",
         "GetBacklogTask",
+        "ListExecutions",
         "ListJournalRecords",
         "ListRecommendations",
         "GetRecommendation",

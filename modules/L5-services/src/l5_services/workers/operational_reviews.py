@@ -55,8 +55,8 @@ async def reconcile(db, run, review, row, adapter, *, now, work_id):
                               "message": "No exact native trigger was found; creation has not been replayed."}
             return False
         row.cleanup_state = "pending"
-    task = await asyncio.to_thread(adapter.task, review, row)
-    if task is None:
+    observed = await asyncio.to_thread(adapter.task, review, row)
+    if observed is None:
         row.state = "scheduled"
         if now > aware(row.scheduled_at) + timedelta(minutes=10):
             row.last_error = {"code": "native_task_linkage_unverified",
@@ -67,10 +67,11 @@ async def reconcile(db, run, review, row, adapter, *, now, work_id):
                 await asyncio.to_thread(adapter.pause_trigger, review, row)
                 row.cleanup_state = "paused"
         return False
-    row.native_task_id, row.native_execution_id = task["taskId"], task["executionId"]
+    task = observed.native
+    row.native_task_id, row.native_execution_id = task["taskId"], observed.execution_id
     native = {"tenant_id": run.tenant_id, "project_id": run.project_id,
               "source_connection_id": run.admission["connection_ref"]["source_connection_id"],
-              "record_type": "native_job", "record_id": task["executionId"], "record_revision": task["taskId"]}
+              "record_type": "native_job", "record_id": observed.execution_id, "record_revision": task["taskId"]}
     if run.native_job_ref not in (None, native):
         raise ValueError("native custom review identity changed")
     run.native_job_ref = native
@@ -81,7 +82,7 @@ async def reconcile(db, run, review, row, adapter, *, now, work_id):
     row.last_error = None
     if outcome == "completed":
         row.state, run.state, run.provider_state = "collecting", "collecting", "completed"
-        collected = await asyncio.to_thread(adapter.collect, review, row, task)
+        collected = await asyncio.to_thread(adapter.collect, review, row, observed)
         row.result_id = await store_result(db, run, review, collected, now)
         row.state, run.state = "completed", "succeeded"
     elif outcome:

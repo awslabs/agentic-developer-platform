@@ -8,7 +8,7 @@ import boto3
 from botocore.stub import Stubber
 import pytest
 
-from l5_services.adapters.devops.operational_reviews import OperationalReviewAdapter, ReviewContractError, pages
+from l5_services.adapters.devops.operational_reviews import OperationalReviewAdapter, ReviewContractError, ReviewTask, pages
 from l5_services.devops.operational_reviews import (
     OperationalReviewDefinition, canonical_digest, review_prompt, scheduled_expression, validate_resources, validate_settings,
 )
@@ -168,25 +168,92 @@ def test_pagination_cannot_loop_or_hide_duplicate_native_selection():
 @pytest.mark.parametrize("content", [None, "", "  ", {}, [], {"text": " "}, {"complete": True}, {"parts": [None, {}]}])
 def test_completed_native_task_cannot_finalize_before_output_is_available(content):
     selected, scheduled, client = review(), schedule(), Mock()
-    task = {"taskId": "task", "executionId": "execution", "status": "COMPLETED",
+    task = {"agentSpaceId": SPACE, "taskId": "task", "executionId": "execution", "status": "COMPLETED",
             "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
     client.list_journal_records.return_value = {"records": [] if content is None else [
         {"agentSpaceId": SPACE, "executionId": "execution", "content": content}]}
     client.list_recommendations.return_value = {"recommendations": []}
     with pytest.raises(ReviewContractError, match="output is not available yet"):
-        OperationalReviewAdapter(client, SPACE).collect(selected, scheduled, task)
+        OperationalReviewAdapter(client, SPACE).collect(selected, scheduled, ReviewTask(task, "execution"))
 
 
 @pytest.mark.parametrize("source", ["journal", "recommendation"])
 def test_completed_review_retains_real_output_with_zero_or_positive_findings(source):
     selected, scheduled, client = review(), schedule(), Mock()
-    task = {"taskId": "task", "executionId": "execution", "status": "COMPLETED",
+    task = {"agentSpaceId": SPACE, "taskId": "task", "executionId": "execution", "status": "COMPLETED",
             "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
     client.list_journal_records.return_value = {"records": [] if source != "journal" else [
         {"agentSpaceId": SPACE, "executionId": "execution", "content": {"text": "AV-1 passed: desiredCount is 2; no deviations."}}]}
     recommendation = {"recommendationId": "finding", "version": 1, "taskId": "task", "title": "Increase desired count"}
     client.list_recommendations.return_value = {"recommendations": [recommendation] if source == "recommendation" else []}
     client.get_recommendation.return_value = {"recommendation": recommendation}
-    result = OperationalReviewAdapter(client, SPACE).collect(selected, scheduled, task)
+    result = OperationalReviewAdapter(client, SPACE).collect(selected, scheduled, ReviewTask(task, "execution"))
     assert len(result["operational_recommendations"]) == (1 if source == "recommendation" else 0)
     assert result["journal_records"] == client.list_journal_records.return_value["records"]
+
+
+def native_task_fixture(*, execution=True):
+    selected, scheduled, client = review(), schedule(), Mock()
+    task = {"agentSpaceId": SPACE, "taskId": "task", "status": "COMPLETED",
+            "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
+    if execution:
+        task["executionId"] = "execution"
+    client.list_backlog_tasks.return_value = {"tasks": [task]}
+    client.get_backlog_task.return_value = {"task": task}
+    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
+    adapter.trigger = Mock()
+    return selected, scheduled, client, task, adapter
+
+
+@pytest.mark.parametrize("execution", [True, False])
+def test_native_task_retains_provider_payload_and_resolves_optional_execution_from_exact_lookup(execution):
+    selected, scheduled, client, task, adapter = native_task_fixture(execution=execution)
+    client.list_executions.side_effect = [
+        {"executions": [], "nextToken": "second-page"},
+        {"executions": [{"agentSpaceId": SPACE, "executionId": "execution", "agentSubTask": "OperationalReview"}]},
+    ]
+    observed = adapter.task(selected, scheduled)
+    assert observed.native == task and observed.execution_id == "execution"
+    if execution:
+        client.list_executions.assert_not_called()
+    else:
+        assert "executionId" not in observed.native
+        assert client.list_executions.call_args_list[0].kwargs == {"agentSpaceId": SPACE, "taskId": "task", "limit": 100}
+        assert client.list_executions.call_args_list[1].kwargs == {
+            "agentSpaceId": SPACE, "taskId": "task", "limit": 100, "nextToken": "second-page"}
+    client.list_journal_records.return_value = {"records": [{"agentSpaceId": SPACE, "executionId": "execution",
+        "content": {"text": "AV-1 passed: desiredCount=2. No deviations."}}]}
+    client.list_recommendations.return_value = {"recommendations": []}
+    result = adapter.collect(selected, scheduled, observed)
+    assert result["task"] == task and result["native_execution_id"] == "execution"
+    if not execution:
+        assert result["execution_lookup"] == observed.execution_lookup and "executionId" not in result["task"]
+
+
+@pytest.mark.parametrize("fault", ["missing", "multiple", "foreign", "child", "changed_pin", "cursor", "foreign_linkage"])
+def test_execution_fallback_never_selects_ambiguous_or_unrelated_native_work(fault):
+    selected, scheduled, client, task, adapter = native_task_fixture(execution=False)
+    item = {"agentSpaceId": SPACE, "executionId": "execution", "agentSubTask": "OperationalReview"}
+    response = {"executions": [item]}
+    if fault == "missing":
+        response["executions"] = []
+    elif fault == "multiple":
+        response["executions"].append({**item, "executionId": "other"})
+    elif fault == "foreign":
+        item["agentSpaceId"] = "foreign"
+    elif fault == "child":
+        item["parentExecutionId"] = "parent"
+    elif fault == "changed_pin":
+        scheduled.native_execution_id = "original"
+    elif fault == "cursor":
+        response["nextToken"] = "repeating"
+    else:
+        task["metadata"]["triggerId"] = "other-trigger"
+    client.list_executions.return_value = response
+    if fault == "foreign_linkage":
+        assert adapter.task(selected, scheduled) is None
+        client.list_executions.assert_not_called()
+    else:
+        with pytest.raises(ValueError):
+            adapter.task(selected, scheduled)
+    client.list_journal_records.assert_not_called()

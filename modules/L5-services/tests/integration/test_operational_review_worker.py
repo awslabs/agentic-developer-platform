@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from l5_services.models import AssessmentResult, Configuration, ConfigurationVersion, Finding, Run, Work
 from l5_services.models.base import Base
 from l5_services.models.devops_operational_review import DevopsOperationalReview, DevopsOperationalReviewRun
-from l5_services.adapters.devops.operational_reviews import OperationalReviewAdapter
+from l5_services.adapters.devops.operational_reviews import OperationalReviewAdapter, ReviewTask
 from l5_services.workers.execution import AuthorityRevoked, ExecutionService
 from l5_services.workers.operational_reviews import execute_operational_review
 
@@ -44,8 +44,8 @@ async def fixture(tmp_path):
             request_hash="c" * 64, scheduled_at=NOW, native_trigger_id="trigger", state="scheduled", cleanup_state="pending"))
         db.add(Work(tenant_id="tenant", work_id="work", run_id="run", kind="operational_review", generation=1, step=0, due_at=NOW))
         await db.commit()
-    task = {"taskId": "native-task", "executionId": "execution", "status": "COMPLETED"}
-    adapter = Mock(asset=Mock(return_value=asset), task=Mock(return_value=task), collect=Mock(return_value={
+    task = {"agentSpaceId": "space", "taskId": "native-task", "executionId": "execution", "status": "COMPLETED"}
+    adapter = Mock(asset=Mock(return_value=asset), task=Mock(return_value=ReviewTask(task, "execution")), collect=Mock(return_value={
         "native_trigger_id": "trigger", "task": task, "journal_records": [{"content": "report"}],
         "operational_recommendations": [{"recommendationId": "finding", "title": "Desired count below policy"}]}))
     clock = [NOW]
@@ -91,11 +91,18 @@ async def test_collection_failure_stays_collecting_and_successor_collects_same_r
     fixture.adapter.create_trigger.assert_not_called()
 
 
-async def test_delayed_native_report_keeps_same_task_collecting_then_registers_real_zero_findings(fixture):
+@pytest.mark.parametrize("task_has_execution", [True, False])
+async def test_delayed_native_report_keeps_same_task_collecting_then_registers_real_zero_findings(fixture, task_has_execution):
     native = Mock()
     native.list_journal_records.return_value = {"records": []}
     native.list_recommendations.return_value = {"recommendations": []}
-    fixture.adapter.task.return_value["metadata"] = {"triggerId": "trigger", "agent": "custom:custom-agent"}
+    fixture.adapter.task.return_value.native["metadata"] = {"triggerId": "trigger", "agent": "custom:custom-agent"}
+    if not task_has_execution:
+        task = fixture.adapter.task.return_value.native
+        task.pop("executionId")
+        fixture.adapter.task.return_value = ReviewTask(task, "execution", {
+            "agent_space_id": "space", "task_id": "native-task", "pages": [{"executions": [
+                {"agentSpaceId": "space", "executionId": "execution", "agentSubTask": "OperationalReview"}]}]})
     fixture.adapter.collect.side_effect = OperationalReviewAdapter(native, "space", clock=lambda: fixture.clock[0]).collect
     assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=Mock(return_value=fixture.adapter))
     run, row, work, results, findings = await read(fixture)
@@ -111,6 +118,12 @@ async def test_delayed_native_report_keeps_same_task_collecting_then_registers_r
     run, row, work, results, findings = await read(fixture)
     assert (run.state, row.state, row.cleanup_state, results, findings) == ("succeeded", "completed", "paused", 1, 0)
     assert row.native_task_id == "native-task" and row.native_execution_id == "execution"
+    async with fixture.sessions() as db:
+        report = await db.get(AssessmentResult, ("tenant", row.result_id))
+        assert ("executionId" in report.payload["task"]) is task_has_execution
+        assert report.payload["native_execution_id"] == "execution"
+        if not task_has_execution:
+            assert report.payload["execution_lookup"]["task_id"] == "native-task"
     assert fixture.adapter.pause_trigger.call_count == 1
     fixture.adapter.create.assert_not_called()
     fixture.adapter.create_trigger.assert_not_called()
