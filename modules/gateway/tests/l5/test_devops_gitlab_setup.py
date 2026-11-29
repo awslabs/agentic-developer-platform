@@ -241,3 +241,34 @@ async def test_read_only_reconcile_never_loads_expired_original_gitlab_credentia
     policy = json.loads(service.selected_provider.call_args.kwargs["session_policy"])
     assert all("RegisterService" not in str(statement["Action"]) and "AssociateService" not in str(statement["Action"])
                for statement in policy["Statement"])
+
+
+@pytest.mark.parametrize("region", ["us-east-1", "ap-southeast-7"])
+def test_full_native_setup_policy_fits_sts_and_preserves_exact_write_guards(region):
+    identity = {"account_id": "000000000000", "region": region, "role_arn": "arn:aws:iam::000000000000:role/reader"}
+    binding = SimpleNamespace(provider_identity=identity, service_id="devops", tenant_id="tenant", project_id="project",
+        connection_ref={"source_connection_id": "aws"}, native_resource_ref={
+            "record_id": "00000000-1111-2222-3333-444444444444", "record_type": "agent_space",
+            "tenant_id": "tenant", "project_id": "project", "source_connection_id": "aws"})
+    expiry = datetime(2030, 1, 2, 3, 4, 5, 999999, tzinfo=UTC)
+    policy = setup_policy(binding, {"fingerprint": "f" * 64}, expiry, write=True)
+    assert len(policy) <= 2048, "AWS STS rejects oversized session policies before any native operation"
+    statements = json.loads(policy)["Statement"]
+    actions = {action for statement in statements for action in
+               ([statement["Action"]] if isinstance(statement["Action"], str) else statement["Action"])}
+    assert actions == {"aidevops:ListServices", "aidevops:GetService", "aidevops:ListAssociations", "aidevops:GetAssociation",
+                       "aidevops:RegisterService", "aidevops:TagResource", "aidevops:AssociateService"}
+    for statement in statements:
+        assert statement["Condition"]["DateLessThan"] == {"aws:CurrentTime": "2030-01-02T03:04:05Z"}
+        assert statement["Condition"]["StringEquals"]["aws:RequestedRegion"] == region
+    register = next(item for item in statements if item["Action"] == "aidevops:RegisterService")
+    tagging = next(item for item in statements if item["Action"] == "aidevops:TagResource")
+    associate = next(item for item in statements if item["Action"] == "aidevops:AssociateService")
+    assert register["Resource"] == "*"
+    assert register["Condition"] == tagging["Condition"]
+    assert register["Condition"]["StringEquals"]["aws:RequestTag/adp-provider-fingerprint"] == "f" * 64
+    assert register["Condition"]["StringEquals"]["aws:RequestTag/adp-provider-purpose"] == "devops-code-risk"
+    assert register["Condition"]["ForAllValues:StringEquals"] == {"aws:TagKeys": ["adp-provider-purpose", "adp-provider-fingerprint"]}
+    prefix = f"arn:aws:aidevops:{region}:000000000000"
+    assert tagging["Resource"] == prefix + ":service/*"
+    assert associate["Resource"] == prefix + ":agentspace/00000000-1111-2222-3333-444444444444"

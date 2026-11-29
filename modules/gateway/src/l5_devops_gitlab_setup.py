@@ -91,12 +91,14 @@ def setup_policy(binding, spec, expires_at, *, write):
     identity = binding.provider_identity
     prefix = f"arn:aws:aidevops:{identity['region']}:{identity['account_id']}"
     condition = {"StringEquals": {"aws:RequestedRegion": identity["region"]},
-                 "DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
+                 "DateLessThan": {"aws:CurrentTime": expires_at.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")}}
     statements = [
         {"Effect": "Allow", "Action": "aidevops:ListServices", "Resource": "*", "Condition": condition},
-        {"Effect": "Allow", "Action": "aidevops:GetService", "Resource": prefix + ":service/*", "Condition": condition},
-        {"Effect": "Allow", "Action": ["aidevops:ListAssociations", "aidevops:GetAssociation"],
-         "Resource": [space_arn(binding), space_arn(binding) + "/association/*"], "Condition": condition},
+        # Each read action uses its AWS-defined resource type. Grouping these
+        # exact typed ARNs saves duplicate conditions within STS's 2048 limit;
+        # no read or write action receives a new wildcard resource.
+        {"Effect": "Allow", "Action": ["aidevops:GetService", "aidevops:ListAssociations", "aidevops:GetAssociation"],
+         "Resource": [prefix + ":service/*", space_arn(binding), space_arn(binding) + "/association/*"], "Condition": condition},
     ]
     if write:
         tagging = {**condition, "StringEquals": {**condition["StringEquals"],
