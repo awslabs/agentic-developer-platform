@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import quote, urlencode, urlsplit
@@ -187,11 +188,35 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def response(opener, request):
+def response(opener, request, *, timeout=30):
     try:
-        return opener.open(request, timeout=30)
+        return opener.open(request, timeout=timeout)
     except urllib.error.HTTPError as error:
         return error
+
+
+def ready_read(opener, request, deadline):
+    """Wait only for transient startup failures; never retry a write or auth failure."""
+    require(request.get_method() in {"GET", "HEAD"}, "Registry readiness may only repeat reads")
+    last_failure = "startup deadline"
+    while True:
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, f"Registry startup readiness timed out ({last_failure})")
+        try:
+            value = response(opener, request, timeout=min(30, remaining))
+        except (urllib.error.URLError, ConnectionRefusedError, ConnectionResetError, TimeoutError) as error:
+            reason = error.reason if isinstance(error, urllib.error.URLError) else error
+            if not isinstance(reason, (ConnectionRefusedError, ConnectionResetError, TimeoutError)):
+                raise
+            last_failure = type(reason).__name__
+        else:
+            if value.status not in {502, 503, 504}:
+                return value
+            last_failure = f"HTTP {value.status}"
+            value.close()
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, f"Registry startup readiness timed out ({last_failure})")
+        time.sleep(min(2, remaining))
 
 
 def verify(portal_url, environment, region, repository, registry_url):
@@ -203,9 +228,13 @@ def verify(portal_url, environment, region, repository, registry_url):
     require(re.fullmatch(r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+", repository)
             and all(part not in {".", ".."} for part in repository.split("/")), "An exact existing GitLab repository path is required")
     opener = urllib.request.build_opener(NoRedirect)
+    # Omnibus reconfigure can finish before restarted Puma accepts requests.
+    # One shared bound covers all reads; ownership/auth assertions below stay
+    # immediate, and the two denied DELETE probes are never retried.
+    deadline = time.monotonic() + 180
     registry_base = registry_url.rstrip("/")
     registry_url = registry_base + "/v2/"
-    with response(opener, urllib.request.Request(registry_url)) as value:
+    with ready_read(opener, urllib.request.Request(registry_url), deadline) as value:
         require(value.status == 401, "Registry must challenge anonymous access; routing is not ready")
         challenge = value.headers.get("WWW-Authenticate", "")
         require(value.headers.get("Docker-Distribution-Api-Version") == "registry/2.0"
@@ -214,12 +243,12 @@ def verify(portal_url, environment, region, repository, registry_url):
     # Reuse the normal host reconciler credential only for GETs. No PAT create,
     # rotation, repository upload, scope changes or token storage occurs here.
     token = boto3.client("secretsmanager", region_name=region).get_secret_value(SecretId=f"adp/{environment}/gitlab-admin-token")["SecretString"]
-    with response(opener, urllib.request.Request(portal_url.rstrip("/") + "/gitlab/api/v4/user", headers={"PRIVATE-TOKEN": token})) as value:
+    with ready_read(opener, urllib.request.Request(portal_url.rstrip("/") + "/gitlab/api/v4/user", headers={"PRIVATE-TOKEN": token}), deadline) as value:
         require(value.status == 200, "Existing reconciler credential read failed")
         user = json.load(value)
         require(user.get("username") == "adp-home-reconciler" and user.get("is_admin") is True,
                 "Existing reconciler credential identity differs")
-    with response(opener, urllib.request.Request(portal_url.rstrip("/") + "/gitlab/api/v4/projects/" + quote(repository, safe=""), headers={"PRIVATE-TOKEN": token})) as value:
+    with ready_read(opener, urllib.request.Request(portal_url.rstrip("/") + "/gitlab/api/v4/projects/" + quote(repository, safe=""), headers={"PRIVATE-TOKEN": token}), deadline) as value:
         require(value.status == 200, "Selected repository does not exist or is not readable")
         project = json.load(value)
         require(project.get("path_with_namespace") == repository
@@ -227,13 +256,13 @@ def verify(portal_url, environment, region, repository, registry_url):
                 "Repository registry binding differs")
     auth = base64.b64encode(("adp-home-reconciler:" + token).encode()).decode()
     realm = portal_url.rstrip("/") + "/gitlab/jwt/auth?" + urlencode({"service": "container_registry", "scope": "repository:" + repository + ":pull"})
-    with response(opener, urllib.request.Request(realm, headers={"Authorization": "Basic " + auth})) as value:
+    with ready_read(opener, urllib.request.Request(realm, headers={"Authorization": "Basic " + auth}), deadline) as value:
         require(value.status == 200, "Registry token authentication is not ready")
         bearer = json.load(value).get("token")
         require(isinstance(bearer, str) and bearer, "Registry did not return a session token")
-    with response(opener, urllib.request.Request(registry_url, headers={"Authorization": "Bearer " + bearer})) as value:
+    with ready_read(opener, urllib.request.Request(registry_url, headers={"Authorization": "Bearer " + bearer}), deadline) as value:
         require(value.status == 200 and value.headers.get("Docker-Distribution-Api-Version") == "registry/2.0", "Authenticated registry read did not succeed")
-    with response(opener, urllib.request.Request(registry_base + "/v2/" + repository + "/tags/list", headers={"Authorization": "Bearer " + bearer})) as value:
+    with ready_read(opener, urllib.request.Request(registry_base + "/v2/" + repository + "/tags/list", headers={"Authorization": "Bearer " + bearer}), deadline) as value:
         read_status = value.status
         data = json.load(value)
         require((read_status == 200 and data.get("name") == repository)

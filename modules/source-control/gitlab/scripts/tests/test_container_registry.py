@@ -201,7 +201,8 @@ def test_endpoint_change_after_planning_stops_before_host_reconfiguration(tmp_pa
     assert installer.terraform.call_count == 2
 
 
-def test_health_uses_native_registry_and_canonical_auth_with_pull_only_scope():
+@pytest.mark.parametrize("startup_status", [None, 502, 503, 504])
+def test_health_uses_native_registry_and_canonical_auth_with_pull_only_scope(startup_status):
     import io
     import boto3
     class Response(io.StringIO):
@@ -217,15 +218,78 @@ def test_health_uses_native_registry_and_canonical_auth_with_pull_only_scope():
         Response(200,{'token':'ephemeral-test-bearer'}), Response(200,headers=headers),
         Response(404,{'errors':[{'code':'NAME_UNKNOWN'}]}), Response(401), Response(401),
     ]
+    if startup_status:
+        responses.insert(1, Response(startup_status))
     client = mock.Mock()
     client.get_secret_value.return_value = {'SecretString':'existing-test-credential'}
-    with mock.patch.object(boto3,'client',return_value=client), mock.patch.object(registry,'response',side_effect=responses) as calls:
+    with mock.patch.object(boto3,'client',return_value=client), mock.patch.object(registry,'response',side_effect=responses) as calls, mock.patch.object(registry.time, 'sleep') as sleep:
         result = registry.verify(PORTAL,'test','us-east-1',repository,REGISTRY)
     assert result['status'] == 'verified' and result['image_writes'] == result['credential_operations'] == 0
     requests = [call.args[1] for call in calls.call_args_list]
+    if startup_status:
+        assert requests[1] is requests[2]
+        assert requests[1].get_header('Private-token') == 'existing-test-credential'
+        sleep.assert_called_once()
+        del requests[2]
+    else:
+        sleep.assert_not_called()
     assert requests[0].full_url == REGISTRY+'/v2/'
     assert requests[3].full_url.startswith(PORTAL+'/gitlab/jwt/auth?')
     assert 'scope=repository%3Atenant%2Fproduct%2Frepo%3Apull' in requests[3].full_url
     assert requests[6].get_method() == requests[7].get_method() == 'DELETE'
     assert requests[6].full_url.endswith('sha256:'+'0'*64) and requests[6].get_header('Authorization') is None
     assert requests[7].get_header('Authorization') == 'Bearer ephemeral-test-bearer'
+
+
+@pytest.mark.parametrize('status,identity', [(401, {}), (403, {}), (200, {'username':'wrong','is_admin':True})])
+def test_startup_wait_never_retries_protected_auth_or_wrong_identity(status, identity):
+    import io
+    import boto3
+    class Response(io.StringIO):
+        def __init__(self, status, value, headers=None):
+            super().__init__(json.dumps(value))
+            self.status, self.headers = status, headers or {}
+    challenge = Response(401, {}, {'Docker-Distribution-Api-Version':'registry/2.0',
+        'WWW-Authenticate':'Bearer realm="'+PORTAL+'/gitlab/jwt/auth",service="container_registry"'})
+    client = mock.Mock()
+    client.get_secret_value.return_value = {'SecretString':'existing-test-credential'}
+    with mock.patch.object(boto3,'client',return_value=client), mock.patch.object(registry,'response',side_effect=[challenge,Response(status,identity)]) as calls, mock.patch.object(registry.time,'sleep') as sleep:
+        with pytest.raises(ValueError, match='Existing reconciler credential'):
+            registry.verify(PORTAL,'test','us-east-1','tenant/product/repo',REGISTRY)
+    assert calls.call_count == 2
+    sleep.assert_not_called()
+
+
+def test_startup_read_has_one_bounded_deadline_and_reports_safe_http_status():
+    now = [0]
+    unavailable = mock.Mock(status=502)
+    def sleep(seconds):
+        now[0] += seconds
+    with mock.patch.object(registry.time,'monotonic',side_effect=lambda: now[0]), mock.patch.object(registry.time,'sleep',side_effect=sleep), mock.patch.object(registry,'response',return_value=unavailable) as calls:
+        with pytest.raises(ValueError, match=r'timed out \(HTTP 502\)'):
+            registry.ready_read(mock.Mock(),registry.urllib.request.Request(REGISTRY+'/v2/'),3)
+    assert now[0] == 3
+    assert [call.kwargs['timeout'] for call in calls.call_args_list] == [3,1]
+    assert unavailable.close.call_count == 2
+
+
+@pytest.mark.parametrize('reason', [ConnectionRefusedError(), ConnectionResetError(), TimeoutError()])
+def test_startup_transport_recovery_repeats_only_the_same_read(reason):
+    request = registry.urllib.request.Request(REGISTRY+'/v2/')
+    ready = mock.Mock(status=401)
+    with mock.patch.object(registry,'response',side_effect=[registry.urllib.error.URLError(reason),ready]) as calls, mock.patch.object(registry.time,'sleep') as sleep:
+        assert registry.ready_read(mock.Mock(),request,registry.time.monotonic()+10) is ready
+    assert calls.call_count == 2 and all(call.args[1] is request for call in calls.call_args_list)
+    sleep.assert_called_once()
+
+
+def test_startup_wait_rejects_other_transport_failures_and_all_write_retries():
+    error = registry.urllib.error.URLError('untrusted certificate')
+    with mock.patch.object(registry,'response',side_effect=error) as calls, mock.patch.object(registry.time,'sleep') as sleep:
+        with pytest.raises(registry.urllib.error.URLError):
+            registry.ready_read(mock.Mock(),registry.urllib.request.Request(REGISTRY+'/v2/'),registry.time.monotonic()+10)
+        calls.assert_called_once()
+        with pytest.raises(ValueError,match='only repeat reads'):
+            registry.ready_read(mock.Mock(),registry.urllib.request.Request(REGISTRY+'/v2/',method='DELETE'),registry.time.monotonic()+10)
+        calls.assert_called_once()
+        sleep.assert_not_called()
