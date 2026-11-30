@@ -145,6 +145,18 @@ def deployment_spec(deployment):
     return result
 
 
+def retained_worker_image(record, configured, baseline):
+    """Use the serving worker, never the environment file's release image."""
+    containers = baseline['consumer']['spec']['jobTargetRef']['template']['spec']['containers']
+    matches = [container.get('image', '') for container in containers if container.get('name') == 'agent-worker']
+    require(len(matches) == 1 and re.fullmatch(
+        rf"{record['account']}\.dkr\.ecr\.{re.escape(record['region'])}\.amazonaws\.com/adp-agent-runtime@sha256:[0-9a-f]{{64}}",
+        matches[0]), 'Admission close needs the immutable installed worker image')
+    require(matches[0].split('@')[1] in configured.get('agent_authority_worker_image_digests', []),
+            'Installed worker image differs from its original release binding')
+    return matches[0]
+
+
 def runtime(owner, record, keys):
     """Read public workload/configuration facts and selected non-secret env keys."""
     job = owner.workers.scaledjob()
@@ -253,7 +265,8 @@ def close(owner, directory, record, webhook, gateway):
     retained = directory / 'webhook-ingress.tfvars.json'
     inputs = json.loads(retained.read_text()) if retained.exists() else {}
     inputs.update(configured)
-    inputs[READY] = False
+    inputs.update({READY: False, 'aws_region': record['region'], 'environment': record['environment'],
+                   'agent_image': retained_worker_image(record, configured, baseline)})
     write(attempt / 'close.tfvars.json', inputs)
     backend = {'bucket': 'adp-terraform-state-' + record['account'],
                'key': record['environment'] + '/modules/webhook-ingress/terraform.tfstate', 'region': record['region'],

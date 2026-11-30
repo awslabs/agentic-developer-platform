@@ -14,6 +14,7 @@ SPEC = importlib.util.spec_from_file_location('internal_task_close_under_test', 
 close = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(close)
 SHA = 'a' * 64
+WORKER = '123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-agent-runtime@sha256:' + 'b' * 64
 
 
 def fixture(opened=True):
@@ -27,6 +28,7 @@ def fixture(opened=True):
     original = {'lineage': 'webhook-lineage', 'serial': 4,
                 'outputs': {'release_configuration': {'value': {close.READY: opened, 'internal_human_tasks_enabled': True,
                             'task_api_admission_enabled': False, 'task_api_human_enabled': False,
+                            'agent_authority_worker_image_digests': ['sha256:' + 'b' * 64],
                             'task_api_worker_enabled': True, 'agent_worker_admission_paused': False}}},
                 'resources': [{'mode': 'managed', 'type': kind, 'name': name, 'instances': [{'index_key': 0, 'attributes': value}]}
                               for kind, name, value in [('kubernetes_config_map', 'worker_gateway', config),
@@ -98,7 +100,8 @@ def execution(tmp_path, monkeypatch):
     record = {'account': '123456789012', 'region': 'us-east-1', 'environment': 'dev', 'source_sha': 'a' * 40,
               'state_lineage': original['lineage'], 'scaledjob_uid': 'worker-uid', 'fresh': False,
               'human_tasks': {'selected': True, 'phase': 'ready'}}
-    baseline = {'consumer': {'uid': 'worker-uid', 'spec': {'image': 'retained'}, 'annotations': {}},
+    baseline = {'consumer': {'uid': 'worker-uid', 'spec': {'jobTargetRef': {'template': {'spec': {
+                    'containers': [{'name': 'agent-worker', 'image': WORKER}]}}}}, 'annotations': {}},
                 'gateway_uid': 'gateway-uid', 'gateway_spec': {'image': 'retained'}, 'gateway_image': 'retained',
                 'other_environment': {'ADP_TASK_API_WORKER_ENABLED': 'true'}, 'admission': [{name: 'true' for name in close.FLAGS}]}
     current = copy.deepcopy(original)
@@ -149,6 +152,38 @@ def test_open_intake_closes_through_fresh_original_owner_plan(execution, tmp_pat
     inputs = json.loads((evidence / 'close.tfvars.json').read_text())
     assert inputs['agent_worker_admission_paused'] is False and inputs['task_api_worker_enabled'] is True
     assert inputs[close.READY] is False
+    assert inputs['agent_image'] == WORKER
+    assert inputs['environment'] == record['environment'] and inputs['aws_region'] == record['region']
+
+
+@pytest.mark.parametrize('invalid', ['mutable', 'foreign', 'unbound', 'ambiguous'])
+def test_close_does_not_replace_or_trust_an_unbound_worker_image(execution, tmp_path, invalid):
+    owner, record, original, gateway, control = execution
+    containers = control['runtime']['consumer']['spec']['jobTargetRef']['template']['spec']['containers']
+    if invalid == 'mutable':
+        containers[0]['image'] = WORKER.split('@')[0] + ':latest'
+    elif invalid == 'foreign':
+        containers[0]['image'] = WORKER.replace(record['account'], '999999999999')
+    elif invalid == 'unbound':
+        containers[0]['image'] = WORKER[:-1] + 'c'
+    else:
+        containers.append(copy.deepcopy(containers[0]))
+    with pytest.raises(ValueError, match='worker image'):
+        close.close(owner, tmp_path, record, original, gateway)
+    assert not control['commands'] and not control['applied']
+
+
+def test_close_overrides_stale_release_file_only_with_installed_bindings(execution, tmp_path):
+    owner, record, original, gateway, control = execution
+    (tmp_path / 'webhook-ingress.tfvars.json').write_text(json.dumps({
+        'agent_image': 'foreign/release:latest', 'environment': 'unrelated', 'aws_region': 'us-west-2'}))
+    (tmp_path / 'worker-installation-webhook-ingress.tfvars.json').write_text(json.dumps({
+        'agent_image': 'new/release:latest', 'agent_worker_admission_paused': True}))
+    close.close(owner, tmp_path, record, original, gateway)
+    evidence = Path(record['human_tasks']['admission_close']['directory'])
+    inputs = json.loads((evidence / 'close.tfvars.json').read_text())
+    assert inputs['agent_image'] == WORKER and inputs['environment'] == record['environment']
+    assert inputs['aws_region'] == record['region'] and inputs['agent_worker_admission_paused'] is False
 
 
 def test_uncertain_admission_with_closed_config_still_rolls_every_replica(execution, tmp_path):
