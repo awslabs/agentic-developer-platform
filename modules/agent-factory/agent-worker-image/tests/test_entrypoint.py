@@ -63,6 +63,7 @@ def ready_gateway_proxy(monkeypatch):
     monkeypatch.setattr("entrypoint._stop_sigv4_proxy", MagicMock())
     monkeypatch.setattr("entrypoint.BootstrapLogger", MagicMock())
     # Real repository reconciliation is exercised with Git histories separately.
+    monkeypatch.setattr("lib.repository_initialization.initialize_empty_github_repository", MagicMock(return_value=None))
     monkeypatch.setattr("lib.branch_reconciliation.reconcile_git_branch", MagicMock(return_value={"status": "up_to_date"}))
     monkeypatch.setattr("lib.branch_reconciliation.reconcile_mediated_branch", MagicMock(return_value={"status": "up_to_date", "head_revision": "a" * 40}))
     # Real durable-receipt behavior is covered in test_invocation_completion.py.
@@ -351,7 +352,9 @@ class TestStagePersonasAndSkills:
 
 
 class TestEntrypointMain:
-    @pytest.mark.parametrize("start_refused", [False, True])
+    @pytest.mark.parametrize("start_refused,initialization_outcome", [
+        (False, "existing"), (True, "existing"), (False, "new"), (True, "new"), (False, "denied"),
+    ])
     @patch("entrypoint.run_cmd")
     @patch("entrypoint.mint_installation_token")
     @patch("entrypoint.VaultClient")
@@ -369,6 +372,7 @@ class TestEntrypointMain:
         monkeypatch,
         tmp_path,
         start_refused,
+        initialization_outcome,
     ):
         """Test the full 12-step sequence with a successful agent run."""
         from entrypoint import main
@@ -394,7 +398,15 @@ class TestEntrypointMain:
         mock_mint.return_value = "ghs_test_token"
 
         # Mock run_cmd for git clone, git config, label removal, comments
-        mock_run_cmd.return_value = MagicMock(stdout="", stderr="", returncode=0)
+        initialize = MagicMock(return_value="trunk" if initialization_outcome == "new" else None)
+        if initialization_outcome == "denied":
+            initialize.side_effect = RuntimeError("GitHub default-branch read failed (HTTP 403)")
+        monkeypatch.setattr("lib.repository_initialization.initialize_empty_github_repository", initialize)
+        def git_command(command, **kwargs):
+            if command[:2] in (["git", "commit"], ["git", "push"], ["git", "checkout"]):
+                assert initialize.called  # initialization precedes every work-branch write
+            return MagicMock(stdout="", stderr="", returncode=0)
+        mock_run_cmd.side_effect = git_command
 
         # Mock agent execution (subprocess.run for node)
         mock_subprocess_run.side_effect = _subprocess_side_effect_fresh_branch
@@ -416,11 +428,25 @@ class TestEntrypointMain:
             entrypoint._delete_message.assert_not_called()
             return
 
+        if initialization_outcome == "denied":
+            failed = MagicMock()
+            monkeypatch.setattr(entrypoint, "_fail_bootstrap_status", failed)
+            with pytest.raises(RuntimeError, match="HTTP 403"):
+                main()
+            failed.assert_called_once_with("msg-abc-123", SAMPLE_ENVELOPE["arrived_at"],
+                                           "repository base initialization failed: GitHub default-branch read failed (HTTP 403)")
+            assert not any(call.args[0][:2] in (["git", "commit"], ["git", "push"], ["git", "checkout"])
+                           for call in mock_run_cmd.call_args_list)
+            assert not any(call.args[0][0] in {"node", "claude", "codex"} for call in mock_subprocess_run.call_args_list)
+            return
+
         assert main() == 0
 
         # Vault was called for github-app creds
         from lib import branch_reconciliation
-        branch_reconciliation.reconcile_git_branch.assert_called_once_with(work_dir)
+        branch_reconciliation.reconcile_git_branch.assert_called_once_with(
+            work_dir, **({"base_branch": "trunk"} if initialization_outcome == "new" else {}),
+        )
         branch_reconciliation.reconcile_mediated_branch.assert_not_called()
         mock_vault.get_secret.assert_called_with("tenants/acme-corp/github-app")
         # Token was minted

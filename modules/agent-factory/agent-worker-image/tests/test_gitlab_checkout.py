@@ -114,3 +114,45 @@ def test_aidlc_resumes_same_branch_across_human_approval_invocations(tmp_path, m
     for message_id in ('first', 'human-approval'):
         prepare(session, {**envelope, 'message_id': message_id}, tmp_path / 'repo', tmp_path)
     assert commands.count(['git', 'checkout', '-b', 'agent/aidlc-issue-7', 'origin/agent/aidlc-issue-7']) == 2
+
+
+@pytest.mark.parametrize("initialized", [True, False])
+@pytest.mark.parametrize("persona", ["aidlc", "agent-codex-developer"])
+def test_gitlab_uses_native_initialized_base_without_publishing_default_or_work_refs(tmp_path, monkeypatch, initialized, persona):
+    """Native provisioning seeds README; the Developer bot never repairs defaults."""
+    import subprocess
+
+    real_run = subprocess.run
+    remote, seed, workspace = (tmp_path / name for name in ("remote.git", "seed", "workspace"))
+    def git(root, *args):
+        return subprocess.check_output(["git", "-C", str(root), *args], text=True, stderr=subprocess.PIPE).strip()
+    real_run(["git", "init", "--bare", "--initial-branch=trunk", str(remote)], check=True, capture_output=True)
+    real_run(["git", "clone", str(remote), str(seed)], check=True, capture_output=True)
+    if initialized:
+        git(seed, "config", "user.name", "Test")
+        git(seed, "config", "user.email", "test@example.invalid")
+        (seed / "README.md").write_text("Native Product repository\n")
+        git(seed, "add", ".")
+        git(seed, "commit", "-m", "Initialize native Product repository")
+        git(seed, "push", "origin", "trunk")
+    before = git(remote, "for-each-ref", "--format=%(refname) %(objectname)")
+    def local_clone(command, **kwargs):
+        if command[:2] == ["git", "clone"]:
+            assert command[-2] == "https://gitlab.example/group/product.git"
+            command = ["git", "clone", "--", str(remote), "."]
+        return real_run(command, **kwargs)
+    monkeypatch.setattr(subprocess, "run", local_clone)
+    envelope = {"product_id": "product", "project_id": "project", "persona": persona,
+                "message_id": "first-run", "source_ref": {"repo": "group/product", "issue": 7}}
+    session = {"instance": "https://gitlab.example", "repository": "group/product", "issue": 7,
+               "product_id": "product", "adp_project_id": "project", "project_id": 1,
+               "token": "fixture", "default_branch": "trunk", "persona": persona}
+    if initialized:
+        env = prepare(session, envelope, workspace, tmp_path)
+        assert env["ADP_GITLAB_DEFAULT_BRANCH"] == "trunk"
+        assert git(workspace, "branch", "--show-current").startswith("agent/")
+        assert (workspace / "README.md").read_text() == "Native Product repository\n"
+    else:
+        with pytest.raises(RuntimeError, match="checkout operation checkout failed"):
+            prepare(session, envelope, workspace, tmp_path)
+    assert git(remote, "for-each-ref", "--format=%(refname) %(objectname)") == before

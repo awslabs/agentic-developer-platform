@@ -2828,6 +2828,18 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         if is_codex_pr_review
         else ("default-branch" if is_codex_review else f"agent/issue-{issue}")
     )
+    initialized_base = None
+    if reconcile_story and not _mediated_run:
+        from lib.repository_initialization import initialize_empty_github_repository
+
+        try:
+            initialized_base = initialize_empty_github_repository(
+                WORK_DIR, repository=repo, token=token, work_branch=branch_name,
+            )
+        except Exception as exc:
+            _fail_bootstrap_status(message_id, arrived_at, f"repository base initialization failed: {exc}")
+            bootstrap_log.close()
+            raise
     bootstrap_log.step_start(7, "wip_branch", branch=branch_name)
     # Attach checks to the work branch. Existing substantive work and open PR
     # heads are adopted without a cosmetic commit. Only proven empty/transcript
@@ -3047,7 +3059,11 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         # Shared by Claude and every branch-writing Codex persona. Never run the
         # model after an unknown fetch/merge failure on an outdated base.
         try:
-            reconciliation = reconcile_git_branch(WORK_DIR)
+            # The provider-confirmed initial base is already verified even when
+            # GitHub's remote HEAD advertisement has not caught up with its first push.
+            reconciliation = reconcile_git_branch(
+                WORK_DIR, **({"base_branch": initialized_base} if initialized_base else {}),
+            )
         except Exception as exc:
             _fail_bootstrap_status(message_id, arrived_at, f"story base reconciliation failed: {exc}")
             bootstrap_log.close()
