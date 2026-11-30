@@ -24,6 +24,33 @@ from tests.products.test_i08_api import mutation
 pytest_plugins = ("tests.products.test_i01",)
 
 
+async def test_scheduled_release_cannot_bypass_the_central_closed_intake(monkeypatch):
+    from fastapi import HTTPException
+
+    from src.agentauth.task_admission import TaskAdmission
+
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "false")
+    monkeypatch.setenv("ADP_TASK_API_HUMAN_ENABLED", "true")
+    repository = SimpleNamespace(accept=Mock())
+    policies = SimpleNamespace(get=Mock())
+    budget = SimpleNamespace(reserve_admission=AsyncMock())
+    admission = TaskAdmission(repository, policies=policies, budget=budget, model_resolver=AsyncMock())
+    caller = Caller(principal_id="human:owner", tenant_id="tenant", scopes=frozenset({"adp-tasks/submit"}))
+    product = SimpleNamespace(id="product", tenant_id="tenant", owner_user_id="owner", revision=1, archived_at=None)
+    project = SimpleNamespace(id="project", archived_at=None)
+    db = SimpleNamespace(scalar=AsyncMock(return_value=None), add=Mock(), commit=AsyncMock())
+    monkeypatch.setattr(release_task, "require_current_owner", AsyncMock())
+    monkeypatch.setattr(release_task, "release_request", AsyncMock(return_value={"persona": "agent-task-gpt-developer"}))
+    with pytest.raises(HTTPException) as refused:
+        await release_task.submit_release(db, product, project, caller, revision=1, key="scheduled-occurrence", admission=admission, scheduled=True)
+    assert refused.value.status_code == 503 and refused.value.detail == {"code": "prerequisite_unavailable"}
+    repository.accept.assert_not_called()
+    policies.get.assert_not_called()
+    budget.reserve_admission.assert_not_awaited()
+    db.add.assert_not_called()
+    db.commit.assert_not_awaited()
+
+
 @pytest.fixture
 def authorized_target(db_session, monkeypatch):
     async def configure(product, project):

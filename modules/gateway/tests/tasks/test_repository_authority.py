@@ -104,6 +104,7 @@ async def test_foreign_installation_never_mints_credentials(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_coding_exact_replay_does_not_reverify_artifact_or_repository(monkeypatch):
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "true")
     from unittest.mock import Mock
 
     from src.agentauth.task_admission import TaskAdmission

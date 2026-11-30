@@ -22,6 +22,7 @@ from src.tasks.read_store import TaskRecord
 
 TASK = "tsk_" + str(uuid.uuid4())
 REAL_CALLER_FOR = chat.caller_for
+REAL_PERSONAS = chat.personas
 
 
 @pytest.fixture
@@ -145,6 +146,59 @@ def test_clarification_requires_exact_question_and_reuses_task_commands(setup, m
     assert result.json()["task_id"] == TASK
     assert s.admission.admit.call_count == 1
     assert commands.admit.call_args.kwargs["payload"]["reply_to"] == question
+
+
+def test_closed_intake_allows_retained_chat_reads_and_exact_clarification_only(setup, monkeypatch):
+    s = setup
+    sid = s.client.post("/chat/sessions", json=body()).json()["session_id"]
+    question = str(uuid.uuid4())
+    chat.task_record.return_value = replace(s.record, status="waiting_for_input", input_request={"input_request_id": question})
+    monkeypatch.setattr(chat, "caller_for", REAL_CALLER_FOR)
+    monkeypatch.setattr(chat, "personas", REAL_PERSONAS)
+    monkeypatch.setattr(chat.authz, "authenticate", lambda request: (s.user, frozenset()))
+    resolve = AsyncMock(return_value=s.caller)
+    monkeypatch.setattr(chat.authz, "resolve_caller", resolve)
+    s.admission.policies.get.return_value = {"status": "active", "allowed_personas": [chat.PERSONA]}
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "false")
+    observed = s.client.get(f"/chat/sessions/{sid}")
+    assert observed.status_code == 200 and observed.json()["task_id"] == TASK
+    assert observed.json()["task"]["status"] == "waiting_for_input"
+    commands = Mock()
+    commands.admit.return_value = {"status": "accepted", "command_id": str(uuid.uuid4())}
+    monkeypatch.setattr(chat, "get_store", lambda: SimpleNamespace(repository=object()))
+    monkeypatch.setattr(chat, "TaskCommands", lambda _: commands)
+    assert s.client.post(f"/chat/sessions/{sid}/turns", json=body(request_id="wrong", reply_to=str(uuid.uuid4()))).status_code == 409
+    reply = s.client.post(f"/chat/sessions/{sid}/turns", json=body(request_id="reply", reply_to=question))
+    assert reply.status_code == 202 and reply.json()["task_id"] == TASK
+    assert commands.admit.call_args.kwargs == {
+        "task_id": TASK,
+        "command_id": commands.admit.call_args.kwargs["command_id"],
+        "kind": "input",
+        "payload": {"text": body()["message"], "reply_to": question},
+        "principal": s.caller.principal_id,
+        "tenant": s.caller.tenant_id,
+        "expires_at": s.user.expires_at,
+    }
+    commands.admit.assert_called_once()
+    before = copy.deepcopy(s.table.get_item(Key={"session_id": sid})["Item"])
+    assert s.client.post("/chat/sessions", json=body(request_id="another-session")).status_code == 503
+    chat.task_record.return_value = replace(s.record, status="completed")
+    assert s.client.post(f"/chat/sessions/{sid}/turns", json=body(request_id="new-turn")).status_code == 503
+    assert s.table.get_item(Key={"session_id": sid})["Item"] == before
+    assert s.table.scan()["Count"] == 1 and s.admission.admit.call_count == 1
+    resolve.side_effect = errors.disallowed_scope("revoked")
+    assert s.client.get(f"/chat/sessions/{sid}").status_code == 403
+
+
+@pytest.mark.parametrize("flag", ["ADP_TASK_API_HUMAN_ENABLED", "ADP_TASK_API_READ_ENABLED"])
+def test_retained_chat_does_not_bypass_human_or_read_hold(setup, monkeypatch, flag):
+    sid = setup.client.post("/chat/sessions", json=body()).json()["session_id"]
+    monkeypatch.setattr(chat, "caller_for", REAL_CALLER_FOR)
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "false")
+    monkeypatch.setenv(flag, "false")
+    assert setup.client.get(f"/chat/sessions/{sid}").status_code == 503
+    assert setup.client.post(f"/chat/sessions/{sid}/turns", json=body(request_id="reply")).status_code == 503
+    assert setup.admission.admit.call_count == 1
 
 
 def test_dynamo_cas_prevents_stale_session_replacement(setup):

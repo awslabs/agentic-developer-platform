@@ -237,6 +237,7 @@ def test_historical_and_native_setup_requests_keep_their_own_scoped_tools():
 
 @pytest.mark.asyncio
 async def test_admission_freezes_before_reservation_and_replay_ignores_changed_catalogue(client, store, frozen, monkeypatch):
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "true")
     from src.agentauth.task_admission import TaskAdmission, TaskAdmissionError
 
     arguments, _, file = frozen

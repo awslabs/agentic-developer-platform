@@ -11,10 +11,11 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 from datetime import UTC, datetime
 
 READY = 'internal_human_tasks_admission_ready'
-FLAGS = ('ADP_TASK_API_ADMISSION_ENABLED', 'ADP_TASK_API_HUMAN_ENABLED')
+FLAGS = ('ADP_TASK_API_ADMISSION_ENABLED',)
 CONFIG = 'kubernetes_config_map.worker_gateway[0]'
 ROLLOUT = 'terraform_data.worker_gateway_rollout[0]'
 UNCERTAIN = {'admitting', 'ready', 'failed_admission_uncertain'}
@@ -70,7 +71,7 @@ def triggers(value):
 
 
 def validate_plan(plan, *, original, live_data, rollout_sha):
-    """Reject every mutation except two intake values and their restart carrier."""
+    """Close new intake while preserving accepted Tasks' human authorization."""
     require(not plan.get('errored') and not plan.get('deferred_changes'), 'Incomplete admission-close plan')
     config = owned(original, 'kubernetes_config_map', 'worker_gateway')
     carrier = owned(original, 'terraform_data', 'worker_gateway_rollout')
@@ -98,7 +99,7 @@ def validate_plan(plan, *, original, live_data, rollout_sha):
             require(before.get('data') == live_data and after.get('data') == expected
                     and stable_metadata(before['metadata']) == stable_metadata(config['metadata'])
                     and stable_metadata(after['metadata']) == stable_metadata(before['metadata']),
-                    'Admission-close ConfigMap differs beyond the two intake flags')
+                    'Admission-close ConfigMap differs beyond the intake flag')
             for key in set(before) | set(after):
                 if key not in {'data', 'metadata'}:
                     require(before.get(key) == after.get(key), 'Admission close changes another ConfigMap field')
@@ -157,6 +158,39 @@ def retained_worker_image(record, configured, baseline):
     return matches[0]
 
 
+def verify_pod_owner(owner, pod, deployment_uid, replicasets):
+    refs = [item for item in pod['metadata'].get('ownerReferences', []) if item.get('controller')]
+    require(len(refs) == 1 and refs[0].get('kind') == 'ReplicaSet', 'Gateway pod has no unique ReplicaSet owner')
+    reference = refs[0]
+    if reference['uid'] not in replicasets:
+        replicasets[reference['uid']] = owner.kube('get', 'replicaset', reference['name'], '-n', 'adp-gateway')
+    replicaset = replicasets[reference['uid']]
+    parents = [item for item in replicaset['metadata'].get('ownerReferences', []) if item.get('controller')]
+    require(replicaset['metadata']['uid'] == reference['uid'] and len(parents) == 1
+            and parents[0].get('kind') == 'Deployment' and parents[0].get('uid') == deployment_uid,
+            'Gateway pod is not owned by the retained Deployment')
+
+
+def wait_terminating(owner, baseline):
+    """Old terminating pods can still finish admission requests; never delete them."""
+    deadline = time.monotonic() + 300
+    while True:
+        deployment = owner.kube('get', 'deployment', 'bedrockgateway', '-n', 'adp-gateway')
+        require(deployment['metadata']['uid'] == baseline['gateway_uid']
+                and deployment_spec(deployment) == baseline['gateway_spec'],
+                'Gateway identity changed while waiting for old admission requests')
+        selector = ','.join(key + '=' + value for key, value in sorted(deployment['spec']['selector']['matchLabels'].items()))
+        pods = owner.kube('get', 'pods', '-n', 'adp-gateway', '-l', selector)['items']
+        terminating = [pod for pod in pods if pod['metadata'].get('deletionTimestamp')]
+        if not terminating:
+            return
+        replicasets = {}
+        for pod in terminating:
+            verify_pod_owner(owner, pod, baseline['gateway_uid'], replicasets)
+        require(time.monotonic() < deadline, 'Old gateway admission replicas did not terminate; consumers retained')
+        time.sleep(5)
+
+
 def runtime(owner, record, keys):
     """Read public workload/configuration facts and selected non-secret env keys."""
     job = owner.workers.scaledjob()
@@ -173,22 +207,13 @@ def runtime(owner, record, keys):
         containers[0]['image']), 'Gateway image must remain immutable in the target account')
     selector = ','.join(key + '=' + value for key, value in sorted(deployment['spec']['selector']['matchLabels'].items()))
     pods = owner.kube('get', 'pods', '-n', 'adp-gateway', '-l', selector)['items']
-    pods = [pod for pod in pods if not pod['metadata'].get('deletionTimestamp')]
+    require(not any(pod['metadata'].get('deletionTimestamp') for pod in pods), 'Gateway still has terminating admission replicas')
     require(len(pods) == count, 'Gateway still has mixed rollout replicas')
     values = []
     code = "import json,os;print(json.dumps({k:os.environ.get(k,'false') if k in %r else os.environ.get(k) for k in %r}))" % (FLAGS, sorted(keys))
     replicasets = {}
     for pod in pods:
-        refs = [item for item in pod['metadata'].get('ownerReferences', []) if item.get('controller')]
-        require(len(refs) == 1 and refs[0].get('kind') == 'ReplicaSet', 'Gateway pod has no unique ReplicaSet owner')
-        reference = refs[0]
-        if reference['uid'] not in replicasets:
-            replicasets[reference['uid']] = owner.kube('get', 'replicaset', reference['name'], '-n', 'adp-gateway')
-        replicaset = replicasets[reference['uid']]
-        parents = [item for item in replicaset['metadata'].get('ownerReferences', []) if item.get('controller')]
-        require(replicaset['metadata']['uid'] == reference['uid'] and len(parents) == 1
-                and parents[0].get('kind') == 'Deployment' and parents[0].get('uid') == deployment['metadata']['uid'],
-                'Gateway pod is not owned by the retained Deployment')
+        verify_pod_owner(owner, pod, deployment['metadata']['uid'], replicasets)
         states = [item for item in pod['status'].get('containerStatuses', []) if item['name'] == 'bedrockgateway']
         require(len(states) == 1 and states[0].get('ready') and states[0].get('imageID', '').endswith(containers[0]['image'].split('@')[1]),
                 'Gateway pod does not serve the retained image')
@@ -307,6 +332,7 @@ def close(owner, directory, record, webhook, gateway):
             owner.save(directory, record)
             require(digest(plan) == plan_hash, 'Admission-close saved plan changed')
             command(['apply', '-input=false', '-lock-timeout=30s', str(plan)], 'apply')
+        wait_terminating(owner, baseline)
         updated = owner.snapshot(directory, record)
         require(owner.snapshot(directory, record, 'gateway') == gateway, 'Unrelated gateway backend changed during admission close')
         actual = owned(updated, 'kubernetes_config_map', 'worker_gateway')

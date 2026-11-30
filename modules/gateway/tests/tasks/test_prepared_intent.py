@@ -92,7 +92,8 @@ def test_guard_wins_after_acceptance_has_prepared_transaction(store, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_admission_replay_of_superseded_key_is_409_before_model_or_budget(store):
+async def test_admission_replay_of_superseded_key_is_409_before_model_or_budget(store, monkeypatch):
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "true")
     from types import SimpleNamespace
 
     request = _request()

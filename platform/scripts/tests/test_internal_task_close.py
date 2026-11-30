@@ -19,7 +19,8 @@ WORKER = '123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-agent-runtime@sha256:
 
 def fixture(opened=True):
     data = {name: str(opened).lower() for name in close.FLAGS}
-    data.update(ADP_TASK_API_WORKER_ENABLED='true', ADP_TASK_API_RECOVERY_ENABLED='true', AGENT_WORKER_IMAGE_DIGESTS='sha256:' + 'b' * 64)
+    data.update(ADP_TASK_API_HUMAN_ENABLED='true', ADP_TASK_API_WORKER_ENABLED='true',
+                ADP_TASK_API_RECOVERY_ENABLED='true', AGENT_WORKER_IMAGE_DIGESTS='sha256:' + 'b' * 64)
     config = {'id': 'adp-gateway/adp-worker-authority-config', 'data': data, 'binary_data': {}, 'immutable': False,
               'metadata': [{'name': 'adp-worker-authority-config', 'namespace': 'adp-gateway', 'uid': 'config-uid',
                             'labels': {}, 'annotations': {}, 'generation': 0, 'resource_version': '1'}]}
@@ -56,7 +57,7 @@ def test_only_intake_and_create_only_restart_carrier_are_admitted():
         {'address': close.CONFIG, 'actions': ['update']}, {'address': close.ROLLOUT, 'actions': ['delete', 'create']}]
 
 
-@pytest.mark.parametrize('mutation', ['iam', 'consumer', 'metadata', 'worker_flag', 'marker', 'delete', 'unknown', 'import', 'move', 'identity', 'open', 'deferred'])
+@pytest.mark.parametrize('mutation', ['iam', 'consumer', 'metadata', 'worker_flag', 'human_flag', 'marker', 'delete', 'unknown', 'import', 'move', 'identity', 'open', 'deferred'])
 def test_rejects_unrelated_mutations_and_unknown_admission(mutation):
     original, plan, data = fixture()
     config, carrier = plan['resource_changes'][:2]
@@ -67,6 +68,8 @@ def test_rejects_unrelated_mutations_and_unknown_admission(mutation):
         config['change']['after']['metadata'][0]['labels'] = {'new': 'label'}
     elif mutation == 'worker_flag':
         config['change']['after']['data']['ADP_TASK_API_WORKER_ENABLED'] = 'false'
+    elif mutation == 'human_flag':
+        config['change']['after']['data']['ADP_TASK_API_HUMAN_ENABLED'] = 'false'
     elif mutation == 'marker':
         carrier['change']['after']['triggers_replace']['marker_version'] = 'replaced-signing-key'
     elif mutation == 'delete':
@@ -110,6 +113,7 @@ def execution(tmp_path, monkeypatch):
                             snapshot=lambda directory, record, module='webhook-ingress': copy.deepcopy(gateway if module == 'gateway' else current),
                             kube=Mock(return_value={'metadata': {'uid': 'config-uid'}, 'data': data}))
     monkeypatch.setattr(close, 'source_fence', lambda *args: {'rollout': SHA, 'config': SHA, 'helper': SHA})
+    monkeypatch.setattr(close, 'wait_terminating', lambda *args: None)
     def runtime(*args):
         value = copy.deepcopy(control['runtime'])
         if control['applied']:
@@ -154,6 +158,7 @@ def test_open_intake_closes_through_fresh_original_owner_plan(execution, tmp_pat
     assert inputs[close.READY] is False
     assert inputs['agent_image'] == WORKER
     assert inputs['environment'] == record['environment'] and inputs['aws_region'] == record['region']
+    assert close.owned(control['current'], 'kubernetes_config_map', 'worker_gateway')['data']['ADP_TASK_API_HUMAN_ENABLED'] == 'true'
 
 
 @pytest.mark.parametrize('invalid', ['mutable', 'foreign', 'unbound', 'ambiguous'])
@@ -320,3 +325,46 @@ def test_runtime_checks_every_pod_belongs_to_the_retained_deployment(foreign_own
     else:
         result = close.runtime(owner, record, close.FLAGS)
         assert result['admission'] == [dict.fromkeys(close.FLAGS, 'false')]
+
+
+@pytest.mark.parametrize('outcome', ['removed', 'timeout', 'foreign'])
+def test_terminating_admission_pods_must_finish_under_the_original_owner(monkeypatch, outcome):
+    deployment = {'metadata': {'uid': 'deployment-uid'}, 'spec': {'selector': {'matchLabels': {'app': 'gateway'}}}}
+    baseline = {'gateway_uid': 'deployment-uid', 'gateway_spec': deployment['spec']}
+    pod = {'metadata': {'deletionTimestamp': '2026-01-01T00:00:00Z', 'ownerReferences': [
+        {'controller': True, 'kind': 'ReplicaSet', 'name': 'gateway-old', 'uid': 'old-rs'}]}}
+    replicaset = {'metadata': {'uid': 'old-rs', 'ownerReferences': [
+        {'controller': True, 'kind': 'Deployment', 'uid': 'foreign' if outcome == 'foreign' else 'deployment-uid'}]}}
+    events = []
+    def kube(*args):
+        events.append(args)
+        assert args[0] == 'get'
+        if args[1] == 'deployment':
+            return deployment
+        if args[1] == 'replicaset':
+            return replicaset
+        return {'items': [pod] if outcome != 'removed' or sum(event[1] == 'pods' for event in events) == 1 else []}
+    clock = iter([0, 0, 301])
+    monkeypatch.setattr(close.time, 'monotonic', lambda: next(clock))
+    sleep = Mock()
+    monkeypatch.setattr(close.time, 'sleep', sleep)
+    owner = SimpleNamespace(kube=kube)
+    if outcome == 'removed':
+        close.wait_terminating(owner, baseline)
+        sleep.assert_called_once_with(5)
+    else:
+        with pytest.raises(ValueError, match='did not terminate' if outcome == 'timeout' else 'not owned'):
+            close.wait_terminating(owner, baseline)
+    assert all(event[0] == 'get' for event in events)
+
+
+def test_termination_failure_never_claims_admission_closed(execution, tmp_path, monkeypatch):
+    owner, record, original, gateway, control = execution
+    def pending(*args):
+        raise ValueError('Old gateway admission replicas did not terminate')
+    monkeypatch.setattr(close, 'wait_terminating', pending)
+    with pytest.raises(ValueError, match='did not terminate'):
+        close.close(owner, tmp_path, record, original, gateway)
+    assert control['applied']
+    assert record['human_tasks']['phase'] == 'failed_admission_uncertain'
+    assert record['human_tasks']['admission_close']['status'] == 'failed'

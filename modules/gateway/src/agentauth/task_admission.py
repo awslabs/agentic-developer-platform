@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -50,6 +51,11 @@ class TaskAdmission:
 
     async def admit(self, *, caller, submit, idempotency_key, db, limit_overrides=None):
         caller.require("adp-tasks/submit")
+        # Internal schedules call this service directly, without the HTTP
+        # ingress guard. Closing new intake must cover every admission path
+        # while leaving existing Tasks' human authority and recovery intact.
+        if os.environ.get("ADP_TASK_API_ADMISSION_ENABLED", "false").lower() != "true":
+            raise TaskAdmissionError("prerequisite_unavailable", 503)
         policy = await run_in_threadpool(self.policies.get, tenant_id=caller.tenant_id, canonical_principal_id=caller.principal_id)
         if not policy or policy["status"] != "active" or "submit" not in policy["task_scopes"]:
             raise TaskAdmissionError("disallowed_scope", 403)

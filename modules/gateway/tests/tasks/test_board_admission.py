@@ -21,6 +21,7 @@ from tests.tasks.test_store import NOW, _request
 
 
 def setup_admission(store, adapter, monkeypatch, *, turn_limit=20, board_content=None):
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "true")
     persona = "agent-task-gpt-architect"
     store._client.delete_item(TableName=store.authority_table_name, Key={"pk": {"S": "TENANT#tenant-a"}, "sk": {"S": "TASK_POLICY#svc-principal-1"}})
     policies = TaskServicePolicyStore(table_name=store.authority_table_name, client=store._client, clock=lambda: NOW)
