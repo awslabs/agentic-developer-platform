@@ -16,8 +16,8 @@ while [[ $# -gt 0 ]]; do
       unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
       unset AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_SESSION_NAME
       shift 2 ;;
-    --superplane-quiesce|--superplane-infrastructure|--superplane-workspace-prepare|--superplane-workspace-apply|--superplane-storage|--evaluator-fixtures)
-      [ -z "$APP_OPERATION" ] || { echo "Choose one Superplane teardown operation" >&2; exit 2; }
+    --superplane-quiesce|--superplane-infrastructure|--superplane-workspace-prepare|--superplane-workspace-apply|--superplane-storage|--evaluator-fixtures|--smart-endpoint)
+      [ -z "$APP_OPERATION" ] || { echo "Choose one app-owned teardown operation" >&2; exit 2; }
       APP_OPERATION="$1"
       case "$1" in
         --superplane-quiesce) ENTRYPOINT="$SCRIPT_DIR/../../modules/domain-apps/superplane/scripts/quiesce_for_teardown.py" ;;
@@ -26,6 +26,7 @@ while [[ $# -gt 0 ]]; do
         --superplane-workspace-apply) ENTRYPOINT="$SCRIPT_DIR/../../modules/domain-apps/superplane/infra/workspaces/scripts/apply_workspace_plan.py" ;;
         --superplane-storage) ENTRYPOINT="$SCRIPT_DIR/../../modules/domain-apps/superplane/scripts/teardown_storage.py" ;;
         --evaluator-fixtures) ENTRYPOINT="$SCRIPT_DIR/teardown_evaluator_fixtures.py" ;;
+        --smart-endpoint) ENTRYPOINT="$SCRIPT_DIR/../../modules/smart-gateway/endpoint/scripts/teardown.py" ;;
       esac
       shift ;;
     --help|-h) SHOW_HELP=true; ARGS+=("$1"); shift ;;
@@ -41,6 +42,7 @@ if [[ "$SHOW_HELP" == true ]]; then
   echo "Launcher option: --aws-profile PROFILE (same as deploy.sh; overrides inherited credentials)"
   echo "App-owned cleanup: --superplane-quiesce, --superplane-infrastructure, --superplane-workspace-prepare, --superplane-workspace-apply (add --help for selected operation)"
   echo "Retained storage/fixture cleanup: --superplane-storage, --evaluator-fixtures (add --help)"
+  echo "Smart Endpoint cleanup: --smart-endpoint (add --help)"
   exec python3 "$ENTRYPOINT" ${ARGS[@]+"${ARGS[@]}"}
 fi
 source "$SCRIPT_DIR/load-deploy-config.sh"

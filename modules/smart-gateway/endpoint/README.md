@@ -8,4 +8,37 @@ The same build step runs `patch_fp16_autocast.py` against the installed `von` pa
 
 The push-to-main `Smart Endpoint Deploy` job applies Terraform using its own persistent state, builds both images in CodeBuild, resolves their ECR digests, and applies the namespaced manifests. It reads the existing platform's private network settings and creates an IAM role that only the reconciler service account can assume to connect as the existing gateway database user; it does not create a validation service. The worker runs in `adp-gateway` to reuse gateway database configuration, with a named `von`-only Role in `smart-gateway`. That Role also grants read-only access to the `von` Deployment because the readiness poll uses the Kubernetes Deployment API, not just the scale API. Deployment requires the configured gateway deployment role and the existing cluster, state bucket, and gateway configuration. Merging code does not prove a live enable/disable cycle; that is verified by the separate end-to-end node.
 
+## Retirement before a platform reset
+
+Smart Endpoint has a separate Terraform owner. Disable the endpoint through its
+normal control and wait for its GPU nodes and NodeClaims to disappear before
+retirement. Hold deployment/build dispatch through the operation. Use the original
+private Terraform inputs and a kubeconfig for the state-owned management cluster;
+the operator needs the deployment tools plus Python `PyYAML`.
+
+```bash
+platform/scripts/undeploy.sh --aws-profile customer --smart-endpoint \
+  --account 000000000220 --region us-east-1 --environment dev \
+  --variables /private/smart-endpoint.tfvars.json \
+  --kubeconfig /private/target.kubeconfig --output-dir /private/smart-endpoint-retirement
+```
+
+This prepares a private delete-only plan using the original
+`<environment>/modules/smart-gateway-endpoint/terraform.tfstate` backend. Review
+the plan, source/input hashes, exact runtime UIDs and retained gateway snapshot.
+Rerun the same command with `--apply` for the approved operation. The helper
+deletes the reconciler before von, binds every runtime delete to its current UID
+and resourceVersion, retires the known namespace objects, and empties only the
+repositories selected by the reviewed Terraform plan. It then applies that plan
+and verifies the original state is empty and the gateway configuration survived.
+Run normal gateway health checks afterward.
+
+Unknown namespace content, image/role consumers, other clusters, active builds,
+GPU capacity, changed source/identities or non-delete Terraform actions stop the
+operation. Node finalizers and the shared gateway namespace are preserved. Core
+teardown refuses to remove the gateway or EKS while this owner still has resources.
+Keep the private proposal and original state after interruption: if Terraform
+changed the state serial, prepare a fresh proposal before retrying. No state
+discard, replacement backend or resource import is part of retirement.
+
 PR checks validate Terraform and manifest syntax and run mocked operation-store and Kubernetes tests. The dependency-resolution test needs package-index access but does not download CUDA wheels or model weights. Neither PR check applies infrastructure or builds the GPU image.
