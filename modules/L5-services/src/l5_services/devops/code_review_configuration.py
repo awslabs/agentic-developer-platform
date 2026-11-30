@@ -18,6 +18,7 @@ class CodeReviewSettings(BaseModel):
     automatic_review: Literal[False] = False
     verification_testing: bool
     review_depth: Literal["static-analysis", "verification-testing"]
+    change_number: int | None = Field(default=None, ge=1, le=2147483647)
 
 
 def validate_settings(settings):

@@ -75,9 +75,10 @@ async def inspect_change(backend, product_id, project_id, binding_id, body):
                 "code_review_candidate_not_selected",
                 "Select this open merge request's candidate commit in the Product repository, then refresh setup.",
             )
+        base = await read("repository/commits/" + diff["base_sha"])
         target = await read("repository/branches/" + quote(mr["target_branch"], safe=""))
         target_revision = (target.get("commit") or {}).get("id")
-        if not re.fullmatch(r"[a-f0-9]{40}", str(target_revision)):
+        if base.get("id") != diff["base_sha"] or not re.fullmatch(r"[a-f0-9]{40}", str(target_revision)):
             raise unavailable("code_review_target_unverified", "The target branch could not be verified.")
         policy = await read("repository/files/.aws-code-review.yaml", params={"ref": target_revision})
         if policy.get("file_path") != ".aws-code-review.yaml" or policy.get("commit_id") != target_revision:
@@ -87,6 +88,13 @@ async def inspect_change(backend, product_id, project_id, binding_id, body):
             depth = effective_depth(raw, target_branch=mr["target_branch"])
         except ValueError as error:
             raise unavailable(str(error), "Set a supported review depth in the target branch's .aws-code-review.yaml.") from None
+        after = await read(f"merge_requests/{body.change_number}")
+        after_target = await read("repository/branches/" + quote(mr["target_branch"], safe=""))
+        if any(
+            after.get(key) != mr.get(key)
+            for key in ("iid", "sha", "state", "diff_refs", "source_project_id", "target_project_id", "target_branch", "source_branch", "web_url")
+        ) or ((after_target.get("commit") or {}).get("id") != target_revision):
+            raise unavailable("code_review_change_changed", "The merge request or target branch changed during verification. Check it again.")
         return {
             "repository_ref": reference,
             "base_revision": diff["base_sha"],

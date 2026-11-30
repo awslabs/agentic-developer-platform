@@ -26,6 +26,26 @@ def _denied(code, message):
     return HTTPException(409, detail={"code": code, "message": message})
 
 
+def only_pauses(previous, settings):
+    """Recognize exact pause edits without authorizing any other setting change."""
+    stopped = deepcopy(previous)
+    changed = False
+    saved = stopped.get("devops") or {}
+    incoming = settings.get("devops") or {}
+    if not isinstance(incoming, dict) or not isinstance(incoming.get("trigger_policies", []), list):
+        return False
+    if incoming.get("paused") is True and not saved.get("paused"):
+        saved["paused"] = True
+        changed = True
+    for before, after in zip(saved.get("trigger_policies", []), incoming.get("trigger_policies", [])):
+        if not isinstance(after, dict):
+            return False
+        if before.get("kind") == "native_event" and after.get("paused") is True and not before.get("paused"):
+            before["paused"] = True
+            changed = True
+    return changed and stopped == settings
+
+
 async def authorize_activation(backend, configuration_id, settings):
     trigger = manual_investigation_selection(settings)
     db, tenant = backend.db, backend.actor.org_id
@@ -41,15 +61,9 @@ async def authorize_activation(backend, configuration_id, settings):
     if config is None or config.service_id != "devops":
         raise HTTPException(404, detail={"code": "not_found"})
     config, previous = await _owner(backend, config.product_id, config.project_id, "devops")
-    # Stopping existing automatic sources must remain available when AWS reads
-    # fail. Only exact false/absent -> true pause changes qualify for this path.
-    paused = deepcopy(previous.settings)
-    changed = False
-    for saved, incoming in zip(paused.get("devops", {}).get("trigger_policies", []), settings.get("devops", {}).get("trigger_policies", [])):
-        if saved.get("kind") == "native_event" and incoming.get("paused") is True and not saved.get("paused"):
-            saved["paused"] = True
-            changed = True
-    if changed and paused == settings:
+    # Stopping existing work must remain available when AWS reads fail. The
+    # same exact-edit classifier also guards the configuration save boundary.
+    if only_pauses(previous.settings, settings):
         await backend.authorize_settings(settings, config.project_id, "devops", provider_readback=False)
         return
     await backend.authorize_settings(settings, config.project_id, "devops")

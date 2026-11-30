@@ -83,7 +83,7 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
     if service_id == "finops":
         return finops_configuration_options(profile, available_sources)
     tenant_id, project_id = profile["tenant_id"], profile["project_id"]
-    source_types = ({"environment"} if service_id == "devops" else
+    source_types = ({"environment", "repository_commit"} if service_id == "devops" else
                     {"repository", "repository_commit"} if service_id == "transform" else SOURCE_TYPES)
     complete = available_sources.get("coverage") == "complete" and available_sources.get("next_cursor") is None
     connections = authorized_connection_refs(available_sources, tenant_id, project_id)
@@ -148,7 +148,7 @@ def populate_settings(
     """Inherit only currently authorized Profile references; never guess a connection."""
     if service_id in {"security", "well_architected"}:
         choices = canonical_choices(choices)
-    source_types = ({"environment"} if service_id == "devops" else
+    source_types = ({"environment", "repository_commit"} if service_id == "devops" else
                     {"repository", "repository_commit"} if service_id == "transform" else SOURCE_TYPES)
     if service_id == "devops" and not any(
         choice.get("capability") == "devops" and choice.get("ownership_mode") != "not_applicable"

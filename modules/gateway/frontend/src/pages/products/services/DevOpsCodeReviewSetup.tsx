@@ -69,7 +69,8 @@ export default function DevOpsCodeReviewSetup({ productId, projectId, tenantId, 
   const checked = inspected && repository && same(inspected.repository_ref, repository) && inspected.change_number === Number(number) ? inspected : null;
   const savedForChange = Boolean(checked && saved && same(saved.repository_ref, checked.repository_ref)
     && configuration.value.settings.source_refs.some(ref => ref.record_id === repositoryId && ref.record_revision === checked.base_revision)
-    && saved.review_depth === checked.review_depth && configuration.value.settings.capabilities.includes('release_readiness'));
+    && saved.change_number === checked.change_number && saved.review_depth === checked.review_depth
+    && configuration.value.settings.capabilities.includes('release_readiness'));
   async function act(action: () => Promise<void>) {
     const generation = epoch.current; setBusy(true); setError(''); setMessage('');
     try { await action(); } catch (failure) { if (generation === epoch.current) setError(explain(failure)); }
@@ -101,12 +102,15 @@ export default function DevOpsCodeReviewSetup({ productId, projectId, tenantId, 
   async function save() {
     if (!selected || !checked || !repository || !bindingId) return;
     const generation = epoch.current;
-    const settings = configuration.value.settings, codeReview = { ...selected, repository_ref: repository, review_depth: checked.review_depth };
+    const settings = configuration.value.settings, codeReview = { ...selected, repository_ref: repository, review_depth: checked.review_depth,
+      change_number: checked.change_number };
     if (checked.review_depth === 'verification-testing' && !codeReview.verification_testing) throw new Error('Enable verification testing on the repository connection first.');
     const trigger = { trigger_id: 'code-change-review', capability: 'release_readiness', kind: 'manual', enabled: true, binding_id: bindingId, source_refs: [repository] };
+    const sources = [...settings.source_refs.filter(ref => !(ref.record_type === 'repository_commit' && ref.record_id === repository.record_id
+      && ref.source_connection_id === repository.source_connection_id)), { ...repository, record_revision: checked.base_revision }, repository];
     await saveDevOpsConfiguration(productId, projectId, { capabilities: [...new Set([...settings.capabilities, 'release_readiness' as const])],
-      source_refs: [...settings.source_refs.filter(ref => !(ref.record_type === 'repository_commit' && ref.record_id === repository.record_id
-        && ref.source_connection_id === repository.source_connection_id)), { ...repository, record_revision: checked.base_revision }, repository],
+      source_refs: sources, overrides: [...(settings.overrides || []).filter(item => item.field !== 'source_refs'),
+        { field: 'source_refs', value: sources, reason: 'Review the selected merge request with its verified base and candidate commits.' }],
       devops: { ...settings.devops, code_review: codeReview,
         trigger_policies: [...settings.devops.trigger_policies.filter(item => (item as { capability?: string }).capability !== 'release_readiness'), trigger] },
     }, configuration.etag);

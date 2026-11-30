@@ -241,6 +241,7 @@ export interface DevOpsSettings {
       repository_ref: RecordReference; provider: 'github' | 'gitlab'; registration_id: string; association_id: string;
       native_endpoint: string; automatic_review: false; verification_testing: boolean;
       review_depth: 'static-analysis' | 'verification-testing';
+      change_number?: number;
     };
     operational_review?: { mode: 'read_only'; schedule_mode: 'bounded_once' };
     retention_days: number;

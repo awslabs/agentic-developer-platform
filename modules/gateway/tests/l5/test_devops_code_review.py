@@ -197,6 +197,15 @@ async def test_mr_admission_reads_target_policy_and_rechecks_both_immutable_inpu
     assert [p for p, _ in state["calls"]].count("repository/branches/main") == 2
 
 
+async def test_admission_cannot_substitute_a_different_saved_merge_request(mr_provider):
+    selected, options, native, state = mr_provider
+    selected = selected.model_copy(update={"change_number": 3})
+    with pytest.raises(HTTPException) as error:
+        await review.read_change(object(), "product", "project", options, selected, native, "space", native_binding=object())
+    assert error.value.detail["code"] == "code_review_change_changed"
+    assert state["calls"] == []
+
+
 @pytest.mark.parametrize(
     "mutation,code",
     [

@@ -28,6 +28,8 @@ async def read_change(backend, product_id, project_id, options, selected, native
     if selected.repository_ref.model_dump() != options["repository_ref"]:
         raise unavailable("code_review_source_changed", "Save the selected candidate repository before requesting review.")
     number = options["code_review"]["change_number"]
+    if selected.change_number is not None and number != selected.change_number:
+        raise unavailable("code_review_change_changed", "Select the merge request saved in this setup.")
     expected_depth = options["code_review"]["review_depth"]
     if expected_depth != selected.review_depth:
         raise unavailable("code_review_depth_changed", "The requested review depth differs from the saved setup.")

@@ -262,6 +262,8 @@ async def test_inspect_derives_base_and_depth_from_real_selected_mr(monkeypatch)
     async def read(path, **kwargs):
         if path == "merge_requests/4":
             return mr
+        if path == "repository/commits/" + "a" * 40:
+            return {"id": "a" * 40}
         if path == "repository/branches/main":
             return {"commit": {"id": "c" * 40}}
         assert path == "repository/files/.aws-code-review.yaml" and kwargs == {"params": {"ref": "c" * 40}}

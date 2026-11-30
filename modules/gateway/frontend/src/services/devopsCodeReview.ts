@@ -4,6 +4,7 @@ import type { RecordReference } from './products';
 export interface CodeReviewSelection {
   repository_ref: RecordReference; provider: 'gitlab'; registration_id: string; association_id: string; native_endpoint: string;
   automatic_review: false; verification_testing: boolean; review_depth: 'static-analysis' | 'verification-testing';
+  change_number?: number;
 }
 export interface ReviewCredential { native_project_id: number; enabled: boolean; revision: number; status: string; repository?: string; error_code?: string | null }
 export interface CodeReviewSetupRequest {

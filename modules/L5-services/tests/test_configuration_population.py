@@ -44,6 +44,35 @@ class ConfigurationPopulationTests(unittest.TestCase):
         settings["source_refs"].clear()
         self.assertEqual(self.profile["configuration"]["basic"]["repositories"], [self.repository])
 
+    def test_devops_offers_repositories_but_inherits_only_environments(self):
+        environment = self.reference("environment", "region-example", "version-1", "connection-b")
+        self.profile["configuration"]["selected_capabilities"] = [{"capability": "devops", "ownership_mode": "integrated"}]
+        self.profile["configuration"]["advanced"] = {"environments": [environment]}
+        self.sources["items"][1]["resources"].append(environment)
+        choices = {"service_id": "devops", "devops": {"space_mode": "create"}, "capabilities": ["investigation"], "enabled": False}
+
+        options = configuration_options(self.profile, self.sources, "devops")
+        self.assertEqual(options["sources"], [self.repository, environment])
+        self.assertIn("release_readiness", options["capabilities"])
+        settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, choices, "devops")
+        self.assertEqual(settings["source_refs"], [environment])
+        self.assertIn("source_refs", inherited)
+
+        selected = [environment, self.repository]
+        explicit = {**choices, "source_refs": selected,
+                    "overrides": [{"field": "source_refs", "value": selected, "reason": "Select the candidate repository"}]}
+        settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, explicit, "devops")
+        self.assertEqual(settings["source_refs"], selected)
+        self.assertNotIn("source_refs", inherited)
+        for changed in ({"record_revision": "other-commit"}, {"project_id": "other-project"},
+                        {"source_connection_id": "other-connection"}, {"record_type": "document"}):
+            invalid = [environment, {**self.repository, **changed}]
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "currently authorized"):
+                populate_settings(self.profile, self.profile_ref, self.sources, {
+                    **explicit, "source_refs": invalid,
+                    "overrides": [{"field": "source_refs", "value": invalid, "reason": "Invalid selection"}],
+                }, "devops")
+
     def test_rescan_preference_is_optional_boolean_and_separate_from_provider_selection(self):
         for value in (False, True):
             settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": value})

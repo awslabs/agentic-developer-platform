@@ -14,7 +14,7 @@ const checked: native.InspectedChange = { repository_ref: reference, base_revisi
 const config = (saved = false) => ({ etag: 'etag', value: { configuration_id: 'config', revision: 5, settings: { enabled: true,
   capabilities: saved ? ['investigation', 'release_readiness'] : ['investigation'],
   source_refs: saved ? [{ ...reference, record_revision: 'a'.repeat(40) }, reference] : [reference],
-  devops: { code_review: saved ? selection : undefined, trigger_policies: [], region: 'us-east-1' } } } } as api.Versioned<api.DevOpsConfiguration>);
+  devops: { code_review: saved ? { ...selection, change_number: 4 } : undefined, trigger_policies: [], region: 'us-east-1' } } } } as api.Versioned<api.DevOpsConfiguration>);
 const options = { sources: [reference], connections: [], regions: ['us-east-1'], capabilities: ['investigation', 'release_readiness'], unavailable_reasons: [] } as api.DevOpsOptions;
 const props = { productId: 'product', projectId: 'project', tenantId: 'tenant', configuration: config(), options, onSaved: vi.fn(async () => undefined), onRun: vi.fn() };
 beforeEach(() => {
@@ -69,6 +69,24 @@ it('submits the saved exact merge-request contract and opens the real run', asyn
     capability: 'release_readiness', binding_id: 'binding', devops_input: { kind: 'release_readiness', repository_ref: reference,
       base_revision: 'a'.repeat(40), head_revision: 'b'.repeat(40), code_review: { change_number: 4, review_depth: 'verification-testing' } } }), expect.any(String));
   expect(native.connectReviewRepository).not.toHaveBeenCalled();
+});
+
+it('saves the inspected MR number and source override while retaining unrelated choices', async () => {
+  const configuration = config(true);
+  delete configuration.value.settings.devops.code_review!.change_number;
+  configuration.value.settings.overrides = [{ field: 'purpose', value: 'Existing purpose', reason: 'Existing user choice' }];
+  vi.mocked(api.saveDevOpsConfiguration).mockResolvedValue(configuration);
+  render(<DevOpsCodeReviewSetup {...props} configuration={configuration} />);
+  await inspect();
+  expect(screen.getByRole('button', { name: 'Run code change review' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Save selected change' }));
+  await waitFor(() => expect(api.saveDevOpsConfiguration).toHaveBeenCalled());
+  const request = vi.mocked(api.saveDevOpsConfiguration).mock.calls[0][2];
+  expect(request.devops?.code_review).toEqual({ ...selection, change_number: 4 });
+  expect(request.source_refs).toEqual([{ ...reference, record_revision: checked.base_revision }, reference]);
+  expect(request.overrides).toEqual([configuration.value.settings.overrides[0],
+    { field: 'source_refs', value: request.source_refs, reason: expect.any(String) }]);
+  expect(api.submitDevOpsRun).not.toHaveBeenCalled();
 });
 
 it('reconciles the original connection without a current credential or merge-request recheck', async () => {

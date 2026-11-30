@@ -3270,7 +3270,12 @@ class GatewayConfigurationBackend:
             connections.append(projected)
         configuration = profile.get("configuration") or {}
         if service_id == "devops":
-            candidates = (configuration.get("advanced") or {}).get("environments") or []
+            from src.l5_devops_source_options import repository_options
+
+            candidates = [
+                *((configuration.get("advanced") or {}).get("environments") or []),
+                *await repository_options(self.db, tenant_id=self.store.tenant_id, product_id=product_id, project_id=project_id, allowed=allowed),
+            ]
         elif service_id == "finops":
             candidates = []
         else:
@@ -3319,6 +3324,10 @@ class GatewayConfigurationBackend:
             raise HTTPException(412, detail={"code": "stale_profile_revision"})
         if choices is not None and service_id in {"devops", "finops", "transform"}:
             await self.authorize_settings({**previous.settings, **choices}, project_id, service_id)
+        if service_id == "devops":
+            from src.l5_devops_review_sources import add_review_sources
+
+            await add_review_sources(self, product_id, project_id, previous, available, choices)
         if service_id == "well_architected":
             from src.l5_wa_provider_selection import add_provider_resources
 
@@ -3388,11 +3397,24 @@ class GatewayConfigurationBackend:
             if pinned_ref != previous.settings["profile_ref"]:
                 raise HTTPException(409, detail={"code": "refresh_required"})
             if service_id in {"devops", "finops", "well_architected", "transform"}:
-                provider_refs = await self.authorize_settings(settings, project_id, service_id)
+                # Edits overlay the saved settings. Authorize that effective
+                # selection, but retain the original choices for inheritance
+                # and the store's idempotency request hash.
+                effective = {**previous.settings, **settings}
+                provider_readback = True
+                if service_id == "devops":
+                    from src.l5_devops_activation import only_pauses
+
+                    provider_readback = not only_pauses(previous.settings, effective)
+                provider_refs = await self.authorize_settings(effective, project_id, service_id, provider_readback=provider_readback)
                 if service_id == "well_architected":
                     from src.l5_wa_provider_selection import add_provider_resources
 
                     add_provider_resources(available, provider_refs)
+            if service_id == "devops":
+                from src.l5_devops_review_sources import add_review_sources
+
+                await add_review_sources(self, product_id, project_id, previous, available, settings)
             configuration, version = await self.store.edit(
                 configuration,
                 previous,
@@ -3512,6 +3534,17 @@ def security_backend(
     return backend("security", request, db, actor, x_l5_delegation_id, response)
 
 
+def devops_backend(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(l5_actor),
+    x_l5_delegation_id: str | None = Header(None, alias="X-L5-Delegation-ID"),
+    response: Response = None,
+):
+    """Bind literal DevOps routes without a caller-selected service query."""
+    return backend("devops", request, db, actor, x_l5_delegation_id, response)
+
+
 def load_incident_secret():
     async def load(secret_ref):
         if (
@@ -3548,7 +3581,7 @@ router.include_router(create_setup_continuation_router(backend))
 router.include_router(create_setup_autofill_router(backend))
 
 router.include_router(create_devops_alarm_router(backend))
-router.include_router(create_devops_gitlab_router(backend))
+router.include_router(create_devops_gitlab_router(devops_backend))
 router.include_router(create_operational_review_router(backend), prefix="/v1/products/{product_id}/projects/{project_id}/services/{service_id}")
 
 router.include_router(devops_budget_router)
