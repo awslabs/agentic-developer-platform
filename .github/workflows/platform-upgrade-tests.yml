@@ -108,6 +108,7 @@ on:
       - 'platform/scripts/deploy-checkpoints.*'
       - 'platform/scripts/tfvars-account-check.py'
       - 'platform/scripts/tests/test_deployment_recovery.py'
+      - 'platform/scripts/tests/test_preapply_recovery.py'
       - 'platform/scripts/tests/test_gateway_deployment_render.py'
       - 'platform/scripts/tests/test_self_managed_parity.py'
       - 'platform/scripts/tests/test-configmap-render-parity.sh'
@@ -248,6 +249,7 @@ on:
       - 'platform/scripts/deploy-checkpoints.*'
       - 'platform/scripts/tfvars-account-check.py'
       - 'platform/scripts/tests/test_deployment_recovery.py'
+      - 'platform/scripts/tests/test_preapply_recovery.py'
       - 'platform/scripts/tests/test_gateway_deployment_render.py'
       - 'platform/scripts/tests/test_self_managed_parity.py'
       - 'platform/scripts/tests/test-configmap-render-parity.sh'
@@ -458,7 +460,10 @@ jobs:
         working-directory: modules/gateway/infra/modules/orchestration-tick
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_crew_dashboard_install.py -v
-      - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
+      - name: Verify deployment recovery and pre-apply context handoff
+        run: |
+          python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
+          python -m unittest discover -s platform/scripts/tests -p test_preapply_recovery.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_product_profile_install.py -v
       - run: python -m pytest platform/scripts/tests/test_product_onboarding_entrypoint.py platform/scripts/tests/test_product_onboarding_install.py -q
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_engine_release.py -v
