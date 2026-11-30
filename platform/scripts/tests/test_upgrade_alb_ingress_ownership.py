@@ -358,5 +358,174 @@ run "migrate_shared" {{
                 }, indent=2) + "\n")
 
 
+@unittest.skipUnless(shutil.which("terraform"), "Terraform is required (installed by upgrade CI)")
+class ParentDependencyTests(unittest.TestCase):
+    def test_pending_cognito_change_keeps_both_alb_ownership_reads_in_the_full_plan(self):
+        # The child-only tests above cannot see module-wide dependencies at the
+        # gateway root. Preserve that actual parent wiring in this fixture.
+        source = (MODULE.parents[1] / "main.tf").read_text()
+        parent = re.search(r'^module "api_gateway" \{(.*?)^\}', source, re.M | re.S)[1]
+        cognito = re.search(r'^\s*cognito_user_pool_arn\s*=\s*(.*)$', parent, re.M)[1]
+        dependency = re.search(r'^\s*depends_on\s*=\s*(.*)$', parent, re.M)
+        dependency = "depends_on = " + dependency[1] if dependency else ""
+        broker_parent = re.search(r'^module "github_auth_broker" \{(.*?)^\}', source, re.M | re.S)[1]
+        broker_wiring = "\n".join(re.search(r'^\s*' + key + r'\s*=\s*.*$', broker_parent, re.M)[0]
+                                  for key in ("cognito_user_pool_id", "cognito_user_pool_arn", "cognito_client_id", "frontend_url"))
+        broker_dependency = re.search(r'^\s*depends_on\s*=\s*(.*)$', broker_parent, re.M)
+        broker_dependency = "depends_on = " + broker_dependency[1] if broker_dependency else ""
+        with tempfile.TemporaryDirectory(prefix="adp-alb-parent-test-") as temporary:
+            root = Path(temporary)
+            child = root / "api-gateway"
+            child.mkdir()
+            for path in MODULE.glob("*.tf"):
+                shutil.copy2(path, child / path.name)
+            (child / "test-outputs.tf").write_text('''output "owned_ingress_keys" {
+  value = {
+    edge = keys(local.alb_owned_ingress_groups)
+    internal = keys(local.internal_plane_owned_ingress_groups)
+  }
+}
+''')
+            cognito_dir = root / "cognito"
+            cognito_dir.mkdir()
+            # A stable pool ARN plus an unrelated changed trigger has the same
+            # Terraform dependency semantics as the real Cognito code update.
+            (cognito_dir / "main.tf").write_text('''variable "revision" { type = string }
+resource "terraform_data" "pool" { input = "arn:aws:cognito-idp:us-east-1:123456789012:userpool/us-east-1_fixture" }
+resource "terraform_data" "trigger" { input = var.revision }
+output "cognito_user_pool_arn" { value = terraform_data.pool.output }
+output "cognito_user_pool_id" { value = "us-east-1_fixture" }
+output "cognito_user_pool_client_id" { value = "fixture-client" }
+''')
+            cloudfront = root / "cloudfront"
+            cloudfront.mkdir()
+            (cloudfront / "main.tf").write_text('''variable "revision" { type = string }
+resource "terraform_data" "distribution" { input = "frontend.example.invalid" }
+resource "terraform_data" "unrelated" { input = var.revision }
+output "distribution_domain_name" { value = terraform_data.distribution.output }
+''')
+            broker = root / "github-auth-broker"
+            broker.mkdir()
+            for path in (MODULE.parent / "github-auth-broker").glob("*.tf"):
+                shutil.copy2(path, broker / path.name)
+            (broker / "test-outputs.tf").write_text('output "broker_logs_policy" { value = aws_iam_role_policy.broker_logs.policy }\n')
+            seed = root / "seed"
+            seed.mkdir()
+            (seed / "main.tf").write_text('''module "cognito" {
+  source = "../cognito"
+  revision = "old-trigger-code"
+}
+module "cloudfront" {
+  source = "../cloudfront"
+  revision = "old-cdn-setting"
+}
+''')
+            versions = (MODULE.parents[1] / "versions.tf").read_text()
+            version = re.search(r'aws\s*=\s*\{.*?version\s*=\s*"([^"]+)"', versions, re.S)[1]
+            inputs = {**VARIABLES,
+                      "internal_plane_alb_arn": VARIABLES["internal_alb_arn"] + "-internal",
+                      "internal_plane_alb_dns": "internal.example.invalid",
+                      "internal_plane_alb_security_group_ids": [GROUPS[2], GROUPS[1]]}
+            (root / "main.tf").write_text('''terraform {
+  required_providers {
+    aws = { source = "hashicorp/aws", version = %s }
+    archive = { source = "hashicorp/archive" }
+    random = { source = "hashicorp/random" }
+  }
+}
+variable "frontend_domain_name" { default = "" }
+module "cognito" {
+  source = "./cognito"
+  revision = "new-trigger-code"
+}
+module "cloudfront" {
+  source = "./cloudfront"
+  revision = "new-cdn-setting"
+}
+module "api_gateway" {
+  source = "./api-gateway"
+  count = 1
+  %s
+  cognito_user_pool_arn = %s
+  %s
+}
+module "github_auth_broker" {
+  source = "./github-auth-broker"
+  count = 1
+  environment = "test"
+  name_prefix = "gateway-test"
+  aws_region = "us-east-1"
+  github_oauth_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:fixture"
+  lambda_artifact_bucket = "fixture-artifacts"
+  allowlist_mode = "platform"
+  %s
+  %s
+}
+''' % (json.dumps(version), attributes(inputs), cognito, dependency, broker_wiring, broker_dependency))
+            mocks = '''mock_provider "aws" {
+  mock_data "aws_caller_identity" { defaults = { account_id = "123456789012" } }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\\"Version\\":\\"2012-10-17\\",\\"Statement\\":[]}" }
+  }
+  mock_data "aws_security_group" {
+    defaults = { tags = { "ingress.eks.amazonaws.com/resource" = "ManagedBackendSecurityGroup" } }
+  }
+  mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::123456789012:role/fixture" } }
+  mock_resource "aws_cloudwatch_log_group" { defaults = { arn = "arn:aws:logs:us-east-1:123456789012:log-group:fixture" } }
+}
+mock_provider "archive" {}
+mock_provider "random" {}
+'''
+            bound = overrides(FRONTEND, ALB)
+            internal = overrides(FRONTEND, {**ALB, "security_groups": [GROUPS[0], GROUPS[1]]})
+            internal = (internal.replace("edge_ingress", "internal_ingress").replace("edge_frontend", "internal_frontend")
+                        .replace(GROUPS[0], GROUPS[2]).replace(STACK, STACK + "-internal")
+                        .replace(NATIVE_ID, "sgr-00000000000000002"))
+            bound = (bound + internal).replace("target = data.", "target = module.api_gateway[0].data.")
+            tests = root / "tests"
+            tests.mkdir()
+            (tests / "parent.tftest.hcl").write_text(mocks + '''
+run "prior_cognito" {
+  command = apply
+  state_key = "upgrade"
+  module { source = "./seed" }
+}
+run "full_upgrade" {
+  command = plan
+  state_key = "upgrade"
+  %s
+  assert {
+    condition = module.api_gateway[0].owned_ingress_keys.edge == ["1"] && module.api_gateway[0].owned_ingress_keys.internal == []
+    error_message = "Both planes must verify Auto Mode ownership before selecting rules in the same full plan."
+  }
+  assert {
+    condition = jsondecode(module.github_auth_broker[0].broker_logs_policy).Statement[0].Resource == "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/gateway-test-github-auth-broker:*"
+    error_message = "An unrelated Cognito or CDN change must not make the broker's logging permissions unknown."
+  }
+}
+''' % bound)
+            environment = {key: value for key, value in os.environ.items() if not key.startswith("AWS_")}
+            environment.update(AWS_EC2_METADATA_DISABLED="true", AWS_CONFIG_FILE=os.devnull,
+                               AWS_SHARED_CREDENTIALS_FILE=os.devnull, TF_IN_AUTOMATION="true")
+            init = subprocess.run(["terraform", "init", "-backend=false", "-input=false", "-no-color"],
+                                  cwd=root, env=environment, text=True, capture_output=True, timeout=300)
+            self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+            result = subprocess.run(["terraform", "test", "-json", "-verbose", "-filter=tests/parent.tftest.hcl"],
+                                    cwd=root, env=environment, text=True, capture_output=True, timeout=300)
+            self.assertEqual(result.returncode, 0, result.stdout[-20000:] + result.stderr)
+            plans = [json.loads(line)["test_plan"] for line in result.stdout.splitlines()
+                     if line.startswith("{") and json.loads(line).get("type") == "test_plan"
+                     and json.loads(line).get("@testrun") == "full_upgrade"]
+            self.assertEqual(len(plans), 1)
+            changes = {row["address"]: row["change"] for row in plans[0]["resource_changes"]}
+            self.assertEqual(changes["module.cognito.terraform_data.trigger"]["actions"], ["update"])
+            self.assertTrue(changes["module.cognito.terraform_data.trigger"]["after_unknown"]["output"])
+            self.assertEqual(changes["module.cognito.terraform_data.pool"]["actions"], ["no-op"])
+            self.assertEqual(changes["module.cloudfront.terraform_data.unrelated"]["actions"], ["update"])
+            self.assertFalse([address for address, change in changes.items()
+                              if address.startswith(("module.api_gateway[0].data.", "module.github_auth_broker[0].data."))
+                              and change["actions"] == ["read"]])
+
+
 if __name__ == "__main__":
     unittest.main()
