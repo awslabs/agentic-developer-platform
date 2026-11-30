@@ -222,6 +222,15 @@ jobs:
           terraform show -json | python3 ../../../platform/scripts/native_credential_inputs.py > "$NATIVE_INPUTS"
           echo "ADP_NATIVE_INPUTS=$NATIVE_INPUTS" >> "$GITHUB_ENV"
 
+      - name: Retain personal GitHub access input
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          GITHUB_USER_ACCESS_INPUTS="$RUNNER_TEMP/gateway-github-user-access.tfvars.json"
+          terraform show -json | python3 ../../../platform/scripts/github_user_access_inputs.py > "$GITHUB_USER_ACCESS_INPUTS"
+          echo "ADP_GITHUB_USER_ACCESS_INPUTS=$GITHUB_USER_ACCESS_INPUTS" >> "$GITHUB_ENV"
+
       - name: Retain installed Task and probe settings
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
@@ -644,7 +653,7 @@ jobs:
           PIN_ARGS=()
           if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
           terraform plan -var-file="../../../${{ env.VAR_FILE }}" \
-            -var-file="$ADP_GATEWAY_CONTROL_INPUTS" -var-file="$ADP_NATIVE_INPUTS" -var-file="$ADP_TASK_INPUTS" \
+            -var-file="$ADP_GATEWAY_CONTROL_INPUTS" -var-file="$ADP_NATIVE_INPUTS" -var-file="$ADP_GITHUB_USER_ACCESS_INPUTS" -var-file="$ADP_TASK_INPUTS" \
             -var-file="$ADP_PROFILE_INPUTS" \
             "${PIN_ARGS[@]}" \
             -var-file="$ADP_DISPATCH_INPUTS" \
@@ -783,7 +792,7 @@ jobs:
           PIN_ARGS=()
           if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
           terraform plan -var-file="../../../${{ env.VAR_FILE }}" \
-            -var-file="$ADP_GATEWAY_CONTROL_INPUTS" -var-file="$ADP_NATIVE_INPUTS" -var-file="$ADP_TASK_INPUTS" \
+            -var-file="$ADP_GATEWAY_CONTROL_INPUTS" -var-file="$ADP_NATIVE_INPUTS" -var-file="$ADP_GITHUB_USER_ACCESS_INPUTS" -var-file="$ADP_TASK_INPUTS" \
             -var-file="$ADP_PROFILE_INPUTS" \
             "${PIN_ARGS[@]}" \
             -var-file="$ADP_DISPATCH_INPUTS" \

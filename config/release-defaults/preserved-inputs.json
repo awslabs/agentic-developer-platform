@@ -44,6 +44,7 @@
     "github_auth_allow_open_signup",
     "github_auth_allowed_orgs",
     "github_auth_allowlist_mode",
+    "github_user_access_enabled",
     "gitlab_automation_table",
     "gitlab_origin_arn",
     "gitlab_origin_dns",
