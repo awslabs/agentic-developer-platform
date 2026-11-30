@@ -9,5 +9,5 @@ gateway_authority_managed_policies = true
 # The full installer prepares and verifies internal human Tasks before admission.
 # Public Task ingress, owner enrollment and budgets remain independent.
 internal_human_tasks_enabled = true
-persona_model_probe_enabled = true
+persona_model_probe_enabled  = true
 persona_model_probe_schedule = "17 3 * * *"

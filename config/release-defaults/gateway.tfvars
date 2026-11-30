@@ -21,8 +21,8 @@ persona_model_mapping_enabled      = true
 # One bounded daily proof for the seeded supervisor; no broad catalogue sweep.
 # Existing explicit disabled controls and budgets win on portable upgrades.
 model_probe_enabled                    = true
-model_probe_max_slots_per_cycle         = 1
-model_probe_budget_usd_per_cycle        = "0.30"
-model_probe_max_budget_usd_per_attempt  = "0.30"
-model_probe_evidence_ttl_hours          = 48
-model_probe_model_allowlist             = ["global.anthropic.claude-opus-5-5"]
+model_probe_max_slots_per_cycle        = 1
+model_probe_budget_usd_per_cycle       = "0.30"
+model_probe_max_budget_usd_per_attempt = "0.30"
+model_probe_evidence_ttl_hours         = 48
+model_probe_model_allowlist            = ["global.anthropic.claude-opus-5-5"]
