@@ -149,6 +149,7 @@ jobs:
           modules/agent-factory/agent-worker-image/tests/test_flow_context.py
           modules/agent-factory/agent-worker-image/tests/test_gitlab_aidlc.py
           modules/agent-factory/agent-worker-image/tests/test_gitlab_checkout.py
+          modules/agent-factory/agent-worker-image/tests/test_repository_initialization.py
           modules/agent-factory/agent-worker-image/tests/test_gitlab_flow_entrypoint.py
           modules/agent-factory/agent-worker-image/tests/test_engine_registration.py
           modules/agent-factory/agent-worker-image/tests/test_engine_registration_amendment.py
