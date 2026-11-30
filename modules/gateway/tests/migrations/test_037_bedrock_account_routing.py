@@ -115,12 +115,13 @@ EXPECTED_REGISTRY_COLUMNS = {
     "updated_at",
 }
 
-# `credential_id` is NULL for an admin-registered destination, `owner_org_id` for a
-# platform-registered one, `verified_at` until a real assume-role has proven it.
-# Nothing else has a meaningful "unknown": a NULL account id or role ARN is a
-# destination that cannot be reached, a NULL `registered_by_user_id` an
-# unattributable decision about where money goes.
+# Migration 037 permits NULL `credential_id` for an admin-registered destination,
+# `owner_org_id` for a platform-registered one, and `verified_at` until proven.
+# It requires human attribution; migration 215 later permits NULL attribution for
+# installer-prepared probe destinations. Keep the historical DDL assertion exact.
 EXPECTED_REGISTRY_NULLABLE = ["credential_id", "owner_org_id", "verified_at"]
+
+EXPECTED_CURRENT_REGISTRY_NULLABLE = sorted([*EXPECTED_REGISTRY_NULLABLE, "registered_by_user_id"])
 
 EXPECTED_MAPPING_COLUMNS = {
     "id",
@@ -952,7 +953,7 @@ class TestUsageLogsUntouched:
 
 
 class TestModelParity:
-    """The hand-written migration and the hand-written models must agree.
+    """The hand-written migration chain and the current models must agree.
 
     They are maintained separately: the migration is what runs against dev and
     prod, the models are what the app and every other test use. Drift means the
@@ -975,10 +976,12 @@ class TestModelParity:
             assert "org_id" not in names
             assert "tenant_id" not in names
 
-    def test_model_nullability_matches_the_migration(self):
+    def test_model_nullability_matches_the_migration_chain(self):
         registry_nullable = sorted(c.name for c in BedrockDestinationRegistry.__table__.columns if c.nullable)
         mapping_nullable = sorted(c.name for c in BedrockAccountMapping.__table__.columns if c.nullable)
-        assert registry_nullable == EXPECTED_REGISTRY_NULLABLE
+        # The real 037 -> 215 PostgreSQL transition and current ORM parity are
+        # exercised in test_215_installer_probe_attribution.py.
+        assert registry_nullable == EXPECTED_CURRENT_REGISTRY_NULLABLE
         assert mapping_nullable == EXPECTED_MAPPING_NULLABLE
 
     def test_model_account_id_width_matches_the_usage_column(self):

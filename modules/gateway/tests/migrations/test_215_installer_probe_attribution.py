@@ -1,12 +1,33 @@
 """Real PostgreSQL preserves human attribution and refuses destructive rollback."""
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
+from src.shared.models.bedrock_routing import BedrockAccountMapping, BedrockDestinationRegistry
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
+
+
+def test_current_model_nullability_matches_the_037_to_215_transition(pg_url):
+    scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
+    engine = create_engine(pg_url)
+    try:
+        with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+            scripts.get_revision("037_bedrock_account_routing").module.upgrade()
+            registry = BedrockDestinationRegistry.__tablename__
+            before = {column["name"]: column["nullable"] for column in inspect(connection).get_columns(registry)}
+            assert sorted(name for name, nullable in before.items() if nullable) == ["credential_id", "owner_org_id", "verified_at"]
+
+            scripts.get_revision("215_installer_probe_attribution").module.upgrade()
+            after = {column["name"]: column["nullable"] for column in inspect(connection).get_columns(registry)}
+            assert after == {**before, "registered_by_user_id": True}
+            for model in (BedrockDestinationRegistry, BedrockAccountMapping):
+                actual = {column["name"]: column["nullable"] for column in inspect(connection).get_columns(model.__tablename__)}
+                assert actual == {column.name: column.nullable for column in model.__table__.columns}
+    finally:
+        engine.dispose()
 
 
 def test_installer_probe_attribution_preserves_existing_audit_and_refuses_loss(pg_url):
