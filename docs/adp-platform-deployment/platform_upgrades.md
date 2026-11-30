@@ -85,6 +85,23 @@ protected worker settings but no retained input snapshot must first perform a
 reviewed direct update using its original target-specific configuration. The
 release path refuses to guess those activation settings or turn them off.
 
+Full installations enable authenticated live run controls by default. Gateway
+Terraform owns `feature_agent_control_enabled` and its
+`/adp/<env>/gateway/feature-agent-control` parameter; the worker independently
+uses `agent_control_enabled`. Source and portable upgrades retain explicit
+disables and maintenance pauses. Existing legacy parameters keep their exact
+boolean value through the normal gateway import path. A missing parameter is
+created in the original gateway backend, with no manual SSM setup. Hosted
+infrastructure workflows use the same selection and retention rules.
+
+Controls are shown only to the owning user after the feature response succeeds.
+A running worker must also advertise the requested capability and have valid
+signed authority, registration and gateway-only network access. Enabling the
+setting does not admit paused workers or bypass those checks. Runtime rendering
+still defaults off if its parameter is missing; installation must apply the
+Terraform setting before deploying the gateway. Live explanations remain an
+independent setting.
+
 RC1 predates this separation and fails its account-reference check on customer
 accounts. Use the corrected release candidate and an updated launcher. Its
 release tag is retained unchanged for traceability.

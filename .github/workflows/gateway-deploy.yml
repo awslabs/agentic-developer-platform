@@ -1091,15 +1091,10 @@ jobs:
           FEATURE_AGENT_EXPLANATIONS_ENABLED=$(python3 "$RUNNER_TEMP/adp-gateway-control/live-explanation-config.py" feature \
             --environment "$ENVIRONMENT" --region "$AWS_REGION")
 
-          # Issue #3960: same per-environment mechanism, and for a stronger reason —
-          # this flag opens an authenticated channel into a running agent pod. The
-          # rollout invariant is that ordinary workloads stay off; the one legitimate
-          # "true" is an operator-created isolated fixture (evaluation #3967), set
-          # with `aws ssm put-parameter` on that one environment.
-          #
-          # Absent parameter => "false", and `_is_enabled_strict` accepts only the
-          # literal "true", so a missing or malformed value leaves the control path
-          # closed rather than guessing.
+          # Gateway Terraform owns live-control intent, default-on for normal
+          # installations. Retained opt-outs stay off. Rendering still fails
+          # closed until infrastructure has provisioned the parameter; worker
+          # listeners and signed owner/tenant capabilities remain independent.
           FEATURE_AGENT_CONTROL_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-control" "false")
           if [ -z "$FEATURE_AGENT_CONTROL_ENABLED" ] || [ "$FEATURE_AGENT_CONTROL_ENABLED" = "None" ]; then
             FEATURE_AGENT_CONTROL_ENABLED="false"

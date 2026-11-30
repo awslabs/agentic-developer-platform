@@ -153,6 +153,8 @@ def test_real_saved_plan_wrapper_orders_overlays_and_releases_only_final_hold(
     internal = tmp_path / "internal installation"
     internal.mkdir()
     (internal / "worker-installation-gateway.tfvars.json").write_text("{}")
+    control = tmp_path / "retained-control.tfvars.json"
+    control.write_text(json.dumps({"feature_agent_control_enabled": False}))
     args_path = tmp_path / "terraform.args"
     result = shell(
         '''source "$SCRIPTS/terraform-update.sh"
@@ -168,6 +170,7 @@ terraform_update_apply "$MODULE" 'base.tfvars' -var-file 'operator.tfvars.json' 
         tmp_path, SCRIPTS=str(SCRIPTS), ACCOUNT_ID=ACCOUNT, UPGRADE_RUN_DIR=str(upgrade),
         ADP_WORKER_INSTALLATION_DIR=str(internal) if installation else "",
         ADP_WORKER_MIGRATION_EVIDENCE="reviewed.json" if migration else "",
+        ADP_GATEWAY_CONTROL_INPUTS=str(control),
         ARGS_PATH=str(args_path), MODULE=module,
     )
     assert result.returncode == 0, result.stderr
@@ -179,8 +182,42 @@ terraform_update_apply "$MODULE" 'base.tfvars' -var-file 'operator.tfvars.json' 
     if installation:
         assert args.index(expected_internal) > args.index(f"-var-file={upgrade}/gateway.tfvars.json")
         assert args.index(expected_internal) < args.index("explicit=value")
+    assert args.index(f"-var-file={control}") > args.index(f"-var-file={upgrade}/gateway.tfvars.json")
+    assert args.index(f"-var-file={control}") < args.index("explicit=value")
     assert f"orchestration_tick_upgrade_hold={str(hold).lower()}" in args
     assert not any(arg.startswith(("-backend", "-state", "-target")) for arg in args)
+
+
+def test_fresh_resume_retains_false_for_canonical_parameter_import(tmp_path):
+    source = (SCRIPTS / "deploy-all.sh").read_text()
+    setup_start = source.index('ADP_GATEWAY_CONTROL_INPUTS="$DEPLOY_CHECKPOINT_FILE.agent-control.tfvars.json"')
+    setup = source[setup_start:source.index('if deploy_phase_begin gateway-infra;', setup_start)]
+    function_start = source.index('tf_adopt_existing() {')
+    function = source[function_start:source.index('\n}\n', function_start) + 3]
+    imports_start = source.index('  GATEWAY_ADOPT_VAR_FILE=')
+    imports = source[imports_start:source.index('  # Issue #3789:', imports_start)]
+    checkpoint = tmp_path / "selected deployment.json"
+    control = Path(str(checkpoint) + ".agent-control.tfvars.json")
+    control.write_text(json.dumps({"feature_agent_control_enabled": False}))
+    calls = tmp_path / "import.args"
+    result = shell('''GATEWAY_PRODUCT_ARGS=()
+warn() { echo "$*" >&2; exit 99; }
+aws() { return 0; }
+terraform() {
+  if [ "$1 $2" = 'state show' ]; then
+    [ "$3" != aws_ssm_parameter.feature_agent_control ]; return
+  fi
+  [ "$1" = import ] || return 98
+  printf '%s\\0' "$@" > "$CALLS"
+}
+''' + setup + function + imports, tmp_path, DEPLOY_CHECKPOINT_FILE=str(checkpoint),
+        UPDATE_MODE="false", ENVIRONMENT="dev", AWS_REGION="us-east-1", CALLS=str(calls),
+        GATEWAY_INITIAL_ENGINE_DIGEST="sha256:" + "b" * 64)
+    assert result.returncode == 0, result.stderr
+    args = calls.read_bytes().decode().split("\0")[:-1]
+    assert args[-2:] == ["aws_ssm_parameter.feature_agent_control", "/adp/dev/gateway/feature-agent-control"]
+    assert f"-var-file={control}" in args
+    assert json.loads(control.read_text()) == {"feature_agent_control_enabled": False}
 
 
 @pytest.mark.parametrize("result_code,recovery_code", [(0, 0), (17, 0), (17, 19)])

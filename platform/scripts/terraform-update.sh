@@ -60,6 +60,9 @@ PY
   # the operator had intentionally disabled before this upgrade.
   if [ "$CONTEXT_MODULE" = gateway ]; then
     PLAN_ARGS+=(${GATEWAY_CREW_ARGS[@]+"${GATEWAY_CREW_ARGS[@]}"})
+    if [ -n "${ADP_GATEWAY_CONTROL_INPUTS:-}" ]; then
+      CONTEXT_ARGS+=(-var-file="$ADP_GATEWAY_CONTROL_INPUTS")
+    fi
     case "${PRODUCT_PROFILE_MODE:-}" in
       on) PLAN_ARGS+=(-var product_profile_enabled=true) ;;
       off) PLAN_ARGS+=(-var product_profile_enabled=false) ;;

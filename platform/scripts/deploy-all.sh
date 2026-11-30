@@ -1387,6 +1387,10 @@ refresh_credentials
 # =============================================================================
 # Step 3: Gateway infra
 # =============================================================================
+ADP_GATEWAY_CONTROL_INPUTS="$DEPLOY_CHECKPOINT_FILE.agent-control.tfvars.json"
+# A resumed fresh run may skip infrastructure and continue at ALB wiring. Keep
+# its already-selected opt-out in every later plan as well.
+[ ! -f "$ADP_GATEWAY_CONTROL_INPUTS" ] || GATEWAY_PRODUCT_ARGS+=(-var-file="$ADP_GATEWAY_CONTROL_INPUTS")
 if deploy_phase_begin gateway-infra; then
 step "Step 3/11: Deploy gateway infrastructure"
 
@@ -1458,11 +1462,22 @@ PYENGINE
   # Gateway infra runs directly — no CodeBuild needed.
   cd "$ROOT_DIR/modules/gateway/infra"
   terraform init -backend-config="../../../environments/$ENVIRONMENT/modules/gateway-backend.tfvars" -input=false -reconfigure
+  # Retain the exact legacy/live control selection before canonical adoption.
+  # This is read-only; the original gateway backend owns import and apply.
+  CONTROL_INPUT_ARGS=()
+  [ -z "${ADP_WORKER_INSTALLATION_DIR:-}" ] || CONTROL_INPUT_ARGS+=(--worker-installation-directory "$ADP_WORKER_INSTALLATION_DIR")
+  terraform show -json | python3 "$SCRIPT_DIR/agent_control_inputs.py" \
+    --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+    --var-file "$GATEWAY_UPDATE_VAR_FILE" "${CONTROL_INPUT_ARGS[@]}" > "$ADP_GATEWAY_CONTROL_INPUTS" \
+    || fail "Cannot retain live control settings before gateway adoption"
+  chmod 600 "$ADP_GATEWAY_CONTROL_INPUTS"
+  GATEWAY_PRODUCT_ARGS+=(-var-file="$ADP_GATEWAY_CONTROL_INPUTS")
   # Chief-of-Staff flag parameters (#7197) were first set by an operator on dev;
   # adopt any that already exist so the declared value takes over (#7892).
   GATEWAY_ADOPT_VAR_FILE="../../../environments/$ENVIRONMENT/modules/gateway.tfvars"
   [ "$UPDATE_MODE" = true ] && GATEWAY_ADOPT_VAR_FILE="$GATEWAY_UPDATE_VAR_FILE"
   for pair in \
+    "aws_ssm_parameter.feature_agent_control=/adp/${ENVIRONMENT}/gateway/feature-agent-control" \
     "aws_ssm_parameter.feature_chat=/adp/${ENVIRONMENT}/gateway/feature-chat" \
     "aws_ssm_parameter.product_profile_enabled=/adp/${ENVIRONMENT}/gateway/product-profile-enabled" \
     "aws_ssm_parameter.product_onboarding_enabled=/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" \

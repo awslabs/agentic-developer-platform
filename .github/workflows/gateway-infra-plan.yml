@@ -77,6 +77,18 @@ jobs:
             -backend-config="bucket=${ADP_STATE_BUCKET}" \
             -input=false -reconfigure
 
+      - name: Retain live control selection
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          CONTROL_INPUTS="$RUNNER_TEMP/gateway-control-inputs.tfvars.json"
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          terraform show -json | python3 ../../../platform/scripts/agent_control_inputs.py \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$TF_VAR_environment" \
+            --var-file "../../../${{ env.VAR_FILE }}" > "$CONTROL_INPUTS"
+          echo "ADP_GATEWAY_CONTROL_INPUTS=$CONTROL_INPUTS" >> "$GITHUB_ENV"
+
       - name: Retain native credential owner input
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
@@ -146,7 +158,7 @@ jobs:
           set -e
           PIN_ARGS=()
           if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
-          terraform plan -var-file="../../../${{ env.VAR_FILE }}" -var-file="$ADP_NATIVE_INPUTS" -var-file="$ADP_TASK_INPUTS" -var-file="$ADP_PROFILE_INPUTS" "${PIN_ARGS[@]}" -var-file="$ADP_DISPATCH_INPUTS" -out=tfplan -no-color 2>&1 | tee /tmp/plan-output.txt
+          terraform plan -var-file="../../../${{ env.VAR_FILE }}" -var-file="$ADP_GATEWAY_CONTROL_INPUTS" -var-file="$ADP_NATIVE_INPUTS" -var-file="$ADP_TASK_INPUTS" -var-file="$ADP_PROFILE_INPUTS" "${PIN_ARGS[@]}" -var-file="$ADP_DISPATCH_INPUTS" -out=tfplan -no-color 2>&1 | tee /tmp/plan-output.txt
 
       - name: Post or update PR comment
         uses: actions/github-script@v9

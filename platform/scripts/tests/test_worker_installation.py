@@ -431,7 +431,32 @@ def test_fresh_start_requires_no_prior_snapshot_or_customer_qualification(startu
     assert record["initial_mode"] == "fresh" and record["phase"] == "prepared"
     assert not any(event[0] == "drain" for event in startup.state["events"])
     assert values(startup)["agent_worker_admission_paused"] is True
+    assert values(startup)["agent_control_enabled"] is True
     assert not list(startup.directory.glob("*qualification*"))
+
+
+@pytest.mark.parametrize("retained,explicit,maintenance,expected", [
+    (None, None, False, True), (False, True, False, False),
+    (True, False, False, False), (True, None, False, True),
+    (None, None, True, False), (True, None, True, True),
+])
+def test_real_worker_preparation_retains_control_intent_and_pause(startup, retained, explicit, maintenance, expected):
+    state = owned_state(active=True, paused=maintenance)
+    if retained is not None:
+        state["outputs"]["release_configuration"]["value"]["agent_control_enabled"] = retained
+    startup.state.update(snapshot=state, job=live_job(active=True, paused=maintenance))
+    (startup.directory / "webhook-ingress-preflight.tfstate").write_text(json.dumps(state))
+    selection = startup.directory / "selected.tfvars.json"
+    selection.write_text(json.dumps({} if explicit is None else {"agent_control_enabled": explicit}))
+    record = installation.prepare(startup.directory, ACCOUNT, "us-east-1", "dev", task_selection_file=selection)
+    assert values(startup)["agent_control_enabled"] is expected
+    assert values(startup)["agent_worker_admission_paused"] is True
+    assert record["initial_mode"] == ("maintenance" if maintenance else "serving")
+    # A resume keeps the recorded intent instead of treating its temporary
+    # installation pause or a changed source overlay as a new selection.
+    selection.write_text(json.dumps({"agent_control_enabled": not expected}))
+    installation.prepare(startup.directory, ACCOUNT, "us-east-1", "dev", task_selection_file=selection)
+    assert values(startup)["agent_control_enabled"] is expected
 
 
 def test_fresh_configure_sets_real_identity_before_readiness_and_keeps_customer_source_off(
@@ -579,6 +604,7 @@ def test_next_release_aligns_interrupted_engine_only_after_pause_and_drain(start
     assert record["initial_mode"] == mode and record["phase"] == "prepared"
     assert record["customer_source_enabled"] is True
     assert values(startup) == {"agent_worker_admission_paused": True, "agent_legacy_upgrade_role_arn": "",
+                               "agent_control_enabled": mode != "maintenance",
                                "internal_human_tasks_enabled": True,
                                "internal_human_tasks_admission_ready": False}
     assert values(startup, "platform") == {

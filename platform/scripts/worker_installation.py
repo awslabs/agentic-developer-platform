@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import worker_marker
 import internal_tasks
 import internal_task_close
+import agent_control_inputs
 
 SPEC = importlib.util.spec_from_file_location('worker_upgrade', Path(__file__).with_name('upgrade-workers.py'))
 workers = importlib.util.module_from_spec(SPEC)
@@ -298,6 +299,14 @@ def prepare(directory, account, region, environment, fresh=False, task_selection
         recovery = gateway_recovery(original, live, record)
         gateway_path = directory / 'gateway-before.tfstate'
         gateway = json.loads(gateway_path.read_text()) if gateway_path.exists() else snapshot(directory, record, 'gateway')
+    # Full installation includes live controls, independently of explanations.
+    # A retained disable or deliberate maintenance pause remains authoritative.
+    selected_control = agent_control_inputs.choose(
+        internal_tasks.settings(original).get(agent_control_inputs.WORKER),
+        internal_tasks.explicit_selection(task_selection_file, agent_control_inputs.WORKER),
+        maintenance=record['initial_mode'] == 'maintenance')
+    overlay(directory, 'webhook-ingress', {agent_control_inputs.WORKER: selected_control})
+    record['agent_control_enabled'] = selected_control
     internal_tasks.select(overlay, directory, record, original, gateway,
                           internal_tasks.explicit_selection(task_selection_file),
                           internal_tasks.explicit_selection(gateway_selection_file, 'persona_model_probe_destination_enabled'))

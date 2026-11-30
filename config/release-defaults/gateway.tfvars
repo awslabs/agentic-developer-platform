@@ -26,3 +26,6 @@ model_probe_budget_usd_per_cycle       = "0.30"
 model_probe_max_budget_usd_per_attempt = "0.30"
 model_probe_evidence_ttl_hours         = 48
 model_probe_model_allowlist            = ["global.anthropic.claude-opus-5-5"]
+
+# Signed, owner-authorized live controls; retained explicit false stays off.
+feature_agent_control_enabled = true

@@ -4,6 +4,12 @@
 **Harness:** `platform/scripts/agent-control-eval.py`
 **Story:** #3960 (S1, epic #3959) · **Evaluation:** #3967 (Wave 1)
 
+This is the historical, isolated qualification harness contract. Its
+ordinary-workload flag restrictions apply to that fixture evaluation. Current
+normal installations provision signed live controls through Terraform and
+retain explicit opt-outs; see [platform upgrades](../adp-platform-deployment/platform_upgrades.md).
+Do not use this fixture harness or its manual flag setup for normal deployment.
+
 ## Why this runbook exists
 
 The Wave 1 evaluation is run by an operator against a live account, and its

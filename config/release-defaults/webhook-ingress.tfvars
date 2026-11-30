@@ -11,3 +11,7 @@ gateway_authority_managed_policies = true
 internal_human_tasks_enabled = true
 persona_model_probe_enabled  = true
 persona_model_probe_schedule = "17 3 * * *"
+
+# Full startup prepares signed authority before admitting work. Listener control
+# stays independent of gateway visibility; explicit false survives upgrades.
+agent_control_enabled = true

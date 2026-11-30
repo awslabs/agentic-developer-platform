@@ -17,6 +17,13 @@ Task budgets; existing organization policy still controls who can run Tasks.
 Upgrades preserve explicit probe limits, disabled selections and maintenance.
 External Task ingress and optional domain agents retain their own setup.
 
+Full installations also enable live run controls. The owning user can use a
+running worker's supported pause, resume, steer and abort actions after tenant,
+signed-authority and capability checks. Gateway visibility and worker controls
+remain separate settings. Upgrades preserve explicit disables and maintenance
+pauses; Terraform provisions the settings without manual SSM setup. See
+[live-control upgrade behavior](platform_upgrades.md) for ownership and retention.
+
 ## 1. Prepare
 
 You need an AWS profile with permission to provision the platform, AWS CLI v2,

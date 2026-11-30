@@ -305,6 +305,12 @@ def harness(tmp_path):
         root / "modules/gateway/scripts/sync-gateway-engine.py",
         '#!/usr/bin/env python3\nprint("STUB-ENGINE-ALIGNMENT")\n',
     )
+    # Exact control ownership, retention and import inputs have dedicated
+    # selector/installer tests. This phase-scope harness has no Terraform state.
+    _write_exec(
+        root / "platform/scripts/agent_control_inputs.py",
+        '#!/usr/bin/env python3\nimport sys\nsys.stdin.read()\nprint(\'{"feature_agent_control_enabled": true}\')\n',
+    )
     # Product activation's image/schema/served-client checks have dedicated
     # contracts. Keep this scope harness offline while checking its phase order.
     _write_exec(

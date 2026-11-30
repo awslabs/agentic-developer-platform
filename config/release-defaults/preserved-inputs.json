@@ -38,6 +38,7 @@
     "enable_lambda_reserved_concurrency",
     "enable_mantle_passthrough",
     "enable_task_api_route",
+    "feature_agent_control_enabled",
     "feature_assistant_ui_enabled",
     "feature_chat_enabled",
     "github_auth_allow_open_signup",
