@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Complete the known initial package-hook failure using the selected bootstrap.
+"""Verify a completed installation or recover the known initial package failure.
 
 This is deliberately not a generic cloud-init retry. A retained successful
-installation or an unrelated first-boot failure must not enter this recovery.
+installation is verified without replay; an unrelated first-boot failure must
+not enter package-hook recovery.
 """
 
 import argparse
@@ -11,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -56,6 +58,51 @@ def preserves(before, after):
     return before == after
 
 
+def retained_configuration(root, portal_url):
+    """Check the installed serving contract, not a new first-boot script's hash.
+
+    First boot is immutable history. Normal same-package maintenance converges
+    the selected browser/CLI handlers separately; it must not replay package
+    installation just because those artifacts or backup templates changed.
+    """
+    config = root / "etc/gitlab/gitlab.rb"
+    require(config.is_file() and not config.is_symlink(), "Retained GitLab configuration is missing or indirect")
+    source = config.read_text()
+    expected = {
+        "external_url": portal_url.rstrip("/") + "/gitlab",
+        "gitlab_rails['relative_url_root']": "/gitlab",
+        "nginx['relative_url_root']": "/gitlab",
+        "nginx['listen_port']": 80,
+        "nginx['listen_https']": False,
+        "letsencrypt['enable']": False,
+    }
+    for name, value in expected.items():
+        key = re.escape(name).replace("'", "['\"]")
+        separator = r"\s+" if name == "external_url" else r"\s*=\s*"
+        expressions = re.findall(r"(?m)^\s*" + key + separator + r"([^\n]+)$", source)
+        if isinstance(value, str):
+            accepted = {json.dumps(value), "'" + value + "'"}
+        else:
+            accepted = {json.dumps(value)}
+        # Older recovery scripts appended the same serving settings twice.
+        # Keep those bytes; identical assignments do not change the contract.
+        require(bool(expressions) and all(expression.strip() in accepted for expression in expressions),
+                "Retained GitLab serving configuration differs from the selected portal/HTTP path")
+
+
+def retained_secrets(root, *, recovered):
+    current = root / "etc/gitlab/gitlab-secrets.json"
+    require(current.is_file() and not current.is_symlink(), "Retained GitLab secrets are missing or indirect")
+    value = json.loads(current.read_text())
+    require(isinstance(value, dict) and bool(value), "Retained GitLab secrets are invalid")
+    if recovered:
+        baseline = root / "var/lib/adp-gitlab/gitlab-secrets.before-package-recovery.json"
+        require(baseline.is_file() and not baseline.is_symlink(), "Completed recovery lacks its retained-secret baseline")
+        before = json.loads(baseline.read_text())
+        require(isinstance(before, dict) and bool(before) and preserves(before, value),
+                "An existing GitLab secret changed after completed recovery; stop for review")
+
+
 def complete(bootstrap, expected_sha256, version, portal_url, instance_id, *, root=Path("/"), run=subprocess.run):
     def path(value):
         return root / value.lstrip("/")
@@ -83,19 +130,32 @@ def complete(bootstrap, expected_sha256, version, portal_url, instance_id, *, ro
     original_failure = (result.returncode == 1 and state.get("status") == "error" and failure and
                         all("scripts_user" in item and "Runparts: 1 failures (part-001) in 1 attempted commands" in item for item in failure))
     previous = json.loads(receipt_path.read_text()) if receipt_path.is_file() else None
-    if previous and previous.get("status") == "complete" and previous.get("method") == "package-hook-recovery":
-        require(previous.get("bootstrap_sha256") == expected_sha256 and
-                previous.get("package_version") == version and previous.get("instance_id") == instance_id and
-                previous.get("original_bootstrap_sha256") == sha256(cached) and previous.get("retained_secret_values_preserved") is True and
-                (fresh_done or (original_failure and previous.get("cloud_init_error_sha256") == error_sha)),
-                "Completed recovery does not match this source, host and original failure")
-        require(package() == "ii" and installed(), "Previously completed recovery is no longer healthy")
+    if previous and previous.get("status") == "complete":
+        recovered = previous.get("method") == "package-hook-recovery"
+        historical_source = previous.get("bootstrap_sha256", "")
+        require(isinstance(historical_source, str) and re.fullmatch(r"[a-f0-9]{64}", historical_source) and
+                previous.get("package_version") == version and previous.get("instance_id") == instance_id,
+                "Completed installation does not match this host and package")
+        if recovered:
+            require(previous.get("original_bootstrap_sha256") == sha256(cached) and previous.get("retained_secret_values_preserved") is True and
+                    (fresh_done or (original_failure and previous.get("cloud_init_error_sha256") == error_sha)),
+                    "Completed recovery does not match this host and original failure")
+        else:
+            require(previous.get("method") == "cloud-init" and fresh_done and historical_source == sha256(cached),
+                    "Completed installation does not match its original cloud-init history")
+        require(package() == "ii" and installed(), "Previously completed installation is no longer healthy")
+        retained_secrets(root, recovered=recovered)
+        retained_configuration(root, portal_url)
         # Reboots may report done without changing immutable birth user-data.
-        # Preserve the recovery receipt and never replay its completed source.
+        # The receipt proves the historical installation, not execution of the
+        # current release's first-boot script. Preserve it byte-for-byte and let
+        # the canonical handler/configuration stages do same-package updates.
         return
     if fresh_done:
         require(sha256(cached) == expected_sha256, "Completed cloud-init used different bootstrap source; a reviewed host update is required")
         require(package() == "ii" and installed(), "Cloud-init completed without a fully configured GitLab installation")
+        retained_secrets(root, recovered=False)
+        retained_configuration(root, portal_url)
         save(receipt_path, {"status": "complete", "method": "cloud-init", "bootstrap_sha256": expected_sha256, "package_version": version, "instance_id": instance_id})
         return
 

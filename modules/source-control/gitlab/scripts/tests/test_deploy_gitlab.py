@@ -803,9 +803,17 @@ def first_boot(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
     failure = "('scripts_user', RuntimeError('Runparts: 1 failures (part-001) in 1 attempted commands'))"
+    serving_config = f"""external_url '{portal}/gitlab'
+gitlab_rails['relative_url_root'] = "/gitlab"
+nginx['relative_url_root'] = "/gitlab"
+nginx['listen_port'] = 80
+nginx['listen_https'] = false
+letsencrypt['enable'] = false
+"""
     context = {"module": helper, "root": tmp_path, "selected": selected, "sha": helper.sha256(selected.read_bytes()),
                "version": version, "portal": portal, "status": {"status": "error", "errors": [], "schemas": {"1": {"modules-final": {"errors": [failure]}}}},
-               "cloud_init_returncode": 1, "package_status": "iF", "package_version": version, "executions": 0, "bootstrap_returncode": 0, "alter_secret": False}
+               "cloud_init_returncode": 1, "package_status": "iF", "package_version": version, "executions": 0, "bootstrap_returncode": 0, "alter_secret": False,
+               "serving_config": serving_config}
     def run(args, **kwargs):
         if args[0] == "cloud-init":
             return subprocess.CompletedProcess(args, context["cloud_init_returncode"], json.dumps(context["status"]), "")
@@ -816,6 +824,7 @@ def first_boot(tmp_path):
         context["package_status"] = "ii"
         if context["bootstrap_returncode"] == 0:
             (tmp_path / "var/log/gitlab-install.log").write_text("GitLab CE " + version + " installed with OIDC\n")
+            (tmp_path / "etc/gitlab/gitlab.rb").write_text(serving_config)
         if context["alter_secret"]:
             (tmp_path / "etc/gitlab/gitlab-secrets.json").write_text(json.dumps({"gitlab_rails": {"secret_key_base": "changed"}}))
         return subprocess.CompletedProcess(args, context["bootstrap_returncode"])
@@ -909,7 +918,7 @@ def test_completed_recovery_survives_done_after_reboot_without_replay(first_boot
     assert receipt_path.read_bytes() == receipt
 
 
-@pytest.mark.parametrize("change", ["new_error", "changed_source", "changed_birth_source", "unconfigured_package", "missing_marker"])
+@pytest.mark.parametrize("change", ["new_error", "changed_birth_source", "unconfigured_package", "missing_marker"])
 def test_completed_recovery_after_reboot_still_requires_its_bindings_and_health(first_boot, change):
     first_boot["complete"]()
     root = first_boot["root"]
@@ -917,15 +926,75 @@ def test_completed_recovery_after_reboot_still_requires_its_bindings_and_health(
     first_boot["cloud_init_returncode"] = 0
     if change == "new_error":
         first_boot["status"]["errors"] = ["disk initialization failed"]
-    elif change == "changed_source":
-        first_boot["selected"].write_text("#!/bin/bash\n# different selected bootstrap\n")
-        first_boot["sha"] = first_boot["module"].sha256(first_boot["selected"].read_bytes())
     elif change == "changed_birth_source":
         (root / "var/lib/cloud/instance/user-data.txt").write_text("# changed birth source\n")
     elif change == "unconfigured_package":
         first_boot["package_status"] = "iF"
     elif change == "missing_marker":
         (root / "var/log/gitlab-install.log").unlink()
+    with pytest.raises(first_boot["module"].RecoveryError):
+        first_boot["complete"]()
+    assert first_boot["executions"] == 1
+
+
+@pytest.mark.parametrize("rebooted", [False, True])
+def test_completed_recovery_accepts_new_release_without_replaying_or_rewriting_history(first_boot, rebooted):
+    first_boot["complete"]()
+    root = first_boot["root"]
+    first_boot["selected"].write_text("#!/bin/bash\n# newer release changes first-boot artifacts\nexit 99\n")
+    first_boot["sha"] = first_boot["module"].sha256(first_boot["selected"].read_bytes())
+    if rebooted:
+        first_boot["status"] = {"status": "done", "errors": []}
+        first_boot["cloud_init_returncode"] = 0
+    before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    first_boot["complete"]()
+    assert first_boot["executions"] == 1
+    assert {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+    receipt = json.loads((root / "var/lib/adp-gitlab/first-boot.json").read_text())
+    assert receipt["bootstrap_sha256"] != first_boot["sha"]  # Never claim the new first-boot script ran.
+
+
+def test_retained_recovery_preserves_identical_settings_appended_by_older_bootstrap(first_boot):
+    first_boot["complete"]()
+    config = first_boot["root"] / "etc/gitlab/gitlab.rb"
+    # The recovered live host has one external_url and two identical copies of
+    # each HTTP/relative-path setting. This is historical data, not drift.
+    source = config.read_text() + "\n".join(first_boot["serving_config"].splitlines()[1:]) + "\n"
+    config.write_text(source)
+    first_boot["complete"]()
+    assert config.read_text() == source
+    assert first_boot["executions"] == 1
+
+
+@pytest.mark.parametrize("change", ["instance", "version", "historical_hash", "secret_changed", "secret_missing", "baseline_missing",
+                                    "portal", "relative_root", "port", "tls", "acme", "duplicate_url"])
+def test_retained_recovery_rejects_binding_secret_or_serving_configuration_drift(first_boot, change):
+    first_boot["complete"]()
+    root = first_boot["root"]
+    receipt_path = root / "var/lib/adp-gitlab/first-boot.json"
+    receipt = json.loads(receipt_path.read_text())
+    config_path = root / "etc/gitlab/gitlab.rb"
+    config = config_path.read_text()
+    if change in {"instance", "version", "historical_hash"}:
+        key = {"instance": "instance_id", "version": "package_version", "historical_hash": "bootstrap_sha256"}[change]
+        receipt[key] = "invalid"
+        receipt_path.write_text(json.dumps(receipt))
+    elif change == "secret_changed":
+        (root / "etc/gitlab/gitlab-secrets.json").write_text('{"gitlab_rails":{"secret_key_base":"changed"}}')
+    elif change == "secret_missing":
+        (root / "etc/gitlab/gitlab-secrets.json").unlink()
+    elif change == "baseline_missing":
+        (root / "var/lib/adp-gitlab/gitlab-secrets.before-package-recovery.json").unlink()
+    else:
+        before, after = {
+            "portal": (first_boot["portal"], "https://another.example.com"),
+            "relative_root": ('= "/gitlab"', '= "/other"'),
+            "port": ("= 80", "= 8080"),
+            "tls": ("nginx['listen_https'] = false", "nginx['listen_https'] = true"),
+            "acme": ("letsencrypt['enable'] = false", "letsencrypt['enable'] = true"),
+            "duplicate_url": ("external_url", "external_url 'https://another.example.com/gitlab'\nexternal_url"),
+        }[change]
+        config_path.write_text(config.replace(before, after))
     with pytest.raises(first_boot["module"].RecoveryError):
         first_boot["complete"]()
     assert first_boot["executions"] == 1
@@ -938,9 +1007,25 @@ def test_fresh_completed_cloud_init_verifies_without_recovery(first_boot):
     first_boot["status"] = {"status": "done", "errors": []}
     first_boot["cloud_init_returncode"] = 0
     first_boot["package_status"] = "ii"
+    (root / "etc/gitlab/gitlab.rb").write_text(first_boot["serving_config"])
     first_boot["complete"]()
     assert first_boot["executions"] == 0
     assert json.loads((root / "var/lib/adp-gitlab/first-boot.json").read_text())["method"] == "cloud-init"
+
+
+def test_completed_cloud_init_accepts_new_release_and_preserves_birth_receipt(first_boot):
+    test_fresh_completed_cloud_init_verifies_without_recovery(first_boot)
+    root = first_boot["root"]
+    receipt_path = root / "var/lib/adp-gitlab/first-boot.json"
+    receipt = receipt_path.read_bytes()
+    first_boot["selected"].write_text("#!/bin/bash\n# a newer first-boot template\nexit 99\n")
+    first_boot["sha"] = first_boot["module"].sha256(first_boot["selected"].read_bytes())
+    first_boot["complete"]()
+    assert first_boot["executions"] == 0
+    assert receipt_path.read_bytes() == receipt
+    (root / "var/lib/cloud/instance/user-data.txt").write_text("# changed original birth evidence\n")
+    with pytest.raises(first_boot["module"].RecoveryError, match="original cloud-init history"):
+        first_boot["complete"]()
 
 
 def test_host_bootstrap_bundle_is_deterministic_and_bound_to_selected_output():
