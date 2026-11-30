@@ -57,6 +57,51 @@ def test_only_intake_and_create_only_restart_carrier_are_admitted():
         {'address': close.CONFIG, 'actions': ['update']}, {'address': close.ROLLOUT, 'actions': ['delete', 'create']}]
 
 
+def output_plan(original):
+    before = copy.deepcopy(close.settings(original))
+    return {'errored': False, 'complete': True, 'variables': {close.READY: {'value': False}},
+            'output_changes': {'release_configuration': {'actions': ['update'], 'before': before,
+                                'after': dict(before, **{close.READY: False}), 'after_unknown': False}}}
+
+
+def test_output_reconciliation_accepts_only_the_known_retained_intake_change():
+    original, _, _ = fixture()
+    close.validate_output_refresh(output_plan(original), original=original)
+
+
+@pytest.mark.parametrize('mutation', ['resource', 'drift', 'other_output', 'setting', 'unknown', 'missing',
+                                     'before', 'open', 'deferred', 'incomplete', 'errored', 'check_unknown', 'check_fail'])
+def test_output_reconciliation_never_adopts_other_changes(mutation):
+    original, _, _ = fixture()
+    plan = output_plan(original)
+    change = plan['output_changes']['release_configuration']
+    if mutation in ('resource', 'drift'):
+        plan['resource_changes' if mutation == 'resource' else 'resource_drift'] = [
+            {'address': 'aws_iam_role.retained', 'change': {'actions': ['update']}}]
+    elif mutation == 'other_output':
+        plan['output_changes']['another'] = {'actions': ['update'], 'before': 'old', 'after': 'new'}
+    elif mutation == 'setting':
+        change['after']['task_api_worker_enabled'] = False
+    elif mutation == 'unknown':
+        change['after_unknown'] = {close.READY: True}
+    elif mutation == 'missing':
+        plan['output_changes'] = {}
+    elif mutation == 'before':
+        change['before'][close.READY] = False
+    elif mutation == 'open':
+        plan['variables'][close.READY]['value'] = True
+    elif mutation == 'deferred':
+        plan['deferred_changes'] = [{'reason': 'unknown'}]
+    elif mutation == 'errored':
+        plan['errored'] = True
+    elif mutation.startswith('check_'):
+        plan['checks'] = [{'status': mutation.removeprefix('check_')}]
+    else:
+        plan['complete'] = False
+    with pytest.raises(ValueError):
+        close.validate_output_refresh(plan, original=original)
+
+
 @pytest.mark.parametrize('mutation', ['iam', 'consumer', 'metadata', 'worker_flag', 'human_flag', 'marker', 'delete', 'unknown', 'import', 'move', 'identity', 'open', 'deferred'])
 def test_rejects_unrelated_mutations_and_unknown_admission(mutation):
     original, plan, data = fixture()
@@ -108,7 +153,8 @@ def execution(tmp_path, monkeypatch):
                 'gateway_uid': 'gateway-uid', 'gateway_spec': {'image': 'retained'}, 'gateway_image': 'retained',
                 'other_environment': {'ADP_TASK_API_WORKER_ENABLED': 'true'}, 'admission': [{name: 'true' for name in close.FLAGS}]}
     current = copy.deepcopy(original)
-    control = {'applied': False, 'commands': [], 'plan': plan, 'current': current, 'runtime': baseline, 'before_apply': None}
+    control = {'applied': False, 'commands': [], 'plan': plan, 'current': current, 'runtime': baseline, 'before_apply': None,
+               'stale_output': False, 'output_applied': False, 'output_plan': None, 'before_output_apply': None}
     owner = SimpleNamespace(ROOT=tmp_path / 'source', identity=Mock(), save=Mock(), overlay=Mock(),
                             snapshot=lambda directory, record, module='webhook-ingress': copy.deepcopy(gateway if module == 'gateway' else current),
                             kube=Mock(return_value={'metadata': {'uid': 'config-uid'}, 'data': data}))
@@ -127,14 +173,26 @@ def execution(tmp_path, monkeypatch):
             return json.dumps(current)
         if operation == 'plan':
             Path(next(value.removeprefix('-out=') for value in argv if value.startswith('-out='))).write_bytes(b'bound-plan')
+            if '-refresh-only' in argv and control['output_plan'] is None:
+                control['output_plan'] = output_plan(current)
         if operation == 'show':
+            if Path(argv[-1]).name == 'close-output.tfplan':
+                if control['before_output_apply']:
+                    control['before_output_apply']()
+                return json.dumps(control['output_plan'])
             if control['before_apply']:
                 control['before_apply']()
             return json.dumps(control['plan'])
         if operation == 'apply':
+            if Path(argv[-1]).name == 'close-output.tfplan':
+                control['output_applied'] = True
+                current['serial'] += 1
+                current['outputs']['release_configuration']['value'][close.READY] = False
+                return ''
             control['applied'] = True
             current['serial'] += 1
-            current['outputs']['release_configuration']['value'][close.READY] = False
+            if not control['stale_output']:
+                current['outputs']['release_configuration']['value'][close.READY] = False
             close.owned(current, 'kubernetes_config_map', 'worker_gateway')['data'] = dict(data, **dict.fromkeys(close.FLAGS, 'false'))
         return ''
     monkeypatch.setattr(close, 'run', run)
@@ -159,6 +217,79 @@ def test_open_intake_closes_through_fresh_original_owner_plan(execution, tmp_pat
     assert inputs['agent_image'] == WORKER
     assert inputs['environment'] == record['environment'] and inputs['aws_region'] == record['region']
     assert close.owned(control['current'], 'kubernetes_config_map', 'worker_gateway')['data']['ADP_TASK_API_HUMAN_ENABLED'] == 'true'
+
+
+def test_targeted_close_reconciles_omitted_aggregate_output_before_claiming_closure(execution, tmp_path):
+    owner, record, original, gateway, control = execution
+    control['stale_output'] = True
+    close.close(owner, tmp_path, record, original, gateway)
+    assert control['applied'] and control['output_applied']
+    plans = [argv for argv in control['commands'] if argv[1] == 'plan']
+    assert len(plans) == 2 and '-refresh-only' in plans[1]
+    assert not any(arg.startswith(('-target=', '-replace=')) for arg in plans[1])
+    assert record['human_tasks']['admission_close']['status'] == 'closed'
+    assert record['human_tasks']['phase'] == 'selected'
+    assert close.settings(control['current']) == dict(close.settings(original), **{close.READY: False})
+    assert owner.overlay.call_args.args == (tmp_path, 'webhook-ingress', {close.READY: False})
+    evidence = Path(record['human_tasks']['admission_close']['directory'])
+    assert json.loads((evidence / 'runtime-after.json').read_text())['admission'] == [dict.fromkeys(close.FLAGS, 'false')]
+    assert (evidence / 'close-output.tfplan').stat().st_mode & 0o777 == 0o600
+    assert record['human_tasks']['admission_close']['output_reconciliation']['plan_sha256'] == close.digest(evidence / 'close-output.tfplan')
+
+
+def test_output_refresh_refuses_unrelated_drift_after_successful_close(execution, tmp_path):
+    owner, record, original, gateway, control = execution
+    control['stale_output'] = True
+    control['output_plan'] = output_plan(original)
+    control['output_plan']['resource_drift'] = [{'address': 'aws_iam_role.retained', 'change': {'actions': ['update']}}]
+    with pytest.raises(ValueError, match='cannot change or refresh resource drift'):
+        close.close(owner, tmp_path, record, original, gateway)
+    assert control['applied'] and not control['output_applied']
+    assert record['human_tasks']['admission_close']['status'] == 'failed'
+    assert record['human_tasks']['phase'] == 'failed_admission_uncertain'
+    owner.overlay.assert_not_called()
+
+
+def test_output_refresh_rechecks_original_backend_before_its_apply(execution, tmp_path):
+    owner, record, original, gateway, control = execution
+    control['stale_output'] = True
+    control['before_output_apply'] = lambda: control['current'].update(serial=100)
+    with pytest.raises(ValueError, match='backend changed after admission-close output plan'):
+        close.close(owner, tmp_path, record, original, gateway)
+    assert control['applied'] and not control['output_applied']
+    assert record['human_tasks']['admission_close']['status'] == 'failed'
+    owner.overlay.assert_not_called()
+
+
+@pytest.mark.parametrize('failure', ['apply', 'stale_output', 'open_replica'])
+def test_output_refresh_never_claims_closure_after_failure(execution, tmp_path, monkeypatch, failure):
+    owner, record, original, gateway, control = execution
+    control['stale_output'] = True
+    original_run = close.run
+    def run(argv, **kwargs):
+        if argv[1] == 'apply' and Path(argv[-1]).name == 'close-output.tfplan':
+            if failure == 'apply':
+                raise ValueError('Output apply failed')
+            if failure == 'stale_output':
+                return ''
+        return original_run(argv, **kwargs)
+    monkeypatch.setattr(close, 'run', run)
+    if failure == 'open_replica':
+        original_runtime = close.runtime
+        def runtime(*args):
+            value = original_runtime(*args)
+            if control['output_applied']:
+                value['admission'].append(dict.fromkeys(close.FLAGS, 'true'))
+            return value
+        monkeypatch.setattr(close, 'runtime', runtime)
+    expected = {'apply': 'Output apply failed', 'stale_output': 'does not confirm closed admission',
+                'open_replica': 'did not close on every retained gateway replica'}
+    with pytest.raises(ValueError, match=expected[failure]):
+        close.close(owner, tmp_path, record, original, gateway)
+    assert control['applied']
+    assert record['human_tasks']['admission_close']['status'] == 'failed'
+    assert record['human_tasks']['phase'] == 'failed_admission_uncertain'
+    owner.overlay.assert_not_called()
 
 
 @pytest.mark.parametrize('invalid', ['mutable', 'foreign', 'unbound', 'ambiguous'])

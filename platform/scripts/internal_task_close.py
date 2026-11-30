@@ -122,6 +122,37 @@ def validate_plan(plan, *, original, live_data, rollout_sha):
     return changes
 
 
+def validate_output_refresh(plan, *, original):
+    """Reconcile only the retained intake setting, without adopting resource drift."""
+    require(not plan.get('errored') and plan.get('complete', True) is not False
+            and not plan.get('deferred_changes'), 'Incomplete admission-close output plan')
+    require(all(check.get('status') == 'pass' for check in plan.get('checks', [])),
+            'Admission-close output plan has unresolved checks')
+    require(not plan.get('resource_changes') and not plan.get('resource_drift'),
+            'Admission-close output reconciliation cannot change or refresh resource drift')
+    require(plan.get('variables', {}).get(READY, {}).get('value') is False,
+            'Admission-close output plan does not retain closed intake')
+    outputs = plan.get('output_changes', {})
+    require('release_configuration' in outputs, 'Admission-close output plan omits retained configuration')
+    before = settings(original)
+    for name, change in outputs.items():
+        require(not change.get('after_unknown'), 'Admission-close output values must be fully known')
+        if name == 'release_configuration':
+            require(change.get('actions') == ['update'] and change.get('before') == before
+                    and change.get('after') == dict(before, **{READY: False}),
+                    'Admission-close output plan changes unrelated retained configuration')
+        else:
+            require(change.get('actions') == ['no-op'] and change.get('before') == change.get('after'),
+                    'Admission-close output plan changes another output: ' + name)
+
+
+def verify_closed_owner(updated, *, original, expected_data, metadata):
+    actual = owned(updated, 'kubernetes_config_map', 'worker_gateway')
+    require(updated['lineage'] == original['lineage'] and actual['data'] == expected_data
+            and stable_metadata(actual['metadata']) == metadata,
+            'Original webhook backend does not confirm the owned admission configuration')
+
+
 def source_fence(owner, record):
     owner.identity(record)
     infra = Path(owner.ROOT) / 'modules/agent-factory/webhook-ingress/infra'
@@ -332,12 +363,39 @@ def close(owner, directory, record, webhook, gateway):
             owner.save(directory, record)
             require(digest(plan) == plan_hash, 'Admission-close saved plan changed')
             command(['apply', '-input=false', '-lock-timeout=30s', str(plan)], 'apply')
+            updated = owner.snapshot(directory, record)
+            verify_closed_owner(updated, original=webhook,
+                                expected_data=dict(live['data'], **dict.fromkeys(FLAGS, 'false')), metadata=metadata)
+            expected_settings = dict(configured, **{READY: False})
+            if settings(updated) != expected_settings:
+                # release_configuration depends on the independent GitLab owner,
+                # so the narrow close graph can leave this aggregate output stale.
+                # A full refresh-only plan must change precisely that output, never
+                # reconcile unrelated resources or use a broad normal apply.
+                require(settings(updated) == configured, 'Retained configuration changed outside admission close')
+                output_plan = attempt / 'close-output.tfplan'
+                command(['plan', '-refresh-only', '-input=false', '-lock-timeout=30s', '-out=' + str(output_plan),
+                         '-var-file=' + str(Path(owner.ROOT) / 'environments' / record['environment'] / 'modules/webhook-ingress.tfvars'),
+                         '-var-file=' + str(attempt / 'close.tfvars.json')], 'output-plan')
+                output_plan.chmod(0o600)
+                output_shown = json.loads(command(['show', '-json', str(output_plan)], 'output-show'))
+                write(attempt / 'output-plan.json', output_shown)
+                validate_output_refresh(output_shown, original=updated)
+                output_hash = digest(output_plan)
+                require(source_fence(owner, record) == source, 'Admission-close source changed before output reconciliation')
+                require(owner.snapshot(directory, record) == updated and owner.snapshot(directory, record, 'gateway') == gateway,
+                        'Original backend changed after admission-close output plan')
+                task['admission_close']['output_reconciliation'] = {'plan_sha256': output_hash, 'status': 'applying'}
+                owner.save(directory, record)
+                require(digest(output_plan) == output_hash, 'Admission-close output saved plan changed')
+                command(['apply', '-input=false', '-lock-timeout=30s', str(output_plan)], 'output-apply')
+                task['admission_close']['output_reconciliation']['status'] = 'applied'
         wait_terminating(owner, baseline)
         updated = owner.snapshot(directory, record)
         require(owner.snapshot(directory, record, 'gateway') == gateway, 'Unrelated gateway backend changed during admission close')
-        actual = owned(updated, 'kubernetes_config_map', 'worker_gateway')
-        require(updated['lineage'] == webhook['lineage'] and actual['data'] == dict(live['data'], **dict.fromkeys(FLAGS, 'false'))
-                and stable_metadata(actual['metadata']) == metadata and not settings(updated).get(READY, False),
+        verify_closed_owner(updated, original=webhook,
+                            expected_data=dict(live['data'], **dict.fromkeys(FLAGS, 'false')), metadata=metadata)
+        require(settings(updated) == dict(configured, **{READY: False}),
                 'Original webhook backend does not confirm closed admission')
         after = runtime(owner, record, keys)
         require(all(value[name] == 'false' for value in after['admission'] for name in FLAGS)
