@@ -938,7 +938,10 @@ module "api_gateway" {
   enable_codex_validation_route      = var.enable_codex_validation_route
   codex_validation_lambda_invoke_arn = var.codex_validation_lambda_invoke_arn
 
-  depends_on = [module.cognito]
+  # Keep dependencies on the actual inputs above. A module-wide Cognito
+  # dependency defers unrelated ALB ownership reads when a trigger changes,
+  # making their security-group for_each keys unknown in an otherwise normal
+  # full plan. Ownership must remain verified before selecting ingress rules.
 }
 
 # =============================================================================
@@ -1408,5 +1411,7 @@ module "github_auth_broker" {
   # Issue #1011: API Gateway route is now defined in the api-gateway module's
   # OpenAPI body. The broker module only creates the Lambda + IAM.
 
-  depends_on = [module.cognito, module.cloudfront]
+  # Pool/client IDs and the frontend origin above provide their own ordering.
+  # Whole-module dependencies unnecessarily defer caller identity and archive
+  # reads, producing unknown IAM policies for unrelated Cognito/CDN changes.
 }
