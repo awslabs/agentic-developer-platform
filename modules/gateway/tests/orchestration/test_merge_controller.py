@@ -32,9 +32,12 @@ from tests.orchestration.test_review_evidence import APPROVE, _all_refs
 
 @pytest.fixture
 async def merge(cycle, monkeypatch, request):  # noqa: F811
-    async with prepared_merge(cycle, monkeypatch,
-                              reviewer_owned=getattr(request, "param", {}).get("reviewer_owned", False),
-                              engine_review=getattr(request, "param", {}).get("engine_review", False)) as ctx:
+    async with prepared_merge(
+        cycle,
+        monkeypatch,
+        reviewer_owned=getattr(request, "param", {}).get("reviewer_owned", False),
+        engine_review=getattr(request, "param", {}).get("engine_review", False),
+    ) as ctx:
         yield ctx
 
 
@@ -63,14 +66,29 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
         from src.orchestration.review_evidence import _contract_models
 
         text = _contract_models().github_engine_review_body(
-            repository_id=ctx.binding.provider_repository_id, pr_node_id=ctx.binding.provider_pr_node_id,
-            pr_number=ctx.binding.pr_number, reviewer_run_id=reviewer, head_sha=ctx.head, verdict="approve", body="Verified implementation.",
+            repository_id=ctx.binding.provider_repository_id,
+            pr_node_id=ctx.binding.provider_pr_node_id,
+            pr_number=ctx.binding.pr_number,
+            reviewer_run_id=reviewer,
+            head_sha=ctx.head,
+            verdict="approve",
+            body="Verified implementation.",
         )
-        doc["publication"] = {"outcome": "engine-recorded", "published_head_sha": ctx.head,
-                              "reference": f"github-comment:{ctx.binding.pr_number}:19",
-                              "content_sha256": hashlib.sha256(text.encode()).hexdigest()}
-        comments = [{"id": 19, "body": text, "updated_at": doc["observed_at"],
-                     "user": {"id": 1, "type": "Bot", "login": "shared-app[bot]"}, "performed_via_github_app": {"id": 12}}]
+        doc["publication"] = {
+            "outcome": "engine-recorded",
+            "published_head_sha": ctx.head,
+            "reference": f"github-comment:{ctx.binding.pr_number}:19",
+            "content_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        }
+        comments = [
+            {
+                "id": 19,
+                "body": text,
+                "updated_at": doc["observed_at"],
+                "user": {"id": 1, "type": "Bot", "login": "shared-app[bot]"},
+                "performed_via_github_app": {"id": 12},
+            }
+        ]
     payload = json.dumps(doc).encode()
     digest = hashlib.sha256(payload).hexdigest()
     prefix = artifact_prefix(SimpleNamespace(tenant_id=node.org_id, invocation_id=reviewer, current_attempt=1))
@@ -133,7 +151,8 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
         data["reviews"] = []
         data["rules"][1]["parameters"]["required_approving_review_count"] = 0
         data["graphql"]["data"]["repository"]["pullRequest"].update(
-            author={"login": "shared-app[bot]"}, reviewDecision=None,
+            author={"login": "shared-app[bot]"},
+            reviewDecision=None,
             reviews={"pageInfo": {"hasPreviousPage": False}, "nodes": []},
         )
     ctx.timeout_after_merge = False
@@ -215,8 +234,10 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
     async with httpx.AsyncClient(base_url="https://api.github.com", transport=httpx.MockTransport(respond)) as client:
         if engine_review:
             client_type = httpx.AsyncClient
-            monkeypatch.setattr("src.orchestration.github_review_publication.httpx.AsyncClient",
-                                lambda **kw: client_type(transport=httpx.MockTransport(respond), **kw))
+            monkeypatch.setattr(
+                "src.orchestration.github_review_publication.httpx.AsyncClient",
+                lambda **kw: client_type(transport=httpx.MockTransport(respond), **kw),
+            )
         ctx.merge_services = MergeServices(
             ctx.factory, authority=ctx.service, provider=MergeProvider(client=client), storage=SimpleNamespace(get_object=get_object)
         )
@@ -293,8 +314,9 @@ async def test_shared_app_engine_verdict_never_waives_native_rules_or_withdrawal
     elif defect == "last_push":
         requirements["require_last_push_approval"] = True
     elif defect == "changes":
-        merge.remote["reviews"] = [{"id": 99, "state": "CHANGES_REQUESTED", "commit_id": merge.head,
-                                   "user": {"id": 2}, "submitted_at": datetime.now(UTC).isoformat()}]
+        merge.remote["reviews"] = [
+            {"id": 99, "state": "CHANGES_REQUESTED", "commit_id": merge.head, "user": {"id": 2}, "submitted_at": datetime.now(UTC).isoformat()}
+        ]
     elif defect == "failed_ci":
         merge.remote["checks"]["check_runs"][0]["conclusion"] = "failure"
     elif defect == "missing_ci":

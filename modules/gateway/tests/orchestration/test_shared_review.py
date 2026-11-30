@@ -75,8 +75,10 @@ async def test_temporary_native_publication_failure_retries_same_shared_bytes(up
     from src.orchestration.shared_review import SharedReviewUpload, upload_shared_review
 
     upload.document["publication"] = {
-        "outcome": "engine-recorded", "published_head_sha": upload.ctx.head,
-        "reference": f"github-comment:{upload.ctx.binding.pr_number}:19", "content_sha256": "a" * 64,
+        "outcome": "engine-recorded",
+        "published_head_sha": upload.ctx.head,
+        "reference": f"github-comment:{upload.ctx.binding.pr_number}:19",
+        "content_sha256": "a" * 64,
     }
     verify = AsyncMock(side_effect=[ReviewPublicationUnavailable("temporary read failure"), None])
     monkeypatch.setattr("src.orchestration.github_review_publication.verify_review_publication", verify)

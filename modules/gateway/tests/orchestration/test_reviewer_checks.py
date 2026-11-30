@@ -355,8 +355,12 @@ async def test_shared_app_publication_recheck_preserves_retry_and_assignment(cyc
 
         async def observe(session, **kwargs):
             return await observe_reviewer_checks(
-                session, head_sha=ctx.head, for_merge=True, protected=(object(), SimpleNamespace(store=ctx.store)),
-                provider=ctx.merge_services.provider, storage=ctx.merge_services.storage,
+                session,
+                head_sha=ctx.head,
+                for_merge=True,
+                protected=(object(), SimpleNamespace(store=ctx.store)),
+                provider=ctx.merge_services.provider,
+                storage=ctx.merge_services.storage,
             )
 
         monkeypatch.setattr("src.orchestration.reviewer_checks.observe_reviewer_checks", observe)

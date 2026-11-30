@@ -38,20 +38,30 @@ from tests.orchestration.test_review_ingest_postgres import (
 
 def engine_document(body):
     body = deepcopy(body)
-    body["publication"] = {"outcome": "engine-recorded", "published_head_sha": HEAD,
-                           "reference": f"github-comment:{PR_NUMBER}:19", "detail": "Native rules remain authoritative."}
+    body["publication"] = {
+        "outcome": "engine-recorded",
+        "published_head_sha": HEAD,
+        "reference": f"github-comment:{PR_NUMBER}:19",
+        "detail": "Native rules remain authoritative.",
+    }
     body["publication"]["content_sha256"] = hashlib.sha256(comment_for(body)["body"].encode()).hexdigest()
     return body
 
 
 def comment_for(body):
     return {
-        "id": 19, "updated_at": "2026-10-01T00:00:00Z", "user": {"id": 8, "type": "Bot", "login": "shared-app[bot]"},
+        "id": 19,
+        "updated_at": "2026-10-01T00:00:00Z",
+        "user": {"id": 8, "type": "Bot", "login": "shared-app[bot]"},
         "performed_via_github_app": {"id": 12},
         "body": _contract_models().github_engine_review_body(
-            repository_id=body["repository"]["provider_repository_id"], pr_node_id=body["subject"]["provider_pr_node_id"],
-            pr_number=body["subject"]["pr_number"], reviewer_run_id=body["lineage"]["reviewer_run_id"],
-            head_sha=body["subject"]["reviewed_head_sha"], verdict=body["verdict"], body="Inspected functional and security behavior.",
+            repository_id=body["repository"]["provider_repository_id"],
+            pr_node_id=body["subject"]["provider_pr_node_id"],
+            pr_number=body["subject"]["pr_number"],
+            reviewer_run_id=body["lineage"]["reviewer_run_id"],
+            head_sha=body["subject"]["reviewed_head_sha"],
+            verdict=body["verdict"],
+            body="Inspected functional and security behavior.",
         ),
     }
 
@@ -60,8 +70,13 @@ def comment_for(body):
 def remote(monkeypatch):
     client_type = httpx.AsyncClient
     state = {"comments": [], "calls": [], "status": 200, "pagination": False, "after": None}
-    state["pr"] = {"number": PR_NUMBER, "node_id": PR_NODE, "head": {"sha": HEAD},
-                   "base": {"repo": {"id": REPO_ID, "full_name": REPO}}, "user": {"id": 8, "type": "Bot"}}
+    state["pr"] = {
+        "number": PR_NUMBER,
+        "node_id": PR_NODE,
+        "head": {"sha": HEAD},
+        "base": {"repo": {"id": REPO_ID, "full_name": REPO}},
+        "user": {"id": 8, "type": "Bot"},
+    }
 
     def respond(request):
         state["calls"].append(request)
@@ -79,15 +94,17 @@ def remote(monkeypatch):
     mint = AsyncMock(return_value=("test-token", "2099-01-01T00:00:00Z"))
     monkeypatch.setattr("src.knowledge.github_app_service.resolve_tenant_app_credentials", credentials)
     monkeypatch.setattr("src.knowledge.github_app_service.mint_installation_token_with_expiry", mint)
-    monkeypatch.setattr("src.orchestration.github_review_publication.httpx.AsyncClient",
-                        lambda **kw: client_type(transport=httpx.MockTransport(respond), **kw))
+    monkeypatch.setattr(
+        "src.orchestration.github_review_publication.httpx.AsyncClient", lambda **kw: client_type(transport=httpx.MockTransport(respond), **kw)
+    )
     state["mint"] = mint
     return state
 
 
 def bound():
-    return SimpleNamespace(org_id=ORG, repo=REPO, pr_number=PR_NUMBER, provider_repository_id=REPO_ID,
-                           provider_pr_node_id=PR_NODE, installation_id=INSTALLATION)
+    return SimpleNamespace(
+        org_id=ORG, repo=REPO, pr_number=PR_NUMBER, provider_repository_id=REPO_ID, provider_pr_node_id=PR_NODE, installation_id=INSTALLATION
+    )
 
 
 async def test_native_publication_requires_app_and_assignment_not_a_formal_approval(remote):
@@ -97,14 +114,35 @@ async def test_native_publication_requires_app_and_assignment_not_a_formal_appro
     assert len(remote["calls"]) == 3
     assert remote["mint"].call_args.args[2] == INSTALLATION
     assert remote["mint"].call_args.kwargs == {
-        "repositories": [REPO.split("/")[1]], "permissions": {"metadata": "read", "pull_requests": "read"},
+        "repositories": [REPO.split("/")[1]],
+        "permissions": {"metadata": "read", "pull_requests": "read"},
     }
 
 
-@pytest.mark.parametrize("defect", [
-    "app", "human", "author", "reference", "head", "moved", "repo", "pr", "node", "run", "marker", "content",
-    "missing", "withdrawn", "stale", "undated", "pagination", "unavailable", "rewritten",
-])
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "app",
+        "human",
+        "author",
+        "reference",
+        "head",
+        "moved",
+        "repo",
+        "pr",
+        "node",
+        "run",
+        "marker",
+        "content",
+        "missing",
+        "withdrawn",
+        "stale",
+        "undated",
+        "pagination",
+        "unavailable",
+        "rewritten",
+    ],
+)
 async def test_unverifiable_native_evidence_refuses(remote, defect):
     body = engine_document(APPROVE)
     comment = comment_for(body)
@@ -138,14 +176,20 @@ async def test_unverifiable_native_evidence_refuses(remote, defect):
         comment["body"] = comment["body"].replace("Inspected", "Fabricated")
     elif defect == "rewritten":
         comment["body"] = _contract_models().github_engine_review_body(
-            repository_id=REPO_ID, pr_node_id=PR_NODE, pr_number=PR_NUMBER,
-            reviewer_run_id=body["lineage"]["reviewer_run_id"], head_sha=HEAD, verdict="approve", body="Edited analysis and a new hash.",
+            repository_id=REPO_ID,
+            pr_node_id=PR_NODE,
+            pr_number=PR_NUMBER,
+            reviewer_run_id=body["lineage"]["reviewer_run_id"],
+            head_sha=HEAD,
+            verdict="approve",
+            body="Edited analysis and a new hash.",
         )
     elif defect == "missing":
         remote["comments"] = []
     elif defect == "withdrawn":
-        remote["comments"].append({**deepcopy(comment), "id": 20, "updated_at": "2026-10-02T00:00:00Z",
-                                   "body": "## agent-codex-reviewer — REQUEST CHANGES\nWithdrawn."})
+        remote["comments"].append(
+            {**deepcopy(comment), "id": 20, "updated_at": "2026-10-02T00:00:00Z", "body": "## agent-codex-reviewer — REQUEST CHANGES\nWithdrawn."}
+        )
     elif defect == "stale":
         comment["body"] = comment["body"].replace(HEAD, "b" * 40)
     elif defect == "undated":

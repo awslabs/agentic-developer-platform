@@ -58,8 +58,13 @@ async def _app_review_opinion_with_login(
     )
     approved = bool(match and match[2] == head)
     state = (
-        "approved" if approved else "stale" if match
-        else "changes_requested" if body.startswith("## agent-codex-reviewer — REQUEST CHANGES\n") else "unverified"
+        "approved"
+        if approved
+        else "stale"
+        if match
+        else "changes_requested"
+        if body.startswith("## agent-codex-reviewer — REQUEST CHANGES\n")
+        else "unverified"
     )
     return approved, state, comment.get("updated_at") or comment["created_at"], (comment.get("user") or {}).get("login")
 
