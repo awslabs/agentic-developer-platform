@@ -38,6 +38,7 @@ from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import BotoCoreError, ClientError
 
 from src.activity.liveness import OBSERVED_TERMINAL_STATUSES, compute_liveness
+from src.activity.records import activity_record, current_activity_time, invocation_filter, invocation_record, invocation_topic
 from src.activity.schemas import (
     TOOL_ORIGINS,
     ChainListResponse,
@@ -617,7 +618,10 @@ class ActivityService:
         # Build KeyConditionExpression
         key_condition = Key(partition_key_name).eq(partition_key_value)
 
-        # Add date range to sort key (arrived_at) if provided
+        # An unbounded lexical sort puts UUID-keyed accounting receipts ahead
+        # of timestamp-keyed runs, potentially exhausting every bounded page.
+        until = until or current_activity_time()
+        # Preserve explicit date bounds; ordinary activity ends at the present.
         if since and until:
             key_condition = key_condition & Key("arrived_at").between(since, until)
         elif since:
@@ -626,15 +630,15 @@ class ActivityService:
             key_condition = key_condition & Key("arrived_at").lte(until)
 
         # Build FilterExpression
-        filter_expression = None
+        filter_expression = invocation_filter()
         if status:
-            filter_expression = Attr("status").eq(status)
+            filter_expression &= Attr("status").eq(status)
         elif not include_non_triggering:
             # Default: exclude non-triggering statuses so the board shows only
             # actual agent runs. An explicit status filter takes precedence (the
             # user chose to see that specific status).
             cond = ~Attr("status").is_in(NON_TRIGGERING_STATUSES)
-            filter_expression = cond
+            filter_expression &= cond
         if extra_filter_tenant_id is not None:
             cond = Attr("tenant_id").eq(extra_filter_tenant_id)
             filter_expression = (filter_expression & cond) if filter_expression else cond
@@ -677,7 +681,7 @@ class ActivityService:
             while True:
                 pages += 1
                 response = self._table.query(**query_kwargs)
-                items.extend(self._map_item(it) for it in response.get("Items", []))
+                items.extend(self._map_item(it) for it in response.get("Items", []) if activity_record(it))
                 lek = response.get("LastEvaluatedKey")
                 # Stop when we have enough POST-FILTER items, the index is
                 # exhausted, or we hit the page-read backstop. The next cursor is
@@ -767,7 +771,7 @@ class ActivityService:
                 status_updated_at=item.get("status_updated_at"),
             ),
             status_updated_at=item.get("status_updated_at"),
-            topic=item.get("topic"),
+            topic=invocation_topic(item),
             persona=item.get("persona"),
             summary=item.get("summary"),
             source_url=item.get("source_url"),
@@ -820,7 +824,7 @@ class ActivityService:
         include_non_triggering: bool = False,
         deadline: float | None = None,
         cancelled: Callable[[], bool] | None = None,
-        page_cap: int | None = None,
+        page_cap: int | None = 20,
         preserve_errors: bool = False,
     ) -> InvocationChainResponse:
         """Retrieve all invocations sharing a correlation_id and build a tree.
@@ -872,6 +876,7 @@ class ActivityService:
         if user_id is not None:
             owner_filter = Attr("user_id").eq(user_id) | Attr("root_human_id").eq(user_id)
             filter_expr = (filter_expr & owner_filter) if filter_expr is not None else owner_filter
+        filter_expr = invocation_filter() & filter_expr if filter_expr is not None else invocation_filter()
 
         all_items: list[dict] = []
         depth_capped = False
@@ -1193,6 +1198,7 @@ class ActivityService:
                 "IndexName": "correlation-index",
                 "KeyConditionExpression": Key("correlation_id").eq(correlation_id),
                 "ScanIndexForward": True,  # ascending arrived_at = chain order
+                "FilterExpression": invocation_filter(),
             }
 
             while True:
@@ -1230,7 +1236,7 @@ class ActivityService:
                                 datetime.now(UTC),
                                 status_updated_at=item.get("status_updated_at"),
                             ),
-                            topic=item.get("topic"),
+                            topic=invocation_topic(item),
                             persona=item.get("persona"),
                             parent_invocation_id=item.get("parent_invocation_id"),
                             children=[],
@@ -1275,22 +1281,30 @@ class ActivityService:
         - correlation-index query fails (graceful degradation)
         - no items found at all (chain fully expired)
 
-        Cost: one correlation-index query (ScanIndexForward=True, first page only).
+        Follow empty filtered pages, bounded to 20 reads, so internal records
+        cannot hide an otherwise visible root on the next page.
         """
         try:
-            response = self._table.query(
-                IndexName="correlation-index",
-                KeyConditionExpression=Key("correlation_id").eq(correlation_id),
-                ScanIndexForward=True,  # ascending arrived_at → root is first
-            )
-            items = [item for item in response.get("Items", []) if _row_in_read_scope(item, user_id=user_id, tenant_id=tenant_id)]
-            # Find the true root (no parent_invocation_id)
-            for item in items:
-                if not item.get("parent_invocation_id"):
-                    return self._map_item(item)
-            # TTL-expired root: fall back to the earliest member
-            if items:
-                return self._map_item(items[0])
+            query_kwargs = {
+                "IndexName": "correlation-index",
+                "KeyConditionExpression": Key("correlation_id").eq(correlation_id),
+                "ScanIndexForward": True,  # ascending arrived_at → root is first
+                "FilterExpression": invocation_filter(),
+            }
+            for _ in range(20):
+                response = self._table.query(**query_kwargs)
+                items = [item for item in response.get("Items", []) if _row_in_read_scope(item, user_id=user_id, tenant_id=tenant_id)]
+                # Find the true root (no parent_invocation_id)
+                for item in items:
+                    if not item.get("parent_invocation_id"):
+                        return self._map_item(item)
+                # TTL-expired root: fall back to the earliest visible member.
+                if items:
+                    return self._map_item(items[0])
+                lek = response.get("LastEvaluatedKey")
+                if not lek:
+                    break
+                query_kwargs["ExclusiveStartKey"] = lek
         except ClientError as exc:
             error_code = exc.response.get("Error", {}).get("Code", "")
             if error_code in ("ValidationException", "ResourceNotFoundException", "AccessDeniedException"):
@@ -1317,7 +1331,7 @@ class ActivityService:
         if not rows:
             return None
         row = rows[0]
-        if row.get("tenant_id") != tenant_id or row.get("correlation_id") != correlation_id:
+        if not invocation_record(row) or row.get("tenant_id") != tenant_id or row.get("correlation_id") != correlation_id:
             return None
         members = _build_chain_tree([row])
         return members[0] if len(members) == 1 and members[0].invocation_id == invocation_id else None
@@ -1328,6 +1342,7 @@ class ActivityService:
         *,
         user_id: str | None = None,
         tenant_id: str | None = None,
+        activity_only: bool = False,
     ) -> InvocationItem | None:
         """Fetch a single invocation by event_id, with authorize-after-fetch.
 
@@ -1343,6 +1358,8 @@ class ActivityService:
         - Neither provided: return None (safety).
 
         Returns None if not found or not authorized (existence-hiding 404).
+        Product list projections opt into activity_only; direct identity and
+        detail readers retain genuine Dev Box runs while ledger rows never map.
         """
         if not user_id and not tenant_id:
             return None
@@ -1365,11 +1382,13 @@ class ActivityService:
                 return None
             raise
 
-        items = response.get("Items", [])
+        items = [item for item in response.get("Items", []) if invocation_record(item)]
         if not items:
             return None
 
         row = items[0]
+        if activity_only and not activity_record(row):
+            return None
 
         # Authorize after fetch — existence-hiding 404 preserved
         if user_id:
@@ -1384,8 +1403,10 @@ class ActivityService:
 
 def _row_in_read_scope(item: dict, *, user_id: str | None, tenant_id: str | None) -> bool:
     """Correlation membership is not owner proof, including sparse legacy rows."""
-    return (tenant_id is None or item.get("tenant_id") == tenant_id) and (
-        user_id is None or bool(user_id) and (item.get("user_id") == user_id or item.get("root_human_id") == user_id)
+    return (
+        activity_record(item)
+        and (tenant_id is None or item.get("tenant_id") == tenant_id)
+        and (user_id is None or bool(user_id) and (item.get("user_id") == user_id or item.get("root_human_id") == user_id))
     )
 
 
@@ -1415,6 +1436,8 @@ def _build_chain_tree(items: list[dict]) -> list[InvocationChainItem]:
     nodes: dict[str, InvocationChainItem] = {}
     now = datetime.now(UTC)
     for item in items:
+        if not invocation_record(item):
+            continue
         # Issue #1756: fall back to event_id (the real DDB key) — see _map_item.
         inv_id = item.get("invocation_id") or item.get("pk") or item.get("event_id", "")
         arrived_at = item.get("arrived_at", "")
@@ -1437,7 +1460,7 @@ def _build_chain_tree(items: list[dict]) -> list[InvocationChainItem]:
                 now,
                 status_updated_at=item.get("status_updated_at"),
             ),
-            topic=item.get("topic"),
+            topic=invocation_topic(item),
             persona=item.get("persona"),
             parent_invocation_id=item.get("parent_invocation_id"),
             children=[],

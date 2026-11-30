@@ -11,7 +11,11 @@ from src.activity.stats_service import StatsService
 
 
 @pytest.fixture
-def stores():
+def stores(monkeypatch):
+    # Fixtures below use 09:00/10:00 today; keep reads independent of wall time.
+    end_of_day = datetime.now(UTC).strftime("%Y-%m-%dT23:59:59Z")
+    monkeypatch.setattr("src.activity.service.current_activity_time", lambda: end_of_day)
+    monkeypatch.setattr("src.activity.stats_service.current_activity_time", lambda: end_of_day)
     with mock_aws():
         ddb = boto3.resource("dynamodb", region_name="us-east-1")
         keys = ["user_id", "root_human_id", "tenant_id", "correlation_id"]
