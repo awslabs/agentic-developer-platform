@@ -59,10 +59,10 @@ def evaluate(snapshot, contract, now=None):
     require(snapshot.get("contract") == contract, "supervisor_model_contract_mismatch")
     default = snapshot.get("default_model")
     require(default and default in snapshot.get("selected_models", []), "supervisor_model_default_unavailable")
-    require(set(snapshot["selected_models"]).issubset(snapshot.get("registered_models", [])), "supervisor_model_selection_unsupported")
+    require(default in snapshot.get("registered_models", []), "supervisor_model_selection_unsupported")
     keys = snapshot.get("required_keys", [])
     require(
-        0 < len(keys) <= MAX_KEYS and {"account_id": snapshot["account"], "region": snapshot["region"], "model_id": default} in keys,
+        keys == [{"account_id": snapshot["account"], "region": snapshot["region"], "model_id": default}],
         "supervisor_model_inventory_unavailable",
     )
     missing, proofs = [], []

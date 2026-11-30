@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
+
 from src.admin.persona_models.probe_destination import bootstrap_probe_credentials
 from src.internal.persona_model_probe_service import ProbeConflictError, claim_probe, complete_probe, start_probe
 from src.shared.models.bedrock_routing import BedrockDestinationRegistry
 from src.shared.models.persona_model_catalogue import ModelInvocabilityEvidence, ModelProbeCycle
 from src.shared.models.persona_models import PersonaPlatformDefault
 from src.tasks.personas import TASK_PERSONAS
-
 from tests.internal.test_platform_probe_setup import prepare, sqlite_routing_lock  # noqa: F401
 
 PERSONA = "agent-task-flow-supervisor"

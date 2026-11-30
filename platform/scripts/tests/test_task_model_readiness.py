@@ -110,14 +110,11 @@ class EvidenceTests(unittest.TestCase):
                 value["evidence"][0].update(changes)
                 self.assertEqual(helper.evaluate(value, CONTRACT, NOW)["status"], "incomplete")
 
-    def test_every_intended_destination_requires_matching_proof(self):
+    def test_required_key_cannot_expand_beyond_configured_platform_default(self):
         value = snapshot(True)
         value["required_keys"].append(dict(value["required_keys"][0], region="us-west-2"))
-        value["destinations"].append(dict(value["destinations"][0], region="us-west-2"))
-        result = helper.evaluate(value, CONTRACT, NOW)
-        self.assertEqual(result["missing_keys"], [value["required_keys"][1]])
-        value["evidence"].append(dict(value["evidence"][0], region="us-west-2"))
-        self.assertEqual(helper.evaluate(value, CONTRACT, NOW)["status"], "ready")
+        with self.assertRaisesRegex(ValueError, "supervisor_model_inventory_unavailable"):
+            helper.evaluate(value, CONTRACT, NOW)
 
     def test_operator_allowlist_and_explicit_controls_are_respected(self):
         for change, reason in [
@@ -239,6 +236,17 @@ class InstallerTests(unittest.TestCase):
             result, creates, waits, _ = self.run_case([value], check=check)
             self.assertEqual((creates, waits), (0, 0))
             self.assertEqual(result["status"], "ready" if value["evidence"] else "incomplete")
+
+    def test_default_proof_suffices_despite_unused_stale_preference_and_region(self):
+        value = snapshot(True)
+        # Diagnostic selections/destinations never expand installer requirements.
+        value["selected_models"].append("retired-unused-model")
+        value["destinations"].append(dict(value["destinations"][0], region="us-west-2"))
+        value["probe_config"].update(reason="zero_budget", enabled=False)
+        result, calls, waits, saved = self.run_case([value])
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual((calls, waits), (0, 0))
+        self.assertEqual(saved["human_tasks"]["model_proof"]["required_keys"], value["required_keys"])
 
     def test_no_candidates_is_success_only_if_authoritative_all_key_proof_is_fresh(self):
         outcome = {"terminal": ["Complete"], "result": {"claimed": False, "reason": "no_candidates"}}

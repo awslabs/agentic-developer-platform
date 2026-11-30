@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -17,6 +19,8 @@ from sqlalchemy import select
 from src.admin.persona_models.catalogue import PLATFORM_MODEL_CATALOGUE
 from src.internal.persona_model_probe_routes import router, verify_model_probe_irsa
 from src.internal.persona_model_probe_service import ProbeConflictError, claim_probe, complete_probe, start_probe
+from src.orchestration.models import OrchestrationFlow
+from src.orchestration.supervisor_models import FlowSupervisor
 from src.proxy.bedrock_signing import DestinationCredentials
 from src.shared.database import get_db
 from src.shared.models.bedrock_routing import BedrockDestinationRegistry
@@ -153,8 +157,164 @@ async def test_supervisor_only_probes_configured_models_and_keeps_operator_allow
     monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([first.slot.canonical_model_id]))
     assert not (await claim_probe(db_session, task_persona=persona)).claimed
     monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([other]))
+    # A saved preference alone is not active work and cannot spend a probe slot.
+    assert not (await claim_probe(db_session, task_persona=persona)).claimed
+    flow = OrchestrationFlow(org_id="another-product-org", slug="active", title="Active", execution_paused=False)
+    db_session.add(flow)
+    await db_session.flush()
+    db_session.add(FlowSupervisor(flow_id=flow.id, org_id=flow.org_id, owner_id="owner", enabled=True))
+    await db_session.commit()
+    monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([first.slot.canonical_model_id]))
+    assert not (await claim_probe(db_session, task_persona=persona)).claimed
+    monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([other]))
     second = await claim_probe(db_session, task_persona=persona)
     assert second.claimed and second.slot.canonical_model_id == other
+
+
+@pytest.mark.parametrize("excluded", ["disabled", "paused", "archived", "wrong_org", "wrong_preference_org", "wrong_owner", "nonhuman"])
+async def test_supervisor_ignores_preferences_without_an_active_owned_flow(db_session, monkeypatch, excluded):
+    from src.internal.persona_model_probe_service import _probe_profiles, supervisor_model_ids
+    from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
+
+    _enable(monkeypatch)
+    persona = "agent-task-flow-supervisor"
+    default, other = [p.canonical_model_id for p in _probe_profiles(persona)[:2]]
+    flow = OrchestrationFlow(org_id="org", slug="flow", title="Flow", execution_paused=excluded == "paused")
+    if excluded == "archived":
+        flow.archived_at = datetime.now(UTC)
+    db_session.add_all(
+        [flow, _destination(), PersonaPlatformDefault(persona_key=persona, compatibility_class="anthropic_messages", canonical_model_id=default)]
+    )
+    await db_session.flush()
+    db_session.add_all(
+        [
+            FlowSupervisor(
+                flow_id=flow.id, org_id="other-org" if excluded == "wrong_org" else flow.org_id, owner_id="owner", enabled=excluded != "disabled"
+            ),
+            PersonaModelPreference(
+                org_id="other-org" if excluded in {"wrong_org", "wrong_preference_org"} else flow.org_id,
+                principal_kind="service_account" if excluded == "nonhuman" else "human",
+                principal_source="self",
+                principal_id="other-owner" if excluded == "wrong_owner" else "owner",
+                persona_key=persona,
+                canonical_model_id=other,
+                updated_by="owner",
+                updated_by_source="self",
+            ),
+        ]
+    )
+    await db_session.commit()
+    assert await supervisor_model_ids(db_session) == {default}
+    monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([other]))
+    assert not (await claim_probe(db_session, task_persona=persona)).claimed
+    assert await db_session.scalar(select(ModelProbeSlot.id)) is None
+
+
+async def test_supervisor_prioritizes_platform_default_and_region_with_one_slot(db_session, monkeypatch):
+    from src.internal.persona_model_probe_service import _probe_profiles
+    from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
+
+    _enable(monkeypatch, slots=1)
+    monkeypatch.setenv("BG_AWS_REGION", "us-west-2")
+    persona = "agent-task-flow-supervisor"
+    other, default = [p.canonical_model_id for p in _probe_profiles(persona)[:2]]
+    flow = OrchestrationFlow(org_id="org", slug="flow", title="Flow", execution_paused=False)
+    west = _destination()
+    west.id, west.region = "west-destination", "us-west-2"
+    db_session.add_all(
+        [
+            flow,
+            _destination(),
+            west,
+            PersonaPlatformDefault(persona_key=persona, compatibility_class="anthropic_messages", canonical_model_id=default),
+            PersonaModelPreference(
+                org_id="org",
+                principal_kind="human",
+                principal_source="self",
+                principal_id="owner",
+                persona_key=persona,
+                canonical_model_id=other,
+                updated_by="owner",
+                updated_by_source="self",
+            ),
+        ]
+    )
+    await db_session.flush()
+    db_session.add(FlowSupervisor(flow_id=flow.id, org_id=flow.org_id, owner_id="owner", enabled=True))
+    await db_session.commit()
+    result = await claim_probe(db_session, task_persona=persona)
+    assert result.claimed
+    assert (result.slot.canonical_model_id, result.slot.region) == (default, "us-west-2")
+
+
+async def test_installer_snapshot_requires_only_default_despite_stale_preference_and_extra_region(db_session, monkeypatch):
+    from src.internal.persona_model_probe_service import _probe_profiles
+    from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
+
+    _enable(monkeypatch)
+    persona = "agent-task-flow-supervisor"
+    model = _probe_profiles(persona)[0]
+    now = datetime.now(UTC)
+    west = _destination()
+    west.id, west.region = "unused-region", "us-west-2"
+    db_session.add_all(
+        [
+            _destination(),
+            west,
+            PersonaPlatformDefault(persona_key=persona, compatibility_class="anthropic_messages", canonical_model_id=model.canonical_model_id),
+            PersonaModelPreference(
+                org_id="unused-org",
+                principal_kind="human",
+                principal_source="self",
+                principal_id="former-owner",
+                persona_key=persona,
+                canonical_model_id="retired-model",
+                updated_by="former-owner",
+                updated_by_source="self",
+            ),
+            ModelInvocabilityEvidence(
+                account_id="111111111111",
+                region="us-east-1",
+                canonical_model_id=model.canonical_model_id,
+                compatibility_class=model.compatibility_class,
+                harness_contract_revision=model.harness_contract_revision,
+                request_shape_sha256=model.digest,
+                outcome="proven",
+                provider_request_id="receipt",
+                verified_at=now - timedelta(hours=1),
+                expires_at=now + timedelta(hours=47),
+                updated_at=now,
+            ),
+        ]
+    )
+    await db_session.commit()
+    script = Path(__file__).parents[4] / "platform/scripts/task_model_snapshot.py"
+    spec = importlib.util.spec_from_file_location("task_model_snapshot_test", script)
+    payload = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(payload)
+    execute = db_session.execute
+    transaction_controls = []
+
+    async def sqlite_execute(statement, *args, **kwargs):
+        # SQLite cannot SET READ ONLY/statement_timeout; execute every real query.
+        if str(statement).startswith("SET "):
+            transaction_controls.append(str(statement))
+            return None
+        return await execute(statement, *args, **kwargs)
+
+    @asynccontextmanager
+    async def existing_session():
+        yield db_session
+
+    monkeypatch.setattr(db_session, "execute", sqlite_execute)
+    monkeypatch.setattr("src.shared.database.get_session_factory", lambda: existing_session)
+    value = await payload.snapshot("111111111111", "us-east-1")
+    assert transaction_controls == ["SET TRANSACTION READ ONLY", "SET LOCAL statement_timeout = '10s'"]
+    assert value["selected_models"] == [model.canonical_model_id]
+    assert value["required_keys"] == [{"account_id": "111111111111", "region": "us-east-1", "model_id": model.canonical_model_id}]
+    assert len(value["evidence"]) == 1 and value["evidence"][0]["outcome"] == "proven"
+    assert {d["region"] for d in value["destinations"]} == {"us-east-1"}
+    assert await db_session.scalar(select(ModelProbeSlot.id)) is None
 
 
 async def test_supervisor_uses_changed_platform_default(db_session, monkeypatch):

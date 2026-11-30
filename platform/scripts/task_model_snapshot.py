@@ -23,7 +23,7 @@ async def snapshot(account, region):
     from src.shared.database import get_session_factory
     from src.shared.models.bedrock_routing import BedrockDestinationRegistry
     from src.shared.models.persona_model_catalogue import ModelInvocabilityEvidence, ModelProbeCycle, ModelProbeSlot
-    from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
+    from src.shared.models.persona_models import PersonaPlatformDefault
     from src.tasks.personas import TASK_PERSONAS
 
     settings, now = get_settings(), datetime.now(UTC)
@@ -34,21 +34,16 @@ async def snapshot(account, region):
         await db.execute(text("SET TRANSACTION READ ONLY"))
         await db.execute(text("SET LOCAL statement_timeout = '10s'"))
         default = await db.get(PersonaPlatformDefault, PERSONA)
-        models = set(
-            await db.scalars(
-                select(PersonaModelPreference.canonical_model_id)
-                .where(PersonaModelPreference.persona_key == PERSONA, PersonaModelPreference.principal_kind == "human")
-                .distinct()
-                .limit(MAX_KEYS + 1)
-            )
-        )
-        if default and default.canonical_model_id:
-            models.add(default.canonical_model_id)
+        # Installation proves the platform default at its configured destination.
+        # Individual flows retain their own model/routing/admission readiness;
+        # unused or revoked owner preferences must not block a service upgrade.
+        models = [default.canonical_model_id] if default and default.canonical_model_id else []
         destinations = (
             await db.scalars(
                 select(BedrockDestinationRegistry)
                 .where(
                     BedrockDestinationRegistry.account_id == account,
+                    BedrockDestinationRegistry.region == region,
                     BedrockDestinationRegistry.is_platform_registered.is_(True),
                     BedrockDestinationRegistry.owner_org_id.is_(None),
                     BedrockDestinationRegistry.credential_id.is_(None),
@@ -71,17 +66,14 @@ async def snapshot(account, region):
                         "routing_ready": item.is_usable_for_routing,
                     }
                 )
-        # The platform fallback serves a new install even before any mapping is
-        # configured. Existing explicit platform destinations retain their regions.
-        regions = sorted({region, *(d["region"] for d in eligible)})
-        if len(destinations) > MAX_KEYS or len(models) * len(regions) > MAX_KEYS:
+        if len(destinations) > MAX_KEYS:
             raise ValueError("supervisor_model_inventory_unavailable")
         rows = (
             await db.scalars(
                 select(ModelInvocabilityEvidence)
                 .where(
                     ModelInvocabilityEvidence.account_id == account,
-                    ModelInvocabilityEvidence.region.in_(regions),
+                    ModelInvocabilityEvidence.region == region,
                     ModelInvocabilityEvidence.canonical_model_id.in_(models),
                     ModelInvocabilityEvidence.compatibility_class == profile.compatibility_class,
                     ModelInvocabilityEvidence.harness_contract_revision == profile.harness_contract_revision,
@@ -141,7 +133,7 @@ async def snapshot(account, region):
             "selected_models": sorted(models),
             "registered_models": sorted(p.canonical_model_id for p in _probe_profiles(PERSONA)),
             "destinations": eligible,
-            "required_keys": [{"account_id": account, "region": r, "model_id": m} for r in regions for m in sorted(models)],
+            "required_keys": [{"account_id": account, "region": region, "model_id": m} for m in models],
             "evidence": evidence,
             "probe_config": {
                 "reason": _configuration_reason(settings),

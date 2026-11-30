@@ -197,16 +197,31 @@ def _probe_profiles(task_persona: str | None, native_persona: str | None = None,
 
 
 async def supervisor_model_ids(db: AsyncSession) -> set[str]:
-    """The current supervisor choices; also rechecked before releasing credentials."""
+    """Default and active flow-owner choices, rechecked before credentials."""
+    from src.orchestration.models import OrchestrationFlow
+    from src.orchestration.supervisor_models import FlowSupervisor
     from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
 
     default = await db.get(PersonaPlatformDefault, "agent-task-flow-supervisor")
     selected = set(
         await db.scalars(
-            select(PersonaModelPreference.canonical_model_id).where(
+            select(PersonaModelPreference.canonical_model_id)
+            .join(
+                FlowSupervisor,
+                (FlowSupervisor.org_id == PersonaModelPreference.org_id) & (FlowSupervisor.owner_id == PersonaModelPreference.principal_id),
+            )
+            .join(
+                OrchestrationFlow,
+                (OrchestrationFlow.id == FlowSupervisor.flow_id) & (OrchestrationFlow.org_id == FlowSupervisor.org_id),
+            )
+            .where(
                 PersonaModelPreference.persona_key == "agent-task-flow-supervisor",
                 PersonaModelPreference.principal_kind == "human",
+                FlowSupervisor.enabled.is_(True),
+                OrchestrationFlow.execution_paused.is_(False),
+                OrchestrationFlow.archived_at.is_(None),
             )
+            .distinct()
         )
     )
     if default and default.canonical_model_id:
@@ -309,13 +324,23 @@ async def claim_probe(
 
     profiles = _probe_profiles(task_persona, native_persona, task_input_transport)
     if task_persona == "agent-task-flow-supervisor":
+        from src.shared.models.persona_models import PersonaPlatformDefault
+
         # Qualify configured supervisor choices, not every compatible catalogue
-        # model. Unused choices must not starve ordinary SDK probes of slots.
+        # model. Unused preferences must not consume the bounded shared cycle.
         selected = await supervisor_model_ids(db)
         profiles = tuple(model for model in profiles if model.canonical_model_id in selected)
+        default = await db.get(PersonaPlatformDefault, task_persona)
+        default_model = default.canonical_model_id if default else None
+
+    candidates = [(destination, model) for destination in destinations for model in profiles]
+    if task_persona == "agent-task-flow-supervisor":
+        # The initial bounded installer slot must prove the platform default in
+        # its configured region before servicing other active owner choices.
+        candidates.sort(key=lambda pair: (pair[1].canonical_model_id != default_model, pair[0].region != settings.aws_region))
 
     candidate: tuple[BedrockDestinationRegistry, object] | None = None
-    for destination in destinations:
+    for destination, model in candidates:
         dedicated = is_dedicated_probe_destination(destination)
         supervisor_profile = task_persona == "agent-task-flow-supervisor"
         explicit_profile = native_persona is not None or claude_model is not None or supervisor_profile
@@ -327,69 +352,66 @@ async def claim_probe(
             continue
         if not destination.is_usable_for_routing and destination.region not in {"us-east-1", "us-east-2", "us-west-2"}:
             continue
-        for model in profiles:
-            if claude_model is not None and model.canonical_model_id != claude_model:
-                continue
-            if native_model is not None and model.canonical_model_id != native_model:
-                continue
-            if dedicated and claude_model is None and not supervisor_profile and not model.canonical_model_id.startswith("openai.gpt-6-"):
-                continue
-            if settings.model_probe_model_allowlist and model.canonical_model_id not in settings.model_probe_model_allowlist:
-                continue
-            expected_digest = model.digest
-            if expected_digest is None:
-                continue
-            paid_or_live_attempt = await db.scalar(
-                select(ModelProbeSlot.id).where(
-                    ModelProbeSlot.destination_id == destination.id,
-                    ModelProbeSlot.canonical_model_id == model.canonical_model_id,
-                    ModelProbeSlot.compatibility_class == model.compatibility_class,
-                    ModelProbeSlot.harness_contract_revision == model.harness_contract_revision,
-                    ModelProbeSlot.expected_request_shape_sha256 == expected_digest,
-                    or_(
-                        ModelProbeSlot.status.in_(("started", "indeterminate")),
-                        ((ModelProbeSlot.status == "reserved") & (ModelProbeSlot.lease_expires_at > now)),
-                    ),
-                )
-            )
-            if paid_or_live_attempt:
-                continue
-            already_slotted = await db.scalar(
-                select(ModelProbeSlot.id).where(
-                    ModelProbeSlot.cycle_id == cycle.id,
-                    ModelProbeSlot.destination_id == destination.id,
-                    ModelProbeSlot.canonical_model_id == model.canonical_model_id,
-                    ModelProbeSlot.compatibility_class == model.compatibility_class,
-                    ModelProbeSlot.harness_contract_revision == model.harness_contract_revision,
-                    ModelProbeSlot.expected_request_shape_sha256 == expected_digest,
-                )
-            )
-            if already_slotted:
-                continue
-            evidence = await db.get(
-                ModelInvocabilityEvidence,
-                (
-                    destination.account_id,
-                    destination.region,
-                    model.canonical_model_id,
-                    model.compatibility_class,
-                    model.harness_contract_revision,
-                    expected_digest,
+        if claude_model is not None and model.canonical_model_id != claude_model:
+            continue
+        if native_model is not None and model.canonical_model_id != native_model:
+            continue
+        if dedicated and claude_model is None and not supervisor_profile and not model.canonical_model_id.startswith("openai.gpt-6-"):
+            continue
+        if settings.model_probe_model_allowlist and model.canonical_model_id not in settings.model_probe_model_allowlist:
+            continue
+        expected_digest = model.digest
+        if expected_digest is None:
+            continue
+        paid_or_live_attempt = await db.scalar(
+            select(ModelProbeSlot.id).where(
+                ModelProbeSlot.destination_id == destination.id,
+                ModelProbeSlot.canonical_model_id == model.canonical_model_id,
+                ModelProbeSlot.compatibility_class == model.compatibility_class,
+                ModelProbeSlot.harness_contract_revision == model.harness_contract_revision,
+                ModelProbeSlot.expected_request_shape_sha256 == expected_digest,
+                or_(
+                    ModelProbeSlot.status.in_(("started", "indeterminate")),
+                    ((ModelProbeSlot.status == "reserved") & (ModelProbeSlot.lease_expires_at > now)),
                 ),
             )
-            if evidence is not None:
-                # Renew proven evidence ahead of expiry. The 30-hour cap also
-                # covers daily schedules with a configured 48-hour proof TTL.
-                # Failed evidence retains its existing retry cooldown. Admission
-                # still requires unexpired proof; this only schedules real probes.
-                renew_ahead = timedelta(hours=min(30, settings.model_probe_evidence_ttl_hours * 0.75))
-                due_at = _utc(evidence.expires_at) - (renew_ahead if evidence.outcome == "proven" else timedelta())
-                if due_at > now:
-                    continue
-            candidate = (destination, model)
-            break
-        if candidate:
-            break
+        )
+        if paid_or_live_attempt:
+            continue
+        already_slotted = await db.scalar(
+            select(ModelProbeSlot.id).where(
+                ModelProbeSlot.cycle_id == cycle.id,
+                ModelProbeSlot.destination_id == destination.id,
+                ModelProbeSlot.canonical_model_id == model.canonical_model_id,
+                ModelProbeSlot.compatibility_class == model.compatibility_class,
+                ModelProbeSlot.harness_contract_revision == model.harness_contract_revision,
+                ModelProbeSlot.expected_request_shape_sha256 == expected_digest,
+            )
+        )
+        if already_slotted:
+            continue
+        evidence = await db.get(
+            ModelInvocabilityEvidence,
+            (
+                destination.account_id,
+                destination.region,
+                model.canonical_model_id,
+                model.compatibility_class,
+                model.harness_contract_revision,
+                expected_digest,
+            ),
+        )
+        if evidence is not None:
+            # Renew proven evidence ahead of expiry. The 30-hour cap also
+            # covers daily schedules with a configured 48-hour proof TTL.
+            # Failed evidence retains its existing retry cooldown. Admission
+            # still requires unexpired proof; this only schedules real probes.
+            renew_ahead = timedelta(hours=min(30, settings.model_probe_evidence_ttl_hours * 0.75))
+            due_at = _utc(evidence.expires_at) - (renew_ahead if evidence.outcome == "proven" else timedelta())
+            if due_at > now:
+                continue
+        candidate = (destination, model)
+        break
 
     if candidate is None:
         await db.commit()
