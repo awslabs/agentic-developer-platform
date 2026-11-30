@@ -66,3 +66,20 @@ run "selected_bootstrap_does_not_restart_original_instance" {
     error_message = "The original instance and retained repository volume must keep their data protection."
   }
 }
+
+run "registry_selection_retains_host_and_uses_native_endpoint" {
+  command = plan
+  variables {
+    cloudfront_domain          = "demo.cloudfront.net"
+    container_registry_enabled = true
+    container_registry_domain  = "native123.cloudfront.net"
+  }
+  assert {
+    condition = (aws_instance.gitlab.user_data_base64 == base64gzip(run.original_instance_birth_script.bootstrap_script) &&
+      strcontains(output.bootstrap_script, "registry_external_url 'https://native123.cloudfront.net'") &&
+      strcontains(output.bootstrap_script, "location ^~ /gitlab/v2/") &&
+      strcontains(output.bootstrap_script, "proxy_pass http://127.0.0.1:5000/v2/;") &&
+    strcontains(output.bootstrap_script, "from_file '/etc/gitlab/adp-container-registry.rb'"))
+    error_message = "Selecting the registry must retain the original host while rendering the owned native-endpoint configuration for explicit convergence."
+  }
+}

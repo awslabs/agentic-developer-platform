@@ -11,11 +11,11 @@ import yaml
 RUNNERS = Path(__file__).resolve().parents[1]
 GITLAB = RUNNERS.parent
 REPO = next(parent for parent in RUNNERS.parents if (parent / ".git").exists())
-# Explicitly reviewed RC36 source adds engine-owner signing-key read wiring and
-# retained optional engine-role selection, with their tests, to the reviewed
-# RC35 Cognito hydration source. Advancing this baseline requires a new instance
-# source review; never derive it from HEAD or skip unchanged/untracked guards.
-REVIEWED_INSTANCE_BASELINE = "678ef7e5e2e82b426618d94b4f89a291356fa73d"
+# PR #10844's reviewed source adds opt-in registry maintenance, backup coverage,
+# and retained legacy ownership inputs. Both full original-backend plans proved
+# zero managed-resource changes. Further instance changes require a new source
+# review; never derive this pin from HEAD or skip unchanged/untracked guards.
+REVIEWED_INSTANCE_BASELINE = "8af691851216633c4d5d098c3c79b67014a616bf"
 # Keep the original manifest bytes separate: the optional credential-preparation
 # reference must still be reconstructed exactly, even after an instance review.
 REVIEWED_RECONCILER_BASELINE = "b93f5ca065f57e18103b1265783a26b8ba819096"

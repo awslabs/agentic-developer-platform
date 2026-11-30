@@ -11,6 +11,7 @@ locals {
     }) : ""
     gitlab_domain          = var.gitlab_domain
     cloudfront_domain      = var.cloudfront_domain
+    registry_configuration = var.container_registry_enabled ? templatefile("${path.module}/templates/container_registry.rb.tpl", { registry_host = var.container_registry_domain }) : ""
     environment            = var.environment
     aws_region             = var.aws_region
     gitlab_package_version = var.gitlab_package_version

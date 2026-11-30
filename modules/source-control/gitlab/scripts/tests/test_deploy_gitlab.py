@@ -718,7 +718,8 @@ def test_package_actions_require_safe_config_and_recovery_convergence(tmp_path, 
     source = source.replace("${gitlab_external_url}", "https://demo.cloudfront.net/gitlab")
     source = source.replace("${gitlab_package_version}", "19.5.1-ce.0")
     source = source.replace("${vpc_cidr_block}", "10.0.0.0/16")
-    # This prefix has only the CloudFront nonempty conditional. Render that
+    source = re.sub(r'%\{ if registry_configuration != "" ~\}.*?%\{ endif ~\}', "", source, flags=re.S)
+    # Render the CloudFront nonempty conditional while keeping the
     # selected branch while keeping the production shell commands unchanged.
     source = source.replace('%{ if cloudfront_domain != "" ~}', "").replace("%{ endif ~}", "")
     config_dir = tmp_path / "etc/gitlab"
