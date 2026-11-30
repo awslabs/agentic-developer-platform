@@ -24,6 +24,7 @@ from src.admin.persona_models.probe_destination import (
     is_claude_probe_slot,
     is_dedicated_probe_destination,
     is_pending_probe_destination,
+    is_supervisor_probe_slot,
 )
 from src.admin.persona_models.request_shape_manifest import expected_request_shape, request_shape_manifest
 from src.proxy.bedrock_routing import BedrockTarget
@@ -195,6 +196,24 @@ def _probe_profiles(task_persona: str | None, native_persona: str | None = None,
     )
 
 
+async def supervisor_model_ids(db: AsyncSession) -> set[str]:
+    """The current supervisor choices; also rechecked before releasing credentials."""
+    from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
+
+    default = await db.get(PersonaPlatformDefault, "agent-task-flow-supervisor")
+    selected = set(
+        await db.scalars(
+            select(PersonaModelPreference.canonical_model_id).where(
+                PersonaModelPreference.persona_key == "agent-task-flow-supervisor",
+                PersonaModelPreference.principal_kind == "human",
+            )
+        )
+    )
+    if default and default.canonical_model_id:
+        selected.add(default.canonical_model_id)
+    return selected
+
+
 async def claim_probe(
     db: AsyncSession,
     *,
@@ -290,27 +309,18 @@ async def claim_probe(
 
     profiles = _probe_profiles(task_persona, native_persona, task_input_transport)
     if task_persona == "agent-task-flow-supervisor":
-        from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
-
         # Qualify configured supervisor choices, not every compatible catalogue
         # model. Unused choices must not starve ordinary SDK probes of slots.
-        default = await db.get(PersonaPlatformDefault, task_persona)
-        selected = set(
-            await db.scalars(
-                select(PersonaModelPreference.canonical_model_id).where(
-                    PersonaModelPreference.persona_key == task_persona,
-                    PersonaModelPreference.principal_kind == "human",
-                )
-            )
-        )
-        if default and default.canonical_model_id:
-            selected.add(default.canonical_model_id)
+        selected = await supervisor_model_ids(db)
         profiles = tuple(model for model in profiles if model.canonical_model_id in selected)
 
     candidate: tuple[BedrockDestinationRegistry, object] | None = None
     for destination in destinations:
         dedicated = is_dedicated_probe_destination(destination)
-        explicit_profile = native_persona is not None or claude_model is not None
+        supervisor_profile = task_persona == "agent-task-flow-supervisor"
+        explicit_profile = native_persona is not None or claude_model is not None or supervisor_profile
+        if dedicated and supervisor_profile and destination.region not in {"us-east-1", "us-east-2", "us-west-2"}:
+            continue
         if dedicated and not explicit_profile:
             continue
         if not destination.is_usable_for_routing and not (explicit_profile and is_pending_probe_destination(destination)):
@@ -322,7 +332,7 @@ async def claim_probe(
                 continue
             if native_model is not None and model.canonical_model_id != native_model:
                 continue
-            if dedicated and claude_model is None and not model.canonical_model_id.startswith("openai.gpt-6-"):
+            if dedicated and claude_model is None and not supervisor_profile and not model.canonical_model_id.startswith("openai.gpt-6-"):
                 continue
             if settings.model_probe_model_allowlist and model.canonical_model_id not in settings.model_probe_model_allowlist:
                 continue
@@ -467,7 +477,14 @@ async def start_probe(
         and slot.region in {"us-east-1", "us-east-2", "us-west-2"}
         and is_claude_probe_slot(slot)
     )
-    dedicated_profile = dedicated_native or dedicated_claude
+    dedicated_supervisor = (
+        destination is not None
+        and is_dedicated_probe_destination(destination)
+        and slot.region in {"us-east-1", "us-east-2", "us-west-2"}
+        and is_supervisor_probe_slot(slot)
+        and slot.canonical_model_id in await supervisor_model_ids(db)
+    )
+    dedicated_profile = dedicated_native or dedicated_claude or dedicated_supervisor
     if (
         destination is None
         or slot.account_id != settings.platform_bedrock_account_id

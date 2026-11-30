@@ -50,6 +50,24 @@ def is_claude_probe_slot(slot) -> bool:
     )
 
 
+def is_supervisor_probe_slot(slot) -> bool:
+    """Recognize only the registered supervisor Messages contract, not SDK proof."""
+    from src.admin.persona_models.catalogue import catalogue_lookup
+    from src.tasks.personas import TASK_PERSONAS
+
+    profile = TASK_PERSONAS["agent-task-flow-supervisor"]
+    model = catalogue_lookup(slot.canonical_model_id)
+    return (
+        model is not None
+        and model.lifecycle != "retired"
+        and model.compatibility_class == COMPATIBILITY_CLASS_CLAUDE
+        and re.fullmatch(r"(?:us|global)\.anthropic\.claude-[a-z0-9.:-]+", slot.canonical_model_id) is not None
+        and slot.compatibility_class == profile.compatibility_class
+        and slot.harness_contract_revision == profile.harness_contract_revision
+        and slot.expected_request_shape_sha256 == profile.request_shape_sha256
+    )
+
+
 async def bootstrap_probe_credentials(destination, slot) -> DestinationCredentials:
     """One paid SDK slot may assume its dedicated role with model-only credentials.
 
@@ -68,8 +86,8 @@ async def bootstrap_probe_credentials(destination, slot) -> DestinationCredentia
             f"arn:aws:bedrock:{region}:{account}:inference-profile/us.{model}",
             *(f"arn:aws:bedrock:{target}::foundation-model/{model}" for target in ("us-east-1", "us-east-2", "us-west-2")),
         ]
-    elif is_claude_probe_slot(slot):
-        actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+    elif is_claude_probe_slot(slot) or is_supervisor_probe_slot(slot):
+        actions = ["bedrock:InvokeModel"] if is_supervisor_probe_slot(slot) else ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
         prefix, foundation = model.split(".", 1)
         # Global inference profiles may route across commercial regions (including
         # a regionless foundation ARN). Only region varies: the exact model and
