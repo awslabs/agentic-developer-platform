@@ -186,6 +186,24 @@ def gitlab_ingress_settings(state, saved):
     return values
 
 
+def probe_scheduler_settings(state, saved):
+    """Older outputs omitted the scheduler; preserve its actual hold and limits."""
+    names = {'persona_model_probe_enabled', 'persona_model_probe_schedule', 'persona_model_probe_deadline_seconds'}
+    rows = [attrs for resource, attrs in resources(state, 'kubernetes_cron_job_v1')
+            if resource.get('name') == 'persona_model_probe' and not resource.get('module')]
+    if not rows or names.issubset(saved or {}):
+        return {}
+    if len(rows) != 1:
+        raise ValueError('Ambiguous retained persona model probe scheduler')
+    spec = rows[0]['spec'][0]
+    deadline = spec['job_template'][0]['spec'][0]['active_deadline_seconds']
+    if type(spec.get('suspend')) is not bool or not spec.get('schedule') or not isinstance(deadline, (int, float)):
+        raise ValueError('Invalid retained persona model probe scheduler')
+    values = {'persona_model_probe_enabled': not spec['suspend'], 'persona_model_probe_schedule': spec['schedule'],
+              'persona_model_probe_deadline_seconds': deadline}
+    return {key: value for key, value in values.items() if key not in (saved or {})}
+
+
 def release_settings(state, module):
     """Retain account-local inputs; never import platform dev activation flags."""
     native = {**native_credential_settings(state), **product_profile_settings(state), **product_onboarding_settings(state),
@@ -199,19 +217,24 @@ def release_settings(state, module):
             'platform': {'agent_authority_legacy_workers_drained', 'agent_legacy_worker_admin_retired'},
             'gateway': {'orchestration_agent_authority_enabled', 'gitlab_automation_table',
                 'gitlab_origin_arn', 'gitlab_origin_dns',
+                'task_api_prerequisites_enabled', 'task_api_artifact_bucket_name', 'task_api_flags', 'task_api_runtime_bindings',
                 'enable_codex_validation_route', 'codex_validation_lambda_invoke_arn'},
             'webhook-ingress': {'agent_authority_prepared', 'agent_authority_enabled',
                 'agent_authority_runtime_ready', 'agent_authority_legacy_workers_drained',
                 'agent_task_source_isolation_confirmed', 'agent_legacy_worker_admin_retired',
                 'agent_worker_admission_paused', 'agent_authority_worker_image_digests',
                 'agent_explanations_enabled',
+                'internal_human_tasks_enabled', 'internal_human_tasks_admission_ready', 'internal_task_artifact_bucket_name',
+                'task_api_worker_enabled', 'task_api_recovery_enabled', 'task_api_admission_enabled', 'task_api_human_enabled',
+                'persona_model_probe_enabled', 'persona_model_probe_schedule', 'persona_model_probe_deadline_seconds',
                 'gitlab_automation_table', 'gitlab_automation_instance', 'codex_validation_service_endpoint',
                 'task_persona_tools', 'task_tool_invoke_resources'},
         }
         if not isinstance(saved, dict):
             raise ValueError(f"Invalid retained {module} security configuration")
         gitlab = gitlab_ingress_settings(state, saved) if module == "webhook-ingress" else {}
-        return {**{key: value for key, value in saved.items() if key in security.get(module, set())}, **native, **dispatch, **gitlab}
+        scheduler = probe_scheduler_settings(state, saved) if module == 'webhook-ingress' else {}
+        return {**{key: value for key, value in saved.items() if key in security.get(module, set())}, **native, **dispatch, **gitlab, **scheduler}
     contract = Path(__file__).resolve().parents[2] / "config/release-defaults/preserved-inputs.json"
     keys = set(json.loads(contract.read_text())[module])
     saved = output(state, "release_configuration")
@@ -222,13 +245,14 @@ def release_settings(state, module):
     chat = legacy_chat_settings(state, saved) if module == "gateway" else {}
     # Older outputs existed without carrying ingress/mixed-mode selections.
     gitlab = gitlab_ingress_settings(state, saved) if module == "webhook-ingress" else {}
+    scheduler = probe_scheduler_settings(state, saved) if module == 'webhook-ingress' else {}
     if module == "gateway" and "create_test_users" not in (saved or {}) and any(
             r["type"] == "aws_cognito_user" and r["name"] in {"test_user", "test_admin"}
             for r, _ in resources(state)):
         raise ValueError("Existing test users have no retained configuration; use a reviewed direct upgrade with original "
                          "target-specific tfvars before a portable upgrade, to avoid deleting the only administrator")
     if saved is not None:
-        return {**chat, **saved, **native, **dispatch, **gitlab}
+        return {**chat, **saved, **native, **dispatch, **gitlab, **scheduler}
     # Older states did not retain inputs. Basic settings can be recovered from
     # their resources. Activated Task/authority configurations need exact original
     # inputs; guessing could disable active work or copy another account's proof.
@@ -268,7 +292,7 @@ def release_settings(state, module):
             env = (attrs.get("environment") or [{}])[0].get("variables", {})
             if "FEATURE_ORCHESTRATION_ENGINE_ENABLED" in env:
                 result["orchestration_engine_enabled"] = env["FEATURE_ORCHESTRATION_ENGINE_ENABLED"] == "true"
-    return {**result, **chat, **native, **dispatch, **gitlab}
+    return {**result, **chat, **native, **dispatch, **gitlab, **scheduler}
 
 
 def preserve_access(state, cluster, extra=(), requested_cidrs=()):

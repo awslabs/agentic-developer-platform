@@ -73,3 +73,36 @@ def test_valid_pause_never_authorizes_protected_identity_downgrade():
     altered['resource_changes'][0]['change']['after']['input']['active'] = False
     assert 'terraform_data.worker_security_rollout' in policy.evaluate(
         altered, 'webhook-ingress', ACCOUNT, installation=receipt)['protected']
+
+
+@pytest.mark.parametrize('change', [None, 'public', 'missing_proof', 'workers_not_ready', 'different_bucket', 'unverified_task'])
+def test_internal_admission_requires_completed_workers_and_exact_journal_evidence(change):
+    plan, receipt = prepared('admitting')
+    receipt['phase'] = 'ready'
+    receipt['human_tasks'] = dict(selected=True, declared_selection=True, phase='admitting',
+        bindings={'bucket': 'owned-artifacts'}, original_webhook={}, runtime_checks=['verified'], model_proof={'status': 'ready'})
+    plan['variables'].update({key: {'value': value} for key, value in dict(
+        internal_human_tasks_enabled=True, internal_human_tasks_admission_ready=True,
+        internal_task_artifact_bucket_name='owned-artifacts', task_api_worker_enabled=True,
+        task_api_recovery_enabled=True, task_api_admission_enabled=False, task_api_human_enabled=False).items()})
+    if change == 'public':
+        plan['variables']['task_api_admission_enabled']['value'] = True
+    elif change == 'missing_proof':
+        receipt['human_tasks']['model_proof'] = {'status': 'incomplete'}
+    elif change == 'workers_not_ready':
+        receipt['phase'] = 'admitting'
+    elif change == 'different_bucket':
+        plan['variables']['internal_task_artifact_bucket_name']['value'] = 'foreign'
+    elif change == 'unverified_task':
+        receipt['human_tasks']['phase'] = 'prepared'
+    assert policy.worker_installation_plan(plan, 'webhook-ingress', ACCOUNT, receipt) is (change is None)
+
+
+def test_early_preparation_cannot_open_internal_admission():
+    plan, receipt = prepared('prepared')
+    receipt['human_tasks'] = dict(selected=True, phase='selected')
+    plan['variables']['internal_human_tasks_enabled'] = {'value': True}
+    plan['variables']['internal_human_tasks_admission_ready'] = {'value': True}
+    assert not policy.worker_installation_plan(plan, 'webhook-ingress', ACCOUNT, receipt)
+    plan['variables']['internal_human_tasks_admission_ready']['value'] = False
+    assert policy.worker_installation_plan(plan, 'webhook-ingress', ACCOUNT, receipt)

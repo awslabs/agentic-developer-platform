@@ -7,6 +7,16 @@ repository root. An AI agent should also follow the
 [agent deployment instructions](deploy-with-agent.md), including confirmation
 of the target AWS account before deployment.
 
+Full installations include internal human Task execution and flow supervision.
+The installer prepares the original storage and worker owners, checks every
+gateway replica and the packaged supervisor, and opens admission only after
+the selected model has exact runtime proof. Portable fresh defaults allow one
+supervisor model probe per daily cycle, capped at $0.30 per cycle and attempt,
+with 48-hour evidence validity. This does not enroll users or increase their
+Task budgets; existing organization policy still controls who can run Tasks.
+Upgrades preserve explicit probe limits, disabled selections and maintenance.
+External Task ingress and optional domain agents retain their own setup.
+
 ## 1. Prepare
 
 You need an AWS profile with permission to provision the platform, AWS CLI v2,

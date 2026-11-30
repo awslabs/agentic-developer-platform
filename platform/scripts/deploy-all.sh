@@ -734,6 +734,8 @@ if [ "$WORKER_MIGRATION" = false ] && [ "$DEPLOY_GATEWAY" = true ] && [ "$DEPLOY
     WORKER_PREPARE_ARGS+=(--fresh)
   fi
   export ADP_WORKER_INSTALLATION_DIR
+  WORKER_PREPARE_ARGS+=(--task-selection-file "${ADP_WEBHOOK_UPDATE_TFVARS:-$ROOT_DIR/environments/$ENVIRONMENT/modules/webhook-ingress.tfvars}")
+  WORKER_PREPARE_ARGS+=(--gateway-selection-file "${ADP_GATEWAY_UPDATE_TFVARS:-$ROOT_DIR/environments/$ENVIRONMENT/modules/gateway.tfvars}")
   worker_installation prepare "${WORKER_PREPARE_ARGS[@]}"
 fi
 GATEWAY_WORKER_HOLD_ARGS=()
@@ -3134,6 +3136,17 @@ if [ "$GITLAB_MODE" = on ] && [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
 fi
 
 if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+  step "Prepare internal human Task execution in its original Terraform owners"
+  python3 "$SCRIPT_DIR/internal_tasks.py" prepare --directory "$ADP_WORKER_INSTALLATION_DIR"
+  python3 "$SCRIPT_DIR/internal_tasks.py" prepare_destination --directory "$ADP_WORKER_INSTALLATION_DIR"
+  (
+    cd "$ROOT_DIR/modules/gateway/infra"
+    gateway_alb_vars
+    terraform_update_apply gateway-worker-authority "$GATEWAY_UPDATE_VAR_FILE" "${GATEWAY_ALB_ARGS[@]}" \
+      -var "orchestration_tick_image_digest=${GATEWAY_IMAGE##*@}" -var "orchestration_tick_image_tag=$IMAGE_TAG"
+  )
+  bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \
+    --env "$ENVIRONMENT" --region "$AWS_REGION" "${WORKER_WEBHOOK_ARGS[@]}"
   step "Verify and start protected agents"
   MODEL_DEFAULT_ARGS=(--expected-account "$ACCOUNT_ID" --region "$AWS_REGION")
   [ -z "${ADP_INSTALL_AGENT_MODEL:-}" ] || MODEL_DEFAULT_ARGS+=(--model "$ADP_INSTALL_AGENT_MODEL")
@@ -3143,15 +3156,22 @@ if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
   bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \
     --env "$ENVIRONMENT" --region "$AWS_REGION" "${WORKER_WEBHOOK_ARGS[@]}"
   worker_installation complete
+  python3 "$SCRIPT_DIR/internal_tasks.py" verify --directory "$ADP_WORKER_INSTALLATION_DIR"
+  python3 "$SCRIPT_DIR/task_model_readiness.py" --directory "$ADP_WORKER_INSTALLATION_DIR"
+  python3 "$SCRIPT_DIR/internal_tasks.py" admit --directory "$ADP_WORKER_INSTALLATION_DIR"
+  bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \
+    --env "$ENVIRONMENT" --region "$AWS_REGION" "${WORKER_WEBHOOK_ARGS[@]}"
+  python3 "$SCRIPT_DIR/internal_tasks.py" complete --directory "$ADP_WORKER_INSTALLATION_DIR"
   (
     cd "$ROOT_DIR/modules/gateway/infra"
     gateway_alb_vars
     # Release only the installer hold. The canonical gateway inputs retain a
     # genuinely operator-disabled engine schedule.
-    ADP_WORKER_INSTALLATION_DIR= terraform_update_apply gateway-final "$GATEWAY_UPDATE_VAR_FILE" "${GATEWAY_ALB_ARGS[@]}" \
+    terraform_update_apply gateway-final "$GATEWAY_UPDATE_VAR_FILE" "${GATEWAY_ALB_ARGS[@]}" \
       -var orchestration_agent_authority_enabled=true \
       -var "orchestration_tick_image_digest=${GATEWAY_IMAGE##*@}" -var "orchestration_tick_image_tag=$IMAGE_TAG"
   )
+  python3 "$SCRIPT_DIR/internal_tasks.py" complete --directory "$ADP_WORKER_INSTALLATION_DIR"
 fi
 if [ "$WORKER_MIGRATION" = true ]; then
   worker_migration admit

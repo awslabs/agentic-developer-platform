@@ -16,6 +16,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import worker_marker
+import internal_tasks
 
 SPEC = importlib.util.spec_from_file_location('worker_upgrade', Path(__file__).with_name('upgrade-workers.py'))
 workers = importlib.util.module_from_spec(SPEC)
@@ -210,7 +211,7 @@ def apply_gateway_recovery(directory, record, recovery):
         record['gateway_authority_recovery'] = recovery
 
 
-def prepare(directory, account, region, environment, fresh=False):
+def prepare(directory, account, region, environment, fresh=False, task_selection_file=None, gateway_selection_file=None):
     directory = Path(directory)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     binding = {'schema': 1, 'mode': 'automatic-installation', 'account': account, 'region': region,
@@ -219,6 +220,8 @@ def prepare(directory, account, region, environment, fresh=False):
         record = read(directory)
         require(all(record.get(k) == v for k, v in binding.items()), 'Worker installation target or source changed')
         identity(record)
+        require(record.get('human_tasks', {}).get('phase') not in ('admitting', 'ready', 'failed_admission_uncertain'),
+                'Reconcile and close internal Task admission through its original owner before pausing consumers')
         # Resume incomplete preparation and re-establish the retained pause;
         # never reinterpret our own pause as a new operator maintenance choice.
         if record.get('scaledjob_uid'):
@@ -237,6 +240,7 @@ def prepare(directory, account, region, environment, fresh=False):
     record = dict(binding, phase='preparing', fresh=fresh, initial_mode='fresh' if fresh else None)
     identity(record)
     recovery = None
+    original, gateway = {}, {}
     if not fresh:
         original = json.loads((directory / 'webhook-ingress-preflight.tfstate').read_text())
         live = workers.scaledjob()
@@ -246,6 +250,11 @@ def prepare(directory, account, region, environment, fresh=False):
                           'agent_task_source_isolation_confirmed', False))
         require(type(record['customer_source_enabled']) is bool, 'Invalid retained customer-source selection')
         recovery = gateway_recovery(original, live, record)
+        gateway_path = directory / 'gateway-before.tfstate'
+        gateway = json.loads(gateway_path.read_text()) if gateway_path.exists() else snapshot(directory, record, 'gateway')
+    internal_tasks.select(overlay, directory, record, original, gateway,
+                          internal_tasks.explicit_selection(task_selection_file),
+                          internal_tasks.explicit_selection(gateway_selection_file, 'persona_model_probe_destination_enabled'))
     save(directory, record)
     if not fresh:
         pause_and_drain(directory, record)
@@ -472,6 +481,14 @@ def fail_closed(directory):
     if not record.get('pause_started'):
         return
     identity(record)
+    if record.get('human_tasks', {}).get('phase') in ('admitting', 'ready', 'failed_admission_uncertain'):
+        # An admission apply can succeed before its readback fails. Do not
+        # strand accepted Tasks by removing their already-verified consumers.
+        record['human_tasks']['phase'] = 'failed_admission_uncertain'
+        record['failure_disposition'] = 'retain_compatible_consumers_pending_original_owner_admission_close'
+        save(directory, record)
+        print('Internal Task admission may be open; compatible consumers retained. Reconcile original owner before resume.', file=sys.stderr)
+        return
     job = workers.scaledjob()
     require(job['metadata']['uid'] == record['scaledjob_uid'], 'Cannot pause an externally replaced worker object')
     kube('patch', 'scaledjob', 'agent-scaledjob', '-n', 'adp-agents', '--type=json', '-p', json.dumps([
@@ -489,11 +506,14 @@ if __name__ == '__main__':
     parser.add_argument('--directory', type=Path, required=True)
     for option in ('account', 'region', 'environment', 'worker-image', 'gateway-image'):
         parser.add_argument('--' + option)
+    parser.add_argument('--task-selection-file', type=Path)
+    parser.add_argument('--gateway-selection-file', type=Path)
     parser.add_argument('--fresh', action='store_true')
     args = parser.parse_args()
     try:
         if args.stage == 'prepare':
-            prepare(args.directory, args.account, args.region, args.environment, args.fresh)
+            prepare(args.directory, args.account, args.region, args.environment, args.fresh,
+                    args.task_selection_file, args.gateway_selection_file)
         elif args.stage == 'configure':
             configure(args.directory, args.worker_image, args.gateway_image)
         elif args.stage == 'pin-image':

@@ -528,7 +528,9 @@ def test_next_release_aligns_interrupted_engine_only_after_pause_and_drain(start
     }
     assert record["initial_mode"] == mode and record["phase"] == "prepared"
     assert record["customer_source_enabled"] is True
-    assert values(startup) == {"agent_worker_admission_paused": True, "agent_legacy_upgrade_role_arn": ""}
+    assert values(startup) == {"agent_worker_admission_paused": True, "agent_legacy_upgrade_role_arn": "",
+                               "internal_human_tasks_enabled": True,
+                               "internal_human_tasks_admission_ready": False}
     assert values(startup, "platform") == {
         "agent_legacy_worker_admin_retired": True, "agent_authority_legacy_workers_drained": True,
     }

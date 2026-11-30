@@ -21,6 +21,29 @@ def resource(kind, name, attributes, module=""):
 
 
 class PreservationTests(unittest.TestCase):
+    def test_internal_task_owners_survive_direct_and_portable_updates(self):
+        for portable in ('false', 'true'):
+            for module, selected in [('gateway', {'task_api_prerequisites_enabled': True,
+                    'task_api_artifact_bucket_name': 'owned', 'task_api_flags': {'admission': True, 'worker': True},
+                    'task_api_runtime_bindings': {'queue_url': 'owned'}}),
+                    ('webhook-ingress', {'internal_human_tasks_enabled': False, 'internal_human_tasks_admission_ready': False,
+                     'internal_task_artifact_bucket_name': 'owned', 'task_api_worker_enabled': True, 'task_api_recovery_enabled': True})]:
+                with self.subTest(portable=portable, module=module), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                    actual = state.release_settings({'outputs': {'release_configuration': {'value': selected}}}, module)
+                    self.assertEqual(actual, selected)
+
+    def test_old_probe_scheduler_preserves_suspend_and_bounds(self):
+        fixture = {'outputs': {'release_configuration': {'value': {}}}, 'resources': [
+            resource('kubernetes_cron_job_v1', 'persona_model_probe', {'spec': [{'suspend': True, 'schedule': '3 1 * * *',
+                'job_template': [{'spec': [{'active_deadline_seconds': 120}]}]}]})]}
+        for portable in ('false', 'true'):
+            with self.subTest(portable=portable), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                self.assertEqual(state.release_settings(fixture, 'webhook-ingress'), {
+                    'persona_model_probe_enabled': False, 'persona_model_probe_schedule': '3 1 * * *',
+                    'persona_model_probe_deadline_seconds': 120})
+        fixture['outputs']['release_configuration']['value']['persona_model_probe_enabled'] = True
+        self.assertNotIn('persona_model_probe_enabled', state.probe_scheduler_settings(fixture, fixture['outputs']['release_configuration']['value']))
+
     def test_worker_explanation_opt_out_survives_source_and_release_upgrades(self):
         for portable in ("false", "true"):
             for enabled in (False, True):

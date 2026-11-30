@@ -16,5 +16,13 @@ agent_context_ingestion_queue_arn  = ""
 enable_mantle_passthrough          = true
 enable_lambda_reserved_concurrency = false
 persona_model_mapping_enabled      = true
-# Task API, protected authority and model probes retain module defaults until
-# configured and qualified in this account. Never copy another account's proof.
+# The full installer prepares internal human Task storage and runtime bindings,
+# then opens admission after local readiness. Never copy another account's proof.
+# One bounded daily proof for the seeded supervisor; no broad catalogue sweep.
+# Existing explicit disabled controls and budgets win on portable upgrades.
+model_probe_enabled                    = true
+model_probe_max_slots_per_cycle         = 1
+model_probe_budget_usd_per_cycle        = "0.30"
+model_probe_max_budget_usd_per_attempt  = "0.30"
+model_probe_evidence_ttl_hours          = 48
+model_probe_model_allowlist             = ["global.anthropic.claude-opus-5-5"]

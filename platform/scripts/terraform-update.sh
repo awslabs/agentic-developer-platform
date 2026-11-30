@@ -68,7 +68,10 @@ PY
       on) PLAN_ARGS+=(-var product_onboarding_enabled=true) ;;
       off) PLAN_ARGS+=(-var product_onboarding_enabled=false) ;;
     esac
-    if [ "$MODULE_NAME" = gateway-final ] && [ -z "${ADP_WORKER_MIGRATION_EVIDENCE:-}${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+    if [ "$MODULE_NAME" = gateway-final ] && [ -z "${ADP_WORKER_MIGRATION_EVIDENCE:-}" ] && \
+       { [ -z "${ADP_WORKER_INSTALLATION_DIR:-}" ] || \
+         ACCOUNT_ID="${ACCOUNT_ID:-}" python3 "$_UPDATE_PLAN_HELPER_DIR/internal_tasks.py" engine_ready \
+           --directory "$ADP_WORKER_INSTALLATION_DIR" >/dev/null 2>&1; }; then
       PLAN_ARGS+=(-var orchestration_tick_upgrade_hold=false)
     else
       PLAN_ARGS+=(-var orchestration_tick_upgrade_hold=true)
