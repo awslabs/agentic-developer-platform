@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 SELECTION = 'internal_human_tasks_enabled'
 READY = 'internal_human_tasks_admission_ready'
@@ -75,7 +76,7 @@ def select(write_overlay, directory, record, webhook, gateway, explicit=None, de
                              'declared_selection': settings(webhook).get(SELECTION, explicit is not False) if reason == 'worker_maintenance' else selected,
                              'phase': 'selected' if selected else 'held',
                              'original_webhook': {key: settings(webhook).get(key, False) for key in (
-                                 'task_api_admission_enabled', 'task_api_human_enabled', READY)}}
+                                 'task_api_admission_enabled', 'task_api_human_enabled', 'task_api_worker_enabled', READY)}}
     destination = settings(gateway).get('persona_model_probe_destination_enabled', destination_selection)
     require(destination is None or type(destination) is bool, 'Invalid retained probe destination selection')
     record['human_tasks']['original_probe_destination_enabled'] = destination
@@ -123,6 +124,72 @@ def snapshot(owner, directory, record, module):
     require(not lineages.get(module) or lineages[module] == state['lineage'], 'Original Task owner lineage changed')
     lineages[module] = state['lineage']
     return state
+
+
+def nonterminal_tasks(owner, record, table, deadline):
+    """Operator-only strong reads; no payloads, GSI absence proof or workload grant."""
+    count, cursor, seen = 0, None, set()
+    for _ in range(100):
+        require(time.monotonic() < deadline, 'Accepted Task drain exceeded its 600-second deadline')
+        arguments = ['dynamodb', 'scan', '--table-name', table, '--consistent-read', '--select', 'COUNT',
+                     '--filter-expression', '#kind = :task AND (attribute_not_exists(#state) OR NOT #state IN (:done,:failed,:cancelled))',
+                     '--expression-attribute-names', json.dumps({'#kind': 'record_type', '#state': 'state'}),
+                     '--expression-attribute-values', json.dumps({':task': {'S': 'TASK'}, ':done': {'S': 'completed'},
+                         ':failed': {'S': 'failed'}, ':cancelled': {'S': 'cancelled'}}),
+                     '--limit', '1000', '--no-paginate', '--cli-connect-timeout', '10', '--cli-read-timeout', '20']
+        if cursor:
+            arguments += ['--exclusive-start-key', json.dumps(cursor)]
+        page = owner.aws(record['region'], *arguments)
+        require(time.monotonic() < deadline, 'Accepted Task drain exceeded its 600-second deadline')
+        require(type(page.get('Count')) is int and page['Count'] >= 0, 'Accepted Task drain count is unknown')
+        count += page['Count']
+        cursor = page.get('LastEvaluatedKey')
+        if not cursor:
+            return count
+        require(isinstance(cursor, dict) and set(cursor) == {'event_id', 'arrived_at'}
+                and all(isinstance(value, dict) and set(value) == {'S'} and isinstance(value['S'], str)
+                        for value in cursor.values()), 'Unexpected original Task table pagination key')
+        key = json.dumps(cursor, sort_keys=True)
+        require(key not in seen, 'Accepted Task drain pagination did not advance')
+        seen.add(key)
+    raise ValueError('Accepted Task drain exceeded 100 pages; compatible consumers remain available')
+
+
+def drain(owner, directory, record):
+    """Let recovery publish and settle accepted work before any consumer pause."""
+    task = record['human_tasks']
+    if not task.get('drain_required'):
+        return
+    owner.identity(record)
+    current = snapshot(owner, directory, record, 'webhook-ingress')
+    table = owned(current, 'aws_dynamodb_table', 'webhook_events')
+    expected = f"arn:aws:dynamodb:{record['region']}:{record['account']}:table/{table['name']}"
+    require(table['arn'] == expected, 'Accepted Task drain requires the original target-account request table')
+    live = owner.aws(record['region'], 'dynamodb', 'describe-table', '--table-name', table['name'])['Table']
+    require(live.get('TableArn') == expected and live.get('TableStatus') == 'ACTIVE', 'Original Task request table is not readable')
+    deadline, empty_since = time.monotonic() + 600, None
+    while True:
+        require(time.monotonic() < deadline, 'Accepted Tasks have not drained in 600 seconds; compatible consumers remain available')
+        pending = nonterminal_tasks(owner, record, table['name'], deadline)
+        quiet = pending == 0
+        if quiet:
+            try:
+                owner.workers.check_queue(record)
+                owner.workers.check_drained()
+            except ValueError:
+                quiet = False
+        task['drain'] = {'status': 'waiting', 'request_table_arn': expected, 'nonterminal_count': pending,
+                         'deadline_seconds': 600, 'stable_empty_seconds': 60, 'max_pages_per_pass': 100}
+        owner.save(directory, record)
+        if quiet:
+            empty_since = time.monotonic() if empty_since is None else empty_since
+            if time.monotonic() - empty_since >= 60:
+                task['drain']['status'] = 'drained'
+                owner.save(directory, record)
+                return
+        else:
+            empty_since = None
+        time.sleep(10)
 
 
 def prepare(owner, directory):
@@ -331,7 +398,7 @@ def verify(owner, directory, *, admitted=False):
         if namespace:
             command += ['-n', namespace]
         require(owner.workers.command(*command).strip() == 'yes', 'Gateway lacks Task workload verification RBAC')
-    expected = {'ADP_TASK_API_ADMISSION_ENABLED': str(admitted).lower(), 'ADP_TASK_API_HUMAN_ENABLED': str(admitted).lower(),
+    expected = {'ADP_TASK_API_ADMISSION_ENABLED': str(admitted).lower(), 'ADP_TASK_API_HUMAN_ENABLED': 'true',
                 'ADP_TASK_API_READ_ENABLED': 'true', 'ADP_TASK_API_WORKER_ENABLED': 'true', 'ADP_TASK_API_RECOVERY_ENABLED': 'true',
                 'ADP_TASK_API_QUEUE_URL': b['queue_url'], 'TASK_ARTIFACT_BUCKET_NAME': b['bucket'],
                 'WEBHOOK_EVENTS_TABLE': b['request_table'], 'AGENT_AUTHORITY_TABLE': b['authority_table'],

@@ -20,16 +20,18 @@ locals {
     ADP_TASK_MAX_USD_PER_TASK              = tostring(var.task_max_usd_per_task)
     ADP_TASK_PERSONA_TOOLS                 = jsonencode(merge(var.task_persona_tools, local.domain_worker_task_persona_tools))
     ADP_TASK_API_ADMISSION_ENABLED         = tostring(var.task_api_admission_enabled || var.internal_human_tasks_admission_ready)
-    ADP_TASK_API_HUMAN_ENABLED             = tostring(var.task_api_human_enabled || var.internal_human_tasks_admission_ready)
-    ADP_TASK_API_RECOVERY_ENABLED          = tostring(var.task_api_recovery_enabled)
-    ADP_TASK_DISPATCH_PRODUCER_ROLES       = aws_iam_role.lambda_execution.arn
-    ADP_TASK_RECOVERY_PRODUCER_ROLES       = aws_iam_role.lambda_execution.arn
-    AGENT_WORKER_IMAGE_DIGESTS             = join(",", sort(tolist(var.agent_authority_worker_image_digests)))
-    AGENT_WORKER_AUDIT_LOG_GROUP           = "/aws/eks/${local.eks_cluster_name}/cluster"
-    AGENT_CONTROL_ENVELOPE_KEY_ID          = local.agent_authority_key_id
-    AGENT_TASK_SOURCE_ROLE_ARN             = aws_iam_role.agent_scaledjob.arn
-    AGENT_TASK_SOURCE_EKS_CLUSTER          = local.eks_cluster_name
-    AGENT_TASK_SOURCE_ISOLATION_CONFIRMED  = tostring(var.agent_task_source_isolation_confirmed)
+    # Human authority also protects ongoing Task model/tool operations. Keep it
+    # available while a canonical upgrade closes only new admission and drains.
+    ADP_TASK_API_HUMAN_ENABLED            = tostring(var.task_api_human_enabled || (var.internal_human_tasks_enabled && var.task_api_worker_enabled && var.internal_task_artifact_bucket_name != ""))
+    ADP_TASK_API_RECOVERY_ENABLED         = tostring(var.task_api_recovery_enabled)
+    ADP_TASK_DISPATCH_PRODUCER_ROLES      = aws_iam_role.lambda_execution.arn
+    ADP_TASK_RECOVERY_PRODUCER_ROLES      = aws_iam_role.lambda_execution.arn
+    AGENT_WORKER_IMAGE_DIGESTS            = join(",", sort(tolist(var.agent_authority_worker_image_digests)))
+    AGENT_WORKER_AUDIT_LOG_GROUP          = "/aws/eks/${local.eks_cluster_name}/cluster"
+    AGENT_CONTROL_ENVELOPE_KEY_ID         = local.agent_authority_key_id
+    AGENT_TASK_SOURCE_ROLE_ARN            = aws_iam_role.agent_scaledjob.arn
+    AGENT_TASK_SOURCE_EKS_CLUSTER         = local.eks_cluster_name
+    AGENT_TASK_SOURCE_ISOLATION_CONFIRMED = tostring(var.agent_task_source_isolation_confirmed)
     }, var.agent_authority_enabled ? {
     AGENT_AUTHORITY_TABLE    = aws_dynamodb_table.agent_authority.name
     WEBHOOK_EVENTS_TABLE     = aws_dynamodb_table.webhook_events.name

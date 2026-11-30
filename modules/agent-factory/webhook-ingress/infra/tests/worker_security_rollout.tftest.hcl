@@ -924,6 +924,23 @@ run "internal_task_admission_rejects_missing_consumer_readiness" {
   expect_failures = [kubernetes_config_map.worker_gateway]
 }
 
+run "closing_internal_intake_preserves_ongoing_human_task_authority" {
+  command = plan
+  variables {
+    task_api_worker_enabled              = true
+    internal_human_tasks_admission_ready = false
+    internal_task_artifact_bucket_name   = "owned-task-artifacts"
+  }
+  assert {
+    condition = (
+      local.worker_gateway_config.ADP_TASK_API_ADMISSION_ENABLED == "false" &&
+      local.worker_gateway_config.ADP_TASK_API_HUMAN_ENABLED == "true" &&
+      length(aws_iam_role_policy.lambda_task_api_admission) == 0
+    )
+    error_message = "Closing new admission must preserve current-owner model and tool authorization while accepted Tasks drain."
+  }
+}
+
 run "operations_require_protected_authority" {
   command = plan
   variables {

@@ -287,3 +287,79 @@ def test_real_storage_and_recovery_readback_are_required(runtime, broken):
             tasks.verify_storage(runtime.owner, record, webhook, gateway)
     else:
         tasks.verify_storage(runtime.owner, record, webhook, gateway)
+
+
+def test_accepted_work_scan_is_strong_count_only_and_paginates(runtime):
+    cursor = {'event_id': {'S': 'cursor'}, 'arrived_at': {'S': 'META'}}
+    runtime.owner.aws.side_effect = [{'Count': 0, 'LastEvaluatedKey': cursor}, {'Count': 1}]
+    assert tasks.nonterminal_tasks(runtime.owner, runtime.record, 'owned-request-table', tasks.time.monotonic() + 100) == 1
+    calls = [call.args for call in runtime.owner.aws.call_args_list]
+    assert all('--consistent-read' in args and '--no-paginate' in args and args[args.index('--select') + 1] == 'COUNT' for args in calls)
+    assert '--exclusive-start-key' in calls[1]
+    assert 'IndexName' not in str(calls) and 'scan' in calls[0]
+
+
+def test_scan_limit_refuses_instead_of_treating_an_unread_page_as_empty(runtime):
+    runtime.owner.aws.side_effect = [
+        {'Count': 0, 'LastEvaluatedKey': {'event_id': {'S': str(i)}, 'arrived_at': {'S': 'META'}}} for i in range(100)]
+    with pytest.raises(ValueError, match='100 pages'):
+        tasks.nonterminal_tasks(runtime.owner, runtime.record, 'owned', tasks.time.monotonic() + 100)
+    assert runtime.owner.aws.call_count == 100
+
+
+@pytest.mark.parametrize('selected', [True, False])
+def test_durable_acceptance_drains_before_pause_even_when_explicitly_disabling(runtime, monkeypatch, selected):
+    tasks.prepare(runtime.owner, runtime.directory)
+    record = installation.read(runtime.directory)
+    record['human_tasks'].update(selected=selected, phase='draining', drain_required=True)
+    clock = {'now': 0, 'scans': 0}
+    monkeypatch.setattr(tasks.time, 'monotonic', lambda: clock['now'])
+    monkeypatch.setattr(tasks.time, 'sleep', lambda seconds: clock.update(now=clock['now'] + seconds))
+    def aws(region, service, operation, *args):
+        if operation == 'describe-table':
+            return {'Table': {'TableArn': f'arn:aws:dynamodb:{REGION}:{ACCOUNT}:table/' + args[1], 'TableStatus': 'ACTIVE'}}
+        assert operation == 'scan'
+        clock['scans'] += 1
+        # SQS is empty throughout: the first accepted Task has not published.
+        return {'Count': 1 if clock['scans'] == 1 else 0}
+    runtime.owner.aws.side_effect = aws
+    runtime.owner.workers.check_queue = Mock()
+    runtime.owner.workers.check_drained = Mock()
+    tasks.drain(runtime.owner, runtime.directory, record)
+    assert clock['now'] >= 70 and clock['scans'] >= 8
+    assert record['human_tasks']['drain']['status'] == 'drained'
+    assert runtime.owner.workers.check_queue.call_count == clock['scans'] - 1
+    runtime.owner.kube.assert_not_called()
+    runtime.owner.workers.command.assert_not_called()
+
+
+def test_pending_accepted_task_timeout_preserves_consumers(runtime, monkeypatch):
+    tasks.prepare(runtime.owner, runtime.directory)
+    record = installation.read(runtime.directory)
+    record['human_tasks'].update(selected=False, phase='draining', drain_required=True)
+    clock = {'now': 0}
+    monkeypatch.setattr(tasks.time, 'monotonic', lambda: clock['now'])
+    monkeypatch.setattr(tasks.time, 'sleep', lambda seconds: clock.update(now=clock['now'] + seconds))
+    runtime.owner.aws.side_effect = lambda region, service, operation, *args: (
+        {'Table': {'TableArn': f'arn:aws:dynamodb:{REGION}:{ACCOUNT}:table/' + args[1], 'TableStatus': 'ACTIVE'}}
+        if operation == 'describe-table' else {'Count': 1})
+    runtime.owner.workers.check_queue = Mock()
+    runtime.owner.workers.check_drained = Mock()
+    with pytest.raises(ValueError, match='600 seconds'):
+        tasks.drain(runtime.owner, runtime.directory, record)
+    assert clock['now'] == 600 and record['human_tasks']['phase'] == 'draining'
+    runtime.owner.workers.check_queue.assert_not_called()
+    runtime.owner.kube.assert_not_called()
+
+
+def test_failure_during_disabled_prior_runtime_close_keeps_consumers(runtime, monkeypatch):
+    record = installation.read(runtime.directory)
+    record['pause_started'] = True
+    record['human_tasks'].update(selected=False, phase='held', close_in_progress=True, drain_required=True, drain={'status': 'pending'})
+    installation.save(runtime.directory, record)
+    monkeypatch.setattr(installation, 'identity', Mock())
+    pause = Mock(side_effect=AssertionError('Cannot strand accepted work on disable'))
+    monkeypatch.setattr(installation, 'kube', pause)
+    monkeypatch.setattr(installation.workers, 'scaledjob', pause)
+    installation.fail_closed(runtime.directory)
+    pause.assert_not_called()

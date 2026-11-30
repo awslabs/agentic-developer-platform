@@ -216,20 +216,36 @@ def apply_gateway_recovery(directory, record, recovery):
 def close_task_intake(directory, record, webhook, gateway):
     owner = SimpleNamespace(ROOT=ROOT, identity=identity, snapshot=snapshot, workers=workers,
                             kube=kube, save=save, overlay=overlay)
+    task = record['human_tasks']
+    prior = internal_tasks.settings(webhook)
+    task['drain_required'] = (task.get('drain_required', False)
+        or prior.get('task_api_worker_enabled', False) or prior.get(internal_tasks.READY, False)
+        or task.get('phase') in ('admitting', 'ready', 'failed_admission_uncertain', 'draining'))
+    task['close_in_progress'] = True
+    if task['drain_required']:
+        task['drain'] = {'status': 'pending'}
+    save(directory, record)
     internal_task_close.close(owner, directory, record, webhook, gateway)
+    task['close_in_progress'] = False
     record.pop('failure_disposition', None)
+    save(directory, record)
 
 
 def drain_after_task_close(directory, record):
     task = record.get('human_tasks', {})
-    if task.get('selected'):
+    draining = task.get('selected') or task.get('drain_required')
+    if draining:
         # A previous attempt can have set pause_started already. Keep consumers
         # available if an accepted queue has not drained after intake closed.
         prior = task.get('phase_before_drain', task['phase'])
         task.update(phase='draining', phase_before_drain=prior)
         save(directory, record)
+    if task.get('drain_required'):
+        sync_engine(record, '--quiesce')
+        owner = SimpleNamespace(identity=identity, snapshot=snapshot, aws=aws, workers=workers, save=save)
+        internal_tasks.drain(owner, directory, record)
     pause_and_drain(directory, record)
-    if task.get('selected'):
+    if draining:
         task['phase'] = task.pop('phase_before_drain')
         save(directory, record)
 
@@ -505,7 +521,9 @@ def fail_closed(directory):
     if not record.get('pause_started'):
         return
     identity(record)
-    if record.get('human_tasks', {}).get('phase') in ('admitting', 'ready', 'failed_admission_uncertain', 'draining'):
+    task = record.get('human_tasks', {})
+    if (task.get('phase') in ('admitting', 'ready', 'failed_admission_uncertain', 'draining')
+            or task.get('close_in_progress') or (task.get('drain_required') and task.get('drain', {}).get('status') != 'drained')):
         # An admission apply can succeed before its readback fails. Do not
         # strand accepted Tasks by removing their already-verified consumers.
         if record['human_tasks']['phase'] != 'draining':

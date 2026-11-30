@@ -247,6 +247,7 @@ def test_new_release_can_finish_prior_protected_configuration_without_admitting_
 @pytest.fixture
 def startup(tmp_path, monkeypatch):
     monkeypatch.setattr(installation.internal_task_close, 'close', Mock())
+    monkeypatch.setattr(installation.internal_tasks, 'drain', Mock())
     monkeypatch.setattr(
         socket.socket, "connect", lambda *args: pytest.fail("Unexpected network call")
     )
@@ -501,9 +502,10 @@ def test_task_intake_close_must_finish_before_any_worker_pause(startup, monkeypa
         assert installation.read(directory)['human_tasks']['phase'] == 'draining'
         startup.drain(directory, record)
     monkeypatch.setattr(installation.internal_task_close, 'close', close)
+    monkeypatch.setattr(installation.internal_tasks, 'drain', lambda *args: events.append('durable'))
     monkeypatch.setattr(installation, 'pause_and_drain', drain)
     installation.prepare(startup.directory, ACCOUNT, 'us-east-1', 'dev')
-    assert events == ['close', 'drain']
+    assert events == (['close', 'durable', 'drain'] if resume else ['close', 'drain'])
     assert installation.read(startup.directory)['human_tasks']['phase'] == 'selected'
 
 

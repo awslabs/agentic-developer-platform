@@ -28,6 +28,14 @@ replicas before pausing or changing workers. A missing model proof remains an
 incomplete installation; do not increase a probe budget or manufacture evidence
 to bypass that result.
 
+Intake closure preserves authorization for ongoing human Tasks. Before pausing
+workers, the installer uses bounded, strongly consistent count reads of the
+original request table to find nonterminal Tasks, including accepted work that
+has not reached SQS. Recovery and consumers stay available during a ten-minute
+drain window; the table, queue and Jobs must remain empty for one minute.
+An unresolved Task or unreadable/incomplete scan stops the upgrade with consumers
+retained. The operator reads do not add scan permission to workload roles.
+
 Account placeholders are materialized under the checkpoint lock before the input
 fingerprint is saved or compared. This keeps generated account substitutions from
 invalidating a later resume; operator configuration and source changes still fail
