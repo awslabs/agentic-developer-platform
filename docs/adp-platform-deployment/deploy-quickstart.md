@@ -350,6 +350,16 @@ Settings → Connections → **Set up GitHub App**, then complete the browser fl
 and installation. Existing upgrades preserve the App configuration. Source
 repository access through `gh` is separate from this runtime App connection.
 
+Reviewer CI and merge delivery require the App's **Commit statuses: Read-only**
+and **Administration: Read-only** repository permissions. These let ADP read
+commit-status checks and branch protection. New App registration requests both.
+For an existing App, its owner must add any missing permissions in GitHub App
+Settings → Permissions and accept the updated permissions on its installation.
+Then use Settings → Connections → **Re-validate config** to check the App again.
+A reviewer reporting `review_checks_unavailable` can be waiting for these
+permissions; after they are accepted, its existing CI-observation retry can
+continue without a new agent run. Do not remove CI or branch-protection checks.
+
 ## 4. Verify and recover
 
 Check the deployment's exit status and receipt. Verify the dashboard loads and

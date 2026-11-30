@@ -104,6 +104,10 @@ _EXPECTED_APP_PERMISSIONS: dict[str, str] = {
     "issues": "write",
     "pull_requests": "write",
     "checks": "write",
+    # Review delivery reads commit statuses and branch protection before merge.
+    # GitHub rejects the evidence token if its App lacks either read scope.
+    "statuses": "read",
+    "administration": "read",
     "actions": "write",
     "workflows": "write",
     "deployments": "read",

@@ -763,6 +763,19 @@ class TestRegisterAppCallbackService:
 class TestManifestStructure:
     """Tests for the manifest builder."""
 
+    def test_manifest_supports_the_runtime_reviewer_evidence_token(self):
+        """A freshly registered App must support the observer's actual scope."""
+        from src.admin.connections.service import _build_app_manifest
+        from src.orchestration.merge_evidence import READ_PERMISSIONS
+
+        permissions = _build_app_manifest(webhook_url="https://example.test/hook", callback_url="https://example.test/callback")[
+            "default_permissions"
+        ]
+        for name, level in READ_PERMISSIONS.items():
+            assert permissions.get(name) in ({"read", "write"} if level == "read" else {"write"}), name
+        assert permissions["statuses"] == "read"
+        assert permissions["administration"] == "read"
+
     def test_cli_registration_and_validation_request_manifest_permissions(self):
         """The independent shell installer must request the same App grants."""
         import re

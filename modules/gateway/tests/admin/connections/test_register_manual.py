@@ -271,6 +271,8 @@ class TestRegisterAppManualService:
                 "issues": "write",
                 "pull_requests": "write",
                 "checks": "write",
+                "statuses": "read",
+                "administration": "read",
                 "actions": "write",
                 "workflows": "write",
                 "deployments": "read",

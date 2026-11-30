@@ -466,6 +466,8 @@ echo "    - contents: write    (clone repos, push branches)"
 echo "    - issues: write      (read issues, post comments, manage labels)"
 echo "    - pull_requests: write (open and update PRs)"
 echo "    - checks: write      (create check runs for progress UX)"
+echo "    - statuses: read     (verify commit-status CI before review delivery)"
+echo "    - administration: read (read branch protection before review delivery)"
 echo "    - actions: write     (inspect, dispatch and rerun CI workflows)"
 echo "    - workflows: write   (publish workflow file changes)"
 echo "    - deployments: read  (read deployment outcomes for Engineering Insights)"
@@ -499,6 +501,8 @@ URL="${URL}&contents=write"
 URL="${URL}&issues=write"
 URL="${URL}&pull_requests=write"
 URL="${URL}&checks=write"
+URL="${URL}&statuses=read"
+URL="${URL}&administration=read"
 URL="${URL}&actions=write"
 URL="${URL}&workflows=write"
 URL="${URL}&deployments=read"
@@ -690,7 +694,7 @@ _validate_app_config() {
 
   # Expected permissions — mirrored from _build_app_manifest() in service.py
   # Format: "permission_name=minimum_level" (bash 3.2 compatible; no associative arrays)
-  local EXPECTED_PERMISSIONS="contents=write issues=write pull_requests=write checks=write actions=write workflows=write deployments=read metadata=read members=read emails=read"
+  local EXPECTED_PERMISSIONS="contents=write issues=write pull_requests=write checks=write statuses=read administration=read actions=write workflows=write deployments=read metadata=read members=read emails=read"
 
   # Expected events — mirrored from _build_app_manifest() in service.py
   local EXPECTED_EVENTS="issues issue_comment pull_request pull_request_review pull_request_review_comment label"
