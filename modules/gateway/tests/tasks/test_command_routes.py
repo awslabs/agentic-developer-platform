@@ -80,6 +80,14 @@ def test_http_message_duplicate_and_cancel_preserve_receipts(api, store):
 
 
 @pytest.mark.parametrize("api", ["agent-task-gpt-developer"], indirect=True)
+def test_release_task_cancel_uses_existing_owner_command(api, store):
+    web, req, _, _ = api
+    response = web.post(f"/v1/tasks/{req.task_id}/cancel", json={"schema_version": "1.0", "command_id": str(uuid.uuid4())})
+    assert response.status_code == 202, response.text
+    assert store.read_task(req.task_id)["state"] == "cancel_requested"
+
+
+@pytest.mark.parametrize("api", ["agent-task-gpt-developer"], indirect=True)
 def test_gpt_developer_message_is_refused_before_persistence(api, store):
     web, req, *_ = api
     before = store.read_task(req.task_id)

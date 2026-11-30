@@ -72,7 +72,7 @@ export interface ProductProfile {
   peer_availability?: Record<'context' | 'l5', { status: 'unavailable'; reason: 'integration_deferred'; message: string }>;
   project?: { id: string; name: string; owner_user_id: string };
   tenant_id: string;
-  configuration: { financials?: { allocations?: FinancialAllocation[]; initiatives?: RecordReference[]; release_target_date?: string } };
+  configuration: { financials?: { allocations?: FinancialAllocation[]; initiatives?: RecordReference[]; release_target_date?: string }; release_agent_setup?: ReleaseAgentSetup; [key: string]: unknown };
   provenance?: { state: string; method: string; paths: string[]; source_refs: RecordReference[]; observed_at?: string; stale_after?: string }[];
   product: {
     name: string;
@@ -192,6 +192,36 @@ export const updateProject = (productId: string, projectId: string, revision: nu
     headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
     body: { name },
   });
+
+export interface ReleaseAgentSetup {
+  target_environment_id: string | null;
+  pipeline_id: string | null;
+  critical_checks: string[];
+  schedule: string | null;
+  timezone: string | null;
+  schedule_enabled: boolean;
+  source_branch: string | null;
+  allow_repair: boolean;
+  max_repair_attempts: number;
+}
+
+export const saveReleaseAgentSetup = (productId: string, projectId: string, revision: number,
+  configuration: ProductProfile['configuration'], setup: ReleaseAgentSetup, receipt = productReceipt()) =>
+  apiClient.request<ProductProfile>(`/v1${productPath(productId, projectId)}/configuration`, {
+    method: 'PATCH',
+    headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+    body: { configuration: { ...configuration, release_agent_setup: setup } },
+  });
+
+export interface ReleaseTaskReceipt { task_id: string; status_url: string; scheduled: boolean }
+
+export const runReleaseAgent = (productId: string, projectId: string, revision: number, receipt = productReceipt()) =>
+  apiClient.request<ReleaseTaskReceipt>(`/v1${productPath(productId, projectId)}/release-agent/runs`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { expected_revision: revision },
+  });
+
+export const getLatestReleaseTask = (productId: string, projectId: string) =>
+  apiClient.get<{ latest: ReleaseTaskReceipt | null }>(`/v1${productPath(productId, projectId)}/release-agent/latest`);
 
 export const updateProduct = (
   productId: string,

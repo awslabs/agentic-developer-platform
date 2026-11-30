@@ -63,6 +63,42 @@ def settings():
     }
 
 
+async def test_saved_product_setup_freezes_inherited_release_contract():
+    draft = {"target_environment_id": "staging", "pipeline_id": "build", "critical_checks": ["smoke"]}
+    frozen = await freeze_release_settings(
+        Database(configuration={"release_agent_setup": draft}),
+        scope=SCOPE,
+        selection={"configuration_revision": 3},
+        repository=REPOSITORY,
+    )
+    config = frozen["configuration"]
+    assert config["pipeline"]["record_id"] == "build"
+    assert config["environment"]["record_id"] == "staging"
+    assert config["components"][0]["record_id"] == "api"
+    assert config["sources"][0]["record_revision"] == SOURCE_SHA
+    assert {check["record_id"] for check in config["critical_suites"]} == {"integration", "smoke"}
+    assert config["max_repair_attempts"] == 2 and config["allow_repair"] is False
+    assert validate_frozen_release_settings(frozen, selection={"configuration_revision": 3}, scope=vars(SCOPE), repository=REPOSITORY)
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        {"target_environment_id": "production", "pipeline_id": "build"},
+        {"target_environment_id": "staging", "pipeline_id": "missing"},
+        {"target_environment_id": "staging", "pipeline_id": "build", "source_branch": "unapproved"},
+    ],
+)
+async def test_saved_setup_refuses_missing_or_conflicting_profile_selection(draft):
+    with pytest.raises(TaskAdmissionError, match="release_configuration_unavailable"):
+        await freeze_release_settings(
+            Database(configuration={"release_agent_setup": draft}),
+            scope=SCOPE,
+            selection={"configuration_revision": 3},
+            repository=REPOSITORY,
+        )
+
+
 @pytest.mark.parametrize("change", [None, "other_owner", "other_project", "disabled", "stale_node", "missing_plan", "unselected"])
 async def test_release_supervision_requires_matching_owner_project_node_and_live_plan(monkeypatch, change):
     from src.orchestration import supervisor

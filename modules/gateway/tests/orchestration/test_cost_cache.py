@@ -212,8 +212,12 @@ async def test_mixed_batch_reloads_hits_that_expire_during_another_flow_refresh(
 
 
 @pytest.mark.parametrize("corruption", ["org", "prefix", "foreign_address", "version", "nan", "calls", "duplicate", "invalid_json", "future"])
-async def test_corrupt_or_wrong_scope_values_are_never_served(caches, corruption):
+async def test_corrupt_or_wrong_scope_values_are_never_served(caches, corruption, monkeypatch):
+    async def healthy_redis(operation):
+        return await operation
+
     cache = caches[0]
+    monkeypatch.setattr(cache, "_redis", healthy_redis)
     load = AsyncMock(return_value=[measured()])
     await read(cache, load)
     _, keys = cache.keys("org-a", ["flow"])

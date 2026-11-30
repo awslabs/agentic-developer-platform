@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pydantic import ValidationError
 
 from src.agentauth.task_admission import TaskAdmissionError
-from src.products.configuration import ReleaseAgent
+from src.products.configuration import ReleaseAgent, ReleaseAgentSetup
 from src.products.delivery_profile import DeliveryPipeline
 from src.products.models import Product, Project
 from src.products.shared_profile import product_bindings, resource_id
@@ -56,6 +56,46 @@ def selected_pipeline(configuration, profile, repository_id, source_repository_i
     if pipeline.get("release_contract") and environment.get("deployment_target") != pipeline["release_contract"]["resource_id"]:
         raise ValueError("Release contract differs from Product deployment target")
     return pipeline
+
+
+def release_configuration_from_setup(setup: ReleaseAgentSetup, *, profile, repository, repository_resource_id, scope, revision):
+    if not isinstance(profile, dict) or not isinstance(profile.get("delivery"), dict):
+        raise ValueError("Product delivery profile unavailable")
+    pipeline_data = profile["delivery"].get("pipelines", {}).get(setup.pipeline_id)
+    pipeline = DeliveryPipeline.model_validate(pipeline_data)
+    binding = repository["binding"]
+    contract = pipeline.release_contract
+    if (
+        setup.target_environment_id is None
+        or pipeline.environment_id != setup.target_environment_id
+        or pipeline.repository_id != repository_resource_id
+        or pipeline.component_id is None
+        or contract is None
+        or not binding.get("source_revision")
+        or (setup.source_branch and setup.source_branch != binding.get("base_branch"))
+    ):
+        raise ValueError("Release setup differs from the enrolled source or target")
+    reference = {
+        "tenant_id": scope.tenant_id,
+        "project_id": scope.project_id,
+        "source_connection_id": contract.connection_id,
+        "record_revision": str(revision),
+    }
+
+    def ref(record_type, record_id, record_revision=None):
+        return {**reference, "record_type": record_type, "record_id": record_id, "record_revision": record_revision or reference["record_revision"]}
+
+    return ReleaseAgent.model_validate(
+        {
+            "environment": ref("environment", setup.target_environment_id),
+            "pipeline": ref("pipeline", setup.pipeline_id),
+            "components": [ref("component", pipeline.component_id)],
+            "sources": [ref("repository_commit", binding["repository_id"], binding["source_revision"])],
+            "critical_suites": [ref("test_suite", check) for check in dict.fromkeys([*contract.required_checks, *setup.critical_checks])],
+            "allow_repair": setup.allow_repair,
+            "max_repair_attempts": setup.max_repair_attempts,
+        }
+    )
 
 
 def validate_frozen_release_settings(frozen, *, selection, scope, repository):
@@ -156,10 +196,6 @@ async def freeze_release_settings(db, *, scope, selection, repository):
         raise TaskAdmissionError("release_scope_unavailable", 403)
     if not isinstance(project.configuration, dict):
         raise TaskAdmissionError("release_configuration_unavailable", 422)
-    try:
-        configuration = ReleaseAgent.model_validate(project.configuration["release_agent"])
-    except (KeyError, ValidationError, TypeError, ValueError):
-        raise TaskAdmissionError("release_configuration_unavailable", 422) from None
     binding = repository.get("binding", {}) if isinstance(repository, dict) else {}
     matches = [
         source
@@ -172,6 +208,21 @@ async def freeze_release_settings(db, *, scope, selection, repository):
     if len({resource_id(source) for source in matches}) != 1:
         raise TaskAdmissionError("release_repository_unavailable", 409)
     repository_resource_id = resource_id(matches[0])
+    try:
+        if "release_agent_setup" in project.configuration:
+            setup = ReleaseAgentSetup.model_validate(project.configuration["release_agent_setup"])
+            configuration = release_configuration_from_setup(
+                setup,
+                profile=product.profile_configuration,
+                repository=repository,
+                repository_resource_id=repository_resource_id,
+                scope=scope,
+                revision=product.revision,
+            )
+        else:
+            configuration = ReleaseAgent.model_validate(project.configuration["release_agent"])
+    except (KeyError, ValidationError, TypeError, ValueError, AttributeError):
+        raise TaskAdmissionError("release_configuration_unavailable", 422) from None
     try:
         pipeline = selected_pipeline(configuration, product.profile_configuration, repository_resource_id, binding.get("repository_id"))
     except (ValidationError, TypeError, ValueError, KeyError):

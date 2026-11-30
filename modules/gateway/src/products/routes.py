@@ -1743,10 +1743,22 @@ async def update_project(
     if not KEY_PATTERN.fullmatch(idempotency_key) or not 1 <= expected_revision <= 9007199254740991:
         raise HTTPException(422, detail={"code": "validation_error"})
     fields = patch.model_dump(exclude_unset=True)
-    if has_foreign_profile_ref(fields.get("configuration", {}), actor.org_id, project_id, product_id):
-        raise HTTPException(404, detail={"code": "not_found"})
     if not fields or any(value is None for value in fields.values()):
         raise HTTPException(422, detail={"code": "validation_error"})
+    if "configuration" in fields and ("release_agent_setup" in fields["configuration"] or (project.configuration or {}).get("release_agent_setup")):
+        if actor.account_type != "human" or product.owner_user_id != member.id:
+            raise HTTPException(403, detail={"code": "release_owner_required"})
+    if "configuration" in fields and "release_agent_setup" in fields["configuration"]:
+        setup = patch.configuration.release_agent_setup
+        if setup is not None and setup.schedule_enabled:
+            from src.products.release_task import get_admission, release_owner, release_request
+            from src.tasks.human_authority import require_current_owner
+
+            caller = await release_owner(db, actor, product)
+            await require_current_owner(db, tenant=product.tenant_id, principal=caller.principal_id)
+            await release_request(db, product, project, caller, get_admission(), setup=setup)
+    if has_foreign_profile_ref(fields.get("configuration", {}), actor.org_id, project_id, product_id):
+        raise HTTPException(404, detail={"code": "not_found"})
     if patch.configuration and any(
         choice.state == "not_applicable" and choice.check_id in required_checks(product) for choice in patch.configuration.applicability or []
     ):
@@ -1869,3 +1881,40 @@ async def update_project(
     response.headers["Profile-Revision"] = str(product.revision)
     response.headers["Cache-Control"] = "no-store"
     return await projected_profile(db, actor, product, project, result)
+
+
+class ReleaseRun(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_revision: int = Field(ge=1)
+
+
+@router.post("/{product_id}/projects/{project_id}/release-agent/runs", dependencies=[Depends(require_profile_admission)])
+async def run_release_agent(
+    product_id: str,
+    project_id: str,
+    body: ReleaseRun,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.products.release_task import release_owner, submit_release
+
+    _, product, project = await scoped_product(db, actor, product_id, project_id)
+    if not idempotency_key or not KEY_PATTERN.fullmatch(idempotency_key):
+        raise HTTPException(422, detail={"code": "invalid_idempotency_key"})
+    caller = await release_owner(db, actor, product)
+    return await submit_release(db, product, project, caller, revision=body.expected_revision, key=idempotency_key)
+
+
+@router.get("/{product_id}/projects/{project_id}/release-agent/latest", dependencies=[Depends(require_profile_admission)])
+async def read_release_agent_latest(
+    product_id: str,
+    project_id: str,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.products.release_task import latest_release
+
+    _, product, project = await scoped_product(db, actor, product_id, project_id)
+    record = await latest_release(db, product, project)
+    return {"latest": record.receipt if record else None}

@@ -446,7 +446,7 @@ export default function ProductOverview() {
       {tab === 'build' && productId && projectId && <ProductBuild key={key} productId={productId} projectId={projectId} />}
       {tab === 'insights' && productId && projectId && <ProductInsights key={key} productId={productId} projectId={projectId} />}
       {!activeService && (tab === 'release' || tab === 'operate') && productId && projectId && <ProductLifecycle workspace={tab} productId={productId} projectId={projectId} />}
-      {tab === 'agents' && !activeService && productId && projectId && <ProductAgents productId={productId} projectId={projectId} />}
+      {tab === 'agents' && !activeService && productId && projectId && <ProductAgents productId={productId} projectId={projectId} isOwner={isOwner} />}
       {activeService && productId && projectId && <section className={`product-agent-detail${activeService === 'security' || activeService === 'devops' ? '' : ' blueprint-card product-card'}`}>
         <Link className="product-action-link" to={workspacePath(productId, projectId, tab)}>← Back to {tab === 'release' ? 'Release' : tab === 'operate' ? 'Operate' : 'Agents'}</Link>
         <h2>{agentNames[activeService]}</h2>

@@ -501,6 +501,9 @@ async def lifespan(app: FastAPI):
     from src.orchestration.supervisor_schedule import maintain_supervisors
 
     supervisor_task = asyncio.create_task(maintain_supervisors(get_session_factory()), name="flow_supervisor")
+    from src.products.release_task import maintain_release_schedule
+
+    release_schedule_task = asyncio.create_task(maintain_release_schedule(get_session_factory()), name="release_agent_schedule")
     from src.admin.request_log_queue import create_request_log_queue
 
     try:
@@ -546,6 +549,9 @@ async def lifespan(app: FastAPI):
         source_capture_task.cancel()
         with suppress(asyncio.CancelledError):
             await source_capture_task
+        release_schedule_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await release_schedule_task
         continuum_task.cancel()
         with suppress(asyncio.CancelledError):
             await continuum_task

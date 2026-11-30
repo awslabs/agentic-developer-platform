@@ -127,6 +127,29 @@ class ReleaseAgent(ConfigurationObject):
         return self
 
 
+class ReleaseAgentSetup(ConfigurationObject):
+    target_environment_id: Identifier | None = None
+    pipeline_id: Identifier | None = None
+    critical_checks: list[Identifier] = Field(default_factory=list, max_length=32)
+    schedule: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    timezone: str | None = Field(default=None, max_length=128)
+    schedule_enabled: bool = False
+    source_branch: Identifier | None = None
+    allow_repair: bool = False
+    max_repair_attempts: int = Field(default=2, ge=0, le=2, strict=True)
+
+    @model_validator(mode="after")
+    def validate_schedule(self):
+        if self.schedule_enabled and (not self.schedule or not self.timezone):
+            raise ValueError("scheduled releases require a time and timezone")
+        if self.timezone:
+            try:
+                ZoneInfo(self.timezone)
+            except ZoneInfoNotFoundError:
+                raise ValueError("unknown release timezone") from None
+        return self
+
+
 class Money(ConfigurationObject):
     amount: str = Field(pattern=r"^(0|[1-9][0-9]{0,13})(\.[0-9]{1,6})?$")
     currency: str = Field(pattern=r"^[A-Z]{3}$")
@@ -248,6 +271,7 @@ class ProjectConfiguration(ConfigurationObject):
     selected_capabilities: Annotated[list[CapabilitySelection], Field(max_length=50), AfterValidator(check_unique_items)] = None
     governance: Governance = None
     release_agent: ReleaseAgent = None
+    release_agent_setup: ReleaseAgentSetup = None
 
     applicability: list[Applicability] = Field(default=None, max_length=100)
 

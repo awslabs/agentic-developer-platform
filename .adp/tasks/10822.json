@@ -1,0 +1,427 @@
+{
+  "version": 2,
+  "issue": 10822,
+  "updated_at": "2026-11-30T08:34:44.431Z",
+  "node_address": "adp-10815/epic-10815/delivery/setup",
+  "flow_id": "e981ed61-9cd1-4bca-af7a-ee1f08d07b71",
+  "scope_hash": "84ebc4e56a52c3cb106fc7f0dbe9f9b95cf04f9847623e75b947052091ee27a8",
+  "plan": [
+    {
+      "id": "setup",
+      "title": "Save a Release Agent setup without starting a release",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "run",
+      "title": "Run or schedule the same release Task and track its outcome",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-05-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "guard",
+      "title": "Prevent unauthorized or ambiguous release dispatch",
+      "status": "done",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-t1",
+        "AC-06-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "repair",
+      "title": "Reject invalid release requests while preserving supported setup",
+      "status": "done",
+      "taskIds": [
+        "F1",
+        "F2",
+        "F3",
+        "repair-validation"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "ci-repair",
+      "title": "Make the cache corruption check deterministic without changing production behavior",
+      "status": "done",
+      "taskIds": [
+        "ci-cache-regression"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Persist release-specific choices while inheriting Product profile mappings",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/configuration.py"
+      ],
+      "note": "Inherited completed status retained; implementation unchanged in this batch.",
+      "planStep": {
+        "id": "setup",
+        "title": "Save a Release Agent setup without starting a release"
+      },
+      "commits": [
+        "2eeb4f0"
+      ],
+      "started_at": "2026-11-30T05:00:31.295Z",
+      "finished_at": "2026-11-30T05:07:19.781Z",
+      "run_id": "orch:eae4660e-9233-572d-b87a-c5a4d32abaa2",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completed status retained; implementation unchanged in this batch."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect compact Release Agent setup to Product Agents navigation and reload",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductReleaseAgent.tsx"
+      ],
+      "note": "Inherited completed status retained; affected UI tests passed on the prepared tree.",
+      "planStep": {
+        "id": "setup",
+        "title": "Save a Release Agent setup without starting a release"
+      },
+      "started_at": "2026-11-30T05:07:19.781Z",
+      "finished_at": "2026-11-30T05:07:19.781Z",
+      "run_id": "orch:eae4660e-9233-572d-b87a-c5a4d32abaa2",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completed status retained; affected UI tests passed on the prepared tree."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run isolated configuration API and UI save/reload tests for SCN-04",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_release_agent_setup.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductReleaseAgent.test.tsx"
+      ],
+      "note": "Inherited completion retained; backend setup tests and Release Agent UI tests passed again.",
+      "planStep": {
+        "id": "setup",
+        "title": "Save a Release Agent setup without starting a release"
+      },
+      "started_at": "2026-11-30T05:07:19.781Z",
+      "finished_at": "2026-11-30T05:07:19.781Z",
+      "run_id": "orch:eae4660e-9233-572d-b87a-c5a4d32abaa2",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion retained; backend setup tests and Release Agent UI tests passed again."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Admit manual and scheduled release occurrences through one Task path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/release_task.py",
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/app.py"
+      ],
+      "note": "Inherited completion retained; shared admission implementation unchanged.",
+      "planStep": {
+        "id": "run",
+        "title": "Run or schedule the same release Task and track its outcome"
+      },
+      "commits": [
+        "424ef91",
+        "72a47ee"
+      ],
+      "started_at": "2026-11-30T05:07:19.781Z",
+      "finished_at": "2026-11-30T05:18:22.166Z",
+      "run_id": "orch:eae4660e-9233-572d-b87a-c5a4d32abaa2",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion retained; shared admission implementation unchanged."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Wire Run now, schedule controls, and latest Task into Product Agents setup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductReleaseAgent.tsx",
+        "modules/gateway/frontend/src/services/products.ts"
+      ],
+      "note": "Inherited completion retained; affected Release Agent UI tests passed.",
+      "planStep": {
+        "id": "run",
+        "title": "Run or schedule the same release Task and track its outcome"
+      },
+      "started_at": "2026-11-30T05:18:22.166Z",
+      "finished_at": "2026-11-30T05:18:22.166Z",
+      "run_id": "orch:eae4660e-9233-572d-b87a-c5a4d32abaa2",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion retained; affected Release Agent UI tests passed."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run isolated manual/scheduled Task and UI tests for SCN-05",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_release_task_submission.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductReleaseAgent.test.tsx"
+      ],
+      "note": "Inherited completion retained; submission and UI tests passed on the prepared tree.",
+      "planStep": {
+        "id": "run",
+        "title": "Run or schedule the same release Task and track its outcome"
+      },
+      "started_at": "2026-11-30T05:18:22.166Z",
+      "finished_at": "2026-11-30T05:18:22.166Z",
+      "run_id": "orch:eae4660e-9233-572d-b87a-c5a4d32abaa2",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion retained; submission and UI tests passed on the prepared tree."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run duplicate-occurrence, pause, cancellation and stale-setting negative tests",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_release_task_submission.py"
+      ],
+      "note": "Inherited completion retained; submission negative-path tests passed again.",
+      "planStep": {
+        "id": "run",
+        "title": "Run or schedule the same release Task and track its outcome"
+      },
+      "commits": [
+        "31b5e3a"
+      ],
+      "started_at": "2026-11-30T05:18:22.166Z",
+      "finished_at": "2026-11-30T05:19:34.068Z",
+      "run_id": "orch:eae4660e-9233-572d-b87a-c5a4d32abaa2",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion retained; submission negative-path tests passed again."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Reject missing target access and unauthorized setup mutations or runs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/release_task.py",
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Inherited completion retained; authority enforcement unchanged.",
+      "planStep": {
+        "id": "guard",
+        "title": "Prevent unauthorized or ambiguous release dispatch"
+      },
+      "commits": [
+        "2a3ef15"
+      ],
+      "started_at": "2026-11-30T05:19:34.068Z",
+      "finished_at": "2026-11-30T05:23:40.854Z",
+      "run_id": "orch:eae4660e-9233-572d-b87a-c5a4d32abaa2",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion retained; authority enforcement unchanged."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run missing-target and stale-access denial tests for SCN-06",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_release_task_submission.py"
+      ],
+      "note": "Inherited completion retained; submission and target-authority regressions passed again.",
+      "planStep": {
+        "id": "guard",
+        "title": "Prevent unauthorized or ambiguous release dispatch"
+      },
+      "started_at": "2026-11-30T05:23:40.854Z",
+      "finished_at": "2026-11-30T05:23:40.854Z",
+      "run_id": "orch:eae4660e-9233-572d-b87a-c5a4d32abaa2",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion retained; submission and target-authority regressions passed again."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run read-only member save, activate and run denial tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_release_task_submission.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductReleaseAgent.test.tsx"
+      ],
+      "note": "Inherited completion retained; backend denial and affected UI tests passed.",
+      "planStep": {
+        "id": "guard",
+        "title": "Prevent unauthorized or ambiguous release dispatch"
+      },
+      "started_at": "2026-11-30T07:05:12.908Z",
+      "finished_at": "2026-11-30T07:05:12.908Z",
+      "run_id": "orch:fffb628f-5dae-5146-855e-10b747f128a7",
+      "attempt": 2,
+      "checkpoint_note": "Inherited completion retained; backend denial and affected UI tests passed."
+    },
+    {
+      "id": "F1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Validate target authority before activating or admitting releases",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/release_task.py",
+        "modules/gateway/tests/products/test_release_task_submission.py"
+      ],
+      "note": "Prior repair at acfff838 retained; authority regressions passed again.",
+      "planStep": {
+        "id": "repair",
+        "title": "Reject invalid release requests while preserving supported setup"
+      },
+      "started_at": "2026-11-30T07:51:11.584Z",
+      "finished_at": "2026-11-30T07:51:11.584Z",
+      "run_id": "fcc15dcf-fdc9-5392-9f44-25a0df0811f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair at acfff838 retained; authority regressions passed again."
+    },
+    {
+      "id": "F2",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Deduplicate shared repository bindings before selecting a source",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/release_task.py",
+        "modules/gateway/tests/products/test_release_task_submission.py"
+      ],
+      "note": "Prior repair at acfff838 retained; shared-binding submission regressions passed again.",
+      "planStep": {
+        "id": "repair",
+        "title": "Reject invalid release requests while preserving supported setup"
+      },
+      "started_at": "2026-11-30T07:51:11.584Z",
+      "finished_at": "2026-11-30T07:51:11.584Z",
+      "run_id": "fcc15dcf-fdc9-5392-9f44-25a0df0811f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair at acfff838 retained; shared-binding submission regressions passed again."
+    },
+    {
+      "id": "F3",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Reject null configuration before inspecting release keys",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/tests/products/test_release_agent_setup.py"
+      ],
+      "note": "Prior repair at acfff838 retained; HTTP null-configuration regression passed again.",
+      "planStep": {
+        "id": "repair",
+        "title": "Reject invalid release requests while preserving supported setup"
+      },
+      "started_at": "2026-11-30T07:51:11.584Z",
+      "finished_at": "2026-11-30T07:51:11.584Z",
+      "run_id": "fcc15dcf-fdc9-5392-9f44-25a0df0811f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair at acfff838 retained; HTTP null-configuration regression passed again."
+    },
+    {
+      "id": "repair-validation",
+      "kind": "test",
+      "criterion": "AC-04, AC-05, AC-06",
+      "title": "Verify the repaired admission and configuration paths",
+      "status": "done",
+      "covers": [
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_release_agent_setup.py",
+        "modules/gateway/tests/products/test_release_task_submission.py"
+      ],
+      "note": "Prior completion retained. Current command from modules/gateway: pytest tests/products/test_release_agent_setup.py tests/products/test_release_task_submission.py tests/agentauth/test_task_release_target.py tests/agentauth/test_task_release_settings.py tests/orchestration/test_supervisor_safety.py -q --tb=short --timeout=60 -n 2 --dist loadfile. Result: 103 passed.",
+      "planStep": {
+        "id": "repair",
+        "title": "Reject invalid release requests while preserving supported setup"
+      },
+      "started_at": "2026-11-30T07:51:11.584Z",
+      "finished_at": "2026-11-30T07:51:11.584Z",
+      "run_id": "fcc15dcf-fdc9-5392-9f44-25a0df0811f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Current command from modules/gateway: pytest tests/products/test_release_agent_setup.py tests/products/test_release_task_submission.py tests/agentauth/test_task_release_target.py tests/agentauth/test_task_release_settings.py tests/orchestration/test_supervisor_safety.py -q --tb=short --timeout=60 -n 2 --dist loadfile. Result: 103 passed."
+    },
+    {
+      "id": "ci-cache-regression",
+      "kind": "test",
+      "criterion": "Required Gateway CI",
+      "title": "Keep corruption checks independent of Redis timeout scheduling",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_cost_cache.py"
+      ],
+      "note": "Reproduced the reported traceback with delayed fake Redis publication, isolated the corruption test from transport timing, and verified all 9 delayed corruption cases, all 26 cache tests, and complete shard 9 (3,435 passed, 3 skipped). Production behavior and CI selection are unchanged.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Make the cache corruption check deterministic without changing production behavior"
+      },
+      "started_at": "2026-11-30T08:34:44.431Z",
+      "finished_at": "2026-11-30T08:34:44.431Z",
+      "run_id": "fcc15dcf-fdc9-5392-9f44-25a0df0811f9",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the reported traceback with delayed fake Redis publication, isolated the corruption test from transport timing, and verified all 9 delayed corruption cases, all 26 cache tests, and complete shard 9 (3,435 passed, 3 skipped). Production behavior and CI selection are unchanged."
+    }
+  ]
+}
