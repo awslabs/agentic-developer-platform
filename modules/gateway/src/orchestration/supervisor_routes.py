@@ -20,6 +20,7 @@ from src.shared.schemas.auth import TokenContext
 from .models import OrchestrationDecision, OrchestrationFlow, OrchestrationNode
 from .supervisor_contract import DEFAULT_MODEL, PERSONA, schedule_state
 from .supervisor_models import FlowSupervisor, SupervisorCheck, SupervisorGuidance
+from .supervisor_readiness import readiness
 
 router = APIRouter()
 User = Annotated[TokenContext, Depends(get_current_user)]
@@ -69,7 +70,10 @@ async def view(db, flow):
         default = await db.get(PersonaPlatformDefault, PERSONA)
         selected = default.canonical_model_id if default else DEFAULT_MODEL
     enabled = bool(supervisor and supervisor.enabled)
-    upcoming = supervisor.next_check_at if supervisor and enabled and not flow.execution_paused and not complete and not flow.archived_at else None
+    eligible = enabled and not flow.execution_paused and not complete and not flow.archived_at
+    prerequisites = await readiness(db, flow, supervisor) if eligible else None
+    ready = prerequisites is None or prerequisites["status"] == "ready"
+    upcoming = supervisor.next_check_at if eligible and ready else None
     checks = list(
         await db.scalars(
             select(SupervisorCheck)
@@ -128,19 +132,21 @@ async def view(db, flow):
         enabled=enabled,
         revision=supervisor.revision if supervisor else 0,
         model_id=selected or DEFAULT_MODEL,
+        readiness=prerequisites,
         status=schedule_state(
             enabled=enabled,
             paused=flow.execution_paused or bool(flow.archived_at),
             complete=complete,
             active=bool(supervisor and supervisor.active_check_id),
-            blocked=bool(supervisor and supervisor.error),
+            blocked=bool(supervisor and supervisor.error) or bool(prerequisites and prerequisites["status"] == "blocked"),
+            unavailable=bool(prerequisites and prerequisites["status"] == "unavailable"),
             next_check_at=upcoming,
             now=datetime.now(UTC),
         ),
         last_check_at=supervisor.last_check_at if supervisor else None,
         next_check_at=upcoming,
         summary=supervisor.summary if supervisor else None,
-        error=supervisor.error if supervisor else None,
+        error=prerequisites["message"] if not ready else supervisor.error if supervisor else None,
         contexts=[
             dict(node_id=row["node_id"], **row["branch_context"])
             for row in (checks[0].submit.get("inputs", {}).get("flow", {}).get("nodes", []) if checks else [])

@@ -204,6 +204,8 @@ async def test_expired_model_verification_recovers_the_same_check(session, monke
     from src.agentauth.model_policy import ModelPolicyError
     from src.orchestration.supervisor_routes import view
 
+    monkeypatch.setattr("src.orchestration.supervisor_routes.readiness", AsyncMock(return_value={"status": "ready", "code": None, "message": None}))
+
     flow, setting, _, check, _ = await seeded(session)
     check.status, check.completed_at = "admission_pending", None
     setting.active_check_id = check.id
