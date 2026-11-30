@@ -242,82 +242,194 @@ def check_paid_builder(shared, state, account, region, environment):
     }
     tags = {"Environment": environment, "superplane-component": "paid-worker-build"}
     rows = list(shared.instances(state))
-    role_id = next((a.get("unique_id") for address, _, a in rows
-                    if address == 'aws_iam_role.build["paid"]'), None)
+    role_id = next(
+        (
+            a.get("unique_id")
+            for address, _, a in rows
+            if address == 'aws_iam_role.build["paid"]'
+        ),
+        None,
+    )
     for address, kind, attrs in rows:
-        require(address in names and attrs.get("name") == names[address],
-                "Unfamiliar paid builder owner")
+        require(
+            address in names and attrs.get("name") == names[address],
+            "Unfamiliar paid builder owner",
+        )
         if kind == "aws_iam_role_policy":
-            require(attrs.get("role") == role and attrs.get("id") == role + ":build-scope",
-                    "Paid builder inline policy owner differs")
-            live = shared.aws("iam", "get-role-policy", "--role-name", role,
-                              "--policy-name", "build-scope", absent=("NoSuchEntity",))
-            require(live is None or live["PolicyDocument"] == json.loads(attrs["policy"]),
-                    "Paid builder inline policy changed")
+            require(
+                attrs.get("role") == role and attrs.get("id") == role + ":build-scope",
+                "Paid builder inline policy owner differs",
+            )
+            live = shared.aws(
+                "iam",
+                "get-role-policy",
+                "--role-name",
+                role,
+                "--policy-name",
+                "build-scope",
+                absent=("NoSuchEntity",),
+            )
+            require(
+                live is None or live["PolicyDocument"] == json.loads(attrs["policy"]),
+                "Paid builder inline policy changed",
+            )
             continue
-        require(attrs.get("tags_all") == tags and attrs.get("arn", "").split(":")[4:5] == [account],
-                "Paid builder ownership/account differs")
+        require(
+            attrs.get("tags_all") == tags
+            and attrs.get("arn", "").split(":")[4:5] == [account],
+            "Paid builder ownership/account differs",
+        )
         if kind == "aws_iam_role":
-            require(attrs.get("arn") == role_arn and attrs.get("permissions_boundary") == boundary_arn,
-                    "Paid builder role boundary differs")
-            live = shared.aws("iam", "get-role", "--role-name", role, absent=("NoSuchEntity",))
+            require(
+                attrs.get("arn") == role_arn
+                and attrs.get("permissions_boundary") == boundary_arn,
+                "Paid builder role boundary differs",
+            )
+            live = shared.aws(
+                "iam", "get-role", "--role-name", role, absent=("NoSuchEntity",)
+            )
             if live is not None:
-                require(live["Role"]["RoleId"] == attrs.get("unique_id")
-                        and live["Role"].get("PermissionsBoundary", {}).get("PermissionsBoundaryArn") == boundary_arn
-                        and live["Role"].get("AssumeRolePolicyDocument") == json.loads(attrs["assume_role_policy"])
-                        and {t["Key"]: t["Value"] for t in live["Role"].get("Tags", [])} == tags,
-                        "Paid builder role was replaced or changed")
-                require(not shared.aws("iam", "list-attached-role-policies", "--role-name", role)["AttachedPolicies"]
-                        and shared.aws("iam", "list-role-policies", "--role-name", role)["PolicyNames"] in ([], ["build-scope"])
-                        and not shared.aws("iam", "list-instance-profiles-for-role", "--role-name", role)["InstanceProfiles"],
-                        "Paid builder role has additional consumers or policies")
+                require(
+                    live["Role"]["RoleId"] == attrs.get("unique_id")
+                    and live["Role"]
+                    .get("PermissionsBoundary", {})
+                    .get("PermissionsBoundaryArn")
+                    == boundary_arn
+                    and live["Role"].get("AssumeRolePolicyDocument")
+                    == json.loads(attrs["assume_role_policy"])
+                    and {t["Key"]: t["Value"] for t in live["Role"].get("Tags", [])}
+                    == tags,
+                    "Paid builder role was replaced or changed",
+                )
+                require(
+                    not shared.aws(
+                        "iam", "list-attached-role-policies", "--role-name", role
+                    )["AttachedPolicies"]
+                    and shared.aws("iam", "list-role-policies", "--role-name", role)[
+                        "PolicyNames"
+                    ]
+                    in ([], ["build-scope"])
+                    and not shared.aws(
+                        "iam", "list-instance-profiles-for-role", "--role-name", role
+                    )["InstanceProfiles"],
+                    "Paid builder role has additional consumers or policies",
+                )
         elif kind == "aws_iam_policy":
-            require(attrs.get("arn") == boundary_arn, "Paid builder boundary identity differs")
-            live = shared.aws("iam", "get-policy", "--policy-arn", boundary_arn, absent=("NoSuchEntity",))
+            require(
+                attrs.get("arn") == boundary_arn,
+                "Paid builder boundary identity differs",
+            )
+            live = shared.aws(
+                "iam",
+                "get-policy",
+                "--policy-arn",
+                boundary_arn,
+                absent=("NoSuchEntity",),
+            )
             if live is not None:
-                require(live["Policy"]["PolicyId"] == attrs.get("policy_id"), "Paid builder boundary was replaced")
+                require(
+                    live["Policy"]["PolicyId"] == attrs.get("policy_id"),
+                    "Paid builder boundary was replaced",
+                )
                 for usage in ("PermissionsPolicy", "PermissionsBoundary"):
-                    consumers = shared.aws("iam", "list-entities-for-policy", "--policy-arn", boundary_arn,
-                                           "--policy-usage-filter", usage)
-                    require(not consumers["PolicyGroups"] and not consumers["PolicyUsers"]
-                            and all(usage == "PermissionsBoundary" and r["RoleName"] == role
-                                    and role_id and r.get("RoleId") == role_id
-                                    for r in consumers["PolicyRoles"]),
-                            "Paid builder boundary has retained consumers")
+                    consumers = shared.aws(
+                        "iam",
+                        "list-entities-for-policy",
+                        "--policy-arn",
+                        boundary_arn,
+                        "--policy-usage-filter",
+                        usage,
+                    )
+                    require(
+                        not consumers["PolicyGroups"]
+                        and not consumers["PolicyUsers"]
+                        and all(
+                            usage == "PermissionsBoundary"
+                            and r["RoleName"] == role
+                            and role_id
+                            and r.get("RoleId") == role_id
+                            for r in consumers["PolicyRoles"]
+                        ),
+                        "Paid builder boundary has retained consumers",
+                    )
         elif kind == "aws_codebuild_project":
-            require(attrs.get("service_role") == role_arn
-                    and attrs.get("arn") == f"arn:aws:codebuild:{region}:{account}:project/{project}",
-                    "Paid builder project binding differs")
+            require(
+                attrs.get("service_role") == role_arn
+                and attrs.get("arn")
+                == f"arn:aws:codebuild:{region}:{account}:project/{project}",
+                "Paid builder project binding differs",
+            )
             live = shared.aws("codebuild", "batch-get-projects", "--names", project)
             for item in live["projects"]:
-                require(item["arn"] == attrs["arn"] and item["serviceRole"] == role_arn
-                        and {t["key"]: t["value"] for t in item.get("tags", [])} == tags,
-                        "Paid builder project changed")
-                ids = shared.aws("codebuild", "list-builds-for-project", "--project-name", project)["ids"]
+                require(
+                    item["arn"] == attrs["arn"]
+                    and item["serviceRole"] == role_arn
+                    and {t["key"]: t["value"] for t in item.get("tags", [])} == tags,
+                    "Paid builder project changed",
+                )
+                ids = shared.aws(
+                    "codebuild", "list-builds-for-project", "--project-name", project
+                )["ids"]
                 for offset in range(0, len(ids), 100):
-                    builds = shared.aws("codebuild", "batch-get-builds", "--ids", *ids[offset:offset + 100])
-                    require(not builds.get("buildsNotFound") and all(
-                        b["projectName"] == project and b["buildStatus"] != "IN_PROGRESS" for b in builds["builds"]),
-                        "Paid builder has an active or unresolved build; settle it before teardown")
+                    builds = shared.aws(
+                        "codebuild",
+                        "batch-get-builds",
+                        "--ids",
+                        *ids[offset : offset + 100],
+                    )
+                    require(
+                        not builds.get("buildsNotFound")
+                        and all(
+                            b["projectName"] == project
+                            and b["buildStatus"] != "IN_PROGRESS"
+                            for b in builds["builds"]
+                        ),
+                        "Paid builder has an active or unresolved build; settle it before teardown",
+                    )
 
 
 def verify_paid_builder_absent(shared, state):
     for _, kind, attrs in shared.instances(state):
         if kind == "aws_codebuild_project":
-            require(not shared.aws("codebuild", "batch-get-projects", "--names", attrs["name"])["projects"],
-                    "Paid builder project remains")
+            require(
+                not shared.aws(
+                    "codebuild", "batch-get-projects", "--names", attrs["name"]
+                )["projects"],
+                "Paid builder project remains",
+            )
         elif kind in ("aws_iam_role", "aws_iam_policy"):
-            operation, flag, identifier = (("get-role", "--role-name", attrs["name"]) if kind == "aws_iam_role"
-                                            else ("get-policy", "--policy-arn", attrs["arn"]))
-            require(shared.aws("iam", operation, flag, identifier, absent=("NoSuchEntity",)) is None,
-                    "Paid builder IAM resource remains")
+            operation, flag, identifier = (
+                ("get-role", "--role-name", attrs["name"])
+                if kind == "aws_iam_role"
+                else ("get-policy", "--policy-arn", attrs["arn"])
+            )
+            require(
+                shared.aws("iam", operation, flag, identifier, absent=("NoSuchEntity",))
+                is None,
+                "Paid builder IAM resource remains",
+            )
         elif kind == "aws_iam_role_policy":
-            require(shared.aws("iam", "get-role-policy", "--role-name", attrs["role"],
-                               "--policy-name", attrs["name"], absent=("NoSuchEntity",)) is None,
-                    "Paid builder inline policy remains")
+            require(
+                shared.aws(
+                    "iam",
+                    "get-role-policy",
+                    "--role-name",
+                    attrs["role"],
+                    "--policy-name",
+                    attrs["name"],
+                    absent=("NoSuchEntity",),
+                )
+                is None,
+                "Paid builder inline policy remains",
+            )
         elif kind == "aws_cloudwatch_log_group":
-            groups = shared.aws("logs", "describe-log-groups", "--log-group-name-prefix", attrs["name"])["logGroups"]
-            require(all(g["logGroupName"] != attrs["name"] for g in groups), "Paid builder log group remains")
+            groups = shared.aws(
+                "logs", "describe-log-groups", "--log-group-name-prefix", attrs["name"]
+            )["logGroups"]
+            require(
+                all(g["logGroupName"] != attrs["name"] for g in groups),
+                "Paid builder log group remains",
+            )
 
 
 def check_dependencies(shared, kind, values, bucket, account, environment, directory):
@@ -561,10 +673,19 @@ def main(argv=None):
             main.write_text(modified)
             if args.kind == "paid-worker-build":
                 # Keep the referenced build contract inside the hashed private snapshot.
-                require(modified.count("../paid-worker-project.json") == 1,
-                        "Paid build contract reference changed")
-                main.write_text(modified.replace("../paid-worker-project.json", "paid-worker-project.json"))
-                shutil.copyfile(source.parent / "paid-worker-project.json", module / "paid-worker-project.json")
+                require(
+                    modified.count("../paid-worker-project.json") == 1,
+                    "Paid build contract reference changed",
+                )
+                main.write_text(
+                    modified.replace(
+                        "../paid-worker-project.json", "paid-worker-project.json"
+                    )
+                )
+                shutil.copyfile(
+                    source.parent / "paid-worker-project.json",
+                    module / "paid-worker-project.json",
+                )
         shared.write_json(
             directory / "backend.json",
             {
@@ -602,7 +723,9 @@ def main(argv=None):
         if args.kind == "lifecycle-foundations":
             validate_foundation_owner(values, state, shared)
         if args.kind == "paid-worker-build":
-            check_paid_builder(shared, state, args.account, args.region, args.environment)
+            check_paid_builder(
+                shared, state, args.account, args.region, args.environment
+            )
         shared.write_json(directory / "before.tfstate", state)
         shared.write_json(directory / "inputs.tfvars.json", values)
         run_tf(

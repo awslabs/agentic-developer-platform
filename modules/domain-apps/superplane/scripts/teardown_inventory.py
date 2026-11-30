@@ -34,8 +34,11 @@ def discover(*, call, account, bucket, environment, directory):
         key = item["Key"]
         # Check the response as well as the request; never follow an unexpected
         # object into another environment or treat a backup as current state.
-        if (not key.startswith((prefix + "-", prefix + "/"))
-                or key == prefix + "/terraform.tfstate" or not key.endswith(".tfstate")):
+        if (
+            not key.startswith((prefix + "-", prefix + "/"))
+            or key == prefix + "/terraform.tfstate"
+            or not key.endswith(".tfstate")
+        ):
             continue
         path = directory / (hashlib.sha256(key.encode()).hexdigest() + ".tfstate")
         result = call(
