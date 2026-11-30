@@ -14,13 +14,12 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import Table, event, select
+from sqlalchemy.sql import visitors
 
 from src.admin.persona_models.catalogue import PLATFORM_MODEL_CATALOGUE
 from src.internal.persona_model_probe_routes import router, verify_model_probe_irsa
 from src.internal.persona_model_probe_service import ProbeConflictError, claim_probe, complete_probe, start_probe
-from src.orchestration.models import OrchestrationFlow
-from src.orchestration.supervisor_models import FlowSupervisor
 from src.proxy.bedrock_signing import DestinationCredentials
 from src.shared.database import get_db
 from src.shared.models.bedrock_routing import BedrockDestinationRegistry
@@ -157,46 +156,30 @@ async def test_supervisor_only_probes_configured_models_and_keeps_operator_allow
     monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([first.slot.canonical_model_id]))
     assert not (await claim_probe(db_session, task_persona=persona)).claimed
     monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([other]))
-    # A saved preference alone is not active work and cannot spend a probe slot.
-    assert not (await claim_probe(db_session, task_persona=persona)).claimed
-    flow = OrchestrationFlow(org_id="another-product-org", slug="active", title="Active", execution_paused=False)
-    db_session.add(flow)
-    await db_session.flush()
-    db_session.add(FlowSupervisor(flow_id=flow.id, org_id=flow.org_id, owner_id="owner", enabled=True))
-    await db_session.commit()
-    monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([first.slot.canonical_model_id]))
-    assert not (await claim_probe(db_session, task_persona=persona)).claimed
-    monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([other]))
+    # A saved human model preference is sufficient; the internal probe plane
+    # must not inspect workflow activity to select or spend a bounded slot.
     second = await claim_probe(db_session, task_persona=persona)
     assert second.claimed and second.slot.canonical_model_id == other
 
 
-@pytest.mark.parametrize("excluded", ["disabled", "paused", "archived", "wrong_org", "wrong_preference_org", "wrong_owner", "nonhuman"])
-async def test_supervisor_ignores_preferences_without_an_active_owned_flow(db_session, monkeypatch, excluded):
+@pytest.mark.parametrize("excluded", ["other_persona", "nonhuman"])
+async def test_supervisor_ignores_other_persona_and_nonhuman_preferences(db_session, monkeypatch, excluded):
     from src.internal.persona_model_probe_service import _probe_profiles, supervisor_model_ids
     from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
 
     _enable(monkeypatch)
     persona = "agent-task-flow-supervisor"
     default, other = [p.canonical_model_id for p in _probe_profiles(persona)[:2]]
-    flow = OrchestrationFlow(org_id="org", slug="flow", title="Flow", execution_paused=excluded == "paused")
-    if excluded == "archived":
-        flow.archived_at = datetime.now(UTC)
-    db_session.add_all(
-        [flow, _destination(), PersonaPlatformDefault(persona_key=persona, compatibility_class="anthropic_messages", canonical_model_id=default)]
-    )
-    await db_session.flush()
     db_session.add_all(
         [
-            FlowSupervisor(
-                flow_id=flow.id, org_id="other-org" if excluded == "wrong_org" else flow.org_id, owner_id="owner", enabled=excluded != "disabled"
-            ),
+            _destination(),
+            PersonaPlatformDefault(persona_key=persona, compatibility_class="anthropic_messages", canonical_model_id=default),
             PersonaModelPreference(
-                org_id="other-org" if excluded in {"wrong_org", "wrong_preference_org"} else flow.org_id,
+                org_id="org",
                 principal_kind="service_account" if excluded == "nonhuman" else "human",
                 principal_source="self",
-                principal_id="other-owner" if excluded == "wrong_owner" else "owner",
-                persona_key=persona,
+                principal_id="owner",
+                persona_key="agent-task-investigator" if excluded == "other_persona" else persona,
                 canonical_model_id=other,
                 updated_by="owner",
                 updated_by_source="self",
@@ -210,6 +193,45 @@ async def test_supervisor_ignores_preferences_without_an_active_owned_flow(db_se
     assert await db_session.scalar(select(ModelProbeSlot.id)) is None
 
 
+async def test_supervisor_inventory_reads_only_model_control_tables(db_session):
+    from src.internal.persona_model_probe_service import _probe_profiles, supervisor_model_ids
+    from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
+
+    persona = "agent-task-flow-supervisor"
+    default, other = [p.canonical_model_id for p in _probe_profiles(persona)[:2]]
+    db_session.add(PersonaPlatformDefault(persona_key=persona, compatibility_class="anthropic_messages", canonical_model_id=default))
+    for org in ("first-org", "second-org"):
+        db_session.add(
+            PersonaModelPreference(
+                org_id=org,
+                principal_kind="human",
+                principal_source="self",
+                principal_id="owner",
+                persona_key=persona,
+                canonical_model_id=other,
+                updated_by="owner",
+                updated_by_source="self",
+            )
+        )
+    await db_session.commit()
+    db_session.expire_all()
+    allowed = {"persona_platform_defaults", "persona_model_preferences"}
+    observed = set()
+
+    def check_tables(connection, statement, multiparams, params, execution_options):
+        tables = {item.name for item in visitors.iterate(statement) if isinstance(item, Table)}
+        assert tables <= allowed, f"Probe selection read outside the model control plane: {tables - allowed}"
+        observed.update(tables)
+
+    engine = db_session.get_bind()
+    event.listen(engine, "before_execute", check_tables)
+    try:
+        assert await supervisor_model_ids(db_session) == {default, other}
+    finally:
+        event.remove(engine, "before_execute", check_tables)
+    assert observed == allowed
+
+
 async def test_supervisor_prioritizes_platform_default_and_region_with_one_slot(db_session, monkeypatch):
     from src.internal.persona_model_probe_service import _probe_profiles
     from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
@@ -218,12 +240,10 @@ async def test_supervisor_prioritizes_platform_default_and_region_with_one_slot(
     monkeypatch.setenv("BG_AWS_REGION", "us-west-2")
     persona = "agent-task-flow-supervisor"
     other, default = [p.canonical_model_id for p in _probe_profiles(persona)[:2]]
-    flow = OrchestrationFlow(org_id="org", slug="flow", title="Flow", execution_paused=False)
     west = _destination()
     west.id, west.region = "west-destination", "us-west-2"
     db_session.add_all(
         [
-            flow,
             _destination(),
             west,
             PersonaPlatformDefault(persona_key=persona, compatibility_class="anthropic_messages", canonical_model_id=default),
@@ -239,15 +259,14 @@ async def test_supervisor_prioritizes_platform_default_and_region_with_one_slot(
             ),
         ]
     )
-    await db_session.flush()
-    db_session.add(FlowSupervisor(flow_id=flow.id, org_id=flow.org_id, owner_id="owner", enabled=True))
     await db_session.commit()
     result = await claim_probe(db_session, task_persona=persona)
     assert result.claimed
     assert (result.slot.canonical_model_id, result.slot.region) == (default, "us-west-2")
 
 
-async def test_installer_snapshot_requires_only_default_despite_stale_preference_and_extra_region(db_session, monkeypatch):
+@pytest.mark.parametrize("preference_model", ["registered", "retired"])
+async def test_installer_snapshot_requires_only_default_despite_unused_preference_and_extra_region(db_session, monkeypatch, preference_model):
     from src.internal.persona_model_probe_service import _probe_profiles
     from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
 
@@ -268,7 +287,7 @@ async def test_installer_snapshot_requires_only_default_despite_stale_preference
                 principal_source="self",
                 principal_id="former-owner",
                 persona_key=persona,
-                canonical_model_id="retired-model",
+                canonical_model_id=_probe_profiles(persona)[1].canonical_model_id if preference_model == "registered" else "retired-model",
                 updated_by="former-owner",
                 updated_by_source="self",
             ),

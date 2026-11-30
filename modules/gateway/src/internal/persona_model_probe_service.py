@@ -197,29 +197,21 @@ def _probe_profiles(task_persona: str | None, native_persona: str | None = None,
 
 
 async def supervisor_model_ids(db: AsyncSession) -> set[str]:
-    """Default and active flow-owner choices, rechecked before credentials."""
-    from src.orchestration.models import OrchestrationFlow
-    from src.orchestration.supervisor_models import FlowSupervisor
+    """Model-control-plane choices, rechecked before releasing credentials.
+
+    This plane cannot inspect workflow activity or promotion state. The
+    installer separately requires only the platform default's proof; saved
+    human preferences remain eligible for the bounded model-probe inventory.
+    """
     from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
 
     default = await db.get(PersonaPlatformDefault, "agent-task-flow-supervisor")
     selected = set(
         await db.scalars(
             select(PersonaModelPreference.canonical_model_id)
-            .join(
-                FlowSupervisor,
-                (FlowSupervisor.org_id == PersonaModelPreference.org_id) & (FlowSupervisor.owner_id == PersonaModelPreference.principal_id),
-            )
-            .join(
-                OrchestrationFlow,
-                (OrchestrationFlow.id == FlowSupervisor.flow_id) & (OrchestrationFlow.org_id == FlowSupervisor.org_id),
-            )
             .where(
                 PersonaModelPreference.persona_key == "agent-task-flow-supervisor",
                 PersonaModelPreference.principal_kind == "human",
-                FlowSupervisor.enabled.is_(True),
-                OrchestrationFlow.execution_paused.is_(False),
-                OrchestrationFlow.archived_at.is_(None),
             )
             .distinct()
         )
@@ -326,8 +318,8 @@ async def claim_probe(
     if task_persona == "agent-task-flow-supervisor":
         from src.shared.models.persona_models import PersonaPlatformDefault
 
-        # Qualify configured supervisor choices, not every compatible catalogue
-        # model. Unused preferences must not consume the bounded shared cycle.
+        # Qualify only choices saved in the model control plane. Every candidate
+        # remains subject to the operator allowlist and bounded shared cycle.
         selected = await supervisor_model_ids(db)
         profiles = tuple(model for model in profiles if model.canonical_model_id in selected)
         default = await db.get(PersonaPlatformDefault, task_persona)
@@ -336,7 +328,7 @@ async def claim_probe(
     candidates = [(destination, model) for destination in destinations for model in profiles]
     if task_persona == "agent-task-flow-supervisor":
         # The initial bounded installer slot must prove the platform default in
-        # its configured region before servicing other active owner choices.
+        # its configured region before servicing saved human preferences.
         candidates.sort(key=lambda pair: (pair[1].canonical_model_id != default_model, pair[0].region != settings.aws_region))
 
     candidate: tuple[BedrockDestinationRegistry, object] | None = None

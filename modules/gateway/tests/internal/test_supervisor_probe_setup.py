@@ -12,7 +12,7 @@ from src.admin.persona_models.probe_destination import bootstrap_probe_credentia
 from src.internal.persona_model_probe_service import ProbeConflictError, claim_probe, complete_probe, start_probe
 from src.shared.models.bedrock_routing import BedrockDestinationRegistry
 from src.shared.models.persona_model_catalogue import ModelInvocabilityEvidence, ModelProbeCycle
-from src.shared.models.persona_models import PersonaPlatformDefault
+from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
 from src.tasks.personas import TASK_PERSONAS
 from tests.internal.test_platform_probe_setup import prepare, sqlite_routing_lock  # noqa: F401
 
@@ -109,6 +109,47 @@ async def test_supervisor_start_revalidates_before_issuing_credentials(db_sessio
         )
     issued.assert_not_awaited()
     assert claim.slot.status == "reserved"
+
+
+@pytest.mark.parametrize("change", ["retained", "removed", "changed"])
+async def test_supervisor_start_rechecks_saved_human_preference(db_session, monkeypatch, change):
+    from src.internal.persona_model_probe_service import _probe_profiles
+
+    await setup(db_session, monkeypatch)
+    await db_session.delete(await db_session.get(PersonaPlatformDefault, PERSONA))
+    preference = PersonaModelPreference(
+        org_id="owner-org",
+        principal_kind="human",
+        principal_source="self",
+        principal_id="owner",
+        persona_key=PERSONA,
+        canonical_model_id=MODEL,
+        updated_by="owner",
+        updated_by_source="self",
+    )
+    db_session.add(preference)
+    await db_session.commit()
+    claim = await claim_probe(db_session, task_persona=PERSONA)
+    assert claim.claimed and claim.slot.canonical_model_id == MODEL
+    if change == "removed":
+        await db_session.delete(preference)
+    elif change == "changed":
+        preference.canonical_model_id = next(p.canonical_model_id for p in _probe_profiles(PERSONA) if p.canonical_model_id != MODEL)
+    await db_session.commit()
+    issued = AsyncMock(return_value=SimpleNamespace())
+    monkeypatch.setattr("src.internal.persona_model_probe_service.bootstrap_probe_credentials", issued)
+    args = dict(slot_id=claim.slot.id, lease_token=claim.lease_token, request_shape_sha256=claim.slot.expected_request_shape_sha256)
+    if change == "retained":
+        await start_probe(db_session, **args)
+        issued.assert_awaited_once()
+        assert claim.slot.status == "started"
+    else:
+        with pytest.raises(ProbeConflictError, match="not an admitted platform destination"):
+            await start_probe(db_session, **args)
+        issued.assert_not_awaited()
+        assert claim.slot.status == "reserved"
+        cycle = (await db_session.scalars(select(ModelProbeCycle))).one()
+        assert cycle.started_usd == 0
 
 
 async def test_supervisor_credentials_allow_only_selected_model_invoke(db_session, monkeypatch):
