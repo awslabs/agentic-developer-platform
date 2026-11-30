@@ -16,6 +16,7 @@ deploy_checkpoint_init() {
   local flags=()
   [ "$RESUME" = false ] || flags+=(--resume)
   [ -z "$FROM_PHASE" ] || flags+=(--from "$FROM_PHASE")
+  [ -z "${RECOVER_PREAPPLY_FROM:-}" ] || flags+=(--recover-preapply-from "$RECOVER_PREAPPLY_FROM")
   # Confirmation and pricing recovery flags may change when retrying a failure.
   # The chat rollout mode is part of the binding: resuming a run under a different
   # mode would mix delegated activation with legacy retirement.

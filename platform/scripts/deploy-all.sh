@@ -62,6 +62,7 @@ UPDATE_MODE=false
 CONFIRM_DESTRUCTIVE=false
 RESUME=false
 FROM_PHASE=""
+RECOVER_PREAPPLY_FROM=""
 ALLOW_KNOWN_CLAUDE_GAP=false
 # Chat rollout mode (#7899): retire (default, today's behaviour) | delegated | keep-legacy.
 CHAT_MODE="${ADP_CHAT_MODE:-retire}"
@@ -111,6 +112,7 @@ while [ "$#" -gt 0 ]; do
     --ci) CI_MODE=true ;;
     --resume) RESUME=true ;;
     --from) FROM_PHASE="${2:?--from requires a phase}"; RESUME=true; shift ;;
+    --recover-preapply-from) RECOVER_PREAPPLY_FROM="${2:?--recover-preapply-from requires a checkpoint}"; shift ;;
     --allow-known-claude-gap) ALLOW_KNOWN_CLAUDE_GAP=true; GITLAB_CORE_OPTIONS=true ;;
     --update) UPDATE_MODE=true ;;
     --confirm-destructive) CONFIRM_DESTRUCTIVE=true ;;
@@ -143,6 +145,7 @@ while [ "$#" -gt 0 ]; do
       echo ""
       echo "  --resume               Resume completed named phases for this source and target"
       echo "  --from PHASE           Rerun PHASE and later phases (requires matching checkpoints)"
+      echo "  --recover-preapply-from FILE  New full update retaining a reviewed pre-apply context"
       echo "  --allow-known-claude-gap Accept the reviewed pricing gap across accounts"
       echo "  Phases: bootstrap platform gateway-infra worker-door gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend product-profile gitlab verify"
       echo "Target: --env <dev|staging|prod> --region <aws-region> (AWS_PROFILE selects account)"
@@ -198,6 +201,14 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 export AWS_DEFAULT_REGION="$AWS_REGION" ADP_REGION="$AWS_REGION"
+if [ -n "$RECOVER_PREAPPLY_FROM" ]; then
+  [ "$UPDATE_MODE" = true ] || { echo "--recover-preapply-from requires --update" >&2; exit 2; }
+  for excluded in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$GITLAB_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
+    [ "$excluded" = false ] || { echo "--recover-preapply-from requires a full update" >&2; exit 2; }
+  done
+  [ -z "${ADP_WORKER_MIGRATION_EVIDENCE:-}" ] || { echo "Pre-apply recovery does not transfer worker migrations" >&2; exit 2; }
+  RECOVER_PREAPPLY_FROM=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$RECOVER_PREAPPLY_FROM") || exit 2
+fi
 if [ "$INCLUDE_WORKER_DOOR" = true ]; then
   [ "$UPDATE_MODE" = true ] || { echo "--include-worker-door requires --update" >&2; exit 2; }
   for excluded in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$GITLAB_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
@@ -632,12 +643,22 @@ if [ "$UPDATE_MODE" = true ]; then
 
   export UPGRADE_RUN_DIR="${UPGRADE_RUN_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/adp-upgrade-${ACCOUNT_ID}.XXXXXX")}"
   if [ "${UPGRADE_REUSE_CONTEXT:-false}" = false ]; then
-    python3 "$SCRIPT_DIR/upgrade-state.py" prepare --directory "$UPGRADE_RUN_DIR" \
-      --account "$ACCOUNT_ID" --environment "$ENVIRONMENT" --region "$AWS_REGION" \
-      || fail "Cannot safely discover the existing deployment"
+    if [ -n "$RECOVER_PREAPPLY_FROM" ]; then
+      python3 "$SCRIPT_DIR/upgrade-preapply-recovery.py" prepare --checkpoint "$RECOVER_PREAPPLY_FROM" \
+        --current-checkpoint "$DEPLOY_CHECKPOINT_FILE" --directory "$UPGRADE_RUN_DIR" \
+        || fail "Cannot reconcile the original pre-apply context; no provisioning was started"
+    else
+      python3 "$SCRIPT_DIR/upgrade-state.py" prepare --directory "$UPGRADE_RUN_DIR" \
+        --account "$ACCOUNT_ID" --environment "$ENVIRONMENT" --region "$AWS_REGION" \
+        || fail "Cannot safely discover the existing deployment"
+    fi
     printf '%s\n' "$UPGRADE_RUN_DIR" > "$DEPLOY_CHECKPOINT_FILE.upgrade-path"
   else
     ok "Resuming with the original upgrade preservation snapshot: $UPGRADE_RUN_DIR"
+  fi
+  if [ -n "$RECOVER_PREAPPLY_FROM" ]; then
+    python3 "$SCRIPT_DIR/upgrade-state.py" verify --directory "$UPGRADE_RUN_DIR" --region "$AWS_REGION" \
+      || fail "Original integration preservation changed before recovery"
   fi
   source "$UPGRADE_RUN_DIR/context.env"
   resolve_deploy_scope
@@ -767,18 +788,27 @@ if [ "$DEPLOY_GATEWAY" = true ] && [ "$CI_MODE" = false ] && [ "$DESTROY" = fals
   fi
   PRODUCT_INPUT_ARGS=()
   [ "$UPDATE_MODE" = false ] || PRODUCT_INPUT_ARGS+=(--preserved "$UPGRADE_RUN_DIR/gateway.tfvars.json")
-  [ "$RESUME" = false ] || PRODUCT_INPUT_ARGS+=(--resume)
+  PRODUCT_PROFILE_INPUT_ARGS=("${PRODUCT_INPUT_ARGS[@]}")
+  if [ "$RESUME" = true ]; then
+    PRODUCT_SELECTION_MODE=$(deploy_checkpoint selection-mode product-profile) || fail "Cannot recover Product profile selection"
+    [ "$PRODUCT_SELECTION_MODE" = initialize ] || PRODUCT_PROFILE_INPUT_ARGS+=(--resume)
+  fi
   PRODUCT_PROFILE_SELECTED=$(python3 "$SCRIPT_DIR/product_profile_inputs.py" \
     --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
     --var-file "$GATEWAY_UPDATE_VAR_FILE" \
     --mode "$PRODUCT_PROFILE_MODE" --receipt "$DEPLOY_CHECKPOINT_FILE.product-profile.json" \
-    ${PRODUCT_INPUT_ARGS[@]+"${PRODUCT_INPUT_ARGS[@]}"}) || fail "Cannot preserve Product profile selection"
+    ${PRODUCT_PROFILE_INPUT_ARGS[@]+"${PRODUCT_PROFILE_INPUT_ARGS[@]}"}) || fail "Cannot preserve Product profile selection"
   GATEWAY_PRODUCT_ARGS=(-var "product_profile_enabled=$PRODUCT_PROFILE_SELECTED")
+  PRODUCT_ONBOARDING_INPUT_ARGS=("${PRODUCT_INPUT_ARGS[@]}")
+  if [ "$RESUME" = true ]; then
+    PRODUCT_SELECTION_MODE=$(deploy_checkpoint selection-mode product-onboarding) || fail "Cannot recover Product onboarding selection"
+    [ "$PRODUCT_SELECTION_MODE" = initialize ] || PRODUCT_ONBOARDING_INPUT_ARGS+=(--resume)
+  fi
   PRODUCT_ONBOARDING_SELECTED=$(python3 "$SCRIPT_DIR/product_onboarding_inputs.py" \
     --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
     --var-file "$GATEWAY_UPDATE_VAR_FILE" --product-profile-selected "$PRODUCT_PROFILE_SELECTED" \
     --mode "$PRODUCT_ONBOARDING_MODE" --receipt "$DEPLOY_CHECKPOINT_FILE.product-onboarding.json" \
-    ${PRODUCT_INPUT_ARGS[@]+"${PRODUCT_INPUT_ARGS[@]}"}) || fail "Cannot preserve guided Product onboarding selection"
+    ${PRODUCT_ONBOARDING_INPUT_ARGS[@]+"${PRODUCT_ONBOARDING_INPUT_ARGS[@]}"}) || fail "Cannot preserve guided Product onboarding selection"
   GATEWAY_PRODUCT_ARGS+=(-var "product_onboarding_enabled=$PRODUCT_ONBOARDING_SELECTED")
   [ "$PRODUCT_PROFILE_SELECTED" != true ] || [ "$SKIP_FRONTEND" = false ] \
     || fail "Enabled Product profiles require the matching frontend stage; omit --skip-frontend"

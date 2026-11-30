@@ -41,6 +41,7 @@ set -euo pipefail
 #   --gitlab-config FILE    Private JSON sizing, DNS and backup options
 #   --dev-box-config FILE   Private JSON Dev Box target, network, model and limits
 #   --include-worker-door  Include the installed stored-content Door in --update --dev-box-only
+#   --recover-preapply-from FILE  Retain a reviewed interrupted pre-apply context in a new full update
 #
 # The script automatically rewrites environments/*.tfvars to match the target
 # region and account. Works with any AWS region (us-east-1, us-west-2, eu-west-1, etc.)
@@ -68,6 +69,7 @@ RELEASE=""
 REUSE_IMAGES_FROM=""
 EXTRA_ARGS=()
 RESUME=false
+RECOVER_PREAPPLY_FROM=""
 CONFIRM_DESTRUCTIVE=false
 GITLAB_MODE="${ADP_GITLAB:-}"
 GITLAB_ONLY=false
@@ -95,6 +97,10 @@ while [[ $# -gt 0 ]]; do
       ADP_WORKER_MIGRATION_EVIDENCE="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$2")" || exit 2
       export ADP_WORKER_MIGRATION_EVIDENCE; shift 2 ;;
     --resume) RESUME=true; EXTRA_ARGS+=("$1"); shift ;;
+    --recover-preapply-from)
+      [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--recover-preapply-from requires a checkpoint" >&2; exit 2; }
+      RECOVER_PREAPPLY_FROM=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$2") || exit 2
+      EXTRA_ARGS+=("$1" "$RECOVER_PREAPPLY_FROM"); shift 2 ;;
     --from)
       [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--from requires a phase" >&2; exit 2; }
       RESUME=true; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
@@ -154,6 +160,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [ -n "$RECOVER_PREAPPLY_FROM" ] && { [ "$UPDATE_MODE" = false ] || [ -n "$RELEASE" ] || [ "$SKIP_AGENTS" = true ] || [ "$AGENT_FACTORY_ONLY" = true ] || [ "$DEV_BOX_ONLY" = true ] || [ "$GITLAB_ONLY" = true ]; }; then
+  echo "--recover-preapply-from requires a full --update from a reviewed checkout" >&2; exit 2
+fi
 if [ "$INCLUDE_WORKER_DOOR" = true ] && { [ "$UPDATE_MODE" = false ] || [ "$SKIP_AGENTS" = true ] || [ "$AGENT_FACTORY_ONLY" = true ] || [ "$GITLAB_ONLY" = true ]; }; then
   echo "--include-worker-door requires --update with full or --dev-box-only scope" >&2; exit 2
 fi
