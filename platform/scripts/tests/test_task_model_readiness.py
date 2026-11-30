@@ -150,11 +150,20 @@ class ManifestTests(unittest.TestCase):
         job = helper.job_manifest(source, {"source_sha": "b" * 40, "worker_image": IMAGE}, "job", "operation")
         self.assertEqual(source, before)
         spec = job["spec"]
+        self.assertEqual(spec["ttlSecondsAfterFinished"], 86400)
         self.assertEqual((spec["parallelism"], spec["completions"], spec["backoffLimit"], spec["activeDeadlineSeconds"]), (1, 1, 0, 900))
         container = spec["template"]["spec"]["containers"][0]
         self.assertEqual(container["env"][-1], {"name": "ADP_TASK_PROBE_PERSONA", "value": helper.PERSONA})
         self.assertEqual(container["securityContext"], {"readOnlyRootFilesystem": True})
         self.assertEqual(spec["template"]["metadata"]["labels"], source["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"])
+
+    def test_job_ttl_is_bounded_without_changing_cronjob_or_extending_shorter_retention(self):
+        for previous, expected in [(3600, 3600), (172800, 86400)]:
+            source = cronjob()
+            source["spec"]["jobTemplate"]["spec"]["ttlSecondsAfterFinished"] = previous
+            job = helper.job_manifest(source, {"source_sha": "b" * 40, "worker_image": IMAGE}, "job", "operation")
+            self.assertEqual(job["spec"]["ttlSecondsAfterFinished"], expected)
+            self.assertEqual(source["spec"]["jobTemplate"]["spec"]["ttlSecondsAfterFinished"], previous)
 
     def test_explicit_scheduler_or_local_off_is_never_overridden(self):
         for change in ("suspended", "local_off", "retry", "image"):
@@ -169,6 +178,31 @@ class ManifestTests(unittest.TestCase):
                 source["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"] = "mutable:latest"
             with self.subTest(change=change), self.assertRaises(ValueError):
                 helper.job_manifest(source, {"source_sha": "b" * 40, "worker_image": IMAGE}, "job", "op")
+
+    def test_lost_create_ack_adopts_only_exact_original_binding_and_runtime(self):
+        record = {"source_sha": "b" * 40, "worker_image": IMAGE}
+        original = helper.job_manifest(cronjob(), record, "job", "operation")
+        original["metadata"]["uid"] = "job-uid"
+        attempt = {"name": "job", "operation": "operation", "cronjob_uid": "cron-uid", "deadline_seconds": 900}
+        self.assertEqual(helper.recover_created_job(original, attempt, record), "job-uid")
+        for change in ("source", "cronjob", "nonce", "image", "sa", "persona", "retry"):
+            job = deepcopy(original)
+            pod = job["spec"]["template"]["spec"]
+            if change in ("source", "cronjob", "nonce"):
+                key = {"source": "installation-source", "cronjob": "source-cronjob-uid", "nonce": "probe-operation"}[change]
+                job["metadata"]["annotations"]["adp.aws-e.io/" + key] = "changed"
+            if change == "image":
+                pod["containers"][0]["image"] = "unrelated@sha256:" + "d" * 64
+            if change == "sa":
+                pod["serviceAccountName"] = "unrelated-sa"
+            if change == "persona":
+                pod["containers"][0]["env"][-1]["value"] = "agent-task-investigator"
+            if change == "retry":
+                job["spec"]["backoffLimit"] = 1
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                helper.recover_created_job(job, attempt, record)
+        with self.assertRaisesRegex(ValueError, "creation_unconfirmed"):
+            helper.recover_created_job(None, attempt, record)
 
 
 class InstallerTests(unittest.TestCase):

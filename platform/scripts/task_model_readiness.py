@@ -259,6 +259,9 @@ def job_manifest(cronjob, record, name, operation):
         "supervisor_model_probe_selector_conflict",
     )
     c["env"].append({"name": "ADP_TASK_PROBE_PERSONA", "value": PERSONA})
+    ttl = job.get("ttlSecondsAfterFinished", 86400)
+    require(type(ttl) is int and ttl >= 0, "supervisor_model_probe_bounds_invalid")
+    job["ttlSecondsAfterFinished"] = min(ttl, 86400)
     labels = dict(template.get("metadata", {}).get("labels", {}), **{"adp.aws-e.io/probe-trigger": "supervisor-installation"})
     return {
         "apiVersion": "batch/v1",
@@ -293,6 +296,42 @@ def parse_result(log):
         if isinstance(value, dict) and type(value.get("claimed")) is bool:
             return {k: value[k] for k in ("claimed", "reason", "model_id", "status", "outcome", "evidence_recorded") if k in value}
     return {"reason": "probe_receipt_unavailable"}
+
+
+def recover_created_job(job, attempt, record):
+    """Adopt only our exact operation after an uncertain create acknowledgment."""
+    require(isinstance(job, dict), "supervisor_model_probe_creation_unconfirmed")
+    metadata, spec = job.get("metadata", {}), job.get("spec", {})
+    annotations = metadata.get("annotations", {})
+    pod = spec.get("template", {}).get("spec", {})
+    containers = pod.get("containers", [])
+    require(
+        metadata.get("name") == attempt["name"]
+        and metadata.get("namespace") == "adp-agents"
+        and bool(metadata.get("uid"))
+        and annotations.get("adp.aws-e.io/probe-operation") == attempt["operation"]
+        and annotations.get("adp.aws-e.io/installation-source") == record["source_sha"]
+        and annotations.get("adp.aws-e.io/source-cronjob-uid") == attempt["cronjob_uid"]
+        and pod.get("serviceAccountName") == "persona-model-probe-sa"
+        and len(containers) == 1,
+        "supervisor_model_probe_creation_binding_mismatch",
+    )
+    container = containers[0]
+    env = {e["name"]: e.get("value") for e in container.get("env", [])}
+    require(
+        container.get("image") == record["worker_image"]
+        and container.get("name") == "persona-model-probe"
+        and container.get("command") == ["node", "/app/dist/invocability-probe/index.js"]
+        and not container.get("args")
+        and env.get("ADP_TASK_PROBE_PERSONA") == PERSONA
+        and env.get("ADP_PERSONA_MODEL_PROBE_ENABLED") == "true"
+        and spec.get("parallelism", 1) == spec.get("completions", 1) == 1
+        and spec.get("backoffLimit") == 0
+        and spec.get("activeDeadlineSeconds") == attempt["deadline_seconds"]
+        and pod.get("restartPolicy") == "Never",
+        "supervisor_model_probe_creation_runtime_mismatch",
+    )
+    return metadata["uid"]
 
 
 def wait_job(attempt):
@@ -363,11 +402,8 @@ def run(directory, check=False):
             save(directory, dict(result, attempts=attempts))
         elif not pending.get("uid"):
             job = kube("get", "job", pending["name"], "-n", "adp-agents", missing=True)
-            require(
-                job is not None and job["metadata"].get("annotations", {}).get("adp.aws-e.io/probe-operation") == pending["operation"],
-                "supervisor_model_probe_creation_unconfirmed",
-            )
-            pending["uid"] = job["metadata"]["uid"]
+            pending["uid"] = recover_created_job(job, pending, record)
+            save(directory, dict(result, attempts=attempts))
         pending.update(wait_job(pending))
         after = dict(evaluate(read_snapshot(record), contract), attempts=attempts, installation=installation)
         if after["status"] == "ready":
