@@ -397,3 +397,172 @@ async def test_pending_observed_fallback_reserves_at_actual_higher_rate(lease_da
         after = await lease_exposure(db, "test", now=f.now)
         assert after["org"][0] == before["org"][0]
         assert abs(after["org"][1] - before["org"][1] - Decimal("0.6") / 6) < Decimal("0.000001")
+
+
+@pytest.mark.asyncio
+async def test_dlm_retirement_keeps_unknown_cost_but_allows_admission_and_renewal(lease_database):
+    from botocore.exceptions import ClientError
+    from fastapi import HTTPException
+    from src.cloud_desktop.status import infrastructure_status
+    from controller import usage
+
+    f = lease_database
+    async with f.factory() as db:
+        baseline = await lease_exposure(db, "test", now=f.now)
+        db.add(DevBoxResource(
+            id="snapshot", box_id="box", user_id="owner", org_id="org", deployment_id="test", machine_generation=1,
+            resource_kind="snapshot", provider_resource_id="snap-owned", size_gb=50,
+            snapshot_created_at=f.now - timedelta(hours=4), retention_state="retained", deletion_state="present",
+        ))
+        await db.commit()
+
+    class SnapshotEC2:
+        missing = False
+
+        def describe_snapshots(self, **request):
+            assert request == {"SnapshotIds": ["snap-owned"]}
+            if self.missing:
+                raise ClientError({"Error": {"Code": "InvalidSnapshot.NotFound"}}, "DescribeSnapshots")
+            return {"Snapshots": [{"SnapshotId": "snap-owned", "VolumeSize": 50, "Tags": [
+                {"Key": key, "Value": value} for key, value in {
+                    "adp:component": "dev-box", "adp:deployment-id": "test", "adp:owner-id": "owner",
+                    "adp:box-id": "box", "adp:generation": "1",
+                }.items()
+            ]}]}
+
+    ec2 = SnapshotEC2()
+    # First coverage leaves a reserved creation prefix; the next observation is actual usage.
+    for ago in (3, 2):
+        assert await usage.observe_resource(f.factory, ec2, "snapshot", None, now=f.now - timedelta(hours=ago))
+    ec2.missing = True
+    assert await usage.observe_resource(f.factory, ec2, "snapshot", None, now=f.now - timedelta(hours=1))
+    async with f.factory() as db:
+        row = await db.get(DevBoxResource, "snapshot")
+        assert row.deletion_state == "present"
+        with pytest.raises(HTTPException, match="infrastructure accounting"):
+            await lease_exposure(db, "test", now=f.now)
+    assert await usage.observe_resource(f.factory, ec2, "snapshot", None, now=f.now - timedelta(minutes=30))
+    async with f.factory() as db:
+        snapshot = await db.get(DevBoxResource, "snapshot")
+        gap = snapshot.coverage_gap_at
+        assert snapshot.deletion_state == "verified_deleted" and snapshot.last_observed_state == "missing"
+        ledger = (await db.execute(select(DevBoxUsage.id, DevBoxUsage.cost_usd, DevBoxUsage.interval_start,
+                                         DevBoxUsage.interval_end).where(DevBoxUsage.resource_id == "snapshot"))).all()
+        assert len(ledger) == 1 and ledger[0].cost_usd == Decimal("0.005")
+        after = await lease_exposure(db, "test", now=f.now)
+        # 1h creation prefix + 1h known usage + 1.5h bounded deletion gap; no charge after deletion.
+        assert after["org"][1] - baseline["org"][1] == Decimal("0.0175")
+        assert after["org"][0] == baseline["org"][0]
+        db.add(Organization(id="new-org", name="New owner organization"))
+        db.add(User(id="new-owner", org_id="new-org", team_id="t", email="new-owner@example.test", user_kind="human", is_shadow=False))
+        new_policy = DevBoxPolicy(
+            id="new-policy", org_id="new-org", deployment_id="test", enabled=True, allowed_sizes=["small"],
+            max_live_boxes=100, max_running_boxes=100, max_storage_gb=10000, max_disk_gb=50,
+            max_running_hours=400, max_lease_minutes=30, idle_stop_minutes=4320, lease_mode="inactivity",
+            budget_usd=Decimal(250), instance_hour_rate_usd=Decimal("0.1"),
+            disk_gb_hour_rate_usd=Decimal("0.0001"), snapshot_gb_hour_rate_usd=Decimal("0.0001"),
+        )
+        db.add(new_policy)
+        await db.flush()
+        assert await db.scalar(select(DevBox.id).where(DevBox.user_id == "new-owner")) is None
+        await check_capacity(db, new_policy, "test", new_box=True, requested_disk_gb=50, now=f.now)
+        status = await infrastructure_status(db, await db.get(DevBox, "box"))
+        assert status["coverage"] == "partial_unknown" and status["total_cost_usd"] is None
+    assert not await advance(f)
+    assert await advance(f)
+    async with f.factory() as db:
+        snapshot = await db.get(DevBoxResource, "snapshot")
+        assert snapshot.coverage_gap_at == gap
+        assert snapshot.deletion_state == "verified_deleted"
+        assert ledger == (await db.execute(select(DevBoxUsage.id, DevBoxUsage.cost_usd, DevBoxUsage.interval_start,
+                                                 DevBoxUsage.interval_end).where(DevBoxUsage.resource_id == "snapshot"))).all()
+
+
+async def add_retired_snapshot(db, now):
+    scope = dict(box_id="box", user_id="owner", org_id="org", deployment_id="test", machine_generation=1)
+    row = DevBoxResource(
+        id="retired", **scope, resource_kind="snapshot", provider_resource_id="snap-retired", size_gb=50,
+        snapshot_created_at=now - timedelta(hours=4), coverage_gap_at=now - timedelta(hours=2),
+        last_observed_at=now - timedelta(hours=1), last_observed_state="missing",
+        last_rate_usd=Decimal("0.001"), deletion_state="verified_deleted", retention_state="deleted",
+    )
+    db.add(row)
+    db.add(DevBoxUsage(
+        id="retired-usage", **scope, resource_id=row.id, interval_start=now - timedelta(hours=3),
+        interval_end=now - timedelta(hours=2), cost_usd=Decimal("0.1"), units=Decimal(50),
+        unit_name="gb_hour", rate_usd=Decimal("0.002"), source_revision="known-prior-rate", reconciled=False,
+    ))
+    await db.flush()
+    return row
+
+
+@pytest.mark.asyncio
+async def test_closed_gap_reserves_highest_known_rate_without_double_counting_coverage(lease_database):
+    from src.cloud_desktop.lease_capacity import retired_snapshot_allowance
+
+    f = lease_database
+    async with f.factory() as db:
+        before = await lease_exposure(db, "test", now=f.now)
+        row = await add_retired_snapshot(db, f.now)
+        db.add(DevBoxUsage(
+            id="covered-after-gap", box_id="box", user_id="owner", org_id="org", deployment_id="test", machine_generation=1,
+            resource_id=row.id, interval_start=f.now - timedelta(hours=1, minutes=45),
+            interval_end=f.now - timedelta(hours=1, minutes=30), cost_usd=Decimal("0.0125"), units=Decimal("12.5"),
+            unit_name="gb_hour", rate_usd=Decimal("0.001"), source_revision="later-covered", reconciled=False,
+        ))
+        await db.flush()
+        rate, allowance = await retired_snapshot_allowance(db, row, await db.get(DevBoxPolicy, "policy"), f.now)
+        assert rate == Decimal("0.002") and allowance == Decimal("0.075")
+        assert await retired_snapshot_allowance(db, row, await db.get(DevBoxPolicy, "policy"), f.now + timedelta(days=30)) == (rate, allowance)
+        after = await lease_exposure(db, "test", now=f.now)
+        # Known cost .1125 + creation prefix .1 + uncovered gap .075.
+        assert after["org"][1] - before["org"][1] == Decimal("0.2875")
+
+
+@pytest.mark.asyncio
+async def test_retired_unknown_allowance_still_consumes_budget(lease_database):
+    from fastapi import HTTPException
+
+    f = lease_database
+    async with f.factory() as db:
+        await add_retired_snapshot(db, f.now)
+        policy = await db.get(DevBoxPolicy, "policy")
+        # Known usage and creation prefix fit; the remaining bounded .10 gap does not.
+        policy.budget_usd = Decimal("0.45")
+        with pytest.raises(HTTPException, match="budget allowance exhausted"):
+            await check_capacity(db, policy, "test", new_box=False, admitted=True, box_id="box", now=f.now)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", [
+    "live", "unknown-state", "missing-deletion-time", "future-deletion-time", "reversed-gap",
+    "missing-creation", "unknown-size", "unknown-rate", "zero-rate", "ledger-after-deletion",
+])
+async def test_unbounded_or_malformed_snapshot_gaps_still_refuse(lease_database, fault):
+    from fastapi import HTTPException
+
+    f = lease_database
+    async with f.factory() as db:
+        row = await add_retired_snapshot(db, f.now)
+        if fault == "live":
+            row.deletion_state = "present"
+        elif fault == "unknown-state":
+            row.last_observed_state = "unknown"
+        elif fault == "missing-deletion-time":
+            row.last_observed_at = None
+        elif fault == "future-deletion-time":
+            row.last_observed_at = f.now + timedelta(seconds=1)
+        elif fault == "reversed-gap":
+            row.coverage_gap_at = f.now
+        elif fault == "missing-creation":
+            row.snapshot_created_at = None
+        elif fault == "unknown-size":
+            row.size_gb = None
+        elif fault == "unknown-rate":
+            row.last_rate_usd = None
+        elif fault == "zero-rate":
+            row.last_rate_usd = Decimal(0)
+        elif fault == "ledger-after-deletion":
+            (await db.get(DevBoxUsage, "retired-usage")).interval_end = f.now
+        with pytest.raises(HTTPException, match="infrastructure accounting"):
+            await lease_exposure(db, "test", now=f.now)

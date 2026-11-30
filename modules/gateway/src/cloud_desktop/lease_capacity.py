@@ -26,6 +26,57 @@ def refused():
     raise HTTPException(403, "Dev Box lease renewal requires complete, current infrastructure accounting")
 
 
+async def retired_snapshot_allowance(db, resource, policy, now):
+    """Bound a closed observation gap without claiming it was metered usage.
+
+    The snapshot observer records ``missing`` and ``verified_deleted`` together
+    only after two provider not-found observations. Its final observation is a
+    durable upper bound, unlike a cleanup flag with no observation timestamp.
+    Keep the gap for cost reporting; reserve its uncovered duration at the
+    highest known rate. The creation prefix is reserved separately below.
+    """
+    if (
+        resource.resource_kind != "snapshot"
+        or resource.deletion_state != "verified_deleted"
+        or resource.last_observed_state != "missing"
+        or resource.retention_state != "deleted"
+        or not resource.provider_resource_id.startswith("snap-")
+        or resource.snapshot_created_at is None
+        or resource.last_observed_at is None
+        or resource.size_gb is None
+        or resource.size_gb <= 0
+    ):
+        refused()
+    created, gap, end = utc(resource.snapshot_created_at), utc(resource.coverage_gap_at), utc(resource.last_observed_at)
+    if not created <= gap <= end <= utc(now):
+        refused()
+    intervals = (
+        await db.execute(
+            select(DevBoxUsage.interval_start, DevBoxUsage.interval_end, DevBoxUsage.rate_usd)
+            .where(DevBoxUsage.resource_id == resource.id)
+            .order_by(DevBoxUsage.interval_start)
+        )
+    ).all()
+    rates = [resource.last_rate_usd, policy.snapshot_gb_hour_rate_usd, *(row.rate_usd for row in intervals)]
+    if any(rate is None or not rate.is_finite() or rate <= 0 for rate in rates):
+        refused()
+    rate = max(rates)
+    first = utc(intervals[0].interval_start) if intervals else end
+    if not created <= first <= end:
+        refused()
+    cursor = max(gap, first)
+    uncovered = Decimal(0)
+    for interval in intervals:
+        start, stop = utc(interval.interval_start), utc(interval.interval_end)
+        if not created <= start < stop <= end:
+            refused()
+        if start > cursor:
+            uncovered += hours(cursor, start)
+        cursor = max(cursor, stop)
+    uncovered += hours(cursor, end)
+    return rate, uncovered * resource.size_gb * rate
+
+
 async def lease_exposure(db, deployment, *, now, candidate_policy=None, candidate_box_id=None, candidate_expiry=None):
     resources = list(
         (
@@ -72,17 +123,20 @@ async def lease_exposure(db, deployment, *, now, candidate_policy=None, candidat
         if kind == "instance":
             total[0] += units or 0
     instance_resources = {}
+    retired_snapshot_rates = {}
     pending_boxes = set()
     for box in boxes.values():
         if box.status in ("requested", "provisioning") and box.lease_expires_at and utc(box.lease_expires_at) > now:
             pending_boxes.add(box.id)
     for resource in resources:
-        if resource.coverage_gap_at is not None:
-            refused()
         box = boxes.get(resource.box_id)
         policy = policies.get(resource.org_id)
         if box is None or policy is None:
             refused()
+        if resource.coverage_gap_at is not None:
+            rate, allowance = await retired_snapshot_allowance(db, resource, policy, now)
+            retired_snapshot_rates[resource.id] = rate
+            totals[resource.org_id][1] += allowance
         if resource.resource_kind == "instance":
             instance_resources[(resource.box_id, resource.machine_generation)] = resource
         if resource.deletion_state == "verified_deleted":
@@ -148,7 +202,7 @@ async def lease_exposure(db, deployment, *, now, candidate_policy=None, candidat
             if resource.box_id not in pending_boxes:
                 refused()
             first = now
-        rate = resource.last_rate_usd
+        rate = retired_snapshot_rates.get(resource.id, resource.last_rate_usd)
         if rate is None and resource.box_id in pending_boxes:
             policy = policies[resource.org_id]
             rate = policy.disk_gb_hour_rate_usd if resource.resource_kind == "workspace_disk" else policy.snapshot_gb_hour_rate_usd
