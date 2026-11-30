@@ -498,6 +498,10 @@ async def ingest_review_result(
         # edit drops one of those arguments, this refuses the write instead of
         # recording a row whose `unverified` gap no later reader can see.
         require_verified_state(evidence)
+        if getattr(context.binding, "provider", "github") == "github":
+            from .github_review_publication import verify_review_publication
+
+            await verify_review_publication(context.binding, parsed)
     except ReviewEvidenceError as error:
         logger.info(
             "review evidence refused node=%s attempt=%s reviewer=%s reason=%s",

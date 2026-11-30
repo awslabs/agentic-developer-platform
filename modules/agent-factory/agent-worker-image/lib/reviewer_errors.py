@@ -19,6 +19,7 @@ _REASONS = frozenset({
     "fresh_verified_review_missing", "review_incomplete", "review_author_changed",
     "review_artifact_unverifiable", "review_artifact_namespace_mismatch",
     "review_artifact_integrity_failed", "review_history_limit",
+    "review_publication_unverifiable",
     "review_merge_not_assigned", "review_merge_requirements_changed",
     "review_merge_unverifiable", "review_merge_unavailable",
 })

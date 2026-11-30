@@ -68,6 +68,35 @@ async def test_shared_review_exact_bytes_acknowledged_and_replay_converges(uploa
     assert (await state(upload.ctx))[0].phase == "merge_ready"
 
 
+async def test_temporary_native_publication_failure_retries_same_shared_bytes(upload, monkeypatch):
+    from fastapi import HTTPException
+
+    from src.orchestration.github_review_publication import ReviewPublicationUnavailable
+    from src.orchestration.shared_review import SharedReviewUpload, upload_shared_review
+
+    upload.document["publication"] = {
+        "outcome": "engine-recorded", "published_head_sha": upload.ctx.head,
+        "reference": f"github-comment:{upload.ctx.binding.pr_number}:19", "content_sha256": "a" * 64,
+    }
+    verify = AsyncMock(side_effect=[ReviewPublicationUnavailable("temporary read failure"), None])
+    monkeypatch.setattr("src.orchestration.github_review_publication.verify_review_publication", verify)
+    monkeypatch.setattr("src.orchestration.shared_review.get_session_factory", lambda: upload.ctx.factory)
+    body = SharedReviewUpload(content=json.dumps(upload.document, indent=2))
+    request = SimpleNamespace(headers={"X-Adp-Report-Credential": upload.envelope["run_report"]["credential"]})
+    with pytest.raises(HTTPException) as caught:
+        await upload_shared_review(body, request, storage=upload.storage)
+    assert caught.value.status_code == 503
+    assert caught.value.detail == "review publication temporarily unavailable"
+    assert len(upload.stored) == 1
+    async with upload.ctx.factory() as db:
+        assert (await db.get(OrchestrationRunReport, upload.envelope["message_id"])).review_receipt is None
+        assert not list(await db.scalars(select(OrchestrationAction).where(OrchestrationAction.kind == "review_evidence")))
+    receipt = await upload_shared_review(body, request, storage=upload.storage)
+    assert receipt["recorded"]
+    assert len(upload.stored) == 1 and list(upload.stored.values()) == [body.content.encode()]
+    assert len(upload.ctx.calls) == 1  # same protected reviewer, no new model dispatch
+
+
 async def test_accepted_review_enters_merge_observation_before_worker_terminal(upload):
     async with upload.ctx.factory() as db:
         assert (await record(upload, db))["recorded"]

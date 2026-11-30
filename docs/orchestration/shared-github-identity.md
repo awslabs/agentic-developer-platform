@@ -26,6 +26,16 @@ separately verifies developer and reviewer run identities and structured review
 evidence; its runs must still differ. It no longer adds an implicit requirement
 for one formal GitHub approval when the repository does not require one.
 
+For a durable review, an explicit GitHub self-review refusal can publish an
+`engine-recorded` verdict from the shared App. Its native comment is bound to the
+repository and pull-request IDs, reviewed commit, and authenticated reviewer run.
+The gateway independently checks the configured App's attribution, the current
+head, the latest reviewer comment, and the original comment digest before accepting
+the artifact and again before merge delivery. This records an ADP review; it never
+changes a `COMMENTED` review into `APPROVED`. Other submission failures remain
+failures. Temporary provider-read failures retry the retained result without
+rerunning the model or publishing another comment.
+
 GitHub's configured approval requirements, code owner rules, CI requirements,
 and merge restrictions still apply. This change does not bypass branch protection
 or activate review orchestration on an existing legacy flow. No second App,
@@ -34,3 +44,10 @@ dynamic IAM roles, configuration switch, or database migration is required.
 The stored hold code `no_independent_review` remains compatible; its explanation
 now asks for verified approval of the current head rather than another GitHub
 identity. Already-merged, bound stories are reconsidered by normal reconciliation.
+
+Historical refused durable artifacts remain refused. Installing this change does
+not rewrite them or trigger historical jobs. A retry requires the existing
+protected assignment, current authority and remaining allowance. Already-merged
+work uses the existing post-merge verification path only after valid review and
+provider evidence are available; the system does not invent a past approval or
+send another merge request.

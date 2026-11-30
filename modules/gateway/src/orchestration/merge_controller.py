@@ -36,6 +36,7 @@ from .merge_evidence import (
     GitHubEvidenceSource,
     GitHubMergeObserver,
     evaluate_required_checks,
+    evaluate_review_requirements,
     observe_merge_eligibility,
 )
 from .merge_provider import MergeProvider
@@ -468,6 +469,11 @@ class MergeServices:
                 )
             raise CycleBlockedError("merged_pr_checks_not_successful")
         engine_review = gitlab and review.is_complete_review and not review.publication_blockers and review.reviewed_head_sha == evidence.head_sha
+        if not gitlab and review.result.publication.outcome.value == "engine-recorded" and evaluate_review_requirements(observation):
+            # The App comment authenticates the ADP run, not a GitHub user's
+            # approval. Post-merge adoption must enforce the same native review
+            # requirements even when GraphQL returns no aggregate decision.
+            raise CycleBlockedError("merged_pr_review_not_approved")
         if not engine_review and not evidence.review_approved and not app_snapshot_withdrawn(evidence, review):
             raise CycleBlockedError("merged_pr_review_not_approved")
         _, current, current_run = await self.state(session, context)

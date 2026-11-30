@@ -339,6 +339,48 @@ async def test_protected_merge_permission_requires_accepted_review(cycle, monkey
         assert ctx.mutations == []
 
 
+@pytest.mark.parametrize("failure", ["outage", "withdrawn", "deleted"])
+async def test_shared_app_publication_recheck_preserves_retry_and_assignment(cycle, monkeypatch, failure):  # noqa: F811
+    from fastapi import HTTPException
+
+    from src.orchestration.reviewer_checks import ReviewChecksRequest, review_checks
+
+    async with prepared_merge(cycle, monkeypatch, reviewer_owned=True, engine_review=True) as ctx:
+        run_id = ctx.calls[-1]["message_id"]
+        record = SimpleNamespace(tenant_id=ctx.node.org_id, invocation_id=run_id)
+        monkeypatch.setattr("src.agentauth.run_services.live_context", AsyncMock(return_value=(None, None, record, None)))
+        monkeypatch.setattr("src.orchestration.review_cycle_dispatch.get_engine_authority_writer", lambda: ctx.service.writer)
+        monkeypatch.setattr("src.orchestration.reviewer_checks.get_session_factory", lambda: ctx.factory)
+        dispatches = list(ctx.calls)
+
+        async def observe(session, **kwargs):
+            return await observe_reviewer_checks(
+                session, head_sha=ctx.head, for_merge=True, protected=(object(), SimpleNamespace(store=ctx.store)),
+                provider=ctx.merge_services.provider, storage=ctx.merge_services.storage,
+            )
+
+        monkeypatch.setattr("src.orchestration.reviewer_checks.observe_reviewer_checks", observe)
+        comments = list(ctx.remote["comments"])
+        if failure == "outage":
+            ctx.unavailable = True
+        elif failure == "deleted":
+            ctx.remote["comments"] = []
+        else:
+            ctx.remote["comments"] = [{**comments[0], "body": "## agent-codex-reviewer — REQUEST CHANGES\nWithdrawn."}]
+        body = ReviewChecksRequest(head_sha=ctx.head, for_merge=True)
+        request = SimpleNamespace(headers={})
+        with pytest.raises(HTTPException) as caught:
+            await review_checks(body, request)
+        assert caught.value.status_code == (503 if failure == "outage" else 409)
+        if failure == "outage":
+            assert caught.value.detail == "review_checks_unavailable"
+            ctx.unavailable = False
+            result = await review_checks(body, request)
+            assert result["merge_state"] == "eligible"
+        assert ctx.calls == dispatches  # same reviewer; no new model/worker dispatch
+        assert ctx.mutations == []
+
+
 async def test_reviewer_owned_delivery_that_ends_without_a_merge_takes_another_delivery_pass(cycle, monkeypatch):  # noqa: F811
     """An eligible PR the reviewer did not merge is redelivered by a reviewer, never merged by the engine (#7472)."""
     from tests.orchestration.test_merge_controller import tick as merge_tick

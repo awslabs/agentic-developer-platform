@@ -133,6 +133,8 @@ async def _observe_review_result(request: Request, runtime: AgentRuntime, contex
         return verified[key]
 
     try:
+        from src.orchestration.github_review_publication import ReviewPublicationUnavailable
+
         return await observe_review_upload(
             record,
             execution,
@@ -143,6 +145,8 @@ async def _observe_review_result(request: Request, runtime: AgentRuntime, contex
         )
     except ReviewUploadRefusedError as refused:
         return {"recorded": False, "refusal": refused.code, "detail": refused.detail}
+    except ReviewPublicationUnavailable:
+        raise HTTPException(503, "review publication temporarily unavailable") from None
     except (KeyError, TypeError, ValueError):
         # No engine assignment on the execution row, or not a reviewer persona:
         # not a dispatched reviewer, and indistinguishable from a run that does

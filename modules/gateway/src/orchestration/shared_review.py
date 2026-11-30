@@ -110,6 +110,7 @@ async def record_shared_review(session, *, credential, content, storage):
 
 @router.post("/review-result")
 async def upload_shared_review(body: SharedReviewUpload, request: Request, storage=Depends(shared_review_storage)):
+    from .github_review_publication import ReviewPublicationUnavailable
     from .run_reports import RunReportError
 
     credential = request.headers.get("X-Adp-Report-Credential", "")
@@ -120,6 +121,8 @@ async def upload_shared_review(body: SharedReviewUpload, request: Request, stora
         return receipt
     except RunReportError as error:
         raise HTTPException(503 if error.retryable else 404, "report unavailable" if error.retryable else "not found") from None
+    except ReviewPublicationUnavailable:
+        raise HTTPException(503, "review publication temporarily unavailable") from None
 
 
 # Same authenticated report transport; the route cannot select a repository/run.

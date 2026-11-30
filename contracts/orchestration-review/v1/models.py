@@ -51,14 +51,15 @@ Scope
 This contract describes the *artifact*. It does not dispatch repair, decide merge
 eligibility, or substitute for GitHub's own independent-approval requirement.
 `reviewer_run_id != author_run_id` is enforced here because self-review is a
-property of the artifact, but satisfying it is necessary and **not** sufficient: a
-provider-side approving review from a non-author is a separate requirement that
-`modules/gateway/src/orchestration/pr_bindings.py` owns and this contract cannot
-discharge.
+property of the artifact, but satisfying it is necessary and **not** sufficient:
+provider-side independent approval, when required by repository rules, is checked
+separately and cannot be discharged by an ADP engine verdict.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from datetime import datetime
 from enum import StrEnum
@@ -78,6 +79,50 @@ from pydantic import (
 CONTRACT_NAME = "orchestration-review"
 CONTRACT_VERSION = 1
 CONTRACT_OWNER = "orchestration/review"
+
+
+def github_engine_review_marker(*, repository_id, pr_node_id, pr_number, reviewer_run_id, head_sha, verdict):
+    """Bind native publication to one protected reviewer assignment, not a bot name."""
+    return hashlib.sha256(json.dumps(
+        [repository_id, pr_node_id, pr_number, reviewer_run_id, head_sha, verdict], separators=(",", ":")
+    ).encode()).hexdigest()
+
+
+_GITHUB_ENGINE_REVIEW_FOOTER = (
+    "\n\n_Independent ADP engine review; this is not a formal GitHub approval. "
+    "GitHub's configured approval and merge requirements still apply._"
+)
+
+
+def github_engine_review_body(*, body, **binding):
+    """Canonical shared-App comment, compatible with legacy current-head evidence."""
+    verdict = binding["verdict"]
+    title = {"approve": "APPROVE", "request-changes": "REQUEST CHANGES", "incomplete": "INCOMPLETE"}[verdict]
+    if not isinstance(body, str) or not body.strip():
+        raise ValueError("engine review analysis is empty")
+    return (
+        f"## agent-codex-reviewer — {title}\n\n"
+        f"**Reviewed head:** `{binding['head_sha']}`\n"
+        f"**Blockers:** {'0' if verdict == 'approve' else 'see review'}\n"
+        "**Engine:** ADP durable review\n"
+        f"<!-- adp-flow-review:{github_engine_review_marker(**binding)} -->\n"
+        f"<!-- adp-flow-review-content:{hashlib.sha256(body.encode()).hexdigest()} -->\n\n"
+        + body + _GITHUB_ENGINE_REVIEW_FOOTER
+    )
+
+
+def github_engine_review_matches(text, **binding):
+    """Check all publication bytes; markers alone cannot authenticate arbitrary prose."""
+    if not isinstance(text, str) or not text.endswith(_GITHUB_ENGINE_REVIEW_FOOTER):
+        return False
+    match = re.search(r"\n<!-- adp-flow-review-content:[0-9a-f]{64} -->\n\n", text)
+    if match is None:
+        return False
+    body = text[match.end():-len(_GITHUB_ENGINE_REVIEW_FOOTER)]
+    try:
+        return text == github_engine_review_body(body=body, **binding)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 #: Every protocol/identity integer on the wire: contract version, cycle, claim
 #: generation, accepted-plan version, provider repository id and PR number.
@@ -217,20 +262,19 @@ class PublicationOutcome(StrEnum):
     can consume, and "the worker exited 0" did not record that the formal step never
     happened.
 
-    Every value except ``published`` leaves the result non-approval-capable, and
-    ``not-attempted`` exists so that "we never tried" is representable rather than
-    being encoded as an absent field.
+    ``published`` and independently verified ``engine-recorded`` publications can
+    support the ADP review; provider rules remain separate. ``not-attempted`` makes
+    "we never tried" representable rather than encoding it as an absent field.
     """
 
     PUBLISHED = "published"
-    """A formal verdict was recorded against ``reviewed_head_sha``. The only
-    approval-capable value."""
+    """A formal verdict was recorded against ``reviewed_head_sha``."""
 
     ENGINE_RECORDED = "engine-recorded"
-    """A head-bound GitLab engine verdict, with a verified native note reference.
+    """A head-bound engine verdict, with an independently verified native reference.
 
-    This records the independent run's conclusion, not a GitLab user approval.
-    GitLab's effective approval requirements remain independently enforced.
+    This records the independent run's conclusion, not a provider user approval.
+    Effective GitHub/GitLab approval requirements remain independently enforced.
     """
 
     REFUSED = "refused"
@@ -654,7 +698,7 @@ class ReviewStage(BaseModel):
 
 
 class ReviewPublication(BaseModel):
-    """Whether the verdict was recorded where repository rules can read it.
+    """Whether the verdict was recorded as formal or verified ADP engine evidence.
 
     Separate from the verdict because they fail independently, and the observed
     runs failed exactly here: functional stage complete, verdict decided, prose
@@ -667,13 +711,17 @@ class ReviewPublication(BaseModel):
     outcome: PublicationOutcome
     published_head_sha: str | None = Field(
         default=None,
-        description="The commit the formal verdict was recorded against. Must equal "
+        description="The commit the formal or independently verified engine verdict describes. Must equal "
         "`reviewed_head_sha` — a verdict attached to a commit the reviewer did not read "
         "is not evidence about it.",
     )
     reference: str | None = Field(
         default=None,
         description="Pointer to the published verdict, e.g. a review id or URL.",
+    )
+    content_sha256: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None,
+        description="Digest of the provider-returned GitHub engine comment, preserved in the immutable review artifact.",
     )
     detail: str | None = Field(
         default=None,
@@ -816,11 +864,13 @@ class ReviewResult(ContractEnvelope):
     def _publication_matches_reviewed_head(self) -> ReviewResult:
         if self.repository.provider == "gitlab" and self.publication.outcome is PublicationOutcome.PUBLISHED:
             raise ValueError("GitLab engine review must use an independently verified native note")
-        if self.publication.outcome is PublicationOutcome.ENGINE_RECORDED and (
-            self.repository.provider != "gitlab"
-            or not re.fullmatch(r"gitlab-note:[1-9][0-9]*:[1-9][0-9]*", self.publication.reference or "")
-        ):
-            raise ValueError("engine-recorded verdict requires a GitLab note reference")
+        if self.publication.outcome is PublicationOutcome.ENGINE_RECORDED:
+            pattern = (rf"github-comment:{self.subject.pr_number}:[1-9][0-9]*"
+                       if self.repository.provider == "github" else r"gitlab-note:[1-9][0-9]*:[1-9][0-9]*")
+            if not re.fullmatch(pattern, self.publication.reference or ""):
+                raise ValueError("engine-recorded verdict requires a matching native publication reference")
+            if self.repository.provider == "github" and not self.publication.content_sha256:
+                raise ValueError("GitHub engine publication requires its observed native content digest")
         published = self.publication.published_head_sha
         if published is not None and published != self.subject.reviewed_head_sha:
             raise ValueError(
