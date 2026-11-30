@@ -79,10 +79,8 @@ def select(write_overlay, directory, record, webhook, gateway, explicit=None, de
     destination = settings(gateway).get('persona_model_probe_destination_enabled', destination_selection)
     require(destination is None or type(destination) is bool, 'Invalid retained probe destination selection')
     record['human_tasks']['original_probe_destination_enabled'] = destination
-    # Existing accepted Tasks must retain compatible consumers. An open runtime
-    # needs its canonical admission-close plan before the generic worker pause.
-    require(not settings(webhook).get(READY, False),
-            'Close internal Task admission through its original webhook plan before pausing workers')
+    # Existing accepted Tasks retain their consumers until worker_installation
+    # verifies the canonical admission-close plan and then drains the queue.
     write_overlay(directory, 'webhook-ingress', {SELECTION: record['human_tasks']['declared_selection'], READY: False})
 
 

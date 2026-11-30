@@ -13,10 +13,12 @@ import re
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import worker_marker
 import internal_tasks
+import internal_task_close
 
 SPEC = importlib.util.spec_from_file_location('worker_upgrade', Path(__file__).with_name('upgrade-workers.py'))
 workers = importlib.util.module_from_spec(SPEC)
@@ -211,6 +213,27 @@ def apply_gateway_recovery(directory, record, recovery):
         record['gateway_authority_recovery'] = recovery
 
 
+def close_task_intake(directory, record, webhook, gateway):
+    owner = SimpleNamespace(ROOT=ROOT, identity=identity, snapshot=snapshot, workers=workers,
+                            kube=kube, save=save, overlay=overlay)
+    internal_task_close.close(owner, directory, record, webhook, gateway)
+    record.pop('failure_disposition', None)
+
+
+def drain_after_task_close(directory, record):
+    task = record.get('human_tasks', {})
+    if task.get('selected'):
+        # A previous attempt can have set pause_started already. Keep consumers
+        # available if an accepted queue has not drained after intake closed.
+        prior = task.get('phase_before_drain', task['phase'])
+        task.update(phase='draining', phase_before_drain=prior)
+        save(directory, record)
+    pause_and_drain(directory, record)
+    if task.get('selected'):
+        task['phase'] = task.pop('phase_before_drain')
+        save(directory, record)
+
+
 def prepare(directory, account, region, environment, fresh=False, task_selection_file=None, gateway_selection_file=None):
     directory = Path(directory)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -220,15 +243,15 @@ def prepare(directory, account, region, environment, fresh=False, task_selection
         record = read(directory)
         require(all(record.get(k) == v for k, v in binding.items()), 'Worker installation target or source changed')
         identity(record)
-        require(record.get('human_tasks', {}).get('phase') not in ('admitting', 'ready', 'failed_admission_uncertain'),
-                'Reconcile and close internal Task admission through its original owner before pausing consumers')
         # Resume incomplete preparation and re-establish the retained pause;
         # never reinterpret our own pause as a new operator maintenance choice.
         if record.get('scaledjob_uid'):
             # A same-source resume may have applied webhook configuration after
             # its old preflight snapshot. Read its original backend again.
-            recovery = gateway_recovery(snapshot(directory, record), workers.scaledjob(), record)
-            pause_and_drain(directory, record)
+            current = snapshot(directory, record)
+            recovery = gateway_recovery(current, workers.scaledjob(), record)
+            close_task_intake(directory, record, current, snapshot(directory, record, 'gateway'))
+            drain_after_task_close(directory, record)
             apply_gateway_recovery(directory, record, recovery)
         overlay(directory, 'webhook-ingress', {'agent_worker_admission_paused': True,
                                                'agent_legacy_upgrade_role_arn': ''})
@@ -256,8 +279,9 @@ def prepare(directory, account, region, environment, fresh=False, task_selection
                           internal_tasks.explicit_selection(task_selection_file),
                           internal_tasks.explicit_selection(gateway_selection_file, 'persona_model_probe_destination_enabled'))
     save(directory, record)
+    close_task_intake(directory, record, original, gateway)
     if not fresh:
-        pause_and_drain(directory, record)
+        drain_after_task_close(directory, record)
         apply_gateway_recovery(directory, record, recovery)
     overlay(directory, 'webhook-ingress', {'agent_worker_admission_paused': True, 'agent_legacy_upgrade_role_arn': ''})
     # This is the canonical owner of old EKS access. Any actual owned grant is
@@ -481,13 +505,14 @@ def fail_closed(directory):
     if not record.get('pause_started'):
         return
     identity(record)
-    if record.get('human_tasks', {}).get('phase') in ('admitting', 'ready', 'failed_admission_uncertain'):
+    if record.get('human_tasks', {}).get('phase') in ('admitting', 'ready', 'failed_admission_uncertain', 'draining'):
         # An admission apply can succeed before its readback fails. Do not
         # strand accepted Tasks by removing their already-verified consumers.
-        record['human_tasks']['phase'] = 'failed_admission_uncertain'
+        if record['human_tasks']['phase'] != 'draining':
+            record['human_tasks']['phase'] = 'failed_admission_uncertain'
         record['failure_disposition'] = 'retain_compatible_consumers_pending_original_owner_admission_close'
         save(directory, record)
-        print('Internal Task admission may be open; compatible consumers retained. Reconcile original owner before resume.', file=sys.stderr)
+        print('Internal Task admission or drain needs reconciliation; compatible consumers retained. Resume the original owner.', file=sys.stderr)
         return
     job = workers.scaledjob()
     require(job['metadata']['uid'] == record['scaledjob_uid'], 'Cannot pause an externally replaced worker object')

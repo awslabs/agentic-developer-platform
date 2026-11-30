@@ -246,6 +246,7 @@ def test_new_release_can_finish_prior_protected_configuration_without_admitting_
 
 @pytest.fixture
 def startup(tmp_path, monkeypatch):
+    monkeypatch.setattr(installation.internal_task_close, 'close', Mock())
     monkeypatch.setattr(
         socket.socket, "connect", lambda *args: pytest.fail("Unexpected network call")
     )
@@ -481,6 +482,39 @@ def test_interrupted_preparation_resumes_missing_drain_and_overlays(
     assert record["phase"] == "prepared"
     assert values(startup)["agent_worker_admission_paused"] is True
     assert values(startup, "platform")["agent_authority_legacy_workers_drained"] is True
+
+
+@pytest.mark.parametrize('resume', [False, True])
+def test_task_intake_close_must_finish_before_any_worker_pause(startup, monkeypatch, resume):
+    if resume:
+        configure(startup)
+        record = installation.read(startup.directory)
+        record['human_tasks']['phase'] = 'ready'
+        installation.save(startup.directory, record)
+    events = []
+    def close(owner, directory, record, webhook, gateway):
+        events.append('close')
+        record['human_tasks']['phase'] = 'selected'
+        owner.save(directory, record)
+    def drain(directory, record):
+        events.append('drain')
+        assert installation.read(directory)['human_tasks']['phase'] == 'draining'
+        startup.drain(directory, record)
+    monkeypatch.setattr(installation.internal_task_close, 'close', close)
+    monkeypatch.setattr(installation, 'pause_and_drain', drain)
+    installation.prepare(startup.directory, ACCOUNT, 'us-east-1', 'dev')
+    assert events == ['close', 'drain']
+    assert installation.read(startup.directory)['human_tasks']['phase'] == 'selected'
+
+
+def test_unconfirmed_task_close_does_not_reach_worker_drain(startup, monkeypatch):
+    close = Mock(side_effect=ValueError('admission close incomplete'))
+    drain = Mock(side_effect=AssertionError('Must keep consumers available'))
+    monkeypatch.setattr(installation.internal_task_close, 'close', close)
+    monkeypatch.setattr(installation, 'pause_and_drain', drain)
+    with pytest.raises(ValueError, match='admission close incomplete'):
+        installation.prepare(startup.directory, ACCOUNT, 'us-east-1', 'dev')
+    drain.assert_not_called()
 
 
 def interrupted_gateway_configuration(initial_mode="prepared", source="d" * 40):

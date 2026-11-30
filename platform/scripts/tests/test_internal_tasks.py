@@ -43,12 +43,13 @@ def test_fresh_and_legacy_defaults_preserve_explicit_configured_holds(webhook, g
     assert tasks.choose(webhook, gateway, **options) == (selected, reason)
 
 
-def test_existing_open_admission_refuses_before_writing_pause_overlay(tmp_path):
+def test_existing_open_admission_is_recorded_for_canonical_close_before_pause(tmp_path):
     overlay = Mock()
-    with pytest.raises(ValueError, match='Close internal Task admission'):
-        tasks.select(overlay, tmp_path, {'fresh': False, 'initial_mode': 'serving'},
-                     state('webhook', {tasks.SELECTION: True, tasks.READY: True}), state('gateway'))
-    overlay.assert_not_called()
+    record = {'fresh': False, 'initial_mode': 'serving'}
+    tasks.select(overlay, tmp_path, record,
+                 state('webhook', {tasks.SELECTION: True, tasks.READY: True}), state('gateway'))
+    assert record['human_tasks']['original_webhook'][tasks.READY] is True
+    assert overlay.call_args.args[2] == {tasks.SELECTION: True, tasks.READY: False}
 
 
 @pytest.fixture
@@ -135,7 +136,7 @@ def test_admission_requires_exact_model_proof_and_records_uncertainty_first(runt
     assert json.loads((runtime.directory / 'worker-installation-webhook-ingress.tfvars.json').read_text())[tasks.READY] is True
 
 
-@pytest.mark.parametrize('phase', ['admitting', 'ready', 'failed_admission_uncertain'])
+@pytest.mark.parametrize('phase', ['admitting', 'ready', 'failed_admission_uncertain', 'draining'])
 def test_failed_activation_keeps_verified_consumers_instead_of_stranding_tasks(runtime, monkeypatch, phase):
     record = installation.read(runtime.directory)
     record['pause_started'] = True
@@ -148,7 +149,7 @@ def test_failed_activation_keeps_verified_consumers_instead_of_stranding_tasks(r
     monkeypatch.setattr(installation.workers, 'scaledjob', pause)
     installation.fail_closed(runtime.directory)
     actual = installation.read(runtime.directory)
-    assert actual['human_tasks']['phase'] == 'failed_admission_uncertain'
+    assert actual['human_tasks']['phase'] == ('draining' if phase == 'draining' else 'failed_admission_uncertain')
     assert actual['failure_disposition'] == 'retain_compatible_consumers_pending_original_owner_admission_close'
     pause.assert_not_called()
 
