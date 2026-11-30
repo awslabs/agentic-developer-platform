@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest",
+    "test:appearance": "playwright test --config tests/e2e/appearance.config.ts",
     "lint": "eslint . && npm run lint:superplane-ui",
     "lint:superplane-ui": "cd ../../domain-apps/superplane/ui && eslint ."
   },

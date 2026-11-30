@@ -27,7 +27,7 @@
   .run-checklist { position:sticky; top:0; }
   .run-checklist .live-checklist { max-height:60vh; }
 }
-@media (prefers-color-scheme:dark) {
+.dark {
   .run-workspace :is(.text-gray-400, .text-gray-500, .dark\:text-gray-500),
   .run-workspace .run-record dt { color:#b6c2d2; }
   .run-workspace :is(.text-blue-600, .dark\:text-blue-400),

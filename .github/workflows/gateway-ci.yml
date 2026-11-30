@@ -612,6 +612,9 @@ jobs:
       - name: Assert Atlassian Connections journeys against isolated API fixtures
         working-directory: modules/gateway/frontend
         run: npx playwright test --config tests/e2e/connections.config.ts
+      - name: Assert app appearance is independent of OS color scheme
+        working-directory: modules/gateway/frontend
+        run: npm run test:appearance
 
   frontend-test:
     name: Frontend Unit Tests
