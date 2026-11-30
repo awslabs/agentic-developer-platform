@@ -68,6 +68,16 @@ def canonical_digest(value):
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
 
 
+def delivery_window_end(at: datetime) -> datetime:
+    """Trigger-created CronSchedule expressions anchor a flexible 30m window.
+
+    https://docs.aws.amazon.com/devopsagent/latest/APIReference/API_CronSchedule.html
+    This bounds the scheduled delivery window, not provider retry behavior or
+    the lifetime of a task that starts within it.
+    """
+    return at.replace(tzinfo=at.tzinfo or UTC).astimezone(UTC) + timedelta(minutes=30)
+
+
 def scheduled_expression(at: datetime, now: datetime, *, admission=True) -> str:
     if at.tzinfo is None or now.tzinfo is None:
         raise ValueError("a UTC review time is required")

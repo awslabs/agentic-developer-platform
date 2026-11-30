@@ -40,7 +40,10 @@ def test_production_developer_catalogue_and_existing_reports():
     assert [tool["permission"] for tool in catalogue["tools"]] == [
         "l5_setup.inspect",
         "l5_setup.execute",
-        *TOOLS,
+        *TOOLS[:-1],
+        "release.inspect",
+        "release.dispatch",
+        TOOLS[-1],
     ]
     policy = {
         "allowed_personas": ["agent-task-gpt-developer"],
@@ -73,6 +76,9 @@ def test_production_developer_catalogue_and_existing_reports():
         == "validated-change"
     )
     assert {tool["permission"] for tool in value["tools"]} == set(TOOLS)
+    assert not {"actions.read", "actions.write"} & set(
+        value["policy"]["capabilityLayers"]["runtime"]
+    )
     assert "change.merge" not in value["policy"]["capabilityLayers"]["runtime"]
     with pytest.raises(TaskHarnessError):
         freeze_harness(

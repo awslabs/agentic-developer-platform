@@ -174,6 +174,60 @@ async def test_broker_timeout_preserves_original_review_and_retries_only_observa
     fixture.adapter.create_trigger.assert_not_called()
 
 
+@pytest.mark.parametrize("elapsed", [-60, 0, 600, 1799, 1800, 1801])
+async def test_missing_task_observes_flexible_window_without_cancellation_or_replay(fixture, elapsed):
+    fixture.clock[0] = NOW + timedelta(seconds=max(0, elapsed))
+    scheduled_at = fixture.clock[0] - timedelta(seconds=elapsed)
+    async with fixture.sessions() as db:
+        row = await db.get(DevopsOperationalReviewRun, ("tenant", "run"))
+        row.scheduled_at = scheduled_at
+        row.last_error = {"code": "operational_review_readback_unverified", "message": ""}
+        await db.commit()
+    fixture.adapter.task.return_value = None
+    assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=Mock(return_value=fixture.adapter))
+    run, row, work, results, findings = await read(fixture)
+    assert (run.state, row.state, row.cleanup_state, results, findings) == ("submitted", "scheduled", "pending", 0, 0)
+    assert row.native_trigger_id == "trigger" and row.native_task_id is None and row.native_execution_id is None
+    assert run.deadline_at.replace(tzinfo=UTC) == NOW + timedelta(hours=1)
+    assert run.admission["limits"] == {"max_polls": 60}
+    assert row.last_error is None if elapsed < 1800 else row.last_error["code"] == "native_task_linkage_unverified"
+    assert run.monitoring["operational_review_delivery"]["delivery_window_ends_at"] == (scheduled_at + timedelta(minutes=30)).isoformat()
+    assert len(work) == 2 and work[0].completed_at and work[1].step == 1
+    fixture.adapter.pause_trigger.assert_not_called()
+    fixture.adapter.retire_trigger.assert_not_called()
+    fixture.adapter.create_trigger.assert_not_called()
+    fixture.adapter.collect.assert_not_called()
+
+
+@pytest.mark.parametrize(("status", "outcome"), [("COMPLETED", "completed"), ("FAILED", "failed"),
+                                                ("TIMED_OUT", "failed"), ("CANCELED", "stopped")])
+async def test_terminal_task_waits_for_window_retirement_then_finishes_same_run(fixture, status, outcome):
+    fixture.adapter.task.return_value.native["status"] = status
+    fixture.adapter.retire_trigger.return_value = {"state": "pending", "provider_trigger_status": "Active",
+        "delivery_window_ends_at": (NOW + timedelta(minutes=30)).isoformat()}
+    assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=Mock(return_value=fixture.adapter))
+    run, row, work, results, findings = await read(fixture)
+    assert (run.state, row.state, run.provider_state, row.cleanup_state) == ("collecting", "collecting", outcome, "pending")
+    assert row.native_task_id == "native-task" and row.native_execution_id == "execution"
+    assert results == findings == 0 and len(work) == 2
+    fixture.adapter.collect.assert_not_called()
+    fixture.adapter.pause_trigger.assert_not_called()
+    fixture.clock[0] = NOW + timedelta(minutes=30)
+    proof = {"state": "schedule_exhausted", "provider_trigger_status": "Active"}
+    fixture.adapter.retire_trigger.return_value = proof
+    fixture.adapter.collect.return_value["trigger_retirement"] = proof
+    assert await execute_operational_review(fixture.service, {**ENVELOPE, "work_id": work[-1].work_id},
+                                            adapter_factory=Mock(return_value=fixture.adapter))
+    run, row, work, results, findings = await read(fixture)
+    assert row.cleanup_state == "schedule_exhausted"
+    assert run.state == ("succeeded" if outcome == "completed" else "cancelled" if outcome == "stopped" else outcome)
+    assert row.state == outcome and len(work) == 2 and all(w.completed_at for w in work)
+    assert results == findings == (1 if outcome == "completed" else 0)
+    assert run.deadline_at.replace(tzinfo=UTC) == NOW + timedelta(hours=1)
+    fixture.adapter.pause_trigger.assert_not_called()
+    fixture.adapter.create_trigger.assert_not_called()
+
+
 @pytest.mark.parametrize("task_has_execution", [True, False])
 async def test_delayed_native_report_keeps_same_task_collecting_then_registers_real_zero_findings(fixture, task_has_execution):
     native = Mock()

@@ -10,7 +10,7 @@ import pytest
 
 from l5_services.adapters.devops.operational_reviews import OperationalReviewAdapter, ReviewContractError, ReviewTask, pages
 from l5_services.devops.operational_reviews import (
-    OperationalReviewDefinition, canonical_digest, review_prompt, scheduled_expression, validate_resources, validate_settings,
+    OperationalReviewDefinition, canonical_digest, delivery_window_end, review_prompt, scheduled_expression, validate_resources, validate_settings,
 )
 
 NOW = datetime(2026, 11, 29, 21, 0, tzinfo=UTC)
@@ -170,7 +170,7 @@ def retirement_fixture():
     selected, scheduled, client = review(), schedule(), Mock()
     scheduled.scheduled_at = NOW
     scheduled.native_task_id, scheduled.native_execution_id = "task", "execution"
-    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN, clock=lambda: NOW + timedelta(minutes=1))
+    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN, clock=lambda: NOW + timedelta(minutes=30))
     client.get_trigger.return_value = {"trigger": {"triggerId": "trigger-one", "agentSpaceId": SPACE,
         "type": "TIME_BASED", "condition": {"schedule": {"expression": "cron(0 21 29 11 ? 2026)"}},
         "action": adapter.action(selected), "status": "Active"}}
@@ -189,6 +189,9 @@ def test_exhausted_exact_dated_occurrence_retains_active_native_status_without_w
     assert proof["state"] == "schedule_exhausted" and proof["provider_trigger_status"] == "Active"
     assert proof["no_future_scheduled_occurrences"] is True
     assert proof["delivery_retries"] == "not_asserted_absent"
+    assert proof["delivery_window_ends_at"] == (NOW + timedelta(minutes=30)).isoformat()
+    assert proof["maximum_flexible_window_seconds"] == 1800
+    assert proof["scheduled_minute_ended_at"] == (NOW + timedelta(minutes=1)).isoformat()
     result = adapter.collect(selected, scheduled, observed)
     assert result["trigger"]["status"] == "Active" and result["trigger_retirement"] == proof
     assert result["task"]["taskId"] == "task" and result["native_execution_id"] == "execution"
@@ -245,11 +248,15 @@ def test_predecessor_preflight_rejects_unknown_or_changed_native_scope_without_r
         getattr(client, method).assert_not_called()
 
 
-@pytest.mark.parametrize("fault", ["second59", "future", "running", "missing_status", "missing_task_pin", "missing_execution_pin"])
-def test_exhaustion_needs_elapsed_minute_and_terminal_task(fault):
+@pytest.mark.parametrize("fault", ["second59", "minute10", "window_last_second", "future", "running", "missing_status", "missing_task_pin", "missing_execution_pin"])
+def test_exhaustion_needs_elapsed_delivery_window_and_terminal_task(fault):
     selected, scheduled, client, adapter, observed = retirement_fixture()
     if fault == "second59":
         adapter.clock = lambda: NOW + timedelta(seconds=59)
+    elif fault == "minute10":
+        adapter.clock = lambda: NOW + timedelta(minutes=10)
+    elif fault == "window_last_second":
+        adapter.clock = lambda: NOW + timedelta(minutes=30) - timedelta(seconds=1)
     elif fault == "future":
         adapter.clock = lambda: NOW - timedelta(minutes=1)
     elif fault == "running":
@@ -314,10 +321,38 @@ def test_retirement_never_relabels_unrelated_native_errors_as_exhaustion(code):
     from botocore.exceptions import ClientError
     selected, scheduled, client, adapter, observed = retirement_fixture()
     adapter.clock = lambda: NOW + timedelta(seconds=59)
-    client.update_trigger.side_effect = ClientError({"Error": {"Code": code, "Message": "different failure"}}, "UpdateTrigger")
+    client.get_trigger.side_effect = ClientError({"Error": {"Code": code, "Message": "different failure"}}, "GetTrigger")
     with pytest.raises(ClientError) as caught:
         adapter.retire_trigger(selected, scheduled, observed)
     assert caught.value.response["Error"]["Code"] == code
+    client.update_trigger.assert_not_called()
+
+
+@pytest.mark.parametrize("seconds", [-1, 0, 60, 600, 1799])
+def test_terminal_task_inside_delivery_window_waits_without_cancelling_native_trigger(seconds):
+    selected, scheduled, client, adapter, observed = retirement_fixture()
+    adapter.clock = lambda: NOW + timedelta(seconds=seconds)
+    proof = adapter.retire_trigger(selected, scheduled, observed)
+    assert proof["state"] == "pending" and proof["provider_trigger_status"] == "Active"
+    assert proof["no_future_scheduled_occurrences"] is False
+    assert proof["delivery_window_ends_at"] == delivery_window_end(NOW).isoformat()
+    assert proof["delivery_retries"] == "not_asserted_absent"
+    client.update_trigger.assert_not_called()
+    client.create_trigger.assert_not_called()
+
+
+@pytest.mark.parametrize("seconds", [1800, 1801, 3600])
+def test_elapsed_flexible_window_does_not_retire_a_still_running_task(seconds):
+    selected, scheduled, client, adapter, observed = retirement_fixture()
+    adapter.clock = lambda: NOW + timedelta(seconds=seconds)
+    observed.native["status"] = "IN_PROGRESS"
+    assert adapter.retire_trigger(selected, scheduled, observed)["state"] == "pending"
+    client.update_trigger.assert_not_called()
+
+
+def test_delivery_window_normalizes_sql_and_offset_times_to_utc():
+    assert delivery_window_end(NOW.replace(tzinfo=None)) == NOW + timedelta(minutes=30)
+    assert delivery_window_end(datetime.fromisoformat("2026-11-29T23:00:00+02:00")) == NOW + timedelta(minutes=30)
 
 
 def test_reconciliation_does_not_replay_asset_or_trigger_creation():

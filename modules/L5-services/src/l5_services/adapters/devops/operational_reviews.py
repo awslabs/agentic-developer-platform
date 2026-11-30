@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import json
 import re
 
-from l5_services.devops.operational_reviews import OperationalReviewDefinition, canonical_digest, scheduled_expression
+from l5_services.devops.operational_reviews import OperationalReviewDefinition, canonical_digest, delivery_window_end, scheduled_expression
 from l5_services.devops.results import TERMINAL_STATUS, evidence_bytes
 from l5_services.devops.task_execution import review_execution
 
@@ -233,8 +233,8 @@ class OperationalReviewAdapter:
     def retirement_proof(self, scheduled, observed, trigger, goal):
         """Classify scheduled occurrences, never provider delivery retries.
 
-        A dated EventBridge cron has only its admitted UTC minute. AWS may
-        reject disabling it afterwards because it has no future occurrence.
+        A dated cron anchors a flexible delivery window of up to 30 minutes.
+        AWS may reject disabling it after its anchor minute has passed.
         Keep its actual Active status; exhaustion is an ADP observation, not
         an AWS status or evidence that every possible delivery retry stopped.
         """
@@ -249,8 +249,9 @@ class OperationalReviewAdapter:
         now = self.clock().astimezone(UTC)
         at = scheduled.scheduled_at.replace(tzinfo=scheduled.scheduled_at.tzinfo or UTC).astimezone(UTC)
         ended = at + timedelta(minutes=1)
+        delivery_ended = delivery_window_end(at)
         state = "paused" if trigger["status"] == "Inactive" else None
-        if (state is None and trigger["status"] == "Active" and now >= ended
+        if (state is None and trigger["status"] == "Active" and now >= delivery_ended
                 and task.get("status") in TERMINAL_STATUS
                 and scheduled.native_task_id == task["taskId"] and scheduled.native_execution_id == execution):
             state = "schedule_exhausted"
@@ -259,15 +260,25 @@ class OperationalReviewAdapter:
         return {"state": state, "provider_trigger_status": trigger["status"],
                 "no_future_scheduled_occurrences": True, "delivery_retries": "not_asserted_absent",
                 "scheduled_at": at.isoformat(), "scheduled_minute_ended_at": ended.isoformat(),
+                "delivery_window_ends_at": delivery_ended.isoformat(),
+                "maximum_flexible_window_seconds": 1800,
                 "observed_at": now.isoformat(), "native_task_id": task["taskId"],
                 "native_execution_id": execution, "native_task_status": task.get("status")}
 
     def retire_trigger(self, review, scheduled, observed):
+        """Observe retirement without cancelling a still-eligible delivery.
+
+        Passing the cron's anchor minute does not exhaust its flexible window.
+        A terminal task inside that window waits for retirement proof; an
+        already-running task remains observable under the original deadline.
+        """
         trigger = self.trigger(review, scheduled, scheduled.native_trigger_id)
         proof = self.retirement_proof(scheduled, observed, trigger, self.goal(scheduled))
         if proof is None:
-            trigger = self.pause_trigger(review, scheduled)
-            proof = self.retirement_proof(scheduled, observed, trigger, self.goal(scheduled))
+            return {"state": "pending", "provider_trigger_status": trigger["status"],
+                    "no_future_scheduled_occurrences": False, "delivery_retries": "not_asserted_absent",
+                    "delivery_window_ends_at": delivery_window_end(scheduled.scheduled_at).isoformat(),
+                    "maximum_flexible_window_seconds": 1800}
         return proof
 
     def observe_retired_invocation(self, review, scheduled):

@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from l5_services.adapters.devops.operational_reviews import OperationalReviewAdapter
 from l5_services.devops.operational_review_results import store_result
+from l5_services.devops.operational_reviews import delivery_window_end
 from l5_services.devops.results import TERMINAL_STATUS
 from l5_services.models.devops_operational_review import DevopsOperationalReview, DevopsOperationalReviewRun
 from l5_services.models.evidence import ProviderObservation
@@ -58,14 +59,17 @@ async def reconcile(db, run, review, row, adapter, *, now, work_id):
     observed = await asyncio.to_thread(adapter.task, review, row)
     if observed is None:
         row.state = "scheduled"
-        if now > aware(row.scheduled_at) + timedelta(minutes=10):
+        row.last_error = None
+        run.monitoring = {**(run.monitoring or {}), "operational_review_delivery": {
+            "scheduled_at": aware(row.scheduled_at).isoformat(),
+            "delivery_window_ends_at": delivery_window_end(row.scheduled_at).isoformat(),
+            "maximum_flexible_window_seconds": 1800}}
+        if now >= delivery_window_end(row.scheduled_at):
             row.last_error = {"code": "native_task_linkage_unverified",
-                              "message": "The schedule exists, but its exact native task linkage is not verified."}
-            # A dated one-time schedule cannot repeat. Retire it after its firing
-            # window even when the provider has not exposed attributable work.
-            if row.cleanup_state != "paused":
-                await asyncio.to_thread(adapter.pause_trigger, review, row)
-                row.cleanup_state = "paused"
+                              "message": "AWS's scheduling window ended, but the exact native task linkage is not verified. "
+                                         "Observation continues within the original allowance; no native work was restarted."}
+        # Missing linkage is not evidence that delivery failed or that a task
+        # is absent. Never cancel it merely because observation is late.
         return False
     task = observed.native
     row.native_task_id, row.native_execution_id = task["taskId"], observed.execution_id
@@ -81,6 +85,12 @@ async def reconcile(db, run, review, row, adapter, *, now, work_id):
         run.monitoring = {**(run.monitoring or {}), "operational_review_retirement": retirement}
     outcome = TERMINAL_STATUS.get(task.get("status"))
     row.last_error = None
+    if outcome and row.cleanup_state not in {"paused", "schedule_exhausted"}:
+        # A task may finish before the flexible delivery window closes. Keep
+        # its exact native outcome and observe retirement without UpdateTrigger
+        # or successful publication, under the unchanged deadline/poll limit.
+        row.state, run.state, run.provider_state = "collecting", "collecting", outcome
+        return False
     if outcome == "completed":
         row.state, run.state, run.provider_state = "collecting", "collecting", "completed"
         collected = await asyncio.to_thread(adapter.collect, review, row, observed)

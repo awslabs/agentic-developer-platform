@@ -47,6 +47,17 @@ Only selected ECS/Lambda diagnostic reads are admitted. Each schedule is dated
 and cannot recur indefinitely outside ADP admission. The existing worker broker
 checks current owner consent and scope during background collection.
 
+The selected UTC time anchors AWS's [flexible scheduling window of up to
+30 minutes](https://docs.aws.amazon.com/devopsagent/latest/APIReference/API_CronSchedule.html).
+An active trigger without a linked task during that window is still waiting for
+provider delivery. ADP keeps observing the same schedule and clears superseded
+readback errors after a successful observation. If linkage remains unavailable
+after the window, ADP reports that uncertainty and continues only within the
+original deadline and poll allowance. It does not cancel or replay native work
+because linkage is late. AWS also permits only [one invocation of a custom agent
+at a time](https://docs.aws.amazon.com/devopsagent/latest/userguide/custom-agents-executing-custom-agents.html);
+the documentation does not establish how overlapping scheduled firings are handled.
+
 Configure all selected capabilities before granting access and starting runs:
 changing a configuration revision invalidates the old consent scope. Custom
 review collection follows the exact Trigger action and its same-ID
@@ -59,8 +70,11 @@ titles or approximate timestamps.
 An already-fired dated schedule can remain `Active` in AWS even though its
 fixed calendar date has passed. AWS may reject an attempt to set it `Inactive`
 because the old expression cannot schedule another occurrence. ADP records
-`schedule_exhausted` separately when the exact original schedule's entire UTC
-minute has elapsed and its exact terminal task and execution are verified. The report
+`schedule_exhausted` separately when the exact original schedule's full flexible
+delivery window has elapsed and its exact terminal task and execution are verified. A task
+that finishes earlier remains collecting until that retirement proof is available.
+The report records the window end and its 30-minute bound alongside the original UTC
+anchor minute. The report
 retains AWS's actual status and the matching trigger, Goal and task evidence;
 it does not describe the trigger as paused or rule out delayed delivery retries.
 Future, recurring, modified or unlinked schedules do not qualify. See the
