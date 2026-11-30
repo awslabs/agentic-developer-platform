@@ -32,6 +32,8 @@ const definitions = [
   ['repository.state', 'repository.read', 'Read the current local commit, tree and clean/dirty state.', {}],
   ['validation.run', 'tests.run', 'Run one named administrator-enrolled detached check against the exact local commit. Inspect failure evidence and repair before publication.',
     { check: string, commit: sha }],
+  ['release.inspect', 'actions.read', 'Read the Product-selected release workflow at the pinned source and dispatch revision. Failed correlated runs include bounded redacted logs, or an explicit unavailable state. Inspect diagnostics before proposing a targeted repair; respect the frozen repair permission and attempt limit, required tests and human approval. A missing or truncated log is not a diagnosis. This read-only check neither dispatches nor confirms deployment.', {}],
+  ['release.dispatch', 'actions.write', 'Reserve the verified Product target and dispatch the frozen release workflow once. An unknown response requires provider reconciliation; this tool never confirms deployment.', {}],
   ['change.create', 'change.create', 'Publish one ready pull request for a clean local commit only after every enrolled detached check passes. Returns the distinct provider commit for review; does not merge.',
     { commit: sha, title: { type: 'string', minLength: 1, maxLength: 255 }, body: string }],
 ];

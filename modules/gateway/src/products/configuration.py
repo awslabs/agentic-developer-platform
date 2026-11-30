@@ -2,6 +2,7 @@
 
 from datetime import date
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -99,6 +100,31 @@ class Advanced(ConfigurationObject):
     release_strategy: RefList = None
     agent_policy_ref: RecordRef = None
     skills: RefList = None
+
+
+class ReleaseAgent(ConfigurationObject):
+    environment: RecordRef
+    components: list[RecordRef] = Field(min_length=1, max_length=32)
+    pipeline: RecordRef
+    sources: list[RecordRef] = Field(min_length=1, max_length=32)
+    critical_suites: list[RecordRef] = Field(min_length=1, max_length=32)
+    schedule: str | None = Field(default=None, max_length=128)
+    timezone: str | None = Field(default=None, max_length=128)
+    allow_repair: bool = False
+    max_repair_attempts: int = Field(default=2, ge=0, le=2, strict=True)
+
+    @model_validator(mode="after")
+    def validate_selection(self):
+        if len(set(str(source) for source in self.sources)) != len(self.sources):
+            raise ValueError("release sources must be distinct")
+        if bool(self.schedule) != bool(self.timezone):
+            raise ValueError("scheduled releases require a timezone")
+        if self.timezone:
+            try:
+                ZoneInfo(self.timezone)
+            except ZoneInfoNotFoundError:
+                raise ValueError("unknown release timezone") from None
+        return self
 
 
 class Money(ConfigurationObject):
@@ -221,6 +247,7 @@ class ProjectConfiguration(ConfigurationObject):
     financials: Financials = None
     selected_capabilities: Annotated[list[CapabilitySelection], Field(max_length=50), AfterValidator(check_unique_items)] = None
     governance: Governance = None
+    release_agent: ReleaseAgent = None
 
     applicability: list[Applicability] = Field(default=None, max_length=100)
 

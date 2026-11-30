@@ -21,6 +21,8 @@ const toolStages: Readonly<Record<string, string>> = {
   "repository.list": "evidence_inventory", "repository.read": "evidence_inventory",
   "repository.write": "implementation", "repository.commit": "implementation",
   "validation.run": "validation", "change.create": "publication",
+  "release.inspect": "evidence_inventory",
+  "release.dispatch": "validation",
   "l5_setup.inspect": "evidence_inventory", "l5_setup.execute": "validation",
 };
 

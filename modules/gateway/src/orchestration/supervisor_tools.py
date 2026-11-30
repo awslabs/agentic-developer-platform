@@ -38,8 +38,9 @@ MAX_OPERATIONS = 24
 
 class Payload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    kind: Literal["flow", "node", "activity", "pull_request", "checkpoint"] | None = None
+    kind: Literal["flow", "node", "activity", "pull_request", "checkpoint", "release_task", "release_tasks"] | None = None
     node_id: str | None = Field(default=None, min_length=36, max_length=36)
+    release_task_id: str | None = Field(default=None, pattern=r"^tsk_[0-9a-f-]{36}$")
     run_id: str | None = Field(default=None, min_length=1, max_length=128)
     expected_attempt: int | None = Field(default=None, ge=1)
     preview_id: str | None = Field(default=None, min_length=36, max_length=36)
@@ -65,11 +66,15 @@ class Operation(BaseModel):
             "steer": {"node_id", "run_id", "expected_attempt", "reason", "instruction", "context"},
             "recover": {"node_id", "preview_id", "reason"},
         }[self.operation]
-        allowed = required | ({"node_id"} if self.operation == "inspect" else set())
+        allowed = required | (
+            {"node_id", "release_task_id"} if self.operation == "inspect" else {"release_task_id"} if self.operation == "steer" else set()
+        )
         if not required <= supplied or supplied - allowed:
             raise ValueError("Arguments do not match the supervisor operation")
         if self.operation == "inspect" and (self.payload.kind == "flow") == bool(self.payload.node_id):
             raise ValueError("Only node inspections take a node identifier")
+        if self.operation == "inspect" and (self.payload.kind == "release_task") != bool(self.payload.release_task_id):
+            raise ValueError("Release Task inspection requires a Task identifier")
         return self
 
 
@@ -133,6 +138,89 @@ async def binding_for(db, node):
     )
 
 
+async def inspect_release_task(flow, check, node, task_id):
+    from src.tasks.records import task_ops_partition
+    from src.tasks.store import _protected_grant_digest
+
+    repository = task_runtime(get_task_agent_runtime()).repository
+    task = await run_in_threadpool(repository.read_task, task_id)
+    if task is None or task.get("scope") != {"tenant": flow.org_id, "canonical_principal": "human:" + check.owner_id}:
+        raise HTTPException(403, "Release Task is not owned by this supervisor")
+    grant = await run_in_threadpool(
+        repository._get_authority, "TENANT#" + flow.org_id, f"TASK_RUN#{task['invocation_id']}#GEN#{int(task['generation']):010d}"
+    )
+    binding = {
+        "flow_id": flow.id,
+        "node_id": node.id,
+        "attempt": node.attempts,
+        "setting_revision": check.setting_revision,
+        "plan_version": check.plan_version,
+    }
+    if (
+        task.get("persona") != "agent-task-gpt-developer"
+        or task.get("state") not in {"accepted", "queued", "running", "waiting_for_input"}
+        or not grant
+        or _protected_grant_digest(grant) != task.get("grant_digest")
+        or task.get("input_payload", {}).get("inputs", {}).get("release_supervision") != {"flow_id": flow.id, "node_id": node.id}
+        or grant.get("input", {}).get("release_supervision") != binding
+        or (flow.product_id, flow.project_id)
+        != (grant.get("input", {}).get("work_scope", {}).get("product_id"), grant.get("input", {}).get("work_scope", {}).get("project_id"))
+    ):
+        raise HTTPException(403, "Release Task supervision binding changed")
+    release = grant.get("input", {}).get("release_settings", {})
+    sources = [
+        source["record_revision"]
+        for source in release.get("configuration", {}).get("sources", [])
+        if source.get("record_type") == "repository_commit"
+        and source.get("record_id") == grant.get("repository_binding", {}).get("binding", {}).get("repository_id")
+    ]
+    if len(sources) != 1:
+        raise HTTPException(403, "Release Task source binding unavailable")
+    failure = await run_in_threadpool(repository._get, task_ops_partition(task_id), "RELEASE#FAILURE#" + sources[0])
+    current = await run_in_threadpool(repository.read_task, task_id)
+    if (
+        current is None
+        or current.get("state") not in {"accepted", "queued", "running", "waiting_for_input"}
+        or any(current.get(key) != task[key] for key in ("scope", "invocation_id", "generation", "grant_digest"))
+    ):
+        raise HTTPException(403, "Release Task authority changed during inspection")
+    expected = {"task_id": task_id, "invocation_id": task["invocation_id"], "grant_digest": task["grant_digest"], "source_revision": sources[0]}
+    if failure is None:
+        return {"status": "unavailable", "reason": "No retained provider failure diagnostics"}
+    if failure.get("binding") != expected or not isinstance(failure.get("diagnostics"), dict):
+        raise HTTPException(403, "Release Task failure evidence is not bound")
+    return {
+        "status": "observed",
+        "task_id": task_id,
+        "source_revision": sources[0],
+        "repair_allowed": release["configuration"].get("allow_repair") is True and release["configuration"].get("max_repair_attempts", 0) >= 1,
+        "diagnostics": limited(failure["diagnostics"]),
+    }
+
+
+async def discover_release_tasks(flow, check, node):
+    from src.tasks.dynamo_read_store import DynamoTaskReadStore
+
+    repository = task_runtime(get_task_agent_runtime()).repository
+    ids, cursor = await run_in_threadpool(
+        DynamoTaskReadStore(repository, s3_client=None, artifact_bucket="").list_owned,
+        tenant=flow.org_id,
+        principal="human:" + check.owner_id,
+        limit=20,
+        after=None,
+    )
+    matches = []
+    for task_id in ids:
+        try:
+            observation = await inspect_release_task(flow, check, node, task_id)
+        except HTTPException as error:
+            if error.status_code != 403:
+                raise
+            continue
+        matches.append({"task_id": task_id, "status": observation["status"]})
+    return {"status": "observed", "tasks": matches, "truncated": cursor is not None}
+
+
 async def inspect(db, flow, check, payload):
     from .supervisor import bounded_evidence
 
@@ -151,6 +239,10 @@ async def inspect(db, flow, check, payload):
             previous_guidance=snapshot.get("previous_guidance", []),
         )
     node, execution = await node_execution(db, flow, payload.node_id)
+    if kind == "release_tasks":
+        return await discover_release_tasks(flow, check, node)
+    if kind == "release_task":
+        return await inspect_release_task(flow, check, node, payload.release_task_id)
     if kind == "node":
         from .accepted_node import accepted_node_contract, unresolved_required_inputs
 
@@ -240,6 +332,8 @@ async def recovery_option(db, flow, node, execution, admission):
 
 
 async def queue_guidance(db, flow, check, payload, command_id):
+    if payload.release_task_id:
+        return await queue_release_guidance(db, flow, check, payload, command_id)
     from src.agentauth.routes import get_agent_runtime
 
     from .supervisor import bounded_evidence
@@ -283,6 +377,60 @@ async def queue_guidance(db, flow, check, payload, command_id):
         )
     )
     return dict(status="queued", command_id=command_id, message="Delivery and progress remain unverified")
+
+
+async def queue_release_guidance(db, flow, check, payload, command_id):
+    from datetime import timedelta
+
+    from src.tasks.task_commands import TaskCommands
+
+    node, _ = await node_execution(db, flow, payload.node_id)
+    if node.attempts != payload.expected_attempt or node.state not in {"running", "awaiting_merge"}:
+        raise HTTPException(409, "Steering target attempt changed")
+    original = next((row for row in check.submit["inputs"]["flow"]["nodes"] if row["node_id"] == node.id), None)
+    if original is None or original.get("attempt") != node.attempts:
+        raise HTTPException(409, "Release worker was not part of this supervisor check")
+    observed = await inspect_release_task(flow, check, node, payload.release_task_id)
+    if observed["status"] != "observed" or not observed["repair_allowed"]:
+        raise HTTPException(409, "No authorized release repair diagnostics to steer")
+    repository = task_runtime(get_task_agent_runtime()).repository
+    task = await run_in_threadpool(repository.read_task, payload.release_task_id)
+    if task["invocation_id"] != payload.run_id:
+        raise HTTPException(409, "Release worker invocation changed")
+    binding = {
+        "flow_id": flow.id,
+        "node_id": node.id,
+        "attempt": node.attempts,
+        "setting_revision": check.setting_revision,
+        "plan_version": check.plan_version,
+        "check_id": check.id,
+    }
+    guidance = Guidance(node_id=node.id, run_id=payload.run_id, reason=payload.reason, instruction=payload.instruction, context=payload.context)
+    message = (
+        f"Flow supervisor ({flow.id}, check {check.id}) advisory for release Task {payload.release_task_id}.\n"
+        f"Observed failure: {guidance.reason}\nSuggested repair: {guidance.instruction}\nContext: {guidance.context}\n"
+        "Verify current provider evidence. Preserve the original Task acceptance, critical suites, PR approval, "
+        "merged revision and deployment gates. This guidance grants no authority."
+    )
+    try:
+        receipt = await run_in_threadpool(
+            TaskCommands(repository).admit,
+            task_id=payload.release_task_id,
+            command_id=command_id,
+            kind="input",
+            payload={"text": message},
+            principal="human:" + check.owner_id,
+            tenant=flow.org_id,
+            expires_at=repository._clock() + timedelta(minutes=5),
+            supervisor_binding=binding,
+        )
+    except Exception as error:
+        from src.tasks.errors import TaskApiError
+
+        if not isinstance(error, TaskApiError):
+            raise
+        raise HTTPException(error.status, "Release guidance could not be admitted") from None
+    return dict(status="queued", command_id=command_id, delivery_status=receipt["status"], message="Task input delivery and repair remain unverified")
 
 
 async def execute_operation(db, scope, body, *, inspected=None):

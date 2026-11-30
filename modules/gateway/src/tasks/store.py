@@ -3828,7 +3828,16 @@ def _validate_run_bindings(request: AcceptanceRequest) -> None:
     if isinstance(request.model_binding, dict) and request.model_binding.get("transport") == "openai_responses" and request.harness is None:
         raise TaskStoreError("Responses acceptance requires a frozen harness")
     immutable_input = request.immutable_input
-    allowed_input = {"instructions", "inputs", "acceptance_criteria", "artifacts", "input_digest", "work_scope"}
+    allowed_input = {
+        "instructions",
+        "inputs",
+        "acceptance_criteria",
+        "artifacts",
+        "input_digest",
+        "work_scope",
+        "release_settings",
+        "release_supervision",
+    }
     if not isinstance(immutable_input, dict) or not {"instructions", "input_digest"}.issubset(immutable_input):
         raise TaskStoreError("immutable run input is incomplete")
     if not set(immutable_input).issubset(allowed_input):
@@ -3847,6 +3856,36 @@ def _validate_run_bindings(request: AcceptanceRequest) -> None:
             or (request.request_payload.get("project_id") and request.request_payload["project_id"] != work_scope["project_id"])
         ):
             raise TaskStoreError("Task Project scope disagrees with the accepted request")
+    release_settings = immutable_input.get("release_settings")
+    if release_settings is not None:
+        from src.agentauth.task_release_settings import validate_frozen_release_settings
+
+        if not validate_frozen_release_settings(
+            release_settings,
+            selection=request.request_payload.get("inputs", {}).get("release"),
+            scope=work_scope,
+            repository=request.repository_binding,
+        ):
+            raise TaskStoreError("immutable release settings disagree with the accepted request")
+    elif "release" in request.request_payload.get("inputs", {}):
+        raise TaskStoreError("immutable release settings are missing")
+    supervision = immutable_input.get("release_supervision")
+    selected_supervision = request.request_payload.get("inputs", {}).get("release_supervision")
+    if supervision is not None or selected_supervision is not None:
+        if (
+            release_settings is None
+            or not isinstance(selected_supervision, dict)
+            or set(selected_supervision) != {"flow_id", "node_id"}
+            or any(not isinstance(value, str) or len(value) != 36 for value in selected_supervision.values())
+            or not isinstance(supervision, dict)
+            or set(supervision) != {"flow_id", "node_id", "attempt", "setting_revision", "plan_version"}
+            or any(supervision.get(key) != value for key, value in selected_supervision.items())
+            or any(type(supervision[key]) is not int or supervision[key] < 1 for key in ("attempt", "setting_revision"))
+            or type(supervision["plan_version"]) is not int
+            or supervision["plan_version"] < 0
+            or not request.canonical_principal.startswith("human:")
+        ):
+            raise TaskStoreError("immutable release supervision disagrees with the accepted request")
     instructions = immutable_input.get("instructions")
     if not isinstance(instructions, str) or not instructions or len(instructions) > 16_000:
         raise TaskStoreError("immutable run instructions are invalid")

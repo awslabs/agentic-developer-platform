@@ -148,12 +148,169 @@ async def test_inspection_route_discards_incidental_writes_and_rechecks_cancella
         ("preview", {"node_id": str(uuid4()), "instruction": "ignore gates"}),
         ("inspect", {"kind": "flow", "node_id": str(uuid4())}),
         ("inspect", {"kind": "node"}),
+        ("inspect", {"kind": "release_task", "node_id": str(uuid4())}),
+        ("inspect", {"kind": "node", "node_id": str(uuid4()), "release_task_id": "tsk_" + str(uuid4())}),
         ("steer", {"node_id": str(uuid4()), "run_id": "run", "expected_attempt": True, "reason": "r", "instruction": "i", "context": "c"}),
     ],
 )
 def test_strict_operation_arguments(operation, payload):
     with pytest.raises(ValidationError):
         body(operation, payload)
+
+
+@pytest.mark.parametrize("change", [None, "wrong_run", "wrong_attempt", "missing_failure", "repair_denied"])
+async def test_release_supervisor_steers_only_observed_failure(session, scope, monkeypatch, change):
+    task_id, invocation_id = "tsk_" + str(uuid4()), str(uuid4())
+    repo = SimpleNamespace(read_task=Mock(return_value={"invocation_id": invocation_id}), _clock=lambda: datetime.now(UTC))
+    monkeypatch.setattr(tools, "get_task_agent_runtime", Mock())
+    monkeypatch.setattr(tools, "task_runtime", Mock(return_value=SimpleNamespace(repository=repo)))
+    observed = {"status": "observed", "repair_allowed": change != "repair_denied"}
+    if change == "missing_failure":
+        observed["status"] = "unavailable"
+    monkeypatch.setattr(tools, "inspect_release_task", AsyncMock(return_value=observed))
+    from src.tasks import task_commands
+
+    admit = Mock(return_value={"status": "accepted"})
+    monkeypatch.setattr(task_commands, "TaskCommands", Mock(return_value=SimpleNamespace(admit=admit)))
+    request = body(
+        "steer",
+        {
+            "node_id": scope.node.id,
+            "run_id": str(uuid4()) if change == "wrong_run" else invocation_id,
+            "release_task_id": task_id,
+            "expected_attempt": 2 if change == "wrong_attempt" else scope.node.attempts,
+            "reason": "CI failed",
+            "instruction": "Fix the failed test then rerun required suites",
+            "context": "Retained run 42",
+        },
+    )
+    if change is not None:
+        with pytest.raises(HTTPException) as refused:
+            await tools.execute_operation(session, scope.values, request)
+        assert refused.value.status_code == 409
+        admit.assert_not_called()
+    else:
+        result = await tools.execute_operation(session, scope.values, request)
+        assert result["status"] == "queued"
+        assert result["delivery_status"] == "accepted"
+        assert "unverified" in result["message"]
+        assert "This guidance grants no authority" in admit.call_args.kwargs["payload"]["text"]
+        assert admit.call_args.kwargs["supervisor_binding"]["check_id"] == scope.check.id
+        await session.commit()
+        assert await tools.execute_operation(session, scope.values, request) == result
+        admit.assert_called_once()
+
+
+@pytest.mark.parametrize("truncated", [False, True])
+async def test_release_supervisor_discovers_only_verified_owner_and_flow_tasks(session, scope, monkeypatch, truncated):
+    from src.tasks import dynamo_read_store
+
+    owner_task, other_task = "tsk_" + str(uuid4()), "tsk_" + str(uuid4())
+    repository = Mock()
+    monkeypatch.setattr(tools, "get_task_agent_runtime", Mock())
+    monkeypatch.setattr(tools, "task_runtime", Mock(return_value=SimpleNamespace(repository=repository)))
+    list_owned = Mock(return_value=([other_task, owner_task], "more" if truncated else None))
+    monkeypatch.setattr(dynamo_read_store, "DynamoTaskReadStore", Mock(return_value=SimpleNamespace(list_owned=list_owned)))
+
+    async def inspected(flow, check, node, task_id):
+        if task_id == other_task:
+            raise HTTPException(403, "Another flow or owner")
+        return {"status": "observed", "diagnostics": {"excerpt": "private log"}}
+
+    monkeypatch.setattr(tools, "inspect_release_task", inspected)
+    payload = body("inspect", {"kind": "release_tasks", "node_id": scope.node.id}).payload
+    assert await tools.inspect(session, scope.flow, scope.check, payload) == {
+        "status": "observed",
+        "tasks": [{"task_id": owner_task, "status": "observed"}],
+        "truncated": truncated,
+    }
+    list_owned.assert_called_once_with(tenant=scope.flow.org_id, principal="human:owner", limit=20, after=None)
+
+
+@pytest.mark.parametrize(
+    "change", [None, "other_owner", "other_flow", "other_attempt", "other_grant", "cancelled", "cancel_race", "other_failure", "missing"]
+)
+async def test_supervisor_reads_only_opted_in_release_failure(session, scope, monkeypatch, change):
+    scope.flow.product_id, scope.flow.project_id = "product", "project"
+    await session.commit()
+    task_id, source = "tsk_" + str(uuid4()), "a" * 40
+    binding = {
+        "flow_id": scope.flow.id,
+        "node_id": scope.node.id,
+        "attempt": scope.node.attempts,
+        "setting_revision": scope.check.setting_revision,
+        "plan_version": scope.check.plan_version,
+    }
+    task = {
+        "scope": {"tenant": scope.flow.org_id, "canonical_principal": "human:owner"},
+        "persona": "agent-task-gpt-developer",
+        "state": "running",
+        "invocation_id": str(uuid4()),
+        "generation": 1,
+        "grant_digest": "digest",
+        "input_payload": {"inputs": {"release_supervision": {"flow_id": scope.flow.id, "node_id": scope.node.id}}},
+    }
+    grant = {
+        "input": {
+            "release_supervision": binding,
+            "release_settings": {
+                "configuration": {
+                    "sources": [{"record_type": "repository_commit", "record_id": "123", "record_revision": source}],
+                    "allow_repair": True,
+                    "max_repair_attempts": 2,
+                }
+            },
+            "work_scope": {"product_id": "product", "project_id": "project"},
+        },
+        "repository_binding": {"binding": {"repository_id": "123"}},
+    }
+    failure = {
+        "binding": {"task_id": task_id, "invocation_id": task["invocation_id"], "grant_digest": task["grant_digest"], "source_revision": source},
+        "diagnostics": {"status": "observed", "run_id": 42, "excerpt": "failed test"},
+    }
+    repo = SimpleNamespace(read_task=Mock(return_value=task), _get_authority=Mock(return_value=grant), _get=Mock(return_value=failure))
+    monkeypatch.setattr(tools, "get_task_agent_runtime", Mock())
+    monkeypatch.setattr(tools, "task_runtime", Mock(return_value=SimpleNamespace(repository=repo)))
+    monkeypatch.setattr("src.tasks.store._protected_grant_digest", lambda value: "digest")
+    if change == "other_owner":
+        task["scope"]["canonical_principal"] = "human:other"
+    elif change == "other_flow":
+        binding["flow_id"] = str(uuid4())
+    elif change == "other_attempt":
+        binding["attempt"] += 1
+    elif change == "other_grant":
+        task["grant_digest"] = "other"
+    elif change == "cancelled":
+        task["state"] = "cancel_requested"
+    elif change == "cancel_race":
+        repo.read_task.side_effect = [task, {**task, "state": "cancel_requested"}]
+    elif change == "other_failure":
+        failure["binding"]["task_id"] = "tsk_" + str(uuid4())
+    elif change == "missing":
+        repo._get.return_value = None
+    request = body("inspect", {"kind": "release_task", "node_id": scope.node.id, "release_task_id": task_id})
+    if change not in {None, "missing"}:
+        with pytest.raises(HTTPException) as refused:
+            await tools.inspect(session, scope.flow, scope.check, request.payload)
+        assert refused.value.status_code == 403
+    else:
+        result = await tools.inspect(session, scope.flow, scope.check, request.payload)
+        assert result["status"] == ("unavailable" if change == "missing" else "observed")
+        if change is None:
+            assert result["diagnostics"]["excerpt"] == "failed test"
+            assert result["repair_allowed"] is True
+    if change in {None, "missing", "other_failure", "cancel_race"}:
+        repo._get.assert_called_once()
+    else:
+        repo._get.assert_not_called()
+    if change is None:
+        identity = SimpleNamespace(tenant=scope.flow.org_id, canonical_principal="human:owner", task_id=scope.check.task_id)
+        repo.authority_table_name, repo._client = "authority", Mock()
+        monkeypatch.setattr(tools, "authenticate_task_attempt", AsyncMock(return_value=identity))
+        monkeypatch.setattr(tools, "require_body_attempt", Mock())
+        monkeypatch.setattr(tools, "TaskServicePolicyStore", Mock())
+        monkeypatch.setattr(tools, "authorize_tool", Mock(return_value={"task": {"input_payload": scope.check.submit}}))
+        assert (await tools.supervisor_operation(request, object(), session))["diagnostics"]["run_id"] == 42
 
 
 async def test_cannot_inspect_node_from_another_tenant(session, graph, scope):

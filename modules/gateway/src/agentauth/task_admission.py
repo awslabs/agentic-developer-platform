@@ -191,6 +191,24 @@ class TaskAdmission:
                 )
             except ProjectScopeError:
                 raise TaskAdmissionError("project_access_denied", 403) from None
+        release_settings = None
+        release_supervision = None
+        if "release" in submit.get("inputs", {}):
+            from src.agentauth.task_release_settings import freeze_release_settings
+
+            release_settings = await freeze_release_settings(
+                db, scope=project_scope, selection=submit["inputs"]["release"], repository=repository_binding
+            )
+            if submit["persona"] != "agent-task-gpt-developer" or not {"release.inspect", "release.dispatch"} <= set(tool_grants):
+                raise TaskAdmissionError("release_tool_unavailable", 403)
+        if "release_supervision" in submit.get("inputs", {}):
+            if release_settings is None:
+                raise TaskAdmissionError("release_supervision_unavailable", 403)
+            from src.agentauth.task_release_settings import freeze_release_supervision
+
+            release_supervision = await freeze_release_supervision(
+                db, reference=submit["inputs"]["release_supervision"], scope=project_scope, principal=caller.principal_id
+            )
         refs = []
         total_bytes = 0
         for artifact_id in submit.get("artifact_ids", []):
@@ -327,6 +345,10 @@ class TaskAdmission:
         immutable_input.update(input_digest=digest)
         if project_scope is not None:
             immutable_input["work_scope"] = asdict(project_scope)
+        if release_settings is not None:
+            immutable_input["release_settings"] = release_settings
+        if release_supervision is not None:
+            immutable_input["release_supervision"] = release_supervision
         if refs:
             immutable_input["artifacts"] = refs
         turn_limit = int(policy["limits"]["max_turns"])

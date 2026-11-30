@@ -45,6 +45,8 @@ _ACTIONS = frozenset(
         "supervisor-operation",
         "l5-setup-read",
         "l5-setup-operation",
+        "release-inspect",
+        "release-dispatch",
         "repository-source",
         "repository-publication",
         "repository-completion",
@@ -388,14 +390,16 @@ class TaskRunClient:
         return self._provider_operation("repository-publication", body)
 
     def repository_completion(self, body: dict) -> dict:
+        result = self._provider_operation("repository-completion", body)
+        if result.get("status") == "unverified":
+            return result
+        if result.get("status") == "verified" and result.get("completion_kind") == "release":
+            return result
         if self._workspace_tools is None or self._publication_tool is None:
             raise TaskRunClientError("Developer completion workspace unavailable")
         state = self._workspace_tools.workspace.state()
         if not state["clean"]:
             return {"status": "unverified"}
-        result = self._provider_operation("repository-completion", body)
-        if result.get("status") == "unverified":
-            return result
         if (result.get("status") != "verified" or result.get("local_head") != state["localHead"]
                 or result.get("tree") != state["tree"] or self._workspace_tools.workspace.state() != state):
             raise TaskRunClientError("Developer completion differs from workspace")
@@ -541,6 +545,16 @@ class TaskRunClient:
         self._publication_tool = publication_tool
 
     def tool(self, name: str, body: dict) -> dict:
+        if name in {"release.inspect", "release.dispatch"}:
+            from lib.task_tool_artifacts import publish_tool_result
+
+            operation = name.rsplit(".", 1)[1]
+            if body.get("operation") != operation or body.get("payload") != {}:
+                raise TaskRunClientError("Release operation arguments differ")
+            result = self._post("release-" + operation, body, run_bound=True)
+            return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                    "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
+                    "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
         if name in {"flow_supervisor.inspect", "flow_supervisor.steer", "flow_supervisor.preview", "flow_supervisor.recover"}:
             from lib.task_tool_artifacts import publish_tool_result
 

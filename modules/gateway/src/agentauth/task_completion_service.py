@@ -423,6 +423,11 @@ class TaskCompletionService:
 
 
 def require_completion_receipt(repository, identity, snapshot):
+    if "release" in snapshot.get("input_payload", {}).get("inputs", {}):
+        from src.agentauth.task_release_completion import require_release_completion
+
+        require_release_completion(repository, identity, snapshot)
+        return
     policy = completion_policy(repository, snapshot)
     if policy == "report":
         return
@@ -444,6 +449,9 @@ def completion_finalization_fence(repository, identity, snapshot, request_digest
     Add the returned condition to the final Task transaction immediately before
     writing it. Historical receipt consumers do not require a still-live window.
     """
+    if "release" in snapshot.get("input_payload", {}).get("inputs", {}):
+        require_completion_receipt(repository, identity, snapshot)
+        return None
     if completion_policy(repository, snapshot) == "report":
         return None
     require_completion_receipt(repository, identity, snapshot)

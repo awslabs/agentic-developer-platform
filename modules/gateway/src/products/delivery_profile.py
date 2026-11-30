@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
+from src.orchestration.delivery_contract import DeliveryContract
+
 ResourceID = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 EntryID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
 
@@ -54,6 +56,7 @@ class DeliveryPipeline(BaseModel):
     deployment_environment: str = Field(default="", max_length=128)
     component_id: EntryID | None = None
     environment_source_id: EntryID | None = None
+    release_contract: DeliveryContract | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def target_required(self):
@@ -63,6 +66,10 @@ class DeliveryPipeline(BaseModel):
             raise ValueError("Only deployment pipelines define deployment evidence matching")
         if self.environment_source_id and not self.environment_id:
             raise ValueError("A repository environment must have a Product environment")
+        if self.release_contract is not None and (
+            self.purpose != "deployment" or self.release_contract.workflow_inputs.get("environment") != self.deployment_environment
+        ):
+            raise ValueError("Release contract must select the deployment environment")
         return self
 
 

@@ -1,0 +1,434 @@
+{
+  "version": 2,
+  "issue": 10820,
+  "updated_at": "2026-11-30T04:17:43.881Z",
+  "node_address": "adp-10815/epic-10815/delivery/agent",
+  "flow_id": "e981ed61-9cd1-4bca-af7a-ee1f08d07b71",
+  "scope_hash": "389976476563048bc4ddbe03512a2a83fd53dcfd4bc0258a10065a3443004839",
+  "plan": [
+    {
+      "id": "release",
+      "title": "Run the configured release and retain observed evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "repair",
+      "title": "Repair pipeline failures without bypassing approval or tests",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-05-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "recover",
+      "title": "Stop or recover safely when release work cannot proceed",
+      "status": "done",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-c-wire",
+        "AC-06-t1",
+        "AC-06-t2",
+        "AC-06-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "ci-reader-lifecycle",
+      "title": "Verify streaming cleanup reliably under CI scheduling",
+      "status": "done",
+      "taskIds": [
+        "CI-reader-lifecycle"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Validate release settings and pin selected source revisions to the Task",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied completion status; unchanged in this CI repair.",
+      "planStep": {
+        "id": "release",
+        "title": "Run the configured release and retain observed evidence"
+      },
+      "commits": [
+        "dac1947"
+      ],
+      "started_at": "2026-11-29T23:14:12.717Z",
+      "finished_at": "2026-11-29T23:22:15.694Z",
+      "run_id": "orch:da285188-5c58-5840-a6e8-caee1f4f499a",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status; unchanged in this CI repair."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect Task execution to configured pipeline, target verification and evidence publication",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved prior repair status. Evidence publication remains explicitly pending.",
+      "planStep": {
+        "id": "release",
+        "title": "Run the configured release and retain observed evidence"
+      },
+      "commits": [
+        "7d517e9",
+        "e356689",
+        "a6fa4b4",
+        "ca68e64",
+        "a38a1d2",
+        "144991c",
+        "3550b3a",
+        "6a6ed82",
+        "4eef17b",
+        "d9dc63f",
+        "c28d378",
+        "876eaa9",
+        "50345c5",
+        "4ca97c4",
+        "da11eeb",
+        "a52fab7",
+        "eca9990",
+        "7a72263",
+        "9b5caf4",
+        "0ff7931"
+      ],
+      "started_at": "2026-11-29T23:44:18.019Z",
+      "finished_at": "2026-11-30T00:37:08.617Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 2,
+      "checkpoint_note": "Preserved prior repair status. Evidence publication remains explicitly pending."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run fixture-based Task entry-point tests for pinned revisions, deployment verification and provider evidence",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved prior focused-suite evidence; not rerun for this isolated lifecycle-test change.",
+      "planStep": {
+        "id": "release",
+        "title": "Run the configured release and retain observed evidence"
+      },
+      "commits": [
+        "1dc07f7"
+      ],
+      "started_at": "2026-11-30T00:37:08.617Z",
+      "finished_at": "2026-11-30T00:37:08.617Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior focused-suite evidence; not rerun for this isolated lifecycle-test change."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Give release worker and supervisor scoped pipeline diagnostics and bounded repair instructions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved prior repair status; unchanged in this CI repair.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair pipeline failures without bypassing approval or tests"
+      },
+      "commits": [
+        "c44c4f2"
+      ],
+      "started_at": "2026-11-30T00:37:08.617Z",
+      "finished_at": "2026-11-30T00:41:49.486Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior repair status; unchanged in this CI repair."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Wire supervised repair through PR approval and rebuilt-revision retesting before deployment",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved prior repair status; unchanged in this CI repair.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair pipeline failures without bypassing approval or tests"
+      },
+      "commits": [
+        "34c0aed",
+        "2c6cc31",
+        "52b225d",
+        "100a5fc",
+        "d2df74a",
+        "c8f1a2b",
+        "f062b96",
+        "064acc2",
+        "a7ddb4b",
+        "5f64686",
+        "69d55cd",
+        "8526a43",
+        "547208b",
+        "f770727",
+        "97df4ce"
+      ],
+      "started_at": "2026-11-30T00:41:49.486Z",
+      "finished_at": "2026-11-30T01:33:47.708Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior repair status; unchanged in this CI repair."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run fixture-based supervised failure, log inspection and repair entry-point tests",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Preserved prior focused-suite evidence.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair pipeline failures without bypassing approval or tests"
+      },
+      "started_at": "2026-11-30T00:41:49.486Z",
+      "finished_at": "2026-11-30T00:41:49.486Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior focused-suite evidence."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Test rejection of premature deployment and bypassed critical suites or approval",
+      "status": "done",
+      "covers": [
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved prior focused-suite evidence.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair pipeline failures without bypassing approval or tests"
+      },
+      "started_at": "2026-11-30T00:47:07.061Z",
+      "finished_at": "2026-11-30T01:33:47.708Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior focused-suite evidence."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Bound repair attempts and reconcile uncertain provider responses before retry",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved prior repair status; unchanged in this CI repair.",
+      "planStep": {
+        "id": "recover",
+        "title": "Stop or recover safely when release work cannot proceed"
+      },
+      "commits": [
+        "55a9c14"
+      ],
+      "started_at": "2026-11-30T01:33:47.708Z",
+      "finished_at": "2026-11-30T01:37:59.293Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior repair status; unchanged in this CI repair."
+    },
+    {
+      "id": "AC-06-c-wire",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Enforce target exclusion, cancellation and revoked access across Task effects and publication retries",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved prior repair status; unchanged in this CI repair.",
+      "planStep": {
+        "id": "recover",
+        "title": "Stop or recover safely when release work cannot proceed"
+      },
+      "commits": [
+        "1847c28",
+        "8fe1edc",
+        "19e0811",
+        "212077e",
+        "076d72e",
+        "d9a1158",
+        "1a2d451",
+        "8af6918",
+        "8c54b85",
+        "90be6ed",
+        "257edd9"
+      ],
+      "started_at": "2026-11-30T01:37:59.293Z",
+      "finished_at": "2026-11-30T01:55:05.821Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior repair status; unchanged in this CI repair."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run fixture-based resume tests for unknown dispatch and safe publication retry",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved prior focused-suite evidence.",
+      "planStep": {
+        "id": "recover",
+        "title": "Stop or recover safely when release work cannot proceed"
+      },
+      "commits": [
+        "1847c28",
+        "9bdfbf2",
+        "212077e",
+        "076d72e",
+        "d9a1158",
+        "1a2d451",
+        "8af6918",
+        "8c54b85",
+        "90be6ed",
+        "257edd9"
+      ],
+      "started_at": "2026-11-30T01:55:05.821Z",
+      "finished_at": "2026-11-30T01:55:05.821Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior focused-suite evidence."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Test denial on exhausted attempts, missing authority, cancellation and occupied target",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved prior focused-suite evidence.",
+      "planStep": {
+        "id": "recover",
+        "title": "Stop or recover safely when release work cannot proceed"
+      },
+      "commits": [
+        "1847c28",
+        "212077e",
+        "076d72e",
+        "d9a1158",
+        "1a2d451",
+        "8af6918",
+        "8c54b85",
+        "90be6ed",
+        "257edd9"
+      ],
+      "started_at": "2026-11-30T01:55:05.821Z",
+      "finished_at": "2026-11-30T01:55:05.821Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior focused-suite evidence."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Test frozen release selection against Product revision and immutable Task grant",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status.",
+      "planStep": {
+        "id": "release",
+        "title": "Run the configured release and retain observed evidence"
+      },
+      "started_at": "2026-11-29T23:22:15.694Z",
+      "finished_at": "2026-11-29T23:22:15.694Z",
+      "run_id": "orch:da285188-5c58-5840-a6e8-caee1f4f499a",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status."
+    },
+    {
+      "id": "AC-06-t3",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Test journaled repair attempt limits and provider-run reconciliation with fixture-based Gateway tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Preserved prior focused-suite evidence.",
+      "planStep": {
+        "id": "recover",
+        "title": "Stop or recover safely when release work cannot proceed"
+      },
+      "started_at": "2026-11-30T01:37:59.293Z",
+      "finished_at": "2026-11-30T01:37:59.293Z",
+      "run_id": "orch:e5591db1-6336-5087-968b-17d732586677",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior focused-suite evidence."
+    },
+    {
+      "id": "CI-reader-lifecycle",
+      "kind": "test",
+      "criterion": "Required Gateway CI: Test shard 7",
+      "title": "Make the streaming cleanup test deterministic without weakening deadline or nonblocking assertions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/pool/test_simple_pool_lifecycle.py"
+      ],
+      "note": "Added for the assigned required-check failure. Scheduling-delay reproduction passes after repair; blocking-cleanup negative control still fails. Full shard 7 passes locally with 2,390 passed and 3 skipped.",
+      "planStep": {
+        "id": "ci-reader-lifecycle",
+        "title": "Verify streaming cleanup reliably under CI scheduling"
+      },
+      "started_at": "2026-11-30T04:17:43.881Z",
+      "finished_at": "2026-11-30T04:17:43.881Z",
+      "run_id": "9492fa8a-7abf-5b3a-b532-3c89fefa94fe",
+      "attempt": 1,
+      "checkpoint_note": "Added for the assigned required-check failure. Scheduling-delay reproduction passes after repair; blocking-cleanup negative control still fails. Full shard 7 passes locally with 2,390 passed and 3 skipped."
+    }
+  ]
+}

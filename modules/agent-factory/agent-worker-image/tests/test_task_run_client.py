@@ -17,6 +17,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib import task_run_client as client
 
 
+def test_release_completion_requires_gateway_receipt_not_an_open_workspace_pr(transport):
+    run = client.TaskRunClient()
+    run._provider_operation = Mock(return_value={"status": "verified", "completion_kind": "release"})
+    assert run.repository_completion({"schema_version": "1.0"})["status"] == "verified"
+    run._provider_operation.return_value = {"status": "unverified"}
+    assert run.repository_completion({"schema_version": "1.0"})["status"] == "unverified"
+    run._provider_operation.return_value = {"status": "verified"}
+    with pytest.raises(client.TaskRunClientError, match="workspace unavailable"):
+        run.repository_completion({"schema_version": "1.0"})
+
+
 def token(claims: dict) -> str:
     encoded = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
     return f"header.{encoded}.signature"
@@ -145,6 +156,51 @@ def test_supervisor_transport_does_not_admit_arbitrary_actions(transport):
     with pytest.raises(client.TaskRunClientError, match="unsupported task operation"):
         run._post("supervisor-operation/../../admin", {}, run_bound=False)
     assert calls == []
+
+
+def test_release_inspection_is_host_routed_with_no_child_selected_pipeline(monkeypatch):
+    from types import SimpleNamespace
+
+    sent = []
+
+    def post(action, body, *, run_bound):
+        sent.append((action, body, run_bound))
+        return {"task_id": "task-test", "result": {"workflow_path": ".github/workflows/release.yml"}}
+
+    monkeypatch.setattr("lib.task_tool_artifacts.publish_tool_result", lambda *args, **kwargs: {"artifact_id": "fixture"})
+    bridge = SimpleNamespace(_post=post)
+    body = {"schema_version": "1.0", "attempt": {"run": {"task_id": "task-test"}},
+            "operation_id": "inspect-one", "operation": "inspect", "payload": {}}
+    result = client.TaskRunClient.tool(bridge, "release.inspect", body)
+    assert sent == [("release-inspect", body, True)]
+    assert result["operation_status"] == "confirmed"
+    assert result["artifact"] == {"artifact_id": "fixture"}
+    with pytest.raises(client.TaskRunClientError, match="arguments differ"):
+        client.TaskRunClient.tool(bridge, "release.inspect", body | {"payload": {"workflow_id": "other.yml"}})
+    assert len(sent) == 1
+
+
+def test_release_dispatch_routes_only_empty_frozen_arguments_and_retains_uncertainty(monkeypatch):
+    from types import SimpleNamespace
+
+    sent = []
+
+    def post(action, body, *, run_bound):
+        sent.append((action, body, run_bound))
+        return {"operation_status": "unknown", "result": {"source_revision": "a" * 40}}
+
+    monkeypatch.setattr("lib.task_tool_artifacts.publish_tool_result", lambda *args, **kwargs: {"artifact_id": "fixture"})
+    bridge = SimpleNamespace(_post=post)
+    body = {"schema_version": "1.0", "attempt": {"run": {"task_id": "task-test"}},
+            "operation_id": "dispatch-one", "operation": "dispatch", "payload": {}}
+    result = client.TaskRunClient.tool(bridge, "release.dispatch", body)
+    assert sent == [("release-dispatch", body, True)]
+    assert result["operation_status"] == "confirmed"
+    assert result["result"]["operation_status"] == "unknown"
+    assert result["artifact"] == {"artifact_id": "fixture"}
+    with pytest.raises(client.TaskRunClientError, match="arguments differ"):
+        client.TaskRunClient.tool(bridge, "release.dispatch", body | {"payload": {"workflow_id": "other.yml"}})
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize("detail,busy", [

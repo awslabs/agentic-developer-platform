@@ -116,7 +116,9 @@ class TaskCommands:
                 raise _TransactionConflict() from None
             raise errors.prerequisite_unavailable("Task transaction could not be confirmed.") from None
 
-    def admit(self, *, task_id: str, command_id: str, kind: str, payload: dict, principal: str, tenant: str, expires_at: datetime) -> dict:
+    def admit(
+        self, *, task_id: str, command_id: str, kind: str, payload: dict, principal: str, tenant: str, expires_at: datetime, supervisor_binding=None
+    ) -> dict:
         validate_uuid(command_id, "command_id")
         if kind not in {"input", "cancel"}:
             raise errors.invalid_request("Unknown command kind.")
@@ -131,15 +133,30 @@ class TaskCommands:
             return receipt(prior)
         if snapshot["state"] in TERMINAL or snapshot["state"] == "cancel_requested":
             raise errors.state_conflict("Task no longer accepts commands.")
+        if supervisor_binding is not None and (kind != "input" or snapshot.get("persona") != "agent-task-gpt-developer"):
+            raise errors.state_conflict("Supervisor guidance requires an opted-in release developer Task.")
         if kind == "input" and snapshot.get("persona") in {"agent-task-claude-developer", "agent-task-codex-developer"}:
             raise errors.state_conflict("This coding runtime does not support follow-up input or steering. Cancellation remains available.")
         if kind == "input" and snapshot.get("persona") == "agent-task-gpt-developer":
-            # Completion binds the original criteria to trusted repository
-            # checks. There is no admitted renewal route for amendments yet.
-            raise errors.state_conflict(
-                "This coding runtime does not support follow-up input: amended developer requirements need renewed acceptance checks. "
-                "Cancellation remains available; submit revised requirements in a new Task."
-            )
+            from src.tasks.store import _protected_grant_digest
+
+            grant = self.repo._get_authority("TENANT#" + tenant, f"TASK_RUN#{snapshot['invocation_id']}#GEN#{int(snapshot['generation']):010d}")
+            if (
+                kind != "input"
+                or not isinstance(supervisor_binding, dict)
+                or set(supervisor_binding) != {"flow_id", "node_id", "attempt", "setting_revision", "plan_version", "check_id"}
+                or snapshot.get("input_payload", {}).get("inputs", {}).get("release_supervision")
+                != {key: supervisor_binding[key] for key in ("flow_id", "node_id")}
+                or not grant
+                or _protected_grant_digest(grant) != snapshot.get("grant_digest")
+                or grant.get("input", {}).get("release_supervision") != {key: value for key, value in supervisor_binding.items() if key != "check_id"}
+                or not isinstance(grant.get("input", {}).get("release_settings"), dict)
+                or payload.get("reply_to") is not None
+            ):
+                raise errors.state_conflict(
+                    "This coding runtime does not support follow-up input: amended developer requirements need renewed acceptance checks. "
+                    "Cancellation remains available; submit revised requirements in a new Task."
+                )
         now = self.repo._clock()
         if expires_at.tzinfo is None or expires_at <= now:
             raise errors.disallowed_scope("Command authority is expired.")
@@ -164,7 +181,8 @@ class TaskCommands:
             "kind": kind,
             "payload": payload,
             "command_digest": digest,
-            "author": principal,
+            "author": "system:flow-supervisor:" + supervisor_binding["check_id"] if supervisor_binding else principal,
+            **({"supervisor_binding": supervisor_binding} if supervisor_binding else {}),
             "authority_expires_at": _iso(expires_at),
             "command_sequence": int(snapshot.get("command_sequence", 0)) + 1,
             "status": "accepted",
@@ -361,6 +379,14 @@ class TaskCommands:
         if outcome == "completed" and pending:
             raise errors.state_conflict("Pending input must be consumed before completion.")
         if outcome == "completed":
+            release_document = None
+            if "release" in snapshot.get("input_payload", {}).get("inputs", {}):
+                from src.agentauth.task_release_completion import require_release_completion
+
+                try:
+                    release_document = require_release_completion(self.repo, identity, snapshot)
+                except TaskStoreError:
+                    raise errors.state_conflict("Release provider verification is unavailable.") from None
             from src.tasks.board import require_board_completion
 
             try:
@@ -368,7 +394,6 @@ class TaskCommands:
             except ValueError:
                 raise errors.state_conflict("Task board contains unfinished work.") from None
             from src.agentauth.task_completion_service import require_completion_receipt
-            from src.tasks.store import TaskStoreError
 
             try:
                 require_completion_receipt(self.repo, identity, snapshot)
@@ -409,6 +434,25 @@ class TaskCommands:
             if tools.get("LastEvaluatedKey") or len(tool_rows) > 128 or any(row.get("operation_status") != "confirmed" for row in tool_rows):
                 raise errors.state_conflict("Tool operations are not all confirmed.")
         result = body["result"]
+        terminal_error = body["error"]
+        if outcome != "completed" and "release" in snapshot.get("input_payload", {}).get("inputs", {}):
+            from src.agentauth.task_release_dispatch import interrupted_release_work
+
+            interrupted = interrupted_release_work(self.repo, identity, snapshot)
+            if interrupted is not None:
+                provider_outcome, detail = interrupted
+                terminal_error = {
+                    **terminal_error,
+                    "provider_outcome": provider_outcome,
+                    "message": (terminal_error.get("message", "")[: 999 - len(detail)] + " " + detail).strip(),
+                }
+        if outcome == "completed" and release_document is not None:
+            report = result["report"].copy()
+            documents = list(report.get("documents", []))
+            if len(documents) >= 4 or any(document["name"] == release_document["name"] for document in documents):
+                raise errors.state_conflict("Release evidence publication has no available document slot.")
+            report["documents"] = [*documents, release_document]
+            result = {**result, "report": report}
         refs = body["committed_result_refs"]
         if outcome == "completed" and set(refs) != set(result.get("artifact_ids", [])):
             raise errors.state_conflict("Result artifacts differ from committed references.")
@@ -445,7 +489,7 @@ class TaskCommands:
             "outcome": outcome,
             "result": result,
             "committed_result_refs": list(refs),
-            "error": body["error"],
+            "error": terminal_error,
             "child_exit": body["child_exit"],
             "finalize_digest": final_digest,
             "terminal_event_id": f"{identity.task_id}:{sequence}",
@@ -625,7 +669,6 @@ class TaskCommands:
         transaction.append(self._put(event))
         if outcome == "completed":
             from src.agentauth.task_completion_service import completion_finalization_fence
-            from src.tasks.store import TaskStoreError
 
             try:
                 completion_fence = completion_finalization_fence(self.repo, identity, snapshot, final_digest, now=self.repo._clock())

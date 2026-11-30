@@ -46,6 +46,24 @@ test('parallel SDK inspections are serialized through the single-operation host'
   assert.deepEqual(observed, ['flow', 'node']);
 });
 
+test('opted-in release Task inspection and advisory steering use the existing host tool', async () => {
+  const bridge = new HostBridge(start(), () => {});
+  const calls = [];
+  bridge.tool = async (name, payload) => {
+    calls.push([name, payload]);
+    return { operation_status: 'confirmed', result: { status: name.endsWith('inspect') ? 'observed' : 'queued' } };
+  };
+  const tools = supervisorTools(bridge);
+  const release_task_id = 'tsk_' + randomUUID();
+  await tools.find(entry => entry.name === 'inspect').execute({ kind: 'release_tasks', node_id: node });
+  await tools.find(entry => entry.name === 'inspect').execute({ kind: 'release_task', node_id: node, release_task_id });
+  await tools.find(entry => entry.name === 'steer').execute({ node_id: node, release_task_id, run_id: randomUUID(), expected_attempt: 1,
+    reason: 'Failed test', instruction: 'Repair the test and rerun critical suites', context: 'Provider log' });
+  assert.deepEqual(calls.map(([name]) => name), ['flow_supervisor.inspect', 'flow_supervisor.inspect', 'flow_supervisor.steer']);
+  assert.equal(calls[2][1].release_task_id, release_task_id);
+  await assert.rejects(tools.find(entry => entry.name === 'steer').execute({ ...calls[2][1], deploy_anyway: true }), /unrecognized/i);
+});
+
 for (const name of ['steer', 'recover']) {
   test(`${name} retries a known rollback only after fresh successful inspection`, async () => {
     const bridge = new HostBridge(start(), () => {});

@@ -68,6 +68,70 @@ def test_task_store_rejects_missing_or_foreign_project_scope(store):
         store.accept(replace(request, immutable_input={**request.immutable_input, "work_scope": foreign}))
 
 
+@pytest.mark.parametrize("plan_version", [0, 3])
+def test_release_settings_are_protected_in_task_grant(client, store, plan_version):
+    from dataclasses import replace
+
+    from src.products.configuration import ProjectConfiguration
+    from src.products.delivery_profile import DeliveryPipeline
+    from tests.agentauth.test_task_release_settings import PIPELINE, RESOURCE_ID, settings
+    from tests.agentauth.test_task_repository_policy import BINDING
+
+    release_settings = settings()
+    for key in ("environment", "pipeline"):
+        release_settings[key]["tenant_id"] = "tenant-a"
+        release_settings[key]["project_id"] = "base"
+    for key in ("components", "sources", "critical_suites"):
+        for reference in release_settings[key]:
+            reference["tenant_id"] = "tenant-a"
+            reference["project_id"] = "base"
+    source_revision = release_settings["sources"][0]["record_revision"]
+    binding = {**BINDING, "repository_id": "123", "source_revision": source_revision, "path_prefixes": ["src"]}
+    supervision = {"flow_id": "f" * 36, "node_id": "n" * 36}
+    payload = {
+        "instructions": "release",
+        "product_id": "product",
+        "inputs": {"release": {"configuration_revision": 3}, "release_supervision": supervision},
+    }
+    client.put_item(
+        TableName=AUTHORITY_TABLE,
+        Item={
+            "pk": {"S": "TENANT#tenant-a"},
+            "sk": {"S": "TASK_POLICY#human:owner"},
+            "status": {"S": "active"},
+            "version": {"N": "1"},
+            "personas": {"SS": ["agent-task-investigator"]},
+        },
+    )
+    request = _request(canonical_principal="human:owner", request_payload=payload, repository_binding={"alias": "app", "binding": binding})
+    immutable = {
+        **request.immutable_input,
+        "work_scope": {"tenant_id": "tenant-a", "product_id": "product", "project_id": "base", "relationship_revision": 1},
+        "release_settings": {
+            "configuration_revision": 3,
+            "configuration": ProjectConfiguration.model_validate({"release_agent": release_settings}).release_agent.model_dump(),
+            "pipeline": DeliveryPipeline.model_validate(PIPELINE).model_dump(mode="json"),
+            "repository_resource_id": RESOURCE_ID,
+        },
+        "release_supervision": {**supervision, "attempt": 1, "setting_revision": 2, "plan_version": plan_version},
+    }
+    with pytest.raises(TaskStoreError, match="release settings are missing"):
+        store.accept(replace(request, immutable_input={key: value for key, value in immutable.items() if key != "release_settings"}))
+    with pytest.raises(TaskStoreError, match="release supervision disagrees"):
+        store.accept(replace(request, immutable_input={key: value for key, value in immutable.items() if key != "release_supervision"}))
+    with pytest.raises(TaskStoreError, match="release supervision disagrees"):
+        store.accept(replace(request, immutable_input=immutable | {"release_supervision": immutable["release_supervision"] | {"node_id": "x" * 36}}))
+    assert not store.accept(replace(request, immutable_input=immutable)).replayed
+    grant = store._get_authority("TENANT#tenant-a", request.grant_reference)
+    assert grant["input"]["release_settings"]["configuration"]["sources"][0]["record_revision"] == source_revision
+    assert grant["input"]["release_supervision"] == immutable["release_supervision"]
+    from src.tasks.store import _protected_grant_digest
+
+    assert _protected_grant_digest(grant) == store.read_task(request.task_id)["grant_digest"]
+    grant["input"]["release_supervision"]["attempt"] = 2
+    assert _protected_grant_digest(grant) != store.read_task(request.task_id)["grant_digest"]
+
+
 @pytest.mark.asyncio
 async def test_real_admission_reserves_once_and_failed_loser_cannot_release(client, store):
     from types import SimpleNamespace

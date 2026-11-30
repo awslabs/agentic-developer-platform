@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
+import { readFile } from "node:fs/promises";
+import { planVerifiedRun, HARNESS_CONTRACT_REVISION } from "./admission.js";
+import type { Capability, snapshotPersona } from "./persona.js";
 import { startToolServer, ToolOutcomeError, type ToolHost, type ToolServerPolicy } from "./tool-server.js";
 
 const tools = [{ name: "read_change", description: "Read the admitted change.", capability: "repository.read" as const,
@@ -15,6 +18,35 @@ async function post(server: Awaited<ReturnType<typeof startToolServer>>, value: 
   return { status: result.status, text: await result.text() };
 }
 const host: ToolHost = { async assertCurrent() {}, async execute() { return { status: "confirmed", content: "admitted change" }; } };
+
+test("packaged developer admits both release tools only through every capability layer", async () => {
+  const catalogue = JSON.parse(await readFile(new URL('../../../gateway/src/agentauth/codex-task-catalogue.json', import.meta.url), 'utf8'));
+  const snapshot: ReturnType<typeof snapshotPersona> = catalogue.snapshots.find((entry: ReturnType<typeof snapshotPersona>) => JSON.parse(entry.definition).key === 'gpt-developer');
+  const definition = JSON.parse(snapshot.definition);
+  const capabilities: Capability[] = [...definition.requiredCapabilities, ...definition.optionalCapabilities];
+  const releaseTools = catalogue.tools.filter((tool: { permission: string }) => tool.permission.startsWith('release.'));
+  assert.equal(releaseTools.length, 2);
+  for (const revoked of [false, true]) {
+    const admitted = planVerifiedRun(snapshot, {
+      personaKey: definition.key, personaDigest: snapshot.digest, compatibilityClass: 'codex-sdk',
+      harnessRevision: HARNESS_CONTRACT_REVISION, canonicalModel: 'registered-model-id', allowedEfforts: [definition.effort],
+      limits: definition.limits, deadlineMs: Date.now() + 60000,
+      capabilityLayers: { tenant: capabilities, principal: capabilities, run: capabilities, surface: capabilities,
+        runtime: revoked ? capabilities.filter(value => !value.startsWith('actions.')) : capabilities },
+    }, { kind: 'task-api', taskId: 'release-task', generation: 1 },
+    { provider: 'github', repositoryId: '123', sourceRevision: 'a'.repeat(40) }, capabilities, Date.now());
+    const tools = releaseTools.map((tool: { definition: { name: string; description: string }; capability: Capability }) => ({
+      name: tool.definition.name, description: tool.definition.description, capability: tool.capability, input: z.object({}), readOnly: tool.capability === 'actions.read',
+    }));
+    const startup = startToolServer(tools, host, { ...policy(), capabilities: admitted.capabilities });
+    if (revoked) await assert.rejects(startup, /not admitted/);
+    else {
+      const server = await startup;
+      try { for (const [index, tool] of tools.entries()) assert.equal((await post(server, body(index + 1, {}, tool.name))).status, 200); }
+      finally { await server.close(); }
+    }
+  }
+});
 
 test("host catalogue requires capabilities and rejects duplicate definitions", async () => {
   await assert.rejects(startToolServer(tools, host, { ...policy(), capabilities: [] }), /not admitted/);
