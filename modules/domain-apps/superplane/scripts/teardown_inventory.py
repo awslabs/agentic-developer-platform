@@ -15,7 +15,7 @@ DEPENDENCY_PHASES = frozenset(("superplane", "webhook_ingress", "gateway", "plat
 
 
 def discover(*, call, account, bucket, environment, directory):
-    prefix = f"{environment}/modules/superplane-"
+    prefix = f"{environment}/modules/superplane"
     listing = call(
         "s3api",
         "list-objects-v2",
@@ -34,7 +34,8 @@ def discover(*, call, account, bucket, environment, directory):
         key = item["Key"]
         # Check the response as well as the request; never follow an unexpected
         # object into another environment or treat a backup as current state.
-        if not key.startswith(prefix) or not key.endswith(".tfstate"):
+        if (not key.startswith((prefix + "-", prefix + "/"))
+                or key == prefix + "/terraform.tfstate" or not key.endswith(".tfstate")):
             continue
         path = directory / (hashlib.sha256(key.encode()).hexdigest() + ".tfstate")
         result = call(

@@ -207,6 +207,7 @@ class Run:
         self.directory.chmod(0o700)
         self.states = {}
         self.superplane_auxiliary_states = {}
+        self.independent_states = {}
         self.prepared = {}
         self.lambda_cleaned = set()
         self.sequence = time.time_ns()
@@ -239,6 +240,28 @@ class Run:
         except (ValueError, KeyError, TypeError) as error:
             raise TeardownError(str(error)) from error
         write_json(self.directory / 'superplane-auxiliary-inventory.json', self.superplane_auxiliary_states)
+        self.load_independent_states()
+
+    def load_independent_states(self):
+        # The Smart Endpoint has its own Terraform owner and namespaced runtime.
+        # Do not remove its gateway database or EKS before its owner retires it.
+        key = f'{self.environment}/modules/smart-gateway-endpoint/terraform.tfstate'
+        target = self.directory / 'smart-gateway-endpoint-discovered.tfstate'
+        result = aws('s3api', 'get-object', '--bucket', self.bucket, '--key', key,
+                     '--expected-bucket-owner', self.account, str(target), absent=('NoSuchKey',))
+        self.independent_states = {}
+        if result is not None:
+            target.chmod(0o600)
+            state = json.loads(target.read_text())
+            if not isinstance(state, dict) or not isinstance(state.get('resources'), list):
+                raise TeardownError('Invalid independent module state: ' + key)
+            count = len(list(instances(state)))
+            if count:
+                self.independent_states[key] = {
+                    'lineage': state.get('lineage'), 'resource_count': count,
+                    'state_file': str(target), 'dependency_phases': ['gateway', 'platform'],
+                }
+        write_json(self.directory / 'independent-module-inventory.json', self.independent_states)
 
     @staticmethod
     def superplane_inventory():
@@ -277,6 +300,14 @@ class Run:
                     raise TeardownError('Backend still contains tracked resources in ' + item['Key'])
 
     def check_selection(self, phases):
+        independent = [key for key, item in self.independent_states.items()
+                       if set(item['dependency_phases']).intersection(phases)]
+        if independent:
+            raise TeardownError('Independent module resources require the selected core phases. '
+                                'Retire their runtime and use their original Terraform owners before core teardown; '
+                                'do not discard state. Private inventory: '
+                                + str(self.directory / 'independent-module-inventory.json') + '. State keys: '
+                                + ', '.join(sorted(independent)))
         blockers = self.superplane_inventory().blockers(self.superplane_auxiliary_states, phases)
         if blockers:
             raise TeardownError(
