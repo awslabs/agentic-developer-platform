@@ -269,7 +269,7 @@ terraform_update_apply() { echo "terraform $1"; }
     def finalize(self, audit_fail=False, ci_mode=False, deferred=False, engine_fail=False,
                  worker_migration=False, admission_fail=False, profile_fail=False,
                  gitlab_mode="off", gitlab_fail=False, worker_installation=False,
-                 automation_fail="", gitlab_resume=False, missing_preparation=False):
+                 automation_fail="", gitlab_resume=False, missing_preparation=False, model_proof_fail=False):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
         start = source.index("if deploy_phase_begin finalize; then")
         block = source[start:source.index("# Summary\n", start)]
@@ -287,6 +287,7 @@ python3() {
   if [[ "$1" = */sync-gateway-engine.py ]] && [ "$ENGINE_FAIL" = true ]; then return 1; fi
   if [[ "$1" = */activate-product-profile.py ]] && [ "$PROFILE_FAIL" = true ]; then return 1; fi
   if [[ "$1" = */deploy-gitlab.py ]] && [ "$GITLAB_FAIL" = true ]; then return 1; fi
+  if [[ "$1" = */task_model_readiness.py ]] && [ "$MODEL_PROOF_FAIL" = true ]; then return 1; fi
   if [[ "$1" = */deploy-gitlab-automation.py ]]; then
     if [[ " $* " = *" --activate-runtime "* ]]; then
       [ "$AUTOMATION_FAIL" != activate ] || return 1
@@ -337,6 +338,7 @@ curl() { echo '{"status":"healthy"}'; }
                        ENGINE_FAIL=str(engine_fail).lower(), PROFILE_FAIL=str(profile_fail).lower(),
                        GITLAB_MODE=gitlab_mode, GITLAB_CONFIG="", GITLAB_FAIL=str(gitlab_fail).lower(),
                        GITLAB_RESUME=str(gitlab_resume).lower(), AUTOMATION_FAIL=automation_fail,
+                       MODEL_PROOF_FAIL=str(model_proof_fail).lower(),
                        ADP_GITLAB_AUTOMATION_DIR="", ADP_WORKER_INSTALLATION_DIR=tmp if worker_installation else "",
                        WORKER_MIGRATION=str(worker_migration).lower(), ADMISSION_FAIL=str(admission_fail).lower(),
                        ENVIRONMENT="test", AWS_REGION="us-east-1", CALLS=str(calls), AUDIT_FAIL=str(audit_fail).lower(),
@@ -353,9 +355,31 @@ curl() { echo '{"status":"healthy"}'; }
         activation = next(i for i, line in enumerate(calls) if '--activate-runtime' in line)
         self.assertLess(preparation, admission)
         self.assertIn('deploy-webhook-ingress.sh', calls[admission + 1])
-        self.assertEqual(calls[complete + 1], 'terraform gateway-final check=false')
-        self.assertEqual(activation, complete + 2)
+        task_verify = next(i for i, line in enumerate(calls) if 'internal_tasks.py verify ' in line)
+        model_proof = next(i for i, line in enumerate(calls) if 'task_model_readiness.py ' in line)
+        task_admission = next(i for i, line in enumerate(calls) if 'internal_tasks.py admit ' in line)
+        task_complete = [i for i, line in enumerate(calls) if 'internal_tasks.py complete ' in line]
+        engine_release = calls.index('terraform gateway-final check=false', complete)
+        self.assertLess(complete, task_verify)
+        self.assertLess(task_verify, model_proof)
+        self.assertLess(model_proof, task_admission)
+        self.assertIn('deploy-webhook-ingress.sh', calls[task_admission + 1])
+        self.assertEqual(len(task_complete), 2)
+        self.assertLess(task_admission, task_complete[0])
+        self.assertLess(task_complete[0], engine_release)
+        self.assertLess(engine_release, task_complete[1])
+        self.assertLess(task_complete[1], activation)
         self.assertIn('upgrade-state.py verify', calls[activation + 1])
+
+    def test_failed_supervisor_model_proof_keeps_task_and_gitlab_admission_closed(self):
+        result, calls = self.finalize(gitlab_mode="on", worker_installation=True, model_proof_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        complete = calls.index('installation complete')
+        self.assertIn('task_model_readiness.py ', calls[-1])
+        self.assertTrue(any('internal_tasks.py verify ' in line for line in calls[complete:]))
+        self.assertFalse(any('internal_tasks.py admit ' in line or 'internal_tasks.py complete ' in line for line in calls))
+        self.assertNotIn('terraform gateway-final check=false', calls[complete:])
+        self.assertFalse(any('--activate-runtime' in line or 'upgrade-state.py verify' in line for line in calls))
 
     def test_gitlab_agent_failures_stop_before_reporting_success(self):
         for failure in ('prepare', 'activate'):
