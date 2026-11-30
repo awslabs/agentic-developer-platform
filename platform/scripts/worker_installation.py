@@ -13,9 +13,13 @@ import re
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import worker_marker
+import internal_tasks
+import internal_task_close
+import agent_control_inputs
 
 SPEC = importlib.util.spec_from_file_location('worker_upgrade', Path(__file__).with_name('upgrade-workers.py'))
 workers = importlib.util.module_from_spec(SPEC)
@@ -210,7 +214,51 @@ def apply_gateway_recovery(directory, record, recovery):
         record['gateway_authority_recovery'] = recovery
 
 
-def prepare(directory, account, region, environment, fresh=False):
+def close_task_intake(directory, record, webhook, gateway):
+    owner = SimpleNamespace(ROOT=ROOT, identity=identity, snapshot=snapshot, workers=workers,
+                            kube=kube, save=save, overlay=overlay)
+    task = record['human_tasks']
+    prior = internal_tasks.settings(webhook)
+    # Legacy scheduled producers could persist accepted Tasks independently of
+    # the old worker flags. A default-on upgrade of an existing request owner
+    # must inspect durable work rather than infer absence from those flags.
+    existing_requests = any(resource.get('mode') == 'managed' and not resource.get('module')
+        and resource.get('type') == 'aws_dynamodb_table' and resource.get('name') == 'webhook_events'
+        and resource.get('instances') for resource in webhook.get('resources', []))
+    task['drain_required'] = (task.get('drain_required', False)
+        or prior.get('task_api_worker_enabled', False) or prior.get(internal_tasks.READY, False)
+        or (task.get('selected') and existing_requests)
+        or task.get('phase') in ('admitting', 'ready', 'failed_admission_uncertain', 'draining'))
+    task['close_in_progress'] = True
+    if task['drain_required']:
+        task['drain'] = {'status': 'pending'}
+    save(directory, record)
+    internal_task_close.close(owner, directory, record, webhook, gateway)
+    task['close_in_progress'] = False
+    record.pop('failure_disposition', None)
+    save(directory, record)
+
+
+def drain_after_task_close(directory, record):
+    task = record.get('human_tasks', {})
+    draining = task.get('selected') or task.get('drain_required')
+    if draining:
+        # A previous attempt can have set pause_started already. Keep consumers
+        # available if an accepted queue has not drained after intake closed.
+        prior = task.get('phase_before_drain', task['phase'])
+        task.update(phase='draining', phase_before_drain=prior)
+        save(directory, record)
+    if task.get('drain_required'):
+        sync_engine(record, '--quiesce')
+        owner = SimpleNamespace(identity=identity, snapshot=snapshot, aws=aws, workers=workers, save=save)
+        internal_tasks.drain(owner, directory, record)
+    pause_and_drain(directory, record)
+    if draining:
+        task['phase'] = task.pop('phase_before_drain')
+        save(directory, record)
+
+
+def prepare(directory, account, region, environment, fresh=False, task_selection_file=None, gateway_selection_file=None):
     directory = Path(directory)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     binding = {'schema': 1, 'mode': 'automatic-installation', 'account': account, 'region': region,
@@ -224,8 +272,10 @@ def prepare(directory, account, region, environment, fresh=False):
         if record.get('scaledjob_uid'):
             # A same-source resume may have applied webhook configuration after
             # its old preflight snapshot. Read its original backend again.
-            recovery = gateway_recovery(snapshot(directory, record), workers.scaledjob(), record)
-            pause_and_drain(directory, record)
+            current = snapshot(directory, record)
+            recovery = gateway_recovery(current, workers.scaledjob(), record)
+            close_task_intake(directory, record, current, snapshot(directory, record, 'gateway'))
+            drain_after_task_close(directory, record)
             apply_gateway_recovery(directory, record, recovery)
         overlay(directory, 'webhook-ingress', {'agent_worker_admission_paused': True,
                                                'agent_legacy_upgrade_role_arn': ''})
@@ -237,6 +287,7 @@ def prepare(directory, account, region, environment, fresh=False):
     record = dict(binding, phase='preparing', fresh=fresh, initial_mode='fresh' if fresh else None)
     identity(record)
     recovery = None
+    original, gateway = {}, {}
     if not fresh:
         original = json.loads((directory / 'webhook-ingress-preflight.tfstate').read_text())
         live = workers.scaledjob()
@@ -246,9 +297,23 @@ def prepare(directory, account, region, environment, fresh=False):
                           'agent_task_source_isolation_confirmed', False))
         require(type(record['customer_source_enabled']) is bool, 'Invalid retained customer-source selection')
         recovery = gateway_recovery(original, live, record)
+        gateway_path = directory / 'gateway-before.tfstate'
+        gateway = json.loads(gateway_path.read_text()) if gateway_path.exists() else snapshot(directory, record, 'gateway')
+    # Full installation includes live controls, independently of explanations.
+    # A retained disable or deliberate maintenance pause remains authoritative.
+    selected_control = agent_control_inputs.choose(
+        internal_tasks.settings(original).get(agent_control_inputs.WORKER),
+        internal_tasks.explicit_selection(task_selection_file, agent_control_inputs.WORKER),
+        maintenance=record['initial_mode'] == 'maintenance')
+    overlay(directory, 'webhook-ingress', {agent_control_inputs.WORKER: selected_control})
+    record['agent_control_enabled'] = selected_control
+    internal_tasks.select(overlay, directory, record, original, gateway,
+                          internal_tasks.explicit_selection(task_selection_file),
+                          internal_tasks.explicit_selection(gateway_selection_file, 'persona_model_probe_destination_enabled'))
     save(directory, record)
+    close_task_intake(directory, record, original, gateway)
     if not fresh:
-        pause_and_drain(directory, record)
+        drain_after_task_close(directory, record)
         apply_gateway_recovery(directory, record, recovery)
     overlay(directory, 'webhook-ingress', {'agent_worker_admission_paused': True, 'agent_legacy_upgrade_role_arn': ''})
     # This is the canonical owner of old EKS access. Any actual owned grant is
@@ -472,6 +537,17 @@ def fail_closed(directory):
     if not record.get('pause_started'):
         return
     identity(record)
+    task = record.get('human_tasks', {})
+    if (task.get('phase') in ('admitting', 'ready', 'failed_admission_uncertain', 'draining')
+            or task.get('close_in_progress') or (task.get('drain_required') and task.get('drain', {}).get('status') != 'drained')):
+        # An admission apply can succeed before its readback fails. Do not
+        # strand accepted Tasks by removing their already-verified consumers.
+        if record['human_tasks']['phase'] != 'draining':
+            record['human_tasks']['phase'] = 'failed_admission_uncertain'
+        record['failure_disposition'] = 'retain_compatible_consumers_pending_original_owner_admission_close'
+        save(directory, record)
+        print('Internal Task admission or drain needs reconciliation; compatible consumers retained. Resume the original owner.', file=sys.stderr)
+        return
     job = workers.scaledjob()
     require(job['metadata']['uid'] == record['scaledjob_uid'], 'Cannot pause an externally replaced worker object')
     kube('patch', 'scaledjob', 'agent-scaledjob', '-n', 'adp-agents', '--type=json', '-p', json.dumps([
@@ -489,11 +565,14 @@ if __name__ == '__main__':
     parser.add_argument('--directory', type=Path, required=True)
     for option in ('account', 'region', 'environment', 'worker-image', 'gateway-image'):
         parser.add_argument('--' + option)
+    parser.add_argument('--task-selection-file', type=Path)
+    parser.add_argument('--gateway-selection-file', type=Path)
     parser.add_argument('--fresh', action='store_true')
     args = parser.parse_args()
     try:
         if args.stage == 'prepare':
-            prepare(args.directory, args.account, args.region, args.environment, args.fresh)
+            prepare(args.directory, args.account, args.region, args.environment, args.fresh,
+                    args.task_selection_file, args.gateway_selection_file)
         elif args.stage == 'configure':
             configure(args.directory, args.worker_image, args.gateway_image)
         elif args.stage == 'pin-image':

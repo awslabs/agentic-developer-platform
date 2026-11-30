@@ -126,7 +126,7 @@ curl() { record health || return; echo '{"status":"healthy"}'; }
 
     def test_initial_gateway_plan_preserves_engine_and_refuses_failed_discovery(self):
         source = (ROOT / 'platform/scripts/deploy-all.sh').read_text()
-        start = source.index('if deploy_phase_begin gateway-infra; then')
+        start = source.index('ADP_GATEWAY_CONTROL_INPUTS=')
         block = source[start:source.index('\nrefresh_credentials', start)]
         prefix = '''set -euo pipefail
 deploy_phase_begin() { return 0; }
@@ -137,34 +137,47 @@ python3() {
   if [[ " $* " = *" --current-image-digest "* ]]; then
     [ "$DISCOVERY_FAIL" = false ] || return 1
     echo "$OLD_DIGEST"
+  elif [ "$1" = "$SCRIPT_DIR/agent_control_inputs.py" ]; then
+    cat > /dev/null
+    echo control-inputs >> "$CALLS"
+    [ "$CONTROL_FAIL" = false ] || return 1
+    echo '{"feature_agent_control_enabled":false}'
   else
     echo quiesce >> "$CALLS"
   fi
 }
-terraform() { echo init >> "$CALLS"; }
+terraform() {
+  if [ "$1" = show ]; then echo '{"format_version":"1.0"}'; else echo init >> "$CALLS"; fi
+}
 bash() { :; }
 gateway_alb_vars() { GATEWAY_ALB_ARGS=(-var preserved-albs); }
 terraform_update_apply() { printf '%s\\n' "$*" >> "$CALLS"; }
 tf_adopt_existing() { :; }
 gateway_role_policy_cutover() { :; }
 '''
-        for failure in (False, True):
+        for failure in ('', 'discovery', 'control'):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
                 calls = Path(tmp) / 'calls'
                 digest = 'sha256:' + 'b' * 64
                 env = dict(os.environ, ROOT_DIR=str(ROOT), SCRIPT_DIR=str(ROOT / 'platform/scripts'),
                            UPDATE_MODE='true', DEPLOY_GATEWAY='true', ACCOUNT_ID='123456789012',
                            ENVIRONMENT='dev', AWS_REGION='us-east-1', GATEWAY_UPDATE_VAR_FILE='gateway.json',
-                           UPGRADE_RUN_DIR=tmp,
-                           CALLS=str(calls), OLD_DIGEST=digest, DISCOVERY_FAIL=str(failure).lower())
+                           UPGRADE_RUN_DIR=tmp, DEPLOY_CHECKPOINT_FILE=f'{tmp}/deploy-state.json',
+                           CALLS=str(calls), OLD_DIGEST=digest, DISCOVERY_FAIL=str(failure == 'discovery').lower(),
+                           CONTROL_FAIL=str(failure == 'control').lower())
                 result = subprocess.run(['bash', '-c', prefix + block], env=env, capture_output=True, text=True)
-                if failure:
+                if failure == 'discovery':
                     self.assertNotEqual(result.returncode, 0)
                     self.assertFalse(calls.exists(), 'Discovery must fail before pricing or Terraform changes')
+                elif failure == 'control':
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Cannot retain live control settings', result.stderr)
+                    self.assertEqual(calls.read_text().splitlines(), ['quiesce', 'quiesce', 'init', 'control-inputs'])
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(calls.read_text().splitlines(), [
-                        'quiesce', 'quiesce', 'init', f'gateway gateway.json -var preserved-albs -var orchestration_tick_image_digest={digest}'])
+                        'quiesce', 'quiesce', 'init', 'control-inputs',
+                        f'gateway gateway.json -var preserved-albs -var orchestration_tick_image_digest={digest}'])
 
     def test_gateway_retry_does_not_restart_unchanged_pods(self):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
@@ -269,7 +282,7 @@ terraform_update_apply() { echo "terraform $1"; }
     def finalize(self, audit_fail=False, ci_mode=False, deferred=False, engine_fail=False,
                  worker_migration=False, admission_fail=False, profile_fail=False,
                  gitlab_mode="off", gitlab_fail=False, worker_installation=False,
-                 automation_fail="", gitlab_resume=False, missing_preparation=False):
+                 automation_fail="", gitlab_resume=False, missing_preparation=False, model_proof_fail=False):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
         start = source.index("if deploy_phase_begin finalize; then")
         block = source[start:source.index("# Summary\n", start)]
@@ -287,6 +300,7 @@ python3() {
   if [[ "$1" = */sync-gateway-engine.py ]] && [ "$ENGINE_FAIL" = true ]; then return 1; fi
   if [[ "$1" = */activate-product-profile.py ]] && [ "$PROFILE_FAIL" = true ]; then return 1; fi
   if [[ "$1" = */deploy-gitlab.py ]] && [ "$GITLAB_FAIL" = true ]; then return 1; fi
+  if [[ "$1" = */task_model_readiness.py ]] && [ "$MODEL_PROOF_FAIL" = true ]; then return 1; fi
   if [[ "$1" = */deploy-gitlab-automation.py ]]; then
     if [[ " $* " = *" --activate-runtime "* ]]; then
       [ "$AUTOMATION_FAIL" != activate ] || return 1
@@ -337,6 +351,7 @@ curl() { echo '{"status":"healthy"}'; }
                        ENGINE_FAIL=str(engine_fail).lower(), PROFILE_FAIL=str(profile_fail).lower(),
                        GITLAB_MODE=gitlab_mode, GITLAB_CONFIG="", GITLAB_FAIL=str(gitlab_fail).lower(),
                        GITLAB_RESUME=str(gitlab_resume).lower(), AUTOMATION_FAIL=automation_fail,
+                       MODEL_PROOF_FAIL=str(model_proof_fail).lower(),
                        ADP_GITLAB_AUTOMATION_DIR="", ADP_WORKER_INSTALLATION_DIR=tmp if worker_installation else "",
                        WORKER_MIGRATION=str(worker_migration).lower(), ADMISSION_FAIL=str(admission_fail).lower(),
                        ENVIRONMENT="test", AWS_REGION="us-east-1", CALLS=str(calls), AUDIT_FAIL=str(audit_fail).lower(),
@@ -353,9 +368,31 @@ curl() { echo '{"status":"healthy"}'; }
         activation = next(i for i, line in enumerate(calls) if '--activate-runtime' in line)
         self.assertLess(preparation, admission)
         self.assertIn('deploy-webhook-ingress.sh', calls[admission + 1])
-        self.assertEqual(calls[complete + 1], 'terraform gateway-final check=false')
-        self.assertEqual(activation, complete + 2)
+        task_verify = next(i for i, line in enumerate(calls) if 'internal_tasks.py verify ' in line)
+        model_proof = next(i for i, line in enumerate(calls) if 'task_model_readiness.py ' in line)
+        task_admission = next(i for i, line in enumerate(calls) if 'internal_tasks.py admit ' in line)
+        task_complete = [i for i, line in enumerate(calls) if 'internal_tasks.py complete ' in line]
+        engine_release = calls.index('terraform gateway-final check=false', complete)
+        self.assertLess(complete, task_verify)
+        self.assertLess(task_verify, model_proof)
+        self.assertLess(model_proof, task_admission)
+        self.assertIn('deploy-webhook-ingress.sh', calls[task_admission + 1])
+        self.assertEqual(len(task_complete), 2)
+        self.assertLess(task_admission, task_complete[0])
+        self.assertLess(task_complete[0], engine_release)
+        self.assertLess(engine_release, task_complete[1])
+        self.assertLess(task_complete[1], activation)
         self.assertIn('upgrade-state.py verify', calls[activation + 1])
+
+    def test_failed_supervisor_model_proof_keeps_task_and_gitlab_admission_closed(self):
+        result, calls = self.finalize(gitlab_mode="on", worker_installation=True, model_proof_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        complete = calls.index('installation complete')
+        self.assertIn('task_model_readiness.py ', calls[-1])
+        self.assertTrue(any('internal_tasks.py verify ' in line for line in calls[complete:]))
+        self.assertFalse(any('internal_tasks.py admit ' in line or 'internal_tasks.py complete ' in line for line in calls))
+        self.assertNotIn('terraform gateway-final check=false', calls[complete:])
+        self.assertFalse(any('--activate-runtime' in line or 'upgrade-state.py verify' in line for line in calls))
 
     def test_gitlab_agent_failures_stop_before_reporting_success(self):
         for failure in ('prepare', 'activate'):

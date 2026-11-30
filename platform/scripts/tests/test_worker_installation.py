@@ -246,6 +246,8 @@ def test_new_release_can_finish_prior_protected_configuration_without_admitting_
 
 @pytest.fixture
 def startup(tmp_path, monkeypatch):
+    monkeypatch.setattr(installation.internal_task_close, 'close', Mock())
+    monkeypatch.setattr(installation.internal_tasks, 'drain', Mock())
     monkeypatch.setattr(
         socket.socket, "connect", lambda *args: pytest.fail("Unexpected network call")
     )
@@ -429,7 +431,32 @@ def test_fresh_start_requires_no_prior_snapshot_or_customer_qualification(startu
     assert record["initial_mode"] == "fresh" and record["phase"] == "prepared"
     assert not any(event[0] == "drain" for event in startup.state["events"])
     assert values(startup)["agent_worker_admission_paused"] is True
+    assert values(startup)["agent_control_enabled"] is True
     assert not list(startup.directory.glob("*qualification*"))
+
+
+@pytest.mark.parametrize("retained,explicit,maintenance,expected", [
+    (None, None, False, True), (False, True, False, False),
+    (True, False, False, False), (True, None, False, True),
+    (None, None, True, False), (True, None, True, True),
+])
+def test_real_worker_preparation_retains_control_intent_and_pause(startup, retained, explicit, maintenance, expected):
+    state = owned_state(active=True, paused=maintenance)
+    if retained is not None:
+        state["outputs"]["release_configuration"]["value"]["agent_control_enabled"] = retained
+    startup.state.update(snapshot=state, job=live_job(active=True, paused=maintenance))
+    (startup.directory / "webhook-ingress-preflight.tfstate").write_text(json.dumps(state))
+    selection = startup.directory / "selected.tfvars.json"
+    selection.write_text(json.dumps({} if explicit is None else {"agent_control_enabled": explicit}))
+    record = installation.prepare(startup.directory, ACCOUNT, "us-east-1", "dev", task_selection_file=selection)
+    assert values(startup)["agent_control_enabled"] is expected
+    assert values(startup)["agent_worker_admission_paused"] is True
+    assert record["initial_mode"] == ("maintenance" if maintenance else "serving")
+    # A resume keeps the recorded intent instead of treating its temporary
+    # installation pause or a changed source overlay as a new selection.
+    selection.write_text(json.dumps({"agent_control_enabled": not expected}))
+    installation.prepare(startup.directory, ACCOUNT, "us-east-1", "dev", task_selection_file=selection)
+    assert values(startup)["agent_control_enabled"] is expected
 
 
 def test_fresh_configure_sets_real_identity_before_readiness_and_keeps_customer_source_off(
@@ -483,6 +510,54 @@ def test_interrupted_preparation_resumes_missing_drain_and_overlays(
     assert values(startup, "platform")["agent_authority_legacy_workers_drained"] is True
 
 
+@pytest.mark.parametrize('resume', [False, True])
+def test_task_intake_close_must_finish_before_any_worker_pause(startup, monkeypatch, resume):
+    if resume:
+        configure(startup)
+        record = installation.read(startup.directory)
+        record['human_tasks']['phase'] = 'ready'
+        installation.save(startup.directory, record)
+    events = []
+    def close(owner, directory, record, webhook, gateway):
+        events.append('close')
+        record['human_tasks']['phase'] = 'selected'
+        owner.save(directory, record)
+    def drain(directory, record):
+        events.append('drain')
+        assert installation.read(directory)['human_tasks']['phase'] == 'draining'
+        startup.drain(directory, record)
+    monkeypatch.setattr(installation.internal_task_close, 'close', close)
+    monkeypatch.setattr(installation.internal_tasks, 'drain', lambda *args: events.append('durable'))
+    monkeypatch.setattr(installation, 'pause_and_drain', drain)
+    installation.prepare(startup.directory, ACCOUNT, 'us-east-1', 'dev')
+    assert events == (['close', 'durable', 'drain'] if resume else ['close', 'drain'])
+    assert installation.read(startup.directory)['human_tasks']['phase'] == 'selected'
+
+
+def test_unconfirmed_task_close_does_not_reach_worker_drain(startup, monkeypatch):
+    close = Mock(side_effect=ValueError('admission close incomplete'))
+    drain = Mock(side_effect=AssertionError('Must keep consumers available'))
+    monkeypatch.setattr(installation.internal_task_close, 'close', close)
+    monkeypatch.setattr(installation, 'pause_and_drain', drain)
+    with pytest.raises(ValueError, match='admission close incomplete'):
+        installation.prepare(startup.directory, ACCOUNT, 'us-east-1', 'dev')
+    drain.assert_not_called()
+
+
+def test_legacy_default_on_does_not_infer_no_accepted_tasks_from_disabled_flags(startup, monkeypatch):
+    startup.state['snapshot']['resources'].append({
+        'mode': 'managed', 'type': 'aws_dynamodb_table', 'name': 'webhook_events',
+        'instances': [{'attributes': {'name': 'adp-dev-webhook-events'}}]})
+    (startup.directory / 'webhook-ingress-preflight.tfstate').write_text(json.dumps(startup.state['snapshot']))
+    events = []
+    monkeypatch.setattr(installation.internal_tasks, 'drain', lambda *args: events.append('durable'))
+    monkeypatch.setattr(installation, 'pause_and_drain', lambda *args: events.append('pause'))
+    record = installation.prepare(startup.directory, ACCOUNT, 'us-east-1', 'dev')
+    assert record['human_tasks']['selection_reason'] == 'legacy_unconfigured_default'
+    assert record['human_tasks']['drain_required'] is True
+    assert events == ['durable', 'pause']
+
+
 def interrupted_gateway_configuration(initial_mode="prepared", source="d" * 40):
     state, job = owned_state(active=True), live_job(active=True)
     state["serial"] = 103
@@ -528,7 +603,10 @@ def test_next_release_aligns_interrupted_engine_only_after_pause_and_drain(start
     }
     assert record["initial_mode"] == mode and record["phase"] == "prepared"
     assert record["customer_source_enabled"] is True
-    assert values(startup) == {"agent_worker_admission_paused": True, "agent_legacy_upgrade_role_arn": ""}
+    assert values(startup) == {"agent_worker_admission_paused": True, "agent_legacy_upgrade_role_arn": "",
+                               "agent_control_enabled": mode != "maintenance",
+                               "internal_human_tasks_enabled": True,
+                               "internal_human_tasks_admission_ready": False}
     assert values(startup, "platform") == {
         "agent_legacy_worker_admin_retired": True, "agent_authority_legacy_workers_drained": True,
     }

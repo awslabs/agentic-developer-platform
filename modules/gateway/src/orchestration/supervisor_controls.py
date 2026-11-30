@@ -46,7 +46,7 @@ async def checking_task_authorizes_guidance(check, now):
 
 
 async def current_authority(db, command, *, now):
-    from .supervisor import live_scope
+    from .supervisor import current_scope
 
     check = await db.get(SupervisorCheck, command.check_id)
     if check is None or check.org_id != command.org_id or check.status not in {"checking", "completed"}:
@@ -87,7 +87,7 @@ async def current_authority(db, command, *, now):
     original = next((row for row in check.submit.get("inputs", {}).get("flow", {}).get("nodes", []) if row.get("node_id") == command.node_id), None)
     if original is None or original.get("attempt") != node.attempts:
         raise BootstrapRefusedError("supervisor guidance belongs to an earlier story attempt")
-    admission = await live_scope(db, flow, supervisor)
+    admission = await current_scope(db, flow, supervisor)
     if admission is None or admission.plan_version != check.plan_version:
         raise BootstrapRefusedError("supervisor guidance authority withdrawn")
     return check

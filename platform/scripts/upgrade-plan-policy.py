@@ -1218,7 +1218,7 @@ def worker_installation_plan(plan, module, account, installation):
             and installation.get('account') == account
             and installation.get('region') == values.get('aws_region')
             and installation.get('environment') == values.get('environment')
-            and installation.get('phase') in ('prepared', 'configured', 'verified', 'admitting')
+            and installation.get('phase') in ('prepared', 'configured', 'verified', 'admitting', 'ready', 'maintenance')
             and (installation.get('pause_started') is True or installation.get('fresh') is True)
             and values.get('eks_cluster_name') == f"adp-{installation['environment']}-eks-cluster"
             and values.get('gateway_namespace') == 'adp-gateway'
@@ -1226,13 +1226,32 @@ def worker_installation_plan(plan, module, account, installation):
             and isinstance(installation.get('worker_image'), str) and '@sha256:' in installation['worker_image']
             and values.get('agent_authority_worker_image_digests') == [installation['worker_image'].split('@')[1]]):
         return False
+    task = installation.get('human_tasks', {})
+    if task and values.get('internal_human_tasks_enabled') is not task.get('declared_selection', task.get('selected')):
+        return False
+    if task.get('selected'):
+        task_ready = task.get('phase') in ('admitting', 'ready')
+        original = task.get('original_webhook', {})
+        if not (values.get('internal_human_tasks_enabled') is True
+                and values.get('internal_human_tasks_admission_ready') is task_ready
+                and values.get('task_api_admission_enabled', False) is original.get('task_api_admission_enabled', False)
+                and values.get('task_api_human_enabled', False) is original.get('task_api_human_enabled', False)):
+            return False
+        if task.get('phase') in ('prepared', 'admitting', 'ready'):
+            if not (values.get('internal_task_artifact_bucket_name') == task.get('bindings', {}).get('bucket')
+                    and values.get('task_api_worker_enabled') is True and values.get('task_api_recovery_enabled') is True):
+                return False
+        if task_ready and (installation['phase'] != 'ready' or not task.get('runtime_checks')
+                           or task.get('model_proof', {}).get('status') != 'ready'):
+            return False
     if installation['phase'] == 'prepared':
         return values.get('agent_worker_admission_paused') is True
-    expected_pause = installation['phase'] != 'admitting' or installation.get('initial_mode') == 'maintenance'
+    completed = installation['phase'] in ('admitting', 'ready', 'maintenance')
+    expected_pause = not completed or installation.get('initial_mode') == 'maintenance'
     return (all(values.get(k) is True for k in ('agent_authority_prepared', 'agent_authority_enabled',
                 'agent_authority_legacy_workers_drained', 'agent_legacy_worker_admin_retired'))
             and values.get('agent_task_source_isolation_confirmed') is installation.get('customer_source_enabled', False)
-            and values.get('agent_authority_runtime_ready') is (installation['phase'] == 'admitting')
+            and values.get('agent_authority_runtime_ready') is completed
             and values.get('agent_worker_admission_paused') is expected_pause)
 
 

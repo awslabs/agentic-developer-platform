@@ -64,7 +64,7 @@ async def test_guidance_revoked_when_authority_changes(session, monkeypatch, cha
     async def live(*args):
         return admission if setting.enabled else None
 
-    monkeypatch.setattr(supervisor, "live_scope", live)
+    monkeypatch.setattr(supervisor, "current_scope", live)
     assert await supervisor_controls.current_authority(session, command, now=datetime.now(UTC)) == check
     if change == "disable":
         setting.enabled = False
@@ -164,7 +164,7 @@ async def test_physical_handoff_consumes_guidance_once(session, monkeypatch):
     from src.agentauth.grants import AgentAction
 
     flow, _, _, _, command = await seeded(session)
-    monkeypatch.setattr(supervisor, "live_scope", AsyncMock(return_value=SimpleNamespace(plan_version=1)))
+    monkeypatch.setattr(supervisor, "current_scope", AsyncMock(return_value=SimpleNamespace(plan_version=1)))
     monkeypatch.setattr("src.shared.database.get_session_factory", lambda: lambda: session)
     runtime = SimpleNamespace(
         store=SimpleNamespace(authority=SimpleNamespace(load_execution=lambda **kwargs: SimpleNamespace(flow_id=flow.id, current_attempt=1)))
@@ -203,6 +203,8 @@ async def test_definite_admission_refusal_does_not_strand_active_check(session, 
 async def test_expired_model_verification_recovers_the_same_check(session, monkeypatch, lost_receipt):
     from src.agentauth.model_policy import ModelPolicyError
     from src.orchestration.supervisor_routes import view
+
+    monkeypatch.setattr("src.orchestration.supervisor_routes.readiness", AsyncMock(return_value={"status": "ready", "code": None, "message": None}))
 
     flow, setting, _, check, _ = await seeded(session)
     check.status, check.completed_at = "admission_pending", None

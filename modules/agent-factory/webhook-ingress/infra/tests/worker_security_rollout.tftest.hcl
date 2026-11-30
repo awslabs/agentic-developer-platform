@@ -878,6 +878,69 @@ run "operations_default_off" {
   }
 }
 
+run "internal_task_selection_does_not_open_external_ingress" {
+  command = plan
+  assert {
+    condition = (
+      var.internal_human_tasks_enabled && !var.internal_human_tasks_admission_ready &&
+      local.worker_gateway_config.ADP_TASK_API_ADMISSION_ENABLED == "false" &&
+      length(aws_iam_role_policy.lambda_task_api_admission) == 0
+    )
+    error_message = "Default internal Task selection must wait for readiness and must not create public admission IAM."
+  }
+}
+
+run "internal_tasks_open_only_the_verified_gateway_runtime" {
+  command = plan
+  variables {
+    agent_authority_enabled                = true
+    agent_authority_runtime_ready          = true
+    agent_authority_legacy_workers_drained = true
+    agent_legacy_worker_admin_retired      = true
+    agent_worker_admission_paused          = false
+    task_api_worker_enabled                = true
+    task_api_recovery_enabled              = true
+    internal_human_tasks_admission_ready   = true
+    internal_task_artifact_bucket_name     = "owned-task-artifacts"
+  }
+  assert {
+    condition = (
+      local.worker_gateway_config.ADP_TASK_API_ADMISSION_ENABLED == "true" &&
+      local.worker_gateway_config.ADP_TASK_API_HUMAN_ENABLED == "true" &&
+      local.worker_gateway_config.ADP_TASK_API_WORKER_ENABLED == "true" &&
+      local.worker_gateway_config.TASK_ARTIFACT_BUCKET_NAME == "owned-task-artifacts" &&
+      length(aws_iam_role_policy.lambda_task_api_admission) == 0 &&
+      aws_lambda_function.github_webhook.environment[0].variables.ADP_TASK_API_ADMISSION_ENABLED == "false"
+    )
+    error_message = "Internal human Tasks must use the gateway's verified runtime without changing external admission."
+  }
+}
+
+run "internal_task_admission_rejects_missing_consumer_readiness" {
+  command = plan
+  variables {
+    internal_human_tasks_admission_ready = true
+  }
+  expect_failures = [kubernetes_config_map.worker_gateway]
+}
+
+run "closing_internal_intake_preserves_ongoing_human_task_authority" {
+  command = plan
+  variables {
+    task_api_worker_enabled              = true
+    internal_human_tasks_admission_ready = false
+    internal_task_artifact_bucket_name   = "owned-task-artifacts"
+  }
+  assert {
+    condition = (
+      local.worker_gateway_config.ADP_TASK_API_ADMISSION_ENABLED == "false" &&
+      local.worker_gateway_config.ADP_TASK_API_HUMAN_ENABLED == "true" &&
+      length(aws_iam_role_policy.lambda_task_api_admission) == 0
+    )
+    error_message = "Closing new admission must preserve current-owner model and tool authorization while accepted Tasks drain."
+  }
+}
+
 run "operations_require_protected_authority" {
   command = plan
   variables {

@@ -630,24 +630,12 @@ spec:
             # configuration. An explicit operator false remains authoritative.
             - name: FEATURE_AGENT_EXPLANATIONS_ENABLED
               value: "__FEATURE_AGENT_EXPLANATIONS_ENABLED__"
-            # Issue #3960: the live-run control path (gateway proxy -> in-pod control
-            # listener). Rendered per environment from
-            # /adp/<env>/gateway/feature-agent-control, defaulting to "false" —
-            # same mechanism and same reason as the entry two above.
-            #
-            # Per-environment matters more here than for a UI screen. Turning this
-            # on opens an authenticated channel into a running agent pod, and the
-            # rollout invariant for this story is that ordinary workloads stay off:
-            # the one legitimate "true" is an operator-created isolated fixture
-            # (evaluation #3967), which is an `aws ssm put-parameter` against a
-            # single environment, not a committed literal every environment
-            # inherits on its next deploy.
-            #
-            # Note this flag does not make any control verb work — all four are
-            # unsupported in S1 and an authorized caller on a live run gets 501. It
-            # gates the route surface, the ping/state read path and the capability
-            # report. It also cannot start a listener in an agent pod: the worker
-            # reads its own copy of FEATURE_AGENT_CONTROL_ENABLED independently.
+            # Render the Terraform-owned /adp/<env>/gateway/feature-agent-control
+            # setting. Normal installs provision true; explicit opt-outs persist.
+            # Missing runtime configuration still renders false. Each command
+            # requires owner/tenant authorization, signed authority and an actual
+            # worker capability. Gateway visibility cannot start a pod listener:
+            # the worker reads its own control setting independently.
             - name: FEATURE_AGENT_CONTROL_ENABLED
               value: "__FEATURE_AGENT_CONTROL_ENABLED__"
             # Issue #5079 (NUI-01 of EPIC #5078): the opt-in /next UI shell. Rendered

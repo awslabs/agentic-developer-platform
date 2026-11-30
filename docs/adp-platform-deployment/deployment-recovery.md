@@ -19,6 +19,23 @@ verification still run, and upgrade resumes retain the original preservation
 snapshot. Keep the checkout, Terraform working directories and saved upgrade
 evidence available until recovery finishes.
 
+Internal Task startup uses the same private `worker-installation.json` journal.
+If its admission apply has an uncertain outcome, the installer keeps compatible
+consumers running so already accepted Tasks can finish. It does not pause those
+consumers or replay the old plan. The next canonical attempt must reconcile the
+original owner, close admission with a fresh bounded plan, and verify all gateway
+replicas before pausing or changing workers. A missing model proof remains an
+incomplete installation; do not increase a probe budget or manufacture evidence
+to bypass that result.
+
+Intake closure preserves authorization for ongoing human Tasks. Before pausing
+workers, the installer uses bounded, strongly consistent count reads of the
+original request table to find nonterminal Tasks, including accepted work that
+has not reached SQS. Recovery and consumers stay available during a ten-minute
+drain window; the table, queue and Jobs must remain empty for one minute.
+An unresolved Task or unreadable/incomplete scan stops the upgrade with consumers
+retained. The operator reads do not add scan permission to workload roles.
+
 Account placeholders are materialized under the checkpoint lock before the input
 fingerprint is saved or compared. This keeps generated account substitutions from
 invalidating a later resume; operator configuration and source changes still fail

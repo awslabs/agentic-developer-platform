@@ -93,4 +93,18 @@ describe('Flow supervisor', () => {
     expect(within(screen.getByRole('list', { name: 'Supervisor guidance history' })).getByText(/Guidance queued/)).toBeVisible();
     expect(screen.queryByText('Guidance delivered')).not.toBeInTheDocument();
   });
+
+  it('shows service unavailability without a countdown or promising active monitoring', async () => {
+    show({ enabled: true, status: 'unavailable', next_check_at: new Date(Date.now() - 60000).toISOString(),
+      readiness: { status: 'unavailable', code: 'service_disabled', message: 'The supervisor service is not enabled for this deployment.' },
+      error: 'The supervisor service is not enabled for this deployment.' });
+    expect(await screen.findByText('Supervisor unavailable')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('service is not enabled');
+    expect(screen.getByText('Waiting for service')).toBeVisible();
+    expect(screen.getByText('Check-ins will appear here after the issue below is resolved.')).toBeVisible();
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.queryByText('Check-in overdue')).not.toBeInTheDocument();
+    expect(screen.queryByText(/seconds overdue/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/as the supervisor monitors/)).not.toBeInTheDocument();
+  });
 });

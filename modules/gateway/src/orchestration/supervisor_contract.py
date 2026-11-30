@@ -70,13 +70,15 @@ def aware(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-def schedule_state(*, enabled, paused, complete, active, next_check_at, now, blocked=False):
+def schedule_state(*, enabled, paused, complete, active, next_check_at, now, blocked=False, unavailable=False):
     if not enabled:
         return "off"
     if complete:
         return "complete"
     if paused:
         return "paused"
+    if unavailable:
+        return "unavailable"
     if blocked:
         return "blocked"
     if active:

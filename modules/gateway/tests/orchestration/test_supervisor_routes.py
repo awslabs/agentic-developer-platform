@@ -94,3 +94,51 @@ async def test_card_reports_each_retained_reservation_then_actual_settlement(ses
     await session.commit()
     value = (await client[0].get(path)).json()["checks"][0]
     assert value["reserved_usd"] == 0 and value["cost_usd"] == 0.125
+
+
+async def test_enabled_unconfigured_service_reports_unavailable_without_starting_a_check(session, client, monkeypatch):
+    from src.orchestration.supervisor_models import FlowSupervisor, SupervisorCheck
+
+    flow = await fixtures.seed_flow(session)
+    flow.execution_paused = False
+    await session.commit()
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "false")
+    path = f"/orchestration/flows/{flow.id}/supervisor"
+    response = await client[0].put(path, json={"enabled": True, "expected_revision": 0})
+    assert response.status_code == 200
+    value = response.json()
+    assert value["enabled"] is True and value["status"] == "unavailable"
+    assert value["readiness"]["code"] == "service_disabled"
+    assert value["next_check_at"] is None and value["checks"] == []
+    assert "not enabled" in value["error"]
+    setting = await session.get(FlowSupervisor, flow.id)
+    scheduled = setting.next_check_at
+    assert scheduled is not None and setting.error is None
+    assert not list(await session.scalars(select(SupervisorCheck)))
+    assert (await client[0].get(path)).json()["status"] == "unavailable"
+    # Restoring readiness exposes the original schedule, without a second
+    # settings write, new revision, enrollment, reservation or Task admission.
+    monkeypatch.setattr(routes, "readiness", AsyncMock(return_value={"status": "ready", "code": None, "message": None}))
+    recovered = (await client[0].get(path)).json()
+    assert recovered["status"] == "overdue" and recovered["revision"] == 1
+    assert recovered["next_check_at"] is not None and recovered["error"] is None
+    await session.refresh(setting)
+    assert setting.next_check_at == scheduled
+    assert not list(await session.scalars(select(SupervisorCheck)))
+
+
+@pytest.mark.parametrize("state", ["off", "paused", "complete"])
+async def test_inactive_flow_does_not_probe_or_override_readiness(session, client, monkeypatch, state):
+    from tests.orchestration.test_supervisor_safety import seeded
+
+    flow, setting, node, _, _ = await seeded(session)
+    setting.enabled = state != "off"
+    flow.execution_paused = state == "paused"
+    node.state = "passed" if state == "complete" else "running"
+    await session.commit()
+    probe = AsyncMock(side_effect=AssertionError("inactive flow must not probe prerequisites"))
+    monkeypatch.setattr(routes, "readiness", probe)
+    value = (await client[0].get(f"/orchestration/flows/{flow.id}/supervisor")).json()
+    assert value["status"] == state and value["next_check_at"] is None
+    assert value["readiness"] is None
+    probe.assert_not_called()

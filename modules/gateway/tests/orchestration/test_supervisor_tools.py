@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -20,6 +20,8 @@ engine = fixtures.engine
 session_factory = fixtures.session_factory
 session = fixtures.session
 graph = fixtures.graph
+current_scope = supervisor.current_scope
+live_scope = supervisor.live_scope
 
 
 @pytest.fixture
@@ -47,6 +49,7 @@ async def scope(session, graph, monkeypatch):
     policy = SimpleNamespace(allowed_actions=[Action.REPAIR], human_gates=[])
     admission = SimpleNamespace(plan_version=fixtures.PLAN_VERSION, policy=policy)
     monkeypatch.setattr(supervisor, "live_scope", AsyncMock(return_value=admission))
+    monkeypatch.setattr(supervisor, "current_scope", AsyncMock(return_value=admission))
     session.add_all([setting, check])
     await session.commit()
     execution = await session.get(OrchestrationExecution, record.id)
@@ -93,7 +96,7 @@ async def test_each_operation_requires_current_engine_task_authority(session, sc
     elif change == "completed":
         scope.check.completed_at = datetime.now(UTC)
     else:
-        monkeypatch.setattr(supervisor, "live_scope", AsyncMock(return_value=SimpleNamespace(plan_version=999)))
+        monkeypatch.setattr(supervisor, "current_scope", AsyncMock(return_value=SimpleNamespace(plan_version=999)))
     await session.flush()
     with pytest.raises(HTTPException):
         await current(session, scope, **kwargs)
@@ -107,6 +110,40 @@ async def test_admission_rejects_unprepared_or_modified_supervisor_task(session,
             await supervisor_tool_scope.prepared_tools(session, submit=submit, **kwargs)
     with pytest.raises(HTTPException):
         await supervisor_tool_scope.prepared_tools(session, submit=scope.check.submit, **{**kwargs, "idempotency_key": "other"})
+
+
+@pytest.mark.parametrize("withdrawal", ["membership", "expired", "plan"])
+async def test_accepted_check_tools_survive_intake_close_but_keep_current_authority(session, scope, monkeypatch, withdrawal):
+    from src.agentauth.bootstrap import BootstrapRefusedError
+
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "false")
+    monkeypatch.setenv("FEATURE_ORCHESTRATION_ENGINE_ENABLED", "true")
+    monkeypatch.setattr(supervisor, "current_scope", current_scope)
+    monkeypatch.setattr(supervisor, "live_scope", live_scope)
+    member = AsyncMock()
+    monkeypatch.setattr("src.agentauth.human_control.require_live_human_membership", member)
+    admission = SimpleNamespace(
+        refusal=None, plan_version=scope.check.plan_version, policy=SimpleNamespace(expires_at=datetime.now(UTC) + timedelta(hours=1))
+    )
+    monkeypatch.setattr("src.orchestration.policy_admission.load_in_force_policy", AsyncMock(return_value=admission))
+    assert (await current(session, scope))[-1] is admission
+    member.assert_awaited_once_with(session, user_id=scope.check.owner_id, tenant_id=scope.flow.org_id)
+    with pytest.raises(HTTPException, match="Supervisor plan authority unavailable"):
+        await supervisor_tool_scope.prepared_tools(
+            session, tenant=scope.flow.org_id, principal="human:owner", submit=scope.check.submit, idempotency_key="supervisor-" + scope.check.id
+        )
+    assert await supervisor.live_scope(session, scope.flow, scope.setting) is None
+    if withdrawal == "membership":
+        member.side_effect = BootstrapRefusedError("withdrawn")
+        expected = BootstrapRefusedError
+    else:
+        expected = HTTPException
+        if withdrawal == "expired":
+            admission.policy.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        else:
+            admission.plan_version += 1
+    with pytest.raises(expected):
+        await current(session, scope)
 
 
 @pytest.mark.parametrize("cancelled", [False, True])

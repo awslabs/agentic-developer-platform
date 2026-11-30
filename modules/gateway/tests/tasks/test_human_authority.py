@@ -15,6 +15,20 @@ TENANT = str(uuid.uuid4())
 
 
 @pytest.mark.asyncio
+async def test_closing_new_intake_preserves_live_accepted_task_owner_checks(monkeypatch):
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "false")
+    monkeypatch.setenv("ADP_TASK_API_HUMAN_ENABLED", "true")
+    member = AsyncMock()
+    monkeypatch.setattr(human, "require_live_human_membership", member)
+    db = object()
+    assert await human.require_current_owner(db, tenant=TENANT, principal=human.human_locator(USER)) == ("human", USER)
+    member.assert_awaited_once_with(db, user_id=USER, tenant_id=TENANT)
+    member.side_effect = BootstrapRefusedError("revoked")
+    with pytest.raises(errors.TaskApiError):
+        await human.require_current_owner(db, tenant=TENANT, principal=human.human_locator(USER))
+
+
+@pytest.mark.asyncio
 async def test_human_disabled_does_not_consult_service_alias(monkeypatch):
     monkeypatch.delenv("ADP_TASK_API_HUMAN_ENABLED", raising=False)
     service = AsyncMock()
@@ -175,6 +189,7 @@ async def test_human_preflight_fails_closed_when_live_posture_is_unavailable():
 
 @pytest.mark.asyncio
 async def test_human_budget_refusal_precedes_task_acceptance(monkeypatch):
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "true")
     from src.agentauth.task_admission import TaskAdmission
 
     repository = SimpleNamespace(_read_idempotency=Mock(return_value=None), accept=Mock())

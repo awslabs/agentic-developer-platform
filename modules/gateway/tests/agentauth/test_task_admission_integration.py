@@ -186,6 +186,7 @@ def flow(client, store, monkeypatch):
             captured=captured,
             sts_calls=sts_calls,
             model_calls=model_calls,
+            runtime=runtime,
             fault=fault,
             sqs=sqs,
             queue=queue,
@@ -286,6 +287,60 @@ def test_unready_model_refuses_without_accepting_or_fallback(flow):
         flow.store._read_idempotency(idempotency_partition(tenant="tenant-a", canonical_principal="svc-principal-1", idempotency_key="http-task"))
         is None
     )
+
+
+@pytest.mark.parametrize("enabled", [None, "", "false"])
+def test_direct_admission_closed_before_any_model_budget_or_acceptance(flow, monkeypatch, enabled):
+    from unittest.mock import AsyncMock, Mock
+
+    from src.agentauth.task_admission import TaskAdmissionError
+
+    if enabled is None:
+        monkeypatch.delenv("ADP_TASK_API_ADMISSION_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", enabled)
+    monkeypatch.setenv("ADP_TASK_API_HUMAN_ENABLED", "true")
+    reserve = AsyncMock(wraps=flow.budget.reserve_admission)
+    accept = Mock(wraps=flow.store.accept)
+    monkeypatch.setattr(flow.budget, "reserve_admission", reserve)
+    monkeypatch.setattr(flow.store, "accept", accept)
+    caller = authz.Caller(tenant_id="tenant-a", principal_id="svc-principal-1", scopes=frozenset({"adp-tasks/submit"}))
+
+    async def direct():
+        return await flow.service.admit(
+            caller=caller,
+            submit={"schema_version": "1.0", "persona": "agent-task-investigator", "instructions": "inspect"},
+            idempotency_key="closed-direct",
+            db=None,
+        )
+
+    with pytest.raises(TaskAdmissionError) as refused:
+        flow.web.portal.call(direct)
+    assert (refused.value.code, refused.value.status) == ("prerequisite_unavailable", 503)
+    reserve.assert_not_awaited()
+    accept.assert_not_called()
+    assert flow.model_calls == []
+
+
+def test_intake_close_retains_accepted_outbox_publication(flow, monkeypatch):
+    raw = '{"schema_version":"1.0","persona":"agent-task-investigator","instructions":"inspect"}'
+    accepted = submit(raw)
+    assert accepted["statusCode"] == 202
+    task_id = json.loads(accepted["body"])["task_id"]
+    task = flow.store.read_task(task_id)
+    assert task["state"] == "accepted"
+    assert not flow.sqs.receive_message(QueueUrl=flow.queue, MaxNumberOfMessages=1).get("Messages")
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "false")
+    monkeypatch.setenv("ADP_TASK_API_HUMAN_ENABLED", "true")
+    flow.runtime.env.update(ADP_TASK_API_ADMISSION_ENABLED="false", ADP_TASK_API_RECOVERY_ENABLED="true")
+    assert submit(raw, key="new-after-close")["statusCode"] == 503
+    assert flow.store.read_task(task_id) == task
+    publication = task_dispatch.publish_dispatch(task["dispatch_id"])
+    assert publication["publication_outcome"] == "confirmed" and publication["settled"] is True
+    messages = flow.sqs.receive_message(QueueUrl=flow.queue, MaxNumberOfMessages=1)["Messages"]
+    assert len(messages) == 1 and json.loads(messages[0]["Body"])["task_id"] == task_id
+    assert flow.store.read_task(task_id)["state"] == "queued"
+    assert len(flow.model_calls) == 1
 
 
 @pytest.mark.parametrize("edge", ["", "forged-provenance"])

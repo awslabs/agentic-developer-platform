@@ -19,17 +19,19 @@ locals {
     ADP_WORK_CLAIM_PRODUCER_ROLES          = aws_iam_role.lambda_execution.arn
     ADP_TASK_MAX_USD_PER_TASK              = tostring(var.task_max_usd_per_task)
     ADP_TASK_PERSONA_TOOLS                 = jsonencode(merge(var.task_persona_tools, local.domain_worker_task_persona_tools))
-    ADP_TASK_API_ADMISSION_ENABLED         = tostring(var.task_api_admission_enabled)
-    ADP_TASK_API_HUMAN_ENABLED             = tostring(var.task_api_human_enabled)
-    ADP_TASK_API_RECOVERY_ENABLED          = tostring(var.task_api_recovery_enabled)
-    ADP_TASK_DISPATCH_PRODUCER_ROLES       = aws_iam_role.lambda_execution.arn
-    ADP_TASK_RECOVERY_PRODUCER_ROLES       = aws_iam_role.lambda_execution.arn
-    AGENT_WORKER_IMAGE_DIGESTS             = join(",", sort(tolist(var.agent_authority_worker_image_digests)))
-    AGENT_WORKER_AUDIT_LOG_GROUP           = "/aws/eks/${local.eks_cluster_name}/cluster"
-    AGENT_CONTROL_ENVELOPE_KEY_ID          = local.agent_authority_key_id
-    AGENT_TASK_SOURCE_ROLE_ARN             = aws_iam_role.agent_scaledjob.arn
-    AGENT_TASK_SOURCE_EKS_CLUSTER          = local.eks_cluster_name
-    AGENT_TASK_SOURCE_ISOLATION_CONFIRMED  = tostring(var.agent_task_source_isolation_confirmed)
+    ADP_TASK_API_ADMISSION_ENABLED         = tostring(var.task_api_admission_enabled || var.internal_human_tasks_admission_ready)
+    # Human authority also protects ongoing Task model/tool operations. Keep it
+    # available while a canonical upgrade closes only new admission and drains.
+    ADP_TASK_API_HUMAN_ENABLED            = tostring(var.task_api_human_enabled || (var.internal_human_tasks_enabled && var.task_api_worker_enabled && var.internal_task_artifact_bucket_name != ""))
+    ADP_TASK_API_RECOVERY_ENABLED         = tostring(var.task_api_recovery_enabled)
+    ADP_TASK_DISPATCH_PRODUCER_ROLES      = aws_iam_role.lambda_execution.arn
+    ADP_TASK_RECOVERY_PRODUCER_ROLES      = aws_iam_role.lambda_execution.arn
+    AGENT_WORKER_IMAGE_DIGESTS            = join(",", sort(tolist(var.agent_authority_worker_image_digests)))
+    AGENT_WORKER_AUDIT_LOG_GROUP          = "/aws/eks/${local.eks_cluster_name}/cluster"
+    AGENT_CONTROL_ENVELOPE_KEY_ID         = local.agent_authority_key_id
+    AGENT_TASK_SOURCE_ROLE_ARN            = aws_iam_role.agent_scaledjob.arn
+    AGENT_TASK_SOURCE_EKS_CLUSTER         = local.eks_cluster_name
+    AGENT_TASK_SOURCE_ISOLATION_CONFIRMED = tostring(var.agent_task_source_isolation_confirmed)
     }, var.agent_authority_enabled ? {
     AGENT_AUTHORITY_TABLE    = aws_dynamodb_table.agent_authority.name
     WEBHOOK_EVENTS_TABLE     = aws_dynamodb_table.webhook_events.name
@@ -40,6 +42,13 @@ locals {
     # the same protected pod when the ordinary worker changes identity.
     ADP_TASK_WORKER_SERVICE_ACCOUNT = local.agent_worker_sa_name
     ADP_TASK_WORKER_IMAGE_DIGESTS   = join(",", sort(tolist(var.agent_authority_worker_image_digests)))
+    } : {}, var.internal_task_artifact_bucket_name != "" ? {
+    # SSM retains these same bindings for the normal gateway/CI renderer. This
+    # directly consumed owner avoids a stale rendered ConfigMap during startup.
+    ADP_TASK_API_READ_ENABLED   = "true"
+    ADP_TASK_API_WORKER_ENABLED = tostring(var.task_api_worker_enabled)
+    ADP_TASK_API_QUEUE_URL      = aws_sqs_queue.agent_submit.url
+    TASK_ARTIFACT_BUCKET_NAME   = var.internal_task_artifact_bucket_name
     } : {}, length(var.codex_task_personas) > 0 ? {
     ADP_CODEX_PERSONA_CATALOG_FILE = "/app/src/agentauth/codex-task-catalogue.json"
     } : {}, local.domain_operation_enabled ? {
@@ -56,6 +65,14 @@ resource "kubernetes_config_map" "worker_gateway" {
   data       = local.worker_gateway_config
   depends_on = [module.superplane_operation_authority]
   lifecycle {
+    precondition {
+      condition = !var.internal_human_tasks_admission_ready || (
+        var.internal_human_tasks_enabled && var.task_api_worker_enabled && var.task_api_recovery_enabled &&
+        var.agent_authority_enabled && var.agent_authority_runtime_ready && !var.agent_worker_admission_paused &&
+        var.internal_task_artifact_bucket_name != "" && length(var.agent_authority_worker_image_digests) > 0
+      )
+      error_message = "Internal human Task admission requires the installer-verified runtime, artifacts and unpaused protected consumers."
+    }
     precondition {
       condition     = !var.shared_worker_continuation_enabled || (var.shared_run_reporting_enabled && !var.agent_authority_enabled)
       error_message = "Shared worker continuation requires verified shared reporting with protected authority disabled."

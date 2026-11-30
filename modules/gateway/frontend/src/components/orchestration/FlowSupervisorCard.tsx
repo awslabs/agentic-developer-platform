@@ -11,6 +11,7 @@ type Activity = { id: string; node_id: string; run_id: string; status: string; r
 export type SupervisorState = {
   enabled: boolean; revision: number; model_id: string; status: string;
   last_check_at: string | null; next_check_at: string | null; summary: string | null; error: string | null;
+  readiness?: { status: 'ready' | 'blocked' | 'unavailable'; code: string | null; message: string | null } | null;
   checks: { id: string; trigger: string; status: string; created_at: string; completed_at: string | null }[];
   activities: Activity[];
   tool_activities?: { id: string; node_id: string | null; operation: string; status: string; detail: string | null; created_at: string }[];
@@ -20,7 +21,7 @@ export type SupervisorState = {
 const labels: Record<string, string> = {
   off: 'Supervisor off', complete: 'Flow complete', paused: 'Checks paused',
   checking: 'Checking progress', monitoring: 'Monitoring', overdue: 'Check-in overdue',
-  blocked: 'Supervisor needs attention', admission_pending: 'Awaiting admission',
+  blocked: 'Supervisor needs attention', unavailable: 'Supervisor unavailable', admission_pending: 'Awaiting admission',
   pending: 'Guidance pending', queued: 'Guidance queued', delivered: 'Guidance delivered',
   handoff_authorized: 'Handoff authorized — delivery not yet confirmed', uncertain: 'Delivery unconfirmed',
   superseded: 'Guidance no longer applicable',
@@ -60,7 +61,7 @@ export function FlowSupervisorCard({ flowId, archived = false }: { flowId: strin
   const model = state?.model_id === 'global.anthropic.claude-opus-5-5' ? 'Claude Opus 5.5' : state?.model_id;
   const muted = 'text-gray-500 dark:text-gray-400';
   const label = (value: string) => labels[value] ?? value.replace(/_/g, ' ');
-  const variant = status === 'complete' ? 'success' : ['overdue', 'blocked'].includes(status) ? 'warning' : ['checking', 'monitoring'].includes(status) ? 'info' : 'default';
+  const variant = status === 'complete' ? 'success' : ['overdue', 'blocked', 'unavailable'].includes(status) ? 'warning' : ['checking', 'monitoring'].includes(status) ? 'info' : 'default';
 
   return <section aria-label="Delivery flow supervisor" className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-100 px-5 py-4 dark:border-gray-700">
@@ -83,7 +84,7 @@ export function FlowSupervisorCard({ flowId, archived = false }: { flowId: strin
         </div>
         <dl className="grid gap-4 rounded-lg bg-gray-50 p-4 sm:grid-cols-2 dark:bg-gray-900/50">
           <div><dt className={`text-xs ${muted}`}>Last check-in</dt><dd className="mt-1 text-sm font-medium"><time dateTime={state.last_check_at ?? undefined} title={state.last_check_at ? new Date(state.last_check_at).toLocaleString() : undefined}>{timestamp(state.last_check_at)}</time></dd></div>
-          <div><dt className={`text-xs ${muted}`}>Upcoming check-in</dt><dd className="mt-1 text-sm font-medium">{state.status === 'blocked' ? 'Waiting for recovery' : state.status === 'checking' ? 'Check in progress' : state.next_check_at ? <>
+          <div><dt className={`text-xs ${muted}`}>Upcoming check-in</dt><dd className="mt-1 text-sm font-medium">{state.status === 'unavailable' ? 'Waiting for service' : state.status === 'blocked' ? 'Waiting for recovery' : state.status === 'checking' ? 'Check in progress' : state.next_check_at ? <>
             <time dateTime={state.next_check_at} title={new Date(state.next_check_at).toLocaleString()}>{timestamp(state.next_check_at)}</time>
             <span className={`mt-0.5 block text-xs font-normal ${overdue ? 'text-amber-700 dark:text-amber-300' : muted}`}>{overdue ? `${Math.abs(remaining!)} seconds overdue` : `in ${Math.floor(remaining! / 60)}m ${remaining! % 60}s`}</span>
           </> : 'No check-in scheduled'}</dd></div>
@@ -99,7 +100,7 @@ export function FlowSupervisorCard({ flowId, archived = false }: { flowId: strin
           <p id={`supervisor-assessment-${flowId}`} className={`mt-2 whitespace-pre-wrap text-sm leading-relaxed text-gray-600 dark:text-gray-300 ${assessmentOpen ? '' : 'line-clamp-3'}`}>{state.summary}</p>
           <p className={`mt-2 text-xs ${muted}`}>Reflects the last check. Guidance may include later outcomes.</p>
         </div>}
-        {!state.summary && !latest && <p className={`text-sm leading-relaxed ${muted}`}>{state.enabled ? 'Check-ins and guidance will appear here as the supervisor monitors this flow.' : 'Turn on monitoring for periodic check-ins and guidance. Delivery continues normally while supervision is off.'}</p>}
+        {!state.summary && !latest && <p className={`text-sm leading-relaxed ${muted}`}>{state.enabled ? ['blocked', 'unavailable'].includes(state.status) ? 'Check-ins will appear here after the issue below is resolved.' : 'Check-ins and guidance will appear here as the supervisor monitors this flow.' : 'Turn on monitoring for periodic check-ins and guidance. Delivery continues normally while supervision is off.'}</p>}
         {state.error && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">{state.error}</p>}
         {query.isError && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">Updates unavailable. Showing the last confirmed supervisor state.</p>}
         <details className="border-t border-gray-100 pt-4 text-sm dark:border-gray-700">

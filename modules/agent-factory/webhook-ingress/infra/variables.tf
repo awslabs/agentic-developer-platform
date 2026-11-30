@@ -524,7 +524,7 @@ variable "webhook_lambda_security_group_ids" {
 # -----------------------------------------------------------------------------
 # The control channel lets an authorized owner reach INTO a running agent pod.
 # Read-only explanations are part of normal worker startup. Mutation controls
-# remain separately disabled until their writers and readers are deployed.
+# are selected independently by the full installer after its authority/readiness checks.
 
 variable "agent_explanations_enabled" {
   description = "Enable authenticated live explanation reads by default, independently of control mutations. Explicit false is retained across upgrades. Requires protected worker identity and gateway-only listener ingress."
@@ -533,7 +533,7 @@ variable "agent_explanations_enabled" {
 }
 
 variable "agent_control_enabled" {
-  description = "Whether agent-worker pods start a live control listener. Strict: the worker acts on the exact string \"true\" and nothing else, so a typo leaves the feature off rather than half-on. Off by default and intended to stay off for ordinary workloads until a verb is actually implemented — this story ships the authenticated path with every verb answering 501. Read INDEPENDENTLY of the gateway's own FEATURE_AGENT_CONTROL_ENABLED: a config change on one side must not be able to start a listener on the other."
+  description = "Enable the worker's signed live control runtime independently of the gateway feature setting. The full installer selects true unless explicitly disabled or in maintenance. Standalone worker modules default off; malformed environment values remain off. Owner, tenant, signing, capability and network checks still apply."
   type        = bool
   default     = false
 }

@@ -47,6 +47,12 @@ def installed_workers_ready(directory, state, manifest, account):
     receipt = json.loads(path.read_text())
     rollout = state.get('outputs', {}).get('worker_security_rollout', {}).get('value', {})
     settings = state.get('outputs', {}).get('release_configuration', {}).get('value', {})
+    task = receipt.get('human_tasks', {})
+    tasks_ready = (settings.get('internal_human_tasks_enabled') is not True or (
+        task.get('selected') is True and task.get('phase') == 'ready' and task.get('runtime_checks')
+        and task.get('model_proof', {}).get('status') == 'ready'
+        and settings.get('internal_human_tasks_admission_ready') is True
+        and settings.get('task_api_worker_enabled') is True and settings.get('task_api_recovery_enabled') is True))
     return (receipt.get('schema') == 1 and receipt.get('mode') == 'automatic-installation'
             and receipt.get('phase') == 'ready' and receipt.get('account') == account
             and receipt.get('region') == REGION and receipt.get('environment') == 'dev'
@@ -56,7 +62,7 @@ def installed_workers_ready(directory, state, manifest, account):
             and receipt.get('gateway_image') == image_uri(manifest, 'gateway', account)
             and rollout.get('active') is True and rollout.get('admission_paused') is False
             and rollout.get('legacy_admin_retired') is True
-            and settings.get('agent_authority_runtime_ready') is True)
+            and settings.get('agent_authority_runtime_ready') is True and tasks_ready)
 
 
 def check(directory, environment, upgrade_directory):

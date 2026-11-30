@@ -32,7 +32,13 @@ output "release_configuration" {
     gateway_api_url                        = var.gateway_api_url
     gateway_authority_managed_policies     = var.gateway_authority_managed_policies
     internal_api_key_parameter_name        = var.internal_api_key_parameter_name
+    internal_human_tasks_enabled           = var.internal_human_tasks_enabled
+    internal_human_tasks_admission_ready   = var.internal_human_tasks_admission_ready
+    internal_task_artifact_bucket_name     = var.internal_task_artifact_bucket_name
     persona_model_mapping_enabled          = var.persona_model_mapping_enabled
+    persona_model_probe_enabled            = var.persona_model_probe_enabled
+    persona_model_probe_schedule           = var.persona_model_probe_schedule
+    persona_model_probe_deadline_seconds   = var.persona_model_probe_deadline_seconds
     shared_run_reporting_enabled           = var.shared_run_reporting_enabled
     shared_worker_continuation_enabled     = var.shared_worker_continuation_enabled
     task_api_admission_enabled             = var.task_api_admission_enabled

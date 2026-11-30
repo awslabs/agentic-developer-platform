@@ -133,7 +133,8 @@ def test_release_settings_are_protected_in_task_grant(client, store, plan_versio
 
 
 @pytest.mark.asyncio
-async def test_real_admission_reserves_once_and_failed_loser_cannot_release(client, store):
+async def test_real_admission_reserves_once_and_failed_loser_cannot_release(client, store, monkeypatch):
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "true")
     from types import SimpleNamespace
 
     import fakeredis.aioredis

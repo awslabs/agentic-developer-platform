@@ -16,7 +16,7 @@ def admitted_supervisor_tools(task):
 
 
 async def scope_for(db, *, tenant, principal, check_id, task_id=None, lock=False):
-    from .supervisor import live_scope
+    from .supervisor import current_scope, live_scope
 
     check = await db.get(SupervisorCheck, check_id)
     if not check or check.org_id != tenant or principal != "human:" + check.owner_id:
@@ -38,7 +38,8 @@ async def scope_for(db, *, tenant, principal, check_id, task_id=None, lock=False
         or (task_id is not None and (check.task_id != task_id or check.status != "checking"))
     ):
         raise HTTPException(403, "Supervisor authority changed")
-    admission = await live_scope(db, flow, supervisor)
+    scope = current_scope if task_id is not None else live_scope
+    admission = await scope(db, flow, supervisor)
     if admission is None or admission.plan_version != check.plan_version:
         raise HTTPException(403, "Supervisor plan authority unavailable")
     return flow, supervisor, check, admission

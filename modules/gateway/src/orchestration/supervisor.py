@@ -27,7 +27,8 @@ logger = logging.getLogger(__name__)
 LIMITS = {"max_duration_minutes": 5, "max_turns": 8, "max_output_tokens_per_turn": 4096, "max_usd_per_task": MAX_CHECK_USD}
 
 
-async def live_scope(db, flow, supervisor):
+async def current_scope(db, flow, supervisor):
+    """Current authority for an already accepted check and its queued guidance."""
     from src.agentauth.human_control import require_live_human_membership
 
     from .policy_admission import load_in_force_policy
@@ -36,13 +37,18 @@ async def live_scope(db, flow, supervisor):
         return None
     if os.environ.get("FEATURE_ORCHESTRATION_ENGINE_ENABLED", "false").lower() != "true":
         return None
-    if os.environ.get("ADP_TASK_API_ADMISSION_ENABLED", "false").lower() != "true":
-        return None
     await require_live_human_membership(db, user_id=supervisor.owner_id, tenant_id=flow.org_id)
     admission = await load_in_force_policy(db, org_id=flow.org_id, flow_id=flow.id)
     if admission.refusal or admission.policy is None or aware(admission.policy.expires_at) <= datetime.now(UTC):
         return None
     return admission
+
+
+async def live_scope(db, flow, supervisor):
+    """New checks also need open intake; existing checks retain current authority."""
+    if os.environ.get("ADP_TASK_API_ADMISSION_ENABLED", "false").lower() != "true":
+        return None
+    return await current_scope(db, flow, supervisor)
 
 
 async def evidence(db, flow):

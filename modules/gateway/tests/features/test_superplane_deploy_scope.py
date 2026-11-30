@@ -305,6 +305,12 @@ def harness(tmp_path):
         root / "modules/gateway/scripts/sync-gateway-engine.py",
         '#!/usr/bin/env python3\nprint("STUB-ENGINE-ALIGNMENT")\n',
     )
+    # Exact control ownership, retention and import inputs have dedicated
+    # selector/installer tests. This phase-scope harness has no Terraform state.
+    _write_exec(
+        root / "platform/scripts/agent_control_inputs.py",
+        "#!/usr/bin/env python3\nimport sys\nsys.stdin.read()\nprint('{\"feature_agent_control_enabled\": true}')\n",
+    )
     # Product activation's image/schema/served-client checks have dedicated
     # contracts. Keep this scope harness offline while checking its phase order.
     _write_exec(
@@ -352,6 +358,61 @@ else:
     state["phase"] = "ready" if stage == "complete" else stage
 path.write_text(json.dumps(state))
 print("STUB-WORKER-INSTALLATION-" + stage)
+""",
+    )
+    # Internal Task runtime checks/probes have dedicated contract suites. Keep
+    # these entrypoints offline too, while requiring proof before admission and
+    # preserving the engine hold until Task startup finishes in this fake repo.
+    _write_exec(
+        root / "platform/scripts/internal_tasks.py",
+        """#!/usr/bin/env python3
+import argparse
+import json
+import os
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("stage", choices=("prepare", "prepare_destination", "verify", "admit", "complete", "engine_ready"))
+parser.add_argument("--directory", required=True, type=Path)
+args = parser.parse_args()
+path = args.directory / "worker-installation.json"
+state = json.loads(path.read_text())
+task = state.setdefault("human_tasks", {})
+if args.stage == "engine_ready":
+    raise SystemExit(0 if task.get("phase") == "ready" else 1)
+print("STUB-INTERNAL-TASK-" + args.stage)
+if os.environ.get("TEST_INTERNAL_TASK_FAIL") == args.stage:
+    raise SystemExit(17)
+if args.stage == "prepare":
+    task["phase"] = "prepared"
+elif args.stage == "verify":
+    assert state["phase"] == "ready"
+elif args.stage == "admit":
+    assert task.get("model_proof", {}).get("status") == "ready"
+    task["phase"] = "admitting"
+elif args.stage == "complete":
+    assert task.get("phase") in ("admitting", "ready")
+    task["phase"] = "ready"
+path.write_text(json.dumps(state))
+""",
+    )
+    _write_exec(
+        root / "platform/scripts/task_model_readiness.py",
+        """#!/usr/bin/env python3
+import argparse
+import json
+import os
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("--directory", required=True, type=Path)
+args = parser.parse_args()
+path = args.directory / "worker-installation.json"
+state = json.loads(path.read_text())
+assert state["phase"] == "ready"
+print("STUB-SUPERVISOR-MODEL-PROOF")
+if os.environ.get("TEST_MODEL_PROOF_FAIL") == "true":
+    raise SystemExit(17)
+state["human_tasks"]["model_proof"] = {"status": "ready"}
+path.write_text(json.dumps(state))
 """,
     )
     _write_exec(
@@ -766,13 +827,29 @@ class TestDefaultDeployIsUnchanged:
             "STUB-WEBHOOK-INGRESS",
             "STUB-WORKER-INSTALLATION-configure",
             "STUB-WORKER-INSTALLATION-tick",
+            "STUB-INTERNAL-TASK-prepare",
+            "STUB-INTERNAL-TASK-prepare_destination",
             "STUB-BOOTSTRAP-MODEL-DEFAULTS",
             "STUB-WORKER-INSTALLATION-admit",
             "STUB-WORKER-INSTALLATION-complete",
+            "STUB-INTERNAL-TASK-verify",
+            "STUB-SUPERVISOR-MODEL-PROOF",
+            "STUB-INTERNAL-TASK-admit",
+            "STUB-INTERNAL-TASK-complete",
             "Deployment complete",
         )
         positions = [output.index(marker) for marker in markers]
         assert positions == sorted(positions)
+
+    @pytest.mark.parametrize("env", [{"TEST_INTERNAL_TASK_FAIL": "verify"}, {"TEST_MODEL_PROOF_FAIL": "true"}])
+    def test_task_readiness_failure_stops_full_deploy_before_admission_or_success(self, harness, env):
+        result = harness(env=env)
+        assert result.returncode == 17, result.stdout[-2000:] + result.stderr
+        assert "STUB-WORKER-INSTALLATION-complete" in result.stdout
+        assert "STUB-INTERNAL-TASK-verify" in result.stdout
+        assert "STUB-INTERNAL-TASK-admit" not in result.stdout
+        assert "STUB-INTERNAL-TASK-complete" not in result.stdout
+        assert "Deployment complete" not in result.stdout
 
 
 class TestSiblingScopeFlagsUnaffected:
@@ -787,6 +864,8 @@ class TestSiblingScopeFlagsUnaffected:
         assert_skipped(result.stdout, "agent_factory")
         assert "STUB-WORKER-INSTALLATION-" not in result.stdout
         assert "STUB-BOOTSTRAP-MODEL-DEFAULTS" not in result.stdout
+        assert "STUB-INTERNAL-TASK-" not in result.stdout
+        assert "STUB-SUPERVISOR-MODEL-PROOF" not in result.stdout
 
     def test_agent_factory_only_skips_gateway_and_superplane(self, harness):
         result = harness("--agent-factory-only")
@@ -794,6 +873,8 @@ class TestSiblingScopeFlagsUnaffected:
         assert_skipped(result.stdout, "gateway_infra")
         assert_skipped(result.stdout, "gateway_deploy")
         assert_ran(result.stdout, "agent_factory")
+        assert "STUB-INTERNAL-TASK-" not in result.stdout
+        assert "STUB-SUPERVISOR-MODEL-PROOF" not in result.stdout
 
     def test_agent_context_only_skips_everything_else(self, harness):
         result = harness("--agent-context-only")
@@ -801,6 +882,8 @@ class TestSiblingScopeFlagsUnaffected:
         assert_skipped(result.stdout, "gateway_infra")
         assert_skipped(result.stdout, "agent_factory")
         assert_ran(result.stdout, "agent_context")
+        assert "STUB-INTERNAL-TASK-" not in result.stdout
+        assert "STUB-SUPERVISOR-MODEL-PROOF" not in result.stdout
 
 
 class TestLegacyDestroy:

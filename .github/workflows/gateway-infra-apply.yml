@@ -201,6 +201,18 @@ jobs:
             -backend-config="bucket=${STATE_BUCKET}" \
             -input=false -reconfigure
 
+      - name: Retain live control selection
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          CONTROL_INPUTS="$RUNNER_TEMP/gateway-control-inputs.tfvars.json"
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          terraform show -json | python3 ../../../platform/scripts/agent_control_inputs.py \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$TF_VAR_environment" \
+            --var-file "../../../${{ env.VAR_FILE }}" > "$CONTROL_INPUTS"
+          echo "ADP_GATEWAY_CONTROL_INPUTS=$CONTROL_INPUTS" >> "$GITHUB_ENV"
+
       - name: Retain native credential owner input
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
@@ -209,6 +221,15 @@ jobs:
           NATIVE_INPUTS="$RUNNER_TEMP/gateway-native-inputs.tfvars.json"
           terraform show -json | python3 ../../../platform/scripts/native_credential_inputs.py > "$NATIVE_INPUTS"
           echo "ADP_NATIVE_INPUTS=$NATIVE_INPUTS" >> "$GITHUB_ENV"
+
+      - name: Retain installed Task and probe settings
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          TASK_INPUTS="$RUNNER_TEMP/gateway-task-inputs.tfvars.json"
+          terraform show -json | python3 ../../../platform/scripts/internal_task_inputs.py --module gateway > "$TASK_INPUTS"
+          echo "ADP_TASK_INPUTS=$TASK_INPUTS" >> "$GITHUB_ENV"
 
       - name: Retain Product profile selection
         working-directory: ${{ env.TF_WORKING_DIR }}
@@ -276,6 +297,15 @@ jobs:
             fi
           else
             echo "Cognito user pool not in state yet — skipping domain import."
+          fi
+
+          # Adopt the exact, validated legacy control setting in its original
+          # gateway owner. Do not continue into a create after a failed import.
+          CONTROL_ADDRESS=aws_ssm_parameter.feature_agent_control
+          CONTROL_PARAMETER="/adp/${TF_VAR_environment}/gateway/feature-agent-control"
+          if ! terraform state show "$CONTROL_ADDRESS" >/dev/null 2>&1 && aws ssm get-parameter --name "$CONTROL_PARAMETER" --region "$AWS_REGION" >/dev/null 2>&1; then
+            terraform import -input=false -var-file="../../../${{ env.VAR_FILE }}" \
+              -var-file="$ADP_GATEWAY_CONTROL_INPUTS" "$CONTROL_ADDRESS" "$CONTROL_PARAMETER"
           fi
 
           # --- Fix 2: Import hand-seeded scaledjob-worker DynamoDB item (Issue #3119) ---
@@ -614,7 +644,7 @@ jobs:
           PIN_ARGS=()
           if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
           terraform plan -var-file="../../../${{ env.VAR_FILE }}" \
-            -var-file="$ADP_NATIVE_INPUTS" \
+            -var-file="$ADP_GATEWAY_CONTROL_INPUTS" -var-file="$ADP_NATIVE_INPUTS" -var-file="$ADP_TASK_INPUTS" \
             -var-file="$ADP_PROFILE_INPUTS" \
             "${PIN_ARGS[@]}" \
             -var-file="$ADP_DISPATCH_INPUTS" \
@@ -753,7 +783,7 @@ jobs:
           PIN_ARGS=()
           if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
           terraform plan -var-file="../../../${{ env.VAR_FILE }}" \
-            -var-file="$ADP_NATIVE_INPUTS" \
+            -var-file="$ADP_GATEWAY_CONTROL_INPUTS" -var-file="$ADP_NATIVE_INPUTS" -var-file="$ADP_TASK_INPUTS" \
             -var-file="$ADP_PROFILE_INPUTS" \
             "${PIN_ARGS[@]}" \
             -var-file="$ADP_DISPATCH_INPUTS" \

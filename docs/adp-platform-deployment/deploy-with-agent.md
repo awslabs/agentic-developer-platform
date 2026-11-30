@@ -88,7 +88,10 @@ For a new account, use the reusable modules' documented portable defaults.
 The full installer prepares, checks and starts the selected hosted workers in
 the same run. Do not copy activation or readiness attestations from another
 environment to make a plan pass. A full installation must not report success
-with its default hosted workers left in preparation. Optional Task API and
+with its default hosted workers left in preparation. Internal human Tasks,
+including flow supervision, are part of that default startup. The installer
+binds their existing storage, verifies protected consumers and the exact
+supervisor model proof, then opens admission. External Task API ingress and
 customer-account credential capabilities retain their own configuration.
 For an upgrade, use the documented update path to preserve existing settings,
 including a deliberate maintenance pause.

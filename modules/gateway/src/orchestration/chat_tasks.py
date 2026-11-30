@@ -40,6 +40,10 @@ class Turn(BaseModel):
     reply_to: str | None = Field(default=None, max_length=36)
 
 
+def runtime_enabled():
+    return all(os.environ.get(flag, "false").lower() == "true" for flag in ("ADP_TASK_API_HUMAN_ENABLED", "ADP_TASK_API_READ_ENABLED"))
+
+
 def enabled():
     return all(
         os.environ.get(flag, "false").lower() == "true"
@@ -48,7 +52,7 @@ def enabled():
 
 
 async def caller_for(request, db):
-    if not enabled():
+    if not runtime_enabled():
         raise errors.prerequisite_unavailable("Human Task chat is not enabled.")
     context, scopes = authz.authenticate(request)
     if context.account_type != "human":
@@ -58,8 +62,8 @@ async def caller_for(request, db):
     return context, caller
 
 
-async def personas(request, db):
-    if not enabled():
+async def personas(request, db, *, admitting=True):
+    if not (enabled() if admitting else runtime_enabled()):
         return []
     try:
         _, caller = await caller_for(request, db)
@@ -155,7 +159,7 @@ async def send(body, request, db, table, sid=None):
     caller.require("adp-tasks/submit")
     if body.persona != PERSONA:
         raise errors.disallowed_scope("Only the authorized investigator hosted persona is supported.")
-    allowed = await personas(request, db)
+    allowed = await personas(request, db, admitting=False)
     if PERSONA not in allowed:
         raise errors.disallowed_scope("This human is not enrolled for the requested persona.")
     key = request_key(body)
@@ -218,6 +222,10 @@ async def send(body, request, db, table, sid=None):
                     row["messages"].append(answer)
         if kind == "task" and body.reply_to:
             raise errors.state_conflict("No matching clarification is pending.")
+        if kind == "task":
+            # Retained reads and answers to an existing Task stay available
+            # during drain; no new frozen request or Task is created.
+            http.require_flag("ADP_TASK_API_ADMISSION_ENABLED")
         context = json.dumps(row["messages"], ensure_ascii=False, default=str)
         if len(context) > 16000:
             raise errors.payload_too_large("Prior conversation exceeds the bounded Task input context.")
@@ -272,6 +280,7 @@ async def send(body, request, db, table, sid=None):
         )
         task_id = entry["task_id"]
     else:
+        http.require_flag("ADP_TASK_API_ADMISSION_ENABLED")
         try:
             receipt = await get_admission().admit(caller=caller, submit=entry["submit"], idempotency_key=idem, db=db)
         except TaskAdmissionError as exc:

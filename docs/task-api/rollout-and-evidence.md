@@ -1,5 +1,12 @@
 # Task API rollout and bounded evidence
 
+The full [canonical installer](../adp-platform-deployment/deploy-with-agent.md)
+now prepares and verifies internal human Tasks, including flow supervision, in
+the ordinary worker installation journal. The manual external-producer rollout
+below remains separate: its Cognito V3, M2M and public-ingress setup is not an
+internal-supervisor dependency. Preserve the installer-selected protected worker
+identity; do not substitute the legacy task-only identity in an installed fleet.
+
 This is a task-specific checklist supplement to the canonical
 [agent deployment guide](../adp-platform-deployment/deploy-with-agent.md).
 Follow that guide and [operator prerequisites](operator-prerequisites.md) for

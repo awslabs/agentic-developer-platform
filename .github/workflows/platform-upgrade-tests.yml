@@ -83,6 +83,14 @@ on:
       - 'modules/agent-factory/infra/chat-agent-infra.tf'
       - 'platform/scripts/upgrade-*.py'
       - 'platform/scripts/worker_installation.py'
+      - 'platform/scripts/agent_control_inputs.py'
+      - 'platform/scripts/tests/test_agent_control_inputs.py'
+      - 'modules/gateway/infra/agent-control.tf'
+      - 'modules/gateway/infra/tests/agent_control.tftest.hcl'
+      - 'platform/scripts/internal_task*.py'
+      - 'platform/scripts/task_model_readiness.py'
+      - 'platform/scripts/tests/test_internal_task*.py'
+      - 'platform/scripts/tests/test_task_model_readiness.py'
       - 'platform/scripts/reconcile-github-app-secrets.py'
       - 'platform/scripts/tests/test_github_app_secret_reconciliation.py'
       - 'platform/scripts/worker_marker.py'
@@ -215,6 +223,14 @@ on:
       - 'modules/agent-factory/infra/chat-agent-infra.tf'
       - 'platform/scripts/upgrade-*.py'
       - 'platform/scripts/worker_installation.py'
+      - 'platform/scripts/agent_control_inputs.py'
+      - 'platform/scripts/tests/test_agent_control_inputs.py'
+      - 'modules/gateway/infra/agent-control.tf'
+      - 'modules/gateway/infra/tests/agent_control.tftest.hcl'
+      - 'platform/scripts/internal_task*.py'
+      - 'platform/scripts/task_model_readiness.py'
+      - 'platform/scripts/tests/test_internal_task*.py'
+      - 'platform/scripts/tests/test_task_model_readiness.py'
       - 'platform/scripts/reconcile-github-app-secrets.py'
       - 'platform/scripts/tests/test_github_app_secret_reconciliation.py'
       - 'platform/scripts/worker_marker.py'
@@ -411,6 +427,11 @@ jobs:
         run: >-
           python -m pytest -q --disable-socket
           platform/scripts/tests/test_worker_installation.py
+          platform/scripts/tests/test_agent_control_inputs.py
+          platform/scripts/tests/test_internal_tasks.py
+          platform/scripts/tests/test_internal_task_inputs.py
+          platform/scripts/tests/test_internal_task_close.py
+          platform/scripts/tests/test_task_model_readiness.py
           platform/scripts/tests/test_worker_installation_wiring.py
           platform/scripts/tests/test_worker_installation_policy.py
           platform/scripts/tests/test_worker_marker.py
@@ -427,6 +448,8 @@ jobs:
       - run: terraform test -no-color -filter=tests/test_users.tftest.hcl
         working-directory: modules/gateway/infra
       - run: terraform test -no-color -filter=tests/product_onboarding.tftest.hcl
+        working-directory: modules/gateway/infra
+      - run: terraform test -no-color -filter=tests/agent_control.tftest.hcl
         working-directory: modules/gateway/infra
       - run: terraform init -backend=false -input=false
         working-directory: modules/gateway/infra/modules/orchestration-tick
