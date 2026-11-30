@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from l5_services import runtime, runtime_support
@@ -149,7 +150,9 @@ async def test_source_less_finops_session_rechecks_broker_before_effect(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("capability,recovering", (("investigation", False), ("release_verification", False), ("investigation", True)))
+@pytest.mark.parametrize("capability,recovering", (
+    ("investigation", False), ("release_verification", False), ("investigation", True), ("prevention", False),
+))
 async def test_devops_source_free_session_rechecks_scoped_broker_before_native_read(monkeypatch, capability, recovering):
     monkeypatch.setenv("L5_SERVICE_ID", "devops")
     identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
@@ -164,6 +167,9 @@ async def test_devops_source_free_session_rechecks_scoped_broker_before_native_r
     run = SimpleNamespace(service_id="devops", **scope, run_id="run-one",
                           input={"capability": capability, "sources": []}, admission=admission)
     claim = SimpleNamespace(work_id="work-one", owner="leased-worker", fence=3)
+    if capability == "prevention":
+        admission["causal_origin"] = "operational_review"
+        claim.kind = "operational_review"
     if recovering:
         from l5_services.devops.recovery import request_recovery
 
@@ -198,10 +204,39 @@ async def test_devops_source_free_session_rechecks_scoped_broker_before_native_r
     assert gateway.post.await_args.kwargs["json"]["lease_fence"] == 3
     assert gateway.post.await_args.kwargs["json"]["delegation_id"] == ("read-only-grant" if recovering else "grant-one")
     assert run.admission["delegation_id"] == "grant-one"
+    if capability == "prevention":
+        request = httpx.Request("POST", "https://gateway.invalid/internal/v1/l5/credential-session")
+        failures = [TimeoutError("broker proof unavailable"), ConnectionError("connection lost"),
+                    httpx.ReadTimeout("broker slow", request=request)]
+        for status in (429, 500, 503):
+            failures.append(httpx.HTTPStatusError("broker unavailable", request=request,
+                response=httpx.Response(status, request=request)))
+        for failure in failures:
+            gateway.post.side_effect = failure
+            with pytest.raises(type(failure)) as observed:
+                await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)
+            assert type(observed.value) is type(failure)
+            assert provider.reads == 1
+        # A fresh successful broker check is required before the same native
+        # read can proceed; transport failure never reuses cached authority.
+        gateway.post.side_effect = None
+        assert await asyncio.to_thread(scoped.client("devops-agent").get_agent_space) == {"agentSpaceId": "fictional-space"}
+        assert provider.reads == 2
+        for status in (401, 403, 404, 409, 410):
+            gateway.post.side_effect = httpx.HTTPStatusError("closed authority", request=request,
+                response=httpx.Response(status, request=request))
+            with pytest.raises(AuthorityRevoked):
+                await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)
+            assert provider.reads == 2
+    else:
+        gateway.post.side_effect = TimeoutError("unchanged disposition outside review observation")
+        with pytest.raises(AuthorityRevoked):
+            await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)
+        assert provider.reads == 1
     gateway.post.side_effect = RuntimeError("revoked grant or stale lease")
     with pytest.raises(AuthorityRevoked, match="current Product work unavailable"):
         await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)
-    assert provider.reads == 1
+    assert provider.reads == (2 if capability == "prevention" else 1)
 
 
 @pytest.mark.asyncio

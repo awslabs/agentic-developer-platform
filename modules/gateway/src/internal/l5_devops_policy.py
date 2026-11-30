@@ -73,6 +73,7 @@ def run_policy(binding, run, expires_at, *, work_kind=None):
                                 "ListAssets",
                                 "GetTrigger",
                                 "ListTriggers",
+                                "ListGoals",
                                 "GetBacklogTask",
                                 "ListBacklogTasks",
                                 "ListExecutions",

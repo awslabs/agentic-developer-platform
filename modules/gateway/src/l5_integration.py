@@ -2659,6 +2659,10 @@ class GatewayConfigurationBackend:
     async def reconcile_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
         run = await self.get_run(product_id, project_id, service_id, run_id)
         store = await self.run_store(product_id, project_id, service_id)
+        if service_id == "devops" and (run.admission or {}).get("causal_origin") == "operational_review":
+            from src.l5_devops_review_recovery import reconcile_original_review
+
+            return await reconcile_original_review(self, store, run, reason, idempotency_key)
         if service_id == "well_architected":
             from src.l5_wa_recovery import reconcile_original_review
 

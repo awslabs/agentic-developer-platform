@@ -1,6 +1,7 @@
 """Contracts for read-only custom SRE reviews and bounded AWS schedules.
 
-Custom agents are Asset API resources, not the older prevention Goal API.
+Custom agent definitions are Asset API resources; their trigger execution
+history is exposed by ListGoals with an explicit lastTaskId link.
 One dated native cron expression admits one invocation; recurring ADP schedules
 must make a fresh admission for each occurrence.
 """

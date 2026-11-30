@@ -65,7 +65,7 @@ async def review_fixture(test_client, db_session, consent_fixture, l5_owner, mon
         **version.settings,
         "capabilities": ["investigation", "prevention"],
         "devops": {**version.settings["devops"], "operational_review": {"mode": "read_only", "schedule_mode": "bounded_once"}},
-        "limits": {"max_cost": "5", "policy_ref": policy_reference(budget, fixture["project_id"])},
+        "limits": {"max_cost": "5", "max_polls": 60, "policy_ref": policy_reference(budget, fixture["project_id"])},
     }
     native = {**fixture["reference"], "record_type": "agent_space", "record_id": "selected-space"}
     binding = Binding(
@@ -337,6 +337,42 @@ async def test_prior_definition_can_schedule_with_new_configuration_and_fresh_co
     fixture.adapter.create_trigger.assert_called_once()
     retained = await db_session.get(DevopsOperationalReview, (fixture.binding.tenant_id, created.json()["review_id"]), populate_existing=True)
     assert retained.definition == original_definition and retained.configuration_revision == 1
+
+
+@pytest.mark.parametrize("max_polls", ["missing", True, 0, 61])
+async def test_schedule_rejects_invalid_original_poll_allocation_before_native_read_or_budget(
+    test_client, db_session, review_fixture, monkeypatch, max_polls
+):
+    fixture = review_fixture
+    created = await create(test_client, fixture)
+    assert created.status_code == 200, created.text
+    limits = {**fixture.version.settings["limits"]}
+    if max_polls == "missing":
+        del limits["max_polls"]
+    else:
+        limits["max_polls"] = max_polls
+    fixture.version.settings = {**fixture.version.settings, "limits": limits}
+    await db_session.commit()
+    fixture.adapter.reset_mock()
+    budget = AsyncMock()
+    monkeypatch.setattr("src.l5_devops_operational_reviews.require_devops_budget", budget)
+    response = await test_client.post(
+        fixture.root + "/" + created.json()["review_id"] + "/runs",
+        json={
+            "configuration_revision": 1,
+            "scheduled_at": (datetime.now(UTC) + timedelta(minutes=4)).replace(second=0, microsecond=0).isoformat(),
+            "max_cost": "5",
+            "mode": "once",
+        },
+        headers={"If-Match": '"' + fixture.version.hash + '"', "Idempotency-Key": "operational_review_invalid_poll_allocation"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "operational_review_schedule_invalid"
+    fixture.adapter.asset.assert_not_called()
+    fixture.adapter.create_trigger.assert_not_called()
+    budget.assert_not_awaited()
+    assert await db_session.scalar(select(func.count()).select_from(Run)) == 0
+    assert await db_session.scalar(select(func.count()).select_from(Work)) == 0
 
 
 async def test_unknown_create_is_durable_and_same_key_does_not_replay(test_client, db_session, review_fixture):

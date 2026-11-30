@@ -363,11 +363,23 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
                 except Exception as error:
                     verification.cancel()
                     # An unavailable proof still forbids this provider call.
-                    # Only Continuum polls use the existing bounded read retry;
-                    # submission and other capabilities keep their disposition.
-                    if (service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
-                            and getattr(claim, "kind", None) == "poll"
-                            and isinstance(error, (TimeoutError, ConnectionError, httpx.TransportError))):
+                    # The one-shot review collector, like Continuum polling,
+                    # can retry observation within its original deadline. A
+                    # broker timeout is not evidence that consent was revoked.
+                    # Neither path may make this native call without proof.
+                    review_observation = (
+                        service_id == "devops" and run.input.get("capability") == "prevention"
+                        and admission.get("causal_origin") == "operational_review"
+                        and getattr(claim, "kind", None) == "operational_review"
+                    )
+                    continuum_poll = (
+                        service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
+                        and getattr(claim, "kind", None) == "poll"
+                    )
+                    transient = isinstance(error, (TimeoutError, ConnectionError, httpx.TransportError))
+                    if review_observation and isinstance(error, httpx.HTTPStatusError):
+                        transient = error.response.status_code == 429 or error.response.status_code >= 500
+                    if (review_observation or continuum_poll) and transient:
                         raise
                     raise AuthorityRevoked("current Product work unavailable") from error
                 if datetime.now(UTC) >= deadline:

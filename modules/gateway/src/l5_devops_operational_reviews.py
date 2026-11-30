@@ -93,6 +93,7 @@ def native_policy(binding, expires, *, write=False):
         "ListAssets",
         "GetTrigger",
         "ListTriggers",
+        "ListGoals",
         "ListBacklogTasks",
         "GetBacklogTask",
         "ListExecutions",
@@ -182,7 +183,10 @@ class OperationalReviewService:
             expires_at=grant.expires_at,
             session_policy=native_policy(binding, min(aware(grant.expires_at), self.clock() + timedelta(minutes=15)), write=write),
         )
-        return OperationalReviewAdapter(self.devops.native(provider), binding.native_resource_ref["record_id"], clock=self.clock)
+        identity = binding.provider_identity
+        space_id = binding.native_resource_ref["record_id"]
+        space_arn = f"arn:aws:aidevops:{identity['region']}:{identity['account_id']}:agentspace/{space_id}"
+        return OperationalReviewAdapter(self.devops.native(provider), space_id, space_arn=space_arn, clock=self.clock)
 
     async def list(self, product_id, project_id, binding_id):
         await self.authority(product_id, project_id, binding_id)
@@ -329,6 +333,9 @@ class OperationalReviewService:
             return run_view(existing)
         try:
             scheduled_expression(scheduled, now)
+            max_polls = (version.settings.get("limits") or {}).get("max_polls")
+            if type(max_polls) is not int or not 1 <= max_polls <= 60:
+                raise ValueError("review observation requires the configured bound of one to sixty polls")
             amount = Decimal(body.max_cost)
             if not amount.is_finite() or amount <= 0 or amount > Decimal(version.settings["limits"]["max_cost"]):
                 raise ValueError("review allowance must fit the configured per-run limit")

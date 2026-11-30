@@ -48,10 +48,20 @@ and cannot recur indefinitely outside ADP admission. The existing worker broker
 checks current owner consent and scope during background collection.
 
 Configure all selected capabilities before granting access and starting runs:
-changing a configuration revision invalidates the old consent scope. Native task
-linkage must be established from AWS identity metadata, never by matching titles
-or approximate timestamps. Unknown acceptance is reconciled through reads;
-neither workflow silently creates a replacement task.
+changing a configuration revision invalidates the old consent scope. Custom
+review collection follows the exact Trigger action and its same-ID
+[Goal.lastTaskId](https://docs.aws.amazon.com/devopsagent/latest/APIReference/API_Goal.html)
+to the native Task and execution. The collector checks the admitted Agent Space
+ARN, rechecks this link after retiring the trigger, and retains both native
+records in the report. It does not rely on undocumented Task metadata keys,
+titles or approximate timestamps.
+
+A temporary credential-broker timeout postpones observation within the original
+deadline and poll allowance; it does not authorize a native call or mean that
+consent was revoked. An owner can use the existing run reconciliation API for a
+review stopped by an older worker, provided its original consent, configuration,
+native identities and allocation still match. This queues only observation of
+that run; it never creates another trigger or task or renews consent.
 
 Both workflows retain ordinary ADP run history, Results and Findings. Offline
 tests validate the integration boundaries. Installation and passing CI do not

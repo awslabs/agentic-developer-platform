@@ -39,7 +39,8 @@ async def fixture(tmp_path):
             binding_id="binding", binding_generation=1, trigger_id="review", state="submitted", provider_state="running",
             deadline_at=NOW + timedelta(hours=1), input={"capability": "prevention", "sources": []},
             admission={"scope": SCOPE, "review_id": "review", "native_asset_ref": asset, "definition_hash": "b" * 64,
-                "causal_origin": "operational_review", "connection_ref": {"source_connection_id": "connection"}}))
+                "causal_origin": "operational_review", "connection_ref": {"source_connection_id": "connection"},
+                "provider_identity": {"account_id": "123456789012", "region": "us-east-1"}, "limits": {"max_polls": 60}}))
         db.add(DevopsOperationalReviewRun(tenant_id="tenant", run_id="run", review_id="review", request={"max_cost": "5"},
             request_hash="c" * 64, scheduled_at=NOW, native_trigger_id="trigger", state="scheduled", cleanup_state="pending"))
         db.add(Work(tenant_id="tenant", work_id="work", run_id="run", kind="operational_review", generation=1, step=0, due_at=NOW))
@@ -91,19 +92,50 @@ async def test_collection_failure_stays_collecting_and_successor_collects_same_r
     fixture.adapter.create_trigger.assert_not_called()
 
 
+async def test_broker_timeout_preserves_original_review_and_retries_only_observation(fixture):
+    fixture.adapter.asset.side_effect = TimeoutError("broker proof unavailable")
+    assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=Mock(return_value=fixture.adapter))
+    run, row, work, results, findings = await read(fixture)
+    assert (run.state, row.state, row.cleanup_state) == ("submitted", "scheduled", "pending")
+    assert row.native_trigger_id == "trigger" and row.native_task_id is None
+    assert results == findings == 0 and len(work) == 2
+    assert row.last_error["code"] == "operational_review_readback_unverified"
+    assert work[-1].kind == "operational_review" and work[-1].due_at.replace(tzinfo=UTC) == NOW + timedelta(seconds=60)
+    fixture.adapter.task.assert_not_called()
+    fixture.adapter.pause_trigger.assert_not_called()
+
+    fixture.adapter.asset.side_effect = None
+    fixture.clock[0] += timedelta(seconds=60)
+    assert await execute_operational_review(fixture.service, {**ENVELOPE, "work_id": work[-1].work_id},
+                                            adapter_factory=Mock(return_value=fixture.adapter))
+    run, row, work, results, findings = await read(fixture)
+    assert (run.state, row.state, row.cleanup_state, results, findings) == ("succeeded", "completed", "paused", 1, 1)
+    assert row.native_trigger_id == "trigger" and row.native_task_id == "native-task"
+    fixture.adapter.create.assert_not_called()
+    fixture.adapter.create_trigger.assert_not_called()
+
+
 @pytest.mark.parametrize("task_has_execution", [True, False])
 async def test_delayed_native_report_keeps_same_task_collecting_then_registers_real_zero_findings(fixture, task_has_execution):
     native = Mock()
     native.list_journal_records.return_value = {"records": []}
     native.list_recommendations.return_value = {"recommendations": []}
-    fixture.adapter.task.return_value.native["metadata"] = {"triggerId": "trigger", "agent": "custom:custom-agent"}
+    fixture.adapter.task.return_value.native["taskType"] = "CUSTOM"
+    space_arn = "arn:aws:aidevops:us-east-1:123456789012:agentspace/space"
+    goal = {"goalId": "trigger", "agentSpaceArn": space_arn, "goalType": "CUSTOMER_DEFINED", "lastTaskId": "native-task"}
+    observed = fixture.adapter.task.return_value
+    fixture.adapter.task.return_value = ReviewTask(observed.native, observed.execution_id, trigger_goal=goal)
     if not task_has_execution:
         task = fixture.adapter.task.return_value.native
         task.pop("executionId")
         fixture.adapter.task.return_value = ReviewTask(task, "execution", {
             "agent_space_id": "space", "task_id": "native-task", "pages": [{"executions": [
-                {"agentSpaceId": "space", "executionId": "execution", "agentSubTask": "OperationalReview"}]}]})
-    fixture.adapter.collect.side_effect = OperationalReviewAdapter(native, "space", clock=lambda: fixture.clock[0]).collect
+                {"agentSpaceId": "space", "executionId": "execution", "agentSubTask": "OperationalReview"}]}]}, goal)
+    collector = OperationalReviewAdapter(native, "space", space_arn=space_arn, clock=lambda: fixture.clock[0])
+    collector.trigger = Mock(return_value={"triggerId": "trigger", "status": "Inactive",
+                                          "action": {"actionType": "create:task", "task": {"agent": "custom:custom-agent"}}})
+    native.list_goals.return_value = {"goals": [goal]}
+    fixture.adapter.collect.side_effect = collector.collect
     assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=Mock(return_value=fixture.adapter))
     run, row, work, results, findings = await read(fixture)
     assert (run.state, row.state, row.cleanup_state, results, findings) == ("collecting", "collecting", "paused", 0, 0)
@@ -165,3 +197,17 @@ async def test_expired_worker_lease_cannot_publish_success(fixture):
     run, row, work, results, findings = await read(fixture)
     assert (run.state, row.state, results, findings) == ("submitted", "scheduled", 0, 0)
     assert not work[0].completed_at
+
+
+async def test_original_poll_allowance_stops_observation_without_restarting_native_work(fixture):
+    async with fixture.sessions() as db:
+        work = await db.get(Work, ("tenant", "work"))
+        work.step = 60
+        await db.commit()
+    factory = Mock(return_value=fixture.adapter)
+    assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=factory)
+    run, row, work, results, _ = await read(fixture)
+    assert (run.state, row.state, row.last_error["code"]) == ("expired", "observation_expired", "operational_review_poll_limit")
+    assert len(work) == 1 and results == 0
+    fixture.service.authorize.assert_not_called()
+    factory.assert_not_called()

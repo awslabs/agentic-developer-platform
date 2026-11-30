@@ -121,15 +121,29 @@ async def execute_operational_review(service, envelope, *, adapter_factory=Opera
             return False
         now = service.clock()
         terminal = row.state in {"completed", "failed", "stopped"} and row.cleanup_state == "paused"
+        poll_limit = (run.admission.get("limits") or {}).get("max_polls")
         if aware(run.deadline_at) <= now:
             row.state, run.state = "observation_expired", "expired"
             row.last_error = {"code": "operational_review_observation_expired",
                               "message": "The authorized observation window ended. No native work was restarted."}
             terminal = True
+        elif type(poll_limit) is not int or not 1 <= poll_limit <= 60:
+            row.state, run.state = "blocked", "blocked"
+            row.last_error = {"code": "operational_review_limit_unverified",
+                              "message": "The original observation allowance is unavailable. No native work was restarted."}
+            terminal = True
+        elif claim.step >= poll_limit:
+            row.state, run.state = "observation_expired", "expired"
+            row.last_error = {"code": "operational_review_poll_limit",
+                              "message": "The original observation allowance ended. No native work was restarted."}
+            terminal = True
         elif not terminal:
             try:
                 provider = await service._authorize(run, claim, "operational_review")
-                adapter = adapter_factory(provider.client("devops-agent"), review.native_space_id, clock=service.clock)
+                identity = run.admission["provider_identity"]
+                space_arn = f"arn:aws:aidevops:{identity['region']}:{identity['account_id']}:agentspace/{review.native_space_id}"
+                adapter = adapter_factory(provider.client("devops-agent"), review.native_space_id,
+                                          space_arn=space_arn, clock=service.clock)
                 terminal = await reconcile(db, run, review, row, adapter, now=now, work_id=claim.work_id)
             except AuthorityRevoked:
                 row.state, run.state = "blocked", "blocked"

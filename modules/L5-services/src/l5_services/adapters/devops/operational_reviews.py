@@ -1,8 +1,9 @@
 """Supported Asset/Trigger APIs for read-only AWS custom SRE reviews."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from dataclasses import dataclass
 import json
+import re
 
 from l5_services.devops.operational_reviews import OperationalReviewDefinition, canonical_digest, scheduled_expression
 from l5_services.devops.results import evidence_bytes
@@ -19,6 +20,7 @@ class ReviewTask:
     native: dict
     execution_id: str
     execution_lookup: dict | None = None
+    trigger_goal: dict | None = None
 
 
 def has_output(value):
@@ -55,8 +57,9 @@ def pages(method, field, *, size_key="maxResults", **selection):
 
 
 class OperationalReviewAdapter:
-    def __init__(self, client, space_id, *, clock=None):
+    def __init__(self, client, space_id, *, space_arn=None, clock=None):
         self.client, self.space_id = client, space_id
+        self.space_arn = space_arn
         self.clock = clock or (lambda: datetime.now(UTC))
 
     def check_space(self):
@@ -151,30 +154,50 @@ class OperationalReviewAdapter:
         self.trigger(review, scheduled, identifier)
         return identifier
 
-    @staticmethod
-    def linked_task(task, review, scheduled):
-        """Require provider linkage; timestamps, titles and prose are not identity."""
-        metadata = task.get("metadata") or {}
-        return (isinstance(metadata, dict)
-                and metadata.get("triggerId") == scheduled.native_trigger_id
-                and metadata.get("agent") == "custom:" + review.native_asset_ref["asset_id"])
+    def goal(self, scheduled):
+        """AWS exposes a trigger's task through its same-ID Goal.lastTaskId.
+
+        Task.metadata has no documented trigger keys. The live CUSTOM task
+        also carries an assetId omitted by some SDK models; neither that field
+        nor task titles are needed for this modeled, direct provider linkage.
+        """
+        if (not isinstance(self.space_arn, str)
+                or not re.fullmatch(r"arn:aws:aidevops:[a-z0-9-]+:[0-9]{12}:agentspace/" + re.escape(self.space_id), self.space_arn)):
+            raise ReviewContractError("custom review requires its admitted native space ARN")
+        matches = [item for item in pages(self.client.list_goals, "goals", size_key="limit", agentSpaceId=self.space_id)
+                   if item.get("goalId") == scheduled.native_trigger_id]
+        if not matches:
+            return None
+        if len(matches) != 1:
+            raise ReviewContractError("native trigger has multiple goal records")
+        goal = matches[0]
+        if goal.get("agentSpaceArn") != self.space_arn or goal.get("goalType") != "CUSTOMER_DEFINED":
+            raise ReviewContractError("native trigger goal differs from the admitted custom review")
+        task_id = goal.get("lastTaskId")
+        if task_id is not None and (not isinstance(task_id, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", task_id)):
+            raise ReviewContractError("native trigger goal has an invalid task identity")
+        return goal
+
+    def linked_task(self, task, scheduled, goal):
+        """Require the exact native trigger/goal/task chain, never prose or time."""
+        return (isinstance(goal, dict) and goal.get("goalId") == scheduled.native_trigger_id
+                and self.space_arn is not None and goal.get("agentSpaceArn") == self.space_arn
+                and goal.get("goalType") == "CUSTOMER_DEFINED"
+                and isinstance(goal.get("lastTaskId"), str) and bool(goal["lastTaskId"])
+                and task.get("taskId") == goal["lastTaskId"] and task.get("agentSpaceId") == self.space_id
+                and task.get("taskType") == "CUSTOM")
 
     def task(self, review, scheduled):
         if not scheduled.native_trigger_id:
             return None
         self.trigger(review, scheduled, scheduled.native_trigger_id)
-        since = scheduled.scheduled_at.replace(tzinfo=scheduled.scheduled_at.tzinfo or UTC) - timedelta(minutes=1)
-        candidates = pages(self.client.list_backlog_tasks, "tasks", size_key="limit", agentSpaceId=self.space_id,
-                           filter={"createdAfter": since})
-        matches = [item for item in candidates if self.linked_task(item, review, scheduled)]
-        if not matches:
+        goal = self.goal(scheduled)
+        if goal is None or goal.get("lastTaskId") is None:
             return None
-        if len(matches) != 1:
-            raise ReviewContractError("one native review trigger produced multiple tasks")
-        task_id = matches[0].get("taskId")
+        task_id = goal["lastTaskId"]
         task = self.client.get_backlog_task(agentSpaceId=self.space_id, taskId=task_id).get("task") or {}
         if (task.get("agentSpaceId") != self.space_id or task.get("taskId") != task_id
-                or not self.linked_task(task, review, scheduled)
+                or not self.linked_task(task, scheduled, goal)
                 or scheduled.native_task_id is not None and task_id != scheduled.native_task_id):
             raise ReviewContractError("native review task changed or is not attributable to this trigger")
         lookup = None
@@ -198,7 +221,7 @@ class OperationalReviewAdapter:
         execution = review_execution(task, lookup)
         if scheduled.native_execution_id is not None and execution != scheduled.native_execution_id:
             raise ReviewContractError("native review execution changed after admission")
-        return ReviewTask(task, execution, lookup)
+        return ReviewTask(task, execution, lookup, goal)
 
     def pause_trigger(self, review, scheduled):
         observed = self.trigger(review, scheduled, scheduled.native_trigger_id)
@@ -210,8 +233,11 @@ class OperationalReviewAdapter:
     def collect(self, review, scheduled, observed):
         task = observed.native
         execution = review_execution(task, observed.execution_lookup)
+        trigger = self.trigger(review, scheduled, scheduled.native_trigger_id, status="Inactive")
+        current_goal = self.goal(scheduled)
         if (task.get("agentSpaceId") != self.space_id or task.get("status") != "COMPLETED"
-                or not self.linked_task(task, review, scheduled) or execution != observed.execution_id
+                or not self.linked_task(task, scheduled, observed.trigger_goal)
+                or not self.linked_task(task, scheduled, current_goal) or execution != observed.execution_id
                 or scheduled.native_execution_id is not None and execution != scheduled.native_execution_id):
             raise ReviewContractError("native custom review has not completed")
         records = pages(self.client.list_journal_records, "records", size_key="limit",
@@ -236,6 +262,7 @@ class OperationalReviewAdapter:
         result = {"kind": "devops_operational_review", "review_id": review.review_id,
                   "definition_hash": review.definition_hash, "native_asset_ref": review.native_asset_ref,
                   "native_trigger_id": scheduled.native_trigger_id, "task": task,
+                  "trigger": trigger, "trigger_goal": current_goal,
                   "native_execution_id": execution,
                   **({"execution_lookup": observed.execution_lookup} if observed.execution_lookup is not None else {}),
                   "journal_records": records, "operational_recommendations": recommendations,

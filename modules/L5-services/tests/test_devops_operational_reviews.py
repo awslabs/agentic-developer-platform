@@ -16,6 +16,7 @@ from l5_services.devops.operational_reviews import (
 NOW = datetime(2026, 11, 29, 21, 0, tzinfo=UTC)
 RESOURCE = "arn:aws:ecs:us-east-1:123456789012:service/demo/demo"
 SPACE = "9a834999-aabe-42d8-9d7f-4f48e6261e77"
+SPACE_ARN = "arn:aws:aidevops:us-east-1:123456789012:agentspace/" + SPACE
 
 
 def review():
@@ -34,6 +35,19 @@ def review():
 def schedule():
     return SimpleNamespace(run_id="dda535d4-5b24-4d8c-9516-392ec9b18e02", scheduled_at=NOW + timedelta(minutes=5),
                            native_trigger_id="trigger-one", native_task_id=None, native_execution_id=None)
+
+
+def goal(task_id="task"):
+    return {"goalId": "trigger-one", "agentSpaceArn": SPACE_ARN,
+            "goalType": "CUSTOMER_DEFINED", "lastTaskId": task_id}
+
+
+def collection_adapter(client):
+    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN)
+    adapter.trigger = Mock(return_value={"triggerId": "trigger-one", "status": "Inactive",
+                                        "action": adapter.action(review())})
+    client.list_goals.return_value = {"goals": [goal()]}
+    return adapter
 
 
 def test_dated_cron_cannot_repeat_or_cross_utc_by_accident():
@@ -74,7 +88,7 @@ def test_additive_settings_preserve_original_investigation_validator_input():
 def test_native_create_uses_documented_asset_shape_and_verifies_prompt():
     selected = review()
     client = boto3.client("devops-agent", region_name="us-east-1", aws_access_key_id="test", aws_secret_access_key="test")
-    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
+    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN, clock=lambda: NOW)
     metadata = {"name": selected.name, "tools": ["use_aws"], "skills": [], "memory_stores": []}
     assert "- ecs:DescribeServices" in selected.prompt and RESOURCE in selected.prompt
     assert "directly referenced ECS task definitions" not in selected.prompt
@@ -99,7 +113,7 @@ def test_native_create_uses_documented_asset_shape_and_verifies_prompt():
 
 def test_accepted_asset_does_not_allow_changed_tools_or_prompt():
     selected, client = review(), Mock()
-    adapter = OperationalReviewAdapter(client, SPACE)
+    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN)
     client.get_agent_space.return_value = {"agentSpace": {"agentSpaceId": SPACE}}
     client.get_asset.return_value = {"asset": {"assetId": "ki-custom-agent", "assetType": "custom_agent", "version": 1,
                                               "metadata": adapter.metadata(selected)}}
@@ -115,7 +129,7 @@ def test_accepted_asset_does_not_allow_changed_tools_or_prompt():
 
 def test_native_trigger_uses_single_dated_expression_and_exact_asset():
     selected, scheduled, client = review(), schedule(), Mock()
-    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
+    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN, clock=lambda: NOW)
     adapter.asset = Mock(return_value=selected.native_asset_ref)
     trigger = {"triggerId": "trigger-one", "agentSpaceId": SPACE, "type": "TIME_BASED",
                "condition": {"schedule": {"expression": "cron(5 21 29 11 ? 2026)"}},
@@ -129,17 +143,19 @@ def test_native_trigger_uses_single_dated_expression_and_exact_asset():
 
 def test_nearby_or_same_title_task_is_not_adopted_without_native_linkage():
     selected, scheduled = review(), schedule()
-    task = {"title": selected.name, "createdAt": NOW, "metadata": {"agent": "custom:ki-custom-agent"}}
-    assert not OperationalReviewAdapter.linked_task(task, selected, scheduled)
-    task["metadata"]["triggerId"] = "foreign"
-    assert not OperationalReviewAdapter.linked_task(task, selected, scheduled)
-    task["metadata"]["triggerId"] = scheduled.native_trigger_id
-    assert OperationalReviewAdapter.linked_task(task, selected, scheduled)
+    task = {"title": selected.name, "createdAt": NOW, "taskId": "task", "taskType": "CUSTOM", "agentSpaceId": SPACE,
+            "metadata": {"agent": "custom:ki-custom-agent", "triggerId": scheduled.native_trigger_id}}
+    adapter = OperationalReviewAdapter(Mock(), SPACE, space_arn=SPACE_ARN)
+    assert not adapter.linked_task(task, scheduled, None)
+    assert not adapter.linked_task(task, scheduled, {**goal(), "goalId": "foreign"})
+    assert not adapter.linked_task(task, scheduled, goal("other-task"))
+    task.pop("metadata")
+    assert adapter.linked_task(task, scheduled, goal())
 
 
 def test_retirement_never_pauses_another_trigger_or_unbounded_schedule():
     selected, scheduled, client = review(), schedule(), Mock()
-    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
+    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN, clock=lambda: NOW)
     client.get_trigger.return_value = {"trigger": {"triggerId": scheduled.native_trigger_id, "agentSpaceId": SPACE,
         "type": "TIME_BASED", "condition": {"schedule": {"expression": "rate(1 minute)"}},
         "action": adapter.action(selected), "status": "Active"}}
@@ -152,7 +168,7 @@ def test_reconciliation_does_not_replay_asset_or_trigger_creation():
     selected, scheduled, client = review(), schedule(), Mock()
     client.list_assets.return_value = {"items": []}
     client.list_triggers.return_value = {"items": []}
-    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
+    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN, clock=lambda: NOW)
     assert adapter.reconcile(selected) is None
     assert adapter.reconcile_trigger(selected, scheduled) is None
     client.create_asset.assert_not_called()
@@ -169,39 +185,41 @@ def test_pagination_cannot_loop_or_hide_duplicate_native_selection():
 def test_completed_native_task_cannot_finalize_before_output_is_available(content):
     selected, scheduled, client = review(), schedule(), Mock()
     task = {"agentSpaceId": SPACE, "taskId": "task", "executionId": "execution", "status": "COMPLETED",
-            "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
+            "taskType": "CUSTOM"}
     client.list_journal_records.return_value = {"records": [] if content is None else [
         {"agentSpaceId": SPACE, "executionId": "execution", "content": content}]}
     client.list_recommendations.return_value = {"recommendations": []}
     with pytest.raises(ReviewContractError, match="output is not available yet"):
-        OperationalReviewAdapter(client, SPACE).collect(selected, scheduled, ReviewTask(task, "execution"))
+        collection_adapter(client).collect(selected, scheduled, ReviewTask(task, "execution", trigger_goal=goal()))
 
 
 @pytest.mark.parametrize("source", ["journal", "recommendation"])
 def test_completed_review_retains_real_output_with_zero_or_positive_findings(source):
     selected, scheduled, client = review(), schedule(), Mock()
     task = {"agentSpaceId": SPACE, "taskId": "task", "executionId": "execution", "status": "COMPLETED",
-            "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
+            "taskType": "CUSTOM"}
     client.list_journal_records.return_value = {"records": [] if source != "journal" else [
         {"agentSpaceId": SPACE, "executionId": "execution", "content": {"text": "AV-1 passed: desiredCount is 2; no deviations."}}]}
     recommendation = {"recommendationId": "finding", "version": 1, "taskId": "task", "title": "Increase desired count"}
     client.list_recommendations.return_value = {"recommendations": [recommendation] if source == "recommendation" else []}
     client.get_recommendation.return_value = {"recommendation": recommendation}
-    result = OperationalReviewAdapter(client, SPACE).collect(selected, scheduled, ReviewTask(task, "execution"))
+    result = collection_adapter(client).collect(selected, scheduled, ReviewTask(task, "execution", trigger_goal=goal()))
     assert len(result["operational_recommendations"]) == (1 if source == "recommendation" else 0)
     assert result["journal_records"] == client.list_journal_records.return_value["records"]
+    assert result["trigger_goal"] == goal()
 
 
 def native_task_fixture(*, execution=True):
     selected, scheduled, client = review(), schedule(), Mock()
     task = {"agentSpaceId": SPACE, "taskId": "task", "status": "COMPLETED",
-            "metadata": {"triggerId": scheduled.native_trigger_id, "agent": "custom:" + selected.native_asset_ref["asset_id"]}}
+            "taskType": "CUSTOM"}
     if execution:
         task["executionId"] = "execution"
-    client.list_backlog_tasks.return_value = {"tasks": [task]}
+    client.list_goals.return_value = {"goals": [goal()]}
     client.get_backlog_task.return_value = {"task": task}
-    adapter = OperationalReviewAdapter(client, SPACE, clock=lambda: NOW)
-    adapter.trigger = Mock()
+    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN, clock=lambda: NOW)
+    adapter.trigger = Mock(return_value={"triggerId": "trigger-one", "status": "Inactive",
+                                        "action": adapter.action(selected)})
     return selected, scheduled, client, task, adapter
 
 
@@ -214,6 +232,9 @@ def test_native_task_retains_provider_payload_and_resolves_optional_execution_fr
     ]
     observed = adapter.task(selected, scheduled)
     assert observed.native == task and observed.execution_id == "execution"
+    assert observed.trigger_goal == goal()
+    client.list_backlog_tasks.assert_not_called()
+    client.get_backlog_task.assert_called_once_with(agentSpaceId=SPACE, taskId="task")
     if execution:
         client.list_executions.assert_not_called()
     else:
@@ -248,7 +269,7 @@ def test_execution_fallback_never_selects_ambiguous_or_unrelated_native_work(fau
     elif fault == "cursor":
         response["nextToken"] = "repeating"
     else:
-        task["metadata"]["triggerId"] = "other-trigger"
+        client.list_goals.return_value = {"goals": [{**goal(), "goalId": "other-trigger"}]}
     client.list_executions.return_value = response
     if fault == "foreign_linkage":
         assert adapter.task(selected, scheduled) is None
@@ -257,3 +278,64 @@ def test_execution_fallback_never_selects_ambiguous_or_unrelated_native_work(fau
         with pytest.raises(ValueError):
             adapter.task(selected, scheduled)
     client.list_journal_records.assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "foreign_space", "wrong_type", "invalid_id", "changed_task", "wrong_task_type", "changed_pin"])
+def test_direct_trigger_goal_link_rejects_ambiguous_foreign_or_changed_tasks(fault):
+    selected, scheduled, client, task, adapter = native_task_fixture()
+    if fault == "duplicate":
+        client.list_goals.return_value["goals"].append(goal())
+    elif fault == "foreign_space":
+        client.list_goals.return_value["goals"][0]["agentSpaceArn"] = SPACE_ARN.replace("123456789012", "111122223333")
+    elif fault == "wrong_type":
+        client.list_goals.return_value["goals"][0]["goalType"] = "OTHER"
+    elif fault == "invalid_id":
+        client.list_goals.return_value["goals"][0]["lastTaskId"] = {"taskId": "task"}
+    elif fault == "changed_task":
+        task["taskId"] = "other"
+    elif fault == "wrong_task_type":
+        task["taskType"] = "INVESTIGATION"
+    else:
+        scheduled.native_task_id = "original"
+    with pytest.raises(ReviewContractError):
+        adapter.task(selected, scheduled)
+    client.list_executions.assert_not_called()
+    client.list_journal_records.assert_not_called()
+
+
+def test_collect_rechecks_original_goal_task_link_after_trigger_retirement():
+    selected, scheduled, client, task, adapter = native_task_fixture()
+    observed = adapter.task(selected, scheduled)
+    client.list_goals.return_value = {"goals": [goal("replacement")]}
+    with pytest.raises(ReviewContractError):
+        adapter.collect(selected, scheduled, observed)
+    adapter.trigger.assert_called_with(selected, scheduled, scheduled.native_trigger_id, status="Inactive")
+    client.list_journal_records.assert_not_called()
+
+
+def test_installed_sdk_resolves_custom_task_without_unmodeled_asset_or_metadata_fields():
+    selected, scheduled = review(), schedule()
+    client = boto3.client("devops-agent", region_name="us-east-1", aws_access_key_id="test", aws_secret_access_key="test")
+    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN, clock=lambda: NOW)
+    adapter.trigger = Mock()
+    task = {"agentSpaceId": SPACE, "taskId": "task", "executionId": "execution", "taskType": "CUSTOM", "status": "COMPLETED"}
+    task.update(title="Custom review", priority="MEDIUM", createdAt=NOW, updatedAt=NOW, version=1)
+    native_goal = {**goal(), "title": "Custom review", "content": {"description": "Review", "objectives": "Inspect selected service"}, "status": "ACTIVE",
+                   "createdAt": NOW, "updatedAt": NOW, "version": 1}
+    stub = Stubber(client)
+    stub.add_response("list_goals", {"goals": [native_goal]}, {"agentSpaceId": SPACE, "limit": 100})
+    stub.add_response("get_backlog_task", {"task": task}, {"agentSpaceId": SPACE, "taskId": "task"})
+    with stub:
+        observed = adapter.task(selected, scheduled)
+        assert observed.native == task and observed.trigger_goal == native_goal
+        assert observed.execution_id == "execution"
+        stub.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize("goals", [[], [goal(None)]])
+def test_no_native_goal_task_yet_never_adopts_a_nearby_backlog_task(goals):
+    selected, scheduled, client, _, adapter = native_task_fixture()
+    client.list_goals.return_value = {"goals": goals}
+    assert adapter.task(selected, scheduled) is None
+    client.list_backlog_tasks.assert_not_called()
+    client.get_backlog_task.assert_not_called()
