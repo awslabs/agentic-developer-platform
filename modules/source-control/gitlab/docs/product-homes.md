@@ -109,6 +109,13 @@ artifacts are applied explicitly over SSM instead. Terraform supplies the
 selected bootstrap bytes and their SHA256; the installer verifies them before
 execution. A normal same-release rerun verifies the installed package, handlers,
 provider API, Product reconciliation and routing before reporting completion.
+Same-package upgrades also verify completed installation history without
+requiring the new release's first-boot template to match the historical one.
+The original completed receipt stays byte-identical: it records the bootstrap
+that actually ran. The installer checks the same host, immutable birth script,
+installed package, retained secrets and selected portal/HTTP path configuration,
+then converges and verifies the current browser/CLI handlers through their
+normal maintenance stages. It never reruns first boot on a completed host.
 
 The installer can complete the specific initial package-hook failure where
 `EXTERNAL_URL` triggered ACME before HTTP/proxy configuration. Recovery requires
@@ -118,8 +125,10 @@ matching CloudFront ACME error, and no prior install marker. It runs the selecte
 canonical bootstrap while retaining existing GitLab secret values, data and the
 original cloud-init history. Private host evidence is recorded under
 `/var/lib/adp-gitlab/first-boot.json`; matching completed recovery is verified
-without replaying it. Other failures, changed evidence, successful installations
-and package-version changes require their appropriate reviewed recovery path.
+without replaying it, including its retained-secret baseline. A new release's
+bootstrap hash alone does not invalidate that history. Other failures, changed
+host or birth evidence, secret/configuration drift and package-version changes
+still require their appropriate reviewed recovery path.
 
 Use the steps below for reviewed recovery or to understand the automated stages;
 they are not additional manual steps after a successful canonical installation.
