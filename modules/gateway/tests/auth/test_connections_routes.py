@@ -68,6 +68,8 @@ def api(session, monkeypatch):
     )
     from src.internal import credential_routes, github_oauth, jira_provider
 
+    monkeypatch.setattr(github_oauth, "get_github_app_provider", lambda: SimpleNamespace(get_credentials=lambda: ("123", "fixture-key")))
+    monkeypatch.setattr(github_oauth, "_github_oauth_record", lambda: {"client_id": "legacy", "client_secret": "fixture-secret"})
     monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="synthetic-owner-token"))
     monkeypatch.setattr(
         github_oauth, "observe_github_user", AsyncMock(return_value=github_oauth.GithubObservation("213", ("read:user",), {"id": 213}))
@@ -1764,6 +1766,52 @@ async def test_github_app_consent_wires_installation_evidence_to_box_mint(api, s
     await session.commit()
     denied = client.post("/auth/connections/oauth/github/token")
     assert denied.status_code == 409 and denied.json()["detail"]["error"] == "github_reconnect_required"
+    assert app_observe.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment_app_id", ["", "456"])
+async def test_ui_registered_app_consent_and_mint_use_live_app_with_blank_or_stale_environment(api, session, monkeypatch, environment_app_id):
+    from src.crew import github_access
+    from src.internal import github_oauth
+
+    monkeypatch.setenv(github_access.SWITCH, "true")
+    monkeypatch.setattr(
+        github_oauth,
+        "get_settings",
+        lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user", github_app_id=environment_app_id),
+    )
+    current_app = {"id": "123"}
+    monkeypatch.setattr(github_oauth, "get_github_app_provider", lambda: SimpleNamespace(get_credentials=lambda: (current_app["id"], "fixture-key")))
+    monkeypatch.setattr(github_oauth, "_github_oauth_record", lambda: {"app_id": "123", "client_id": "Iv1fixture", "client_secret": "fixture-secret"})
+    legacy = AsyncMock(side_effect=AssertionError("An App token must not use OAuth scope-header validation"))
+    monkeypatch.setattr(github_oauth, "observe_github_user", legacy)
+    app_observe = AsyncMock(
+        return_value=github_oauth.GithubObservation(
+            "213",
+            (),
+            {"id": 213, "login": "alice-gh"},
+            ({"kind": "github_app_user", "schema_version": 1, "app_id": 123, "installation_ids": [42], "account_id": "213"},),
+        )
+    )
+    monkeypatch.setattr(github_oauth, "observe_github_app_user", app_observe)
+    client, _, identity = api
+    started = client.post("/auth/connections/oauth/github/start", json={"repository_access": True})
+    assert started.status_code == 200, started.text
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == []
+    connected = client.post("/auth/connections/oauth/return", json={"state": started.json()["state"], "session_uri": started.json()["session_uri"]})
+    assert connected.status_code == 201, connected.text
+    credential = (await session.execute(select(UserCredential))).scalar_one()
+    assert credential.scopes == {"github_app_grant": {"schema_version": 1, "repository_access": True}}
+    minted = client.post("/auth/connections/oauth/github/token")
+    assert minted.status_code == 200 and minted.json()["login"] == "alice-gh"
+    legacy.assert_not_awaited()
+    assert app_observe.await_count == 2
+
+    # A new platform App invalidates the old binding even if an old environment
+    # value or OAuth secret still names its previous App.
+    current_app["id"] = "789"
+    assert client.post("/auth/connections/oauth/github/token").status_code == 409
     assert app_observe.await_count == 2
 
 

@@ -42,6 +42,7 @@ async def session(monkeypatch):
         await db.commit()
         monkeypatch.setattr(host_github, "get_session_factory", lambda: factory)
         monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name=WORKLOAD, github_app_id="123"))
+        monkeypatch.setattr(github_oauth, "get_github_app_provider", lambda: SimpleNamespace(get_credentials=lambda: ("123", "fixture-key")))
         yield db
     await engine.dispose()
 
