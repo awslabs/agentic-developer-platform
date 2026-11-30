@@ -204,6 +204,7 @@ def release_settings(state, module):
                 'agent_authority_runtime_ready', 'agent_authority_legacy_workers_drained',
                 'agent_task_source_isolation_confirmed', 'agent_legacy_worker_admin_retired',
                 'agent_worker_admission_paused', 'agent_authority_worker_image_digests',
+                'agent_explanations_enabled',
                 'gitlab_automation_table', 'gitlab_automation_instance', 'codex_validation_service_endpoint',
                 'task_persona_tools', 'task_tool_invoke_resources'},
         }

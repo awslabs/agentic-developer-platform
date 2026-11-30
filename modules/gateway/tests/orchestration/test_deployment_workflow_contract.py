@@ -49,7 +49,8 @@ def test_deployment_controls_load_workflow_revision_with_a_different_checkout(tm
         r'git show "\$ADP_WORKFLOW_REVISION:([^"]+)" > "\$RUNNER_TEMP/adp-gateway-control/([^"]+)"',
         helper,
     )
-    assert len(controls) == 14
+    assert len(controls) == 15
+    assert ("modules/gateway/scripts/live-explanation-config.py", "live-explanation-config.py") in controls
     for source, _ in controls:
         path = repository / source
         path.parent.mkdir(parents=True, exist_ok=True)

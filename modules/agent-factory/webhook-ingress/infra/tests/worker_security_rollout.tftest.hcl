@@ -256,6 +256,14 @@ run "prepare_without_activating_workers" {
     agent_authority_worker_image_digests = []
   }
   assert {
+    condition = (
+      var.agent_explanations_enabled && !var.agent_control_enabled &&
+      can(regex("FEATURE_AGENT_EXPLANATIONS_ENABLED\\s+value: \"true\"", local.agent_control_env_block)) &&
+      var.agent_worker_admission_paused && !var.agent_authority_enabled
+    )
+    error_message = "Default explanations must plan during paused fresh preparation without activating workers or mutation controls."
+  }
+  assert {
     condition     = local.agent_worker_pause_annotation != "" && !contains(keys(kubernetes_config_map.worker_gateway[0].data), "AGENT_DISPATCH_QUEUE_URL")
     error_message = "Preparation must keep worker admission paused and leave dispatch unwired until protected cutover."
   }
@@ -410,6 +418,7 @@ run "github_report_personas_accept_complete_prerequisites" {
     agent_authority_enabled                = true
     agent_authority_legacy_workers_drained = true
     agent_control_enabled                  = true
+    agent_explanations_enabled             = false
   }
   assert {
     condition = (
@@ -452,6 +461,13 @@ run "activated_worker_uses_protected_identity" {
     agent_authority_legacy_workers_drained = true
     agent_worker_admission_paused          = true
     task_api_worker_enabled                = true
+  }
+  assert {
+    condition = (
+      var.agent_explanations_enabled && !var.agent_control_enabled &&
+      can(regex("FEATURE_AGENT_EXPLANATIONS_ENABLED\\s+value: \"true\"", local.agent_control_env_block))
+    )
+    error_message = "Protected startup must retain default explanation reads without enabling mutation controls."
   }
   assert {
     condition = toset(jsondecode(aws_dynamodb_table_item.agent_authority_worker[0].item).credential_scopes.SS) == toset([

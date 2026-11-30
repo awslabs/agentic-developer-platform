@@ -67,7 +67,16 @@ case "$1 $2" in
     esac ;;
   "s3api head-bucket") exit 0 ;;
   "dynamodb describe-table") echo '{"Table":{}}' ;;
-  "eks describe-cluster") echo "ACTIVE" ;;
+  "eks describe-cluster")
+    case "$*" in
+      *"--output json"*)
+        echo '{"cluster":{"arn":"arn:aws:eks:us-east-1:111122223333:cluster/adp-dev-eks-cluster",
+          "resourcesVpcConfig":{"vpcId":"vpc-0123456789abcdef0"}}}' ;;
+      *) echo "ACTIVE" ;;
+    esac ;;
+  "ec2 describe-vpcs")
+    echo '{"Vpcs":[{"VpcId":"vpc-0123456789abcdef0","OwnerId":"111122223333",
+      "CidrBlockAssociationSet":[{"CidrBlock":"10.80.0.0/16","CidrBlockState":{"State":"associated"}}]}]}' ;;
   "eks update-kubeconfig") exit 0 ;;
   "secretsmanager get-secret-value")
     echo '{"SecretString":"offline-scope-test-signing-key"}' ;;
@@ -90,6 +99,14 @@ case "$1 $2" in
     esac ;;
   "ssm get-parameter")
     case "$*" in
+      *gateway/agent-control-cluster-pod-cidrs*)
+        echo "An error occurred (${TEST_LISTENER_CIDRS_ERROR:-ParameterNotFound}) when calling GetParameter" >&2
+        exit 254
+        ;;
+      *gateway/feature-agent-explanations*)
+        echo "An error occurred (${TEST_EXPLANATIONS_ERROR:-ParameterNotFound}) when calling GetParameter" >&2
+        exit 254
+        ;;
       # The Tools resolver reads each binding with the deployment role's GetParameter permission.
       */tools/target-role-arn*|*/tools/caller-role-arn*|*/tools/assertion-signing-key-arn*)
         echo "An error occurred (ParameterNotFound) when calling GetParameter" >&2
@@ -354,6 +371,7 @@ print("STUB-WORKER-INSTALLATION-" + stage)
     adapter_config_helper = Path("modules/gateway/scripts/tool-adapter-config.py")
     _write_exec(root / adapter_config_helper, (_REPO_ROOT / adapter_config_helper).read_text())
     for helper in (
+        Path("modules/gateway/scripts/live-explanation-config.py"),
         Path("modules/gateway/scripts/tools-gateway-config.py"),
         Path("modules/gateway/scripts/platform-operator-roles.py"),
         Path("modules/gateway/src/l5_consumer_config.py"),
@@ -607,6 +625,19 @@ class TestNativeCredentialConfiguration:
         assert result.returncode != 0
         assert "Cannot read native credential configuration; deployment refused" in result.stderr
         assert "Step 4/11: Build and deploy gateway" in result.stdout
+        assert "Step 5/11" not in result.stdout
+
+
+class TestLiveExplanationConfiguration:
+    @pytest.mark.parametrize(
+        "error_variable,setting",
+        [("TEST_LISTENER_CIDRS_ERROR", "cidrs"), ("TEST_EXPLANATIONS_ERROR", "feature")],
+    )
+    def test_unreadable_configuration_stops_before_migration(self, harness, error_variable, setting):
+        result = harness("--gateway-only", env={error_variable: "AccessDeniedException"})
+        assert result.returncode != 0
+        assert f"Cannot resolve live explanation {setting}" in result.stderr
+        assert "STUB-MIGRATE-BEFORE-ROLLOUT" not in result.stdout
         assert "Step 5/11" not in result.stdout
 
 

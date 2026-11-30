@@ -73,6 +73,17 @@ run "gateway_backend_profile_is_bounded" {
   }
   assert {
     condition = (
+      contains(local.gateway_backend_actions, "ec2:DescribeVpcs") &&
+      one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s
+        if s.Effect == "Allow" && try(s.Action, "") == "ec2:DescribeVpcs"]) == {
+        Effect    = "Allow", Action = "ec2:DescribeVpcs", Resource = "*",
+        Condition = { StringEquals = { "aws:RequestedRegion" = "us-east-1" } }
+      }
+    )
+    error_message = "Listener CIDR discovery needs only the region-scoped VPC read API, within the existing deployment ceiling."
+  }
+  assert {
+    condition = (
       toset([for resource in flatten([
         for statement in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement :
         statement.Resource if statement.Effect == "Allow" && statement.Action == "s3:PutObject"

@@ -523,15 +523,13 @@ variable "webhook_lambda_security_group_ids" {
 # Live run control (Issue #3960)
 # -----------------------------------------------------------------------------
 # The control channel lets an authorized owner reach INTO a running agent pod.
-# Every variable here defaults to the off/closed position, and the rollout
-# invariant is that ordinary workloads stay off until each verb's writer and its
-# readers are deployed. Enabling the flag on a shared environment before then is
-# how a control that appears to pause a run without doing so reaches a user.
+# Read-only explanations are part of normal worker startup. Mutation controls
+# remain separately disabled until their writers and readers are deployed.
 
 variable "agent_explanations_enabled" {
-  description = "Enable authenticated live explanation reads independently of control mutations. Requires protected worker identity and gateway-only listener ingress."
+  description = "Enable authenticated live explanation reads by default, independently of control mutations. Explicit false is retained across upgrades. Requires protected worker identity and gateway-only listener ingress."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "agent_control_enabled" {

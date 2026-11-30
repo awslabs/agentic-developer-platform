@@ -44,6 +44,7 @@ on:
       - 'modules/gateway/scripts/build-budget-lambda-archives.py'
       - 'modules/gateway/scripts/deploy-budget-lambda-code.py'
       - 'modules/gateway/scripts/batch-ssm.py'
+      - 'modules/gateway/scripts/live-explanation-config.py'
       - 'modules/gateway/lambda/shared/root_principal.py'
       # Issue #4969: shared pricing policy, vendored into both budget Lambda zips
       # AND baked into the gateway image. A change here must redeploy all three or
@@ -684,18 +685,11 @@ jobs:
           CHAT_MODEL_POLICY_POSTURE=$(get_ssm "/adp/${ENVIRONMENT}/gateway/chat-model-policy-posture" "advisory")
           case "$CHAT_MODEL_POLICY_POSTURE" in off|advisory|enforced) ;; *) CHAT_MODEL_POLICY_POSTURE="advisory" ;; esac
 
-          # Issue #3960: CIDRs the gateway may dial an in-pod control listener in.
-          # This is the SSRF allowlist for the one outbound path that deliberately
-          # targets PRIVATE addresses, so it cannot be defaulted to something
-          # convenient — the default is EMPTY, which fails closed (every control
-          # request answers 409 "not configured"). An operator who forgets the SSM
-          # param gets a clear misconfiguration instead of a gateway willing to
-          # dial arbitrary private addresses.
-          #
-          # Not discovered from the cluster at deploy time on purpose: reading the
-          # live pod CIDR would silently re-widen the allowlist whenever the VPC
-          # changed, which is exactly the kind of change nobody reviews.
-          AGENT_CONTROL_CLUSTER_POD_CIDRS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/agent-control-cluster-pod-cidrs" "")
+          # Issue #3960: CIDRs for authenticated worker listeners.
+          # Use explicit listener CIDRs when configured, otherwise this account's
+          # verified EKS VPC ranges. Failed discovery never widens the allowlist.
+          AGENT_CONTROL_CLUSTER_POD_CIDRS=$(python3 "$RUNNER_TEMP/adp-gateway-control/live-explanation-config.py" cidrs \
+            --environment "$ENVIRONMENT" --region "$AWS_REGION" --account "$ACCOUNT_ID" --cluster "$EKS_CLUSTER")
           # The authority configuration parameters are encrypted at rest.
           get_authority_ssm() { printf '%s\n' "${ADP_SSM_VALUES[decrypted:$1]-${2:-}}"; }
           AGENT_AUTHORITY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-authority-enabled" "false")
@@ -1093,6 +1087,10 @@ jobs:
           fi
           echo "orchestration graph UI for ${ENVIRONMENT}: ${FEATURE_ORCHESTRATION_ENGINE_ENABLED}"
 
+          # Read-only explanations default on independently of mutation controls.
+          FEATURE_AGENT_EXPLANATIONS_ENABLED=$(python3 "$RUNNER_TEMP/adp-gateway-control/live-explanation-config.py" feature \
+            --environment "$ENVIRONMENT" --region "$AWS_REGION")
+
           # Issue #3960: same per-environment mechanism, and for a stronger reason —
           # this flag opens an authenticated channel into a running agent pod. The
           # rollout invariant is that ordinary workloads stay off; the one legitimate
@@ -1102,7 +1100,6 @@ jobs:
           # Absent parameter => "false", and `_is_enabled_strict` accepts only the
           # literal "true", so a missing or malformed value leaves the control path
           # closed rather than guessing.
-          FEATURE_AGENT_EXPLANATIONS_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-explanations" "false")
           FEATURE_AGENT_CONTROL_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-control" "false")
           if [ -z "$FEATURE_AGENT_CONTROL_ENABLED" ] || [ "$FEATURE_AGENT_CONTROL_ENABLED" = "None" ]; then
             FEATURE_AGENT_CONTROL_ENABLED="false"

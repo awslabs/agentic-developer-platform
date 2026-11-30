@@ -330,19 +330,25 @@ class TestControlPortAgreesEverywhereItIsWritten:
         """The CIDRs *are* per-environment, and empty must deny rather than widen.
 
         The inverse of the port: a pod CIDR is genuinely environment-specific, so a
-        literal would be wrong. What must not vary is the failure direction — an
-        environment with no SSM parameter gets an empty allowlist and refuses every
-        control request, rather than falling back to a convenient wide range that
-        would let the gateway dial any private address including link-local IMDS.
+        literal would be wrong. The canonical resolver preserves an explicit SSM
+        allowlist, including an empty one, and only discovers associated VPC ranges
+        for a verified target cluster/account when that parameter is absent. Failed
+        reads or ownership checks stop rendering instead of supplying a wide range.
+        Its behavioral cases live in test_live_explanation_config.py; this assertion
+        binds the deployed renderer to that resolver and all four target inputs.
         """
         configmap = _K8S_CONFIGMAP.read_text()
         assert 'AGENT_CONTROL_CLUSTER_POD_CIDRS: "__AGENT_CONTROL_CLUSTER_POD_CIDRS__"' in configmap, (
             "AGENT_CONTROL_CLUSTER_POD_CIDRS must ship as a placeholder — a committed CIDR would be wrong for every environment but one"
         )
         workflow = _DEPLOY_WORKFLOW.read_text()
-        assert 'get_ssm "/adp/${ENVIRONMENT}/gateway/agent-control-cluster-pod-cidrs" ""' in workflow, (
-            "the CIDR allowlist must default to the EMPTY string, not a range. Empty denies every control "
-            "request with a clear misconfiguration; a default range silently grants the SSRF boundary away."
+        normalised = " ".join(workflow.replace("\\\n", " ").split())
+        assert (
+            'AGENT_CONTROL_CLUSTER_POD_CIDRS=$(python3 "$RUNNER_TEMP/adp-gateway-control/live-explanation-config.py" '
+            'cidrs --environment "$ENVIRONMENT" --region "$AWS_REGION" --account "$ACCOUNT_ID" --cluster "$EKS_CLUSTER")'
+        ) in normalised, (
+            "the listener allowlist must use the canonical fail-closed resolver bound to the deployment's "
+            "environment, region, account and cluster; a literal fallback or unbound discovery widens the SSRF boundary"
         )
         assert "s|__AGENT_CONTROL_CLUSTER_POD_CIDRS__|" in workflow, (
             "nothing substitutes __AGENT_CONTROL_CLUSTER_POD_CIDRS__ — the pod would receive the literal "

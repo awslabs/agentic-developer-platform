@@ -9,6 +9,7 @@ git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/gateway-deployment-rece
 git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/deployment-release-evidence.py" > "$RUNNER_TEMP/adp-gateway-control/release-evidence.py"
 git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/sync-gateway-writers.py" > "$RUNNER_TEMP/adp-gateway-control/writers.py"
 git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/batch-ssm.py" > "$RUNNER_TEMP/adp-gateway-control/batch-ssm.py"
+git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/live-explanation-config.py" > "$RUNNER_TEMP/adp-gateway-control/live-explanation-config.py"
 git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/deploy-budget-lambda-code.py" > "$RUNNER_TEMP/adp-gateway-control/deploy-budget-lambda-code.py"
 git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/apply-gateway-deployment.py" > "$RUNNER_TEMP/adp-gateway-control/apply-deployment.py"
 git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/l5-archive-config.py" > "$RUNNER_TEMP/adp-gateway-control/l5-archive-config.py"

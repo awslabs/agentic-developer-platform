@@ -21,6 +21,19 @@ def resource(kind, name, attributes, module=""):
 
 
 class PreservationTests(unittest.TestCase):
+    def test_worker_explanation_opt_out_survives_source_and_release_upgrades(self):
+        for portable in ("false", "true"):
+            for enabled in (False, True):
+                with self.subTest(portable=portable, enabled=enabled), patch.dict(
+                    os.environ, {"ADP_PORTABLE_RELEASE_CONFIG": portable}
+                ):
+                    retained = {"outputs": {"release_configuration": {"value": {
+                        "agent_explanations_enabled": enabled,
+                    }}}}
+                    self.assertIs(state.release_settings(retained, "webhook-ingress")["agent_explanations_enabled"], enabled)
+                    missing = {"outputs": {"release_configuration": {"value": {}}}}
+                    self.assertNotIn("agent_explanations_enabled", state.release_settings(missing, "webhook-ingress"))
+
     def test_resume_does_not_resubmit_completed_eks_access_update(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -58,6 +58,8 @@ on:
       - 'platform/scripts/tests/test_gateway_writer_release.py'
       - 'platform/scripts/tests/test_gateway_deploy_efficiency.py'
       - 'modules/gateway/scripts/batch-ssm.py'
+      - 'modules/gateway/scripts/live-explanation-config.py'
+      - 'platform/scripts/tests/test_live_explanation_config.py'
       - 'modules/gateway/scripts/deploy-budget-lambda-code.py'
       - 'platform/scripts/tests/test_gateway_engine_release.py'
       - '.github/workflows/gateway-deploy.yml'
@@ -188,6 +190,8 @@ on:
       - 'platform/scripts/tests/test_gateway_writer_release.py'
       - 'platform/scripts/tests/test_gateway_deploy_efficiency.py'
       - 'modules/gateway/scripts/batch-ssm.py'
+      - 'modules/gateway/scripts/live-explanation-config.py'
+      - 'platform/scripts/tests/test_live_explanation_config.py'
       - 'modules/gateway/scripts/deploy-budget-lambda-code.py'
       - 'platform/scripts/tests/test_gateway_engine_release.py'
       - '.github/workflows/gateway-deploy.yml'
@@ -441,6 +445,7 @@ jobs:
         env:
           KUBECONFIG: /dev/null
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_deployment_render.py -v
+      - run: python -m unittest discover -s platform/scripts/tests -p test_live_explanation_config.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_self_managed_parity.py -v
       - run: bash platform/scripts/tests/test-configmap-render-parity.sh
       - run: terraform init -backend=false -input=false

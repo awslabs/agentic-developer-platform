@@ -119,7 +119,7 @@ locals {
   gateway_backend_pricing_rule  = "arn:aws:events:${var.aws_region}:${local.gateway_backend_account}:rule/bedrockgw-${var.environment}-pricing-refresh-schedule"
   gateway_backend_pricing_topic = "arn:aws:sns:${var.aws_region}:${local.gateway_backend_account}:bedrockgw-${var.environment}-pricing-alarms"
   gateway_backend_actions = [
-    "sts:GetCallerIdentity", "eks:DescribeCluster", "iam:GetRole",
+    "sts:GetCallerIdentity", "eks:DescribeCluster", "ec2:DescribeVpcs", "iam:GetRole",
     "ssm:GetParameter", "ssm:PutParameter", "secretsmanager:GetSecretValue",
     "s3:PutObject", "codebuild:StartBuild", "codebuild:BatchGetBuilds",
     "ecr:DescribeImages", "lambda:GetFunction", "lambda:GetFunctionConfiguration",
@@ -230,6 +230,10 @@ resource "aws_iam_role_policy" "gateway_backend" {
     # count_tokens answer; reads nothing and writes nothing.
     { Effect = "Allow", Action = "bedrock:CountTokens", Resource = "*" },
     { Effect = "Allow", Action = "eks:DescribeCluster", Resource = local.gateway_backend_cluster },
+    # Missing listener configuration derives pod CIDRs from this cluster's VPC.
+    # DescribeVpcs has no resource-level authorization; discovery verifies its
+    # returned VPC ID and owner against the exact EKS cluster above.
+    { Effect = "Allow", Action = "ec2:DescribeVpcs", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } } },
     { Effect = "Allow", Action = "iam:GetRole", Resource = "arn:aws:iam::${local.gateway_backend_account}:role/adp-${var.environment}-role-gateway-service" },
     { Effect = "Allow", Action = "ssm:GetParameter", Resource = local.gateway_backend_ssm_read },
     { Effect = "Allow", Action = "ssm:PutParameter", Resource = local.gateway_backend_ssm_write },

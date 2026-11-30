@@ -18,12 +18,23 @@ def run_deployment_render(script, cwd, env):
     with tempfile.TemporaryDirectory() as directory:
         control = Path(directory) / "adp-gateway-control"
         control.mkdir()
-        for name in ("l5-archive-config.py", "l5-transform-config.py"):
+        for name in ("l5-archive-config.py", "l5-transform-config.py", "live-explanation-config.py"):
             source = ROOT / "modules/gateway/scripts" / name
             if source.exists():
                 shutil.copyfile(source, control / name)
+        # Exercise the live-read resolver with a local SSM response, without AWS.
+        aws = Path(directory) / "aws"
+        aws.write_text('''#!/usr/bin/env python3
+import json, os, sys
+name = sys.argv[sys.argv.index('--name') + 1]
+assert sys.argv[1:3] == ['ssm', 'get-parameter']
+assert name.endswith('/feature-agent-explanations')
+print(json.dumps({'Parameter': {'Name': name, 'Value': os.environ.get('TEST_FLAG', 'true')}}))
+''')
+        aws.chmod(0o700)
         return subprocess.run(["/bin/bash", "-c", script], cwd=cwd,
-                              env={**env, "RUNNER_TEMP": directory}, text=True, capture_output=True)
+                              env={**env, "RUNNER_TEMP": directory, "AWS_REGION": "us-east-1",
+                                   "PATH": directory + os.pathsep + env["PATH"]}, text=True, capture_output=True)
 
 
 class DeploymentRenderTests(unittest.TestCase):
@@ -54,9 +65,7 @@ gateway_deployment_replicas() { echo 2; }
 kubectl() { shift; shift; cat "$1"; }
 migrate_gateway_before_rollout() { printf 'MIGRATED manifest=%s image=%s\\n' "$1" "$2"; cat "$1" >&2; }
 '''
-                result = subprocess.run(["/bin/bash", "-c", prefix + block],
-                                        cwd=ROOT / "modules/gateway", env=env,
-                                        text=True, capture_output=True)
+                result = run_deployment_render(prefix + block, cwd=ROOT / "modules/gateway", env=env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotRegex(result.stdout, r'__[A-Z_]+__|REPLACE_WITH_GATEWAY_IMAGE')
                 # The schema migration runs on the rendered manifest with the release image

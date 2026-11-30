@@ -1844,18 +1844,12 @@ print(json.dumps(v, separators=(",", ":")))')
   CHAT_MODEL_POLICY_POSTURE=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/chat-model-policy-posture" "advisory")
   case "$CHAT_MODEL_POLICY_POSTURE" in off|advisory|enforced) ;; *) CHAT_MODEL_POLICY_POSTURE="advisory" ;; esac
 
-  # Issue #3960: CIDRs the gateway may dial an in-pod control listener in.
-  # This is the SSRF allowlist for the one outbound path that deliberately
-  # targets PRIVATE addresses, so it cannot be defaulted to something
-  # convenient — the default is EMPTY, which fails closed (every control
-  # request answers 409 "not configured"). An operator who forgets the SSM
-  # param gets a clear misconfiguration instead of a gateway willing to
-  # dial arbitrary private addresses.
-  #
-  # Not discovered from the cluster at deploy time on purpose: reading the
-  # live pod CIDR would silently re-widen the allowlist whenever the VPC
-  # changed, which is exactly the kind of change nobody reviews.
-  AGENT_CONTROL_CLUSTER_POD_CIDRS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/agent-control-cluster-pod-cidrs" "")
+  # Issue #3960: CIDRs for authenticated worker listeners.
+  # Preserve an explicit listener allowlist; otherwise use this target's
+  # verified EKS VPC ranges so ordinary installations can stream immediately.
+  AGENT_CONTROL_CLUSTER_POD_CIDRS=$(python3 "$ROOT_DIR/modules/gateway/scripts/live-explanation-config.py" cidrs \
+    --environment "$ENVIRONMENT" --region "$AWS_REGION" --account "$ACCOUNT_ID" --cluster "$EKS_CLUSTER") \
+    || fail "Cannot resolve gateway listener network"
   # The authority configuration parameters are encrypted at rest.
   get_authority_ssm() { aws ssm get-parameter --with-decryption --name "$1" --query Parameter.Value --output text 2>/dev/null || echo "${2:-}"; }
   ATLASSIAN_CONFIG_REF=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-config-ref" "")
@@ -2109,7 +2103,10 @@ print(json.dumps(v, separators=(",", ":")))')
   FEATURE_INDEXING_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-indexing" "true")
   FEATURE_TENANT_ORG_LINKS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-tenant-org-links" "false")
   FEATURE_ORCHESTRATION_ENGINE_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-orchestration-engine" "true")
-  FEATURE_AGENT_EXPLANATIONS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-explanations" "false")
+  # Read-only explanations default on; an explicit SSM false stays off. This
+  # reader distinguishes missing configuration from denied/unavailable reads.
+  FEATURE_AGENT_EXPLANATIONS_ENABLED=$(python3 "$ROOT_DIR/modules/gateway/scripts/live-explanation-config.py" feature \
+    --environment "$ENVIRONMENT" --region "$AWS_REGION") || fail "Cannot resolve live explanation setting"
   FEATURE_AGENT_CONTROL_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-control" "false")
   FEATURE_NEW_UI_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-new-ui" "false")
   BG_INSIGHTS_RESULTS_BUCKET=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/insights-results-bucket" "")

@@ -484,10 +484,9 @@ data:
   # validator (internal/credential_routes.py) is the mirror image of what is needed
   # and must not be reused.
   #
-  # FAIL-CLOSED: empty or unset denies every control request (409, "not
-  # configured"). That is why this is not defaulted to a convenient wide range —
-  # an operator who forgets it gets a clear misconfiguration rather than a gateway
-  # willing to dial any private address, including link-local metadata.
+  # Empty denies every control request (409, "not configured"). The deployment
+  # preserves an explicit SSM allowlist and otherwise discovers only the target
+  # EKS VPC's associated pod ranges; failed discovery stops deployment.
   #
   # Substituted by gateway-deploy.yml from the cluster's pod CIDR. Loopback,
   # unspecified, multicast, reserved, link-local/IMDS and global addresses are
