@@ -11,7 +11,7 @@ function fixture(persona: keyof typeof profiles = 'agent-task-investigator') {
     start: jest.fn().mockResolvedValue({ slot_id: 'slot', model_id: 'model', region: 'us-east-1',
       access_key_id: 'test-access', secret_access_key: 'test-secret', session_token: 'test-token',
       credentials_expires_at: new Date(Date.now() + 60000).toISOString() }),
-    complete: jest.fn().mockResolvedValue({ evidence_recorded: true }) };
+    complete: jest.fn().mockResolvedValue({ slot_id: 'slot', status: 'completed', evidence_recorded: true }) };
   return { claim, gateway };
 }
 
@@ -166,4 +166,15 @@ it('cannot reuse old v3 evidence or enable v4 on non-Codex Tasks', async () => {
   expect(gateway.start).not.toHaveBeenCalled();
   await expect(runTaskProbe('agent-task-investigator', gateway, call, 'chunked-v1')).rejects.toThrow('Codex Task persona');
   expect(call).not.toHaveBeenCalled();
+});
+
+
+it('does not report success when completion was not durably confirmed', async () => {
+  const { gateway } = fixture('agent-task-flow-supervisor');
+  gateway.complete.mockResolvedValue({ slot_id: 'slot', status: 'completed', evidence_recorded: false });
+  const call = jest.fn().mockResolvedValue({ status: 200, requestId: 'provider-receipt',
+    body: Buffer.from(JSON.stringify({ content: [{ type: 'tool_use', name: 'task_probe', input: { value: 'OK' } }] })) });
+  await expect(runTaskProbe('agent-task-flow-supervisor', gateway, call)).rejects.toThrow('completion was not confirmed');
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(gateway.complete).toHaveBeenCalledTimes(1);
 });

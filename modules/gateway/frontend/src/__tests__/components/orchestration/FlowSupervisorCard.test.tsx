@@ -72,6 +72,17 @@ describe('Flow supervisor', () => {
     expect(screen.getByText(/seconds overdue/)).toBeVisible();
   });
 
+  it('explains a blocked check without an overdue countdown or claiming it is running', async () => {
+    show({ enabled: true, status: 'blocked', next_check_at: new Date(Date.now() - 60000).toISOString(),
+      error: 'Model verification is missing or expired. This check will retry automatically after verification succeeds.' });
+    expect(await screen.findByText('Supervisor needs attention')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('verification is missing or expired');
+    expect(screen.getByText('Waiting for recovery')).toBeVisible();
+    expect(screen.queryByText('Check-in overdue')).not.toBeInTheDocument();
+    expect(screen.queryByText('Check in progress')).not.toBeInTheDocument();
+    expect(screen.queryByText(/seconds overdue/)).not.toBeInTheDocument();
+  });
+
   it('lets readers inspect history without changing settings', async () => {
     hasPermission.mockReturnValue(false);
     show({ enabled: true, status: 'checking', activities: [{ id: 'a', node_id: 'n', run_id: 'r', status: 'queued',

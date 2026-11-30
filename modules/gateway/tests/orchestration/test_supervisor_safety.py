@@ -199,6 +199,48 @@ async def test_definite_admission_refusal_does_not_strand_active_check(session, 
     assert admission.admit.call_args.kwargs["limit_overrides"]["max_usd_per_task"] == 1
 
 
+@pytest.mark.parametrize("lost_receipt", [False, True])
+async def test_expired_model_verification_recovers_the_same_check(session, monkeypatch, lost_receipt):
+    from src.agentauth.model_policy import ModelPolicyError
+    from src.orchestration.supervisor_routes import view
+
+    flow, setting, _, check, _ = await seeded(session)
+    check.status, check.completed_at = "admission_pending", None
+    setting.active_check_id = check.id
+    await session.commit()
+    monkeypatch.setattr(supervisor, "live_scope", AsyncMock(return_value=SimpleNamespace(plan_version=1)))
+    reserve = AsyncMock()
+    monkeypatch.setattr(supervisor, "reserve_check", reserve)
+    receipt = {"task_id": "existing-task"}
+    admission = SimpleNamespace(
+        admit=AsyncMock(side_effect=[ModelPolicyError("task_model_probe_required"), receipt]),
+        repository=SimpleNamespace(_read_idempotency=lambda key: receipt if lost_receipt else None),
+    )
+    monkeypatch.setattr("src.agentauth.task_admission_routes.get_admission", lambda: admission)
+    monkeypatch.setattr(
+        "src.tasks.routes.get_store",
+        lambda: SimpleNamespace(
+            load_task=lambda **kw: SimpleNamespace(
+                tenant_id=flow.org_id,
+                owner_principal_id="human:human-1",
+                is_terminal=False,
+            )
+        ),
+    )
+    await supervisor.reconcile(session, flow, setting, check, now=datetime.now(UTC))
+    if not lost_receipt:
+        assert check.status == "admission_pending" and check.task_id is None
+        assert "verification is missing or expired" in setting.error
+        assert (await view(session, flow))["status"] == "blocked"
+        await supervisor.reconcile(session, flow, setting, check, now=datetime.now(UTC))
+        assert admission.admit.call_args_list[0].kwargs == admission.admit.call_args_list[1].kwargs
+    assert setting.active_check_id == check.id
+    assert check.status == "checking" and check.task_id == "existing-task"
+    assert setting.error is None and check.completed_at is None
+    assert (await view(session, flow))["status"] == "checking"
+    reserve.assert_not_awaited()
+
+
 async def test_flow_reserves_the_frozen_allowance_and_refuses_missing_headroom(session, monkeypatch):
     flow, _, _, check, _ = await seeded(session)
     check.charged_usd = Decimal("2")

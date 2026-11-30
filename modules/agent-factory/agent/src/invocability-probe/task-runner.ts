@@ -5,6 +5,7 @@ import { ProbeGateway, SigV4ProbeGateway, ProbeCompletion, ProbeStart } from './
 import profiles from './task-profiles.json';
 import { taskInputProfile } from './task-input-profile';
 import { invokeTaskResponses, validResponsesProbe } from './task-responses';
+import type { ProbeRunResult } from './runner';
 
 type Receipt = { body: Uint8Array; requestId?: string; status?: number };
 type Invoke = (start: ProbeStart, body: string, timeout: number) => Promise<Receipt>;
@@ -20,7 +21,7 @@ const invoke: Invoke = async (start, body, timeout) => {
   } finally { client.destroy(); }
 };
 
-export async function runTaskProbe(persona: string, gateway: ProbeGateway = new SigV4ProbeGateway(), call?: Invoke, inputTransport?: "chunked-v1") {
+export async function runTaskProbe(persona: string, gateway: ProbeGateway = new SigV4ProbeGateway(), call?: Invoke, inputTransport?: "chunked-v1"): Promise<ProbeRunResult> {
   const ordinary = profiles[persona as keyof typeof profiles];
   if (inputTransport && (!ordinary || !("transport" in ordinary) || ordinary.transport !== "openai_responses")) throw new Error("Chunked input requires a Codex Task persona");
   const profile = inputTransport ? taskInputProfile : ordinary;
@@ -67,5 +68,12 @@ export async function runTaskProbe(persona: string, gateway: ProbeGateway = new 
     // Transport uncertainty is never retried or promoted to a provider receipt.
     completion.error_code = 'provider_attempt_unconfirmed';
   }
-  return gateway.complete(claim.slot_id, claim.lease_token, completion);
+  const saved = await gateway.complete(claim.slot_id, claim.lease_token, completion);
+  if (saved.slot_id !== claim.slot_id || saved.status !== 'completed' || typeof saved.evidence_recorded !== 'boolean'
+      || (completion.outcome === 'proven' && !saved.evidence_recorded)) {
+    throw new Error('Task completion was not confirmed');
+  }
+  return { ...saved, claimed: true, slotId: claim.slot_id, model_id: claim.model_id,
+    status: saved.status, evidence_recorded: saved.evidence_recorded, outcome: completion.outcome,
+    request_shape_sha256: completion.request_shape_sha256, provider_request_id: completion.provider_request_id };
 }

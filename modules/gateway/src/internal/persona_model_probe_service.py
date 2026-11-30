@@ -288,6 +288,25 @@ async def claim_probe(
         )
     ).all()
 
+    profiles = _probe_profiles(task_persona, native_persona, task_input_transport)
+    if task_persona == "agent-task-flow-supervisor":
+        from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
+
+        # Qualify configured supervisor choices, not every compatible catalogue
+        # model. Unused choices must not starve ordinary SDK probes of slots.
+        default = await db.get(PersonaPlatformDefault, task_persona)
+        selected = set(
+            await db.scalars(
+                select(PersonaModelPreference.canonical_model_id).where(
+                    PersonaModelPreference.persona_key == task_persona,
+                    PersonaModelPreference.principal_kind == "human",
+                )
+            )
+        )
+        if default and default.canonical_model_id:
+            selected.add(default.canonical_model_id)
+        profiles = tuple(model for model in profiles if model.canonical_model_id in selected)
+
     candidate: tuple[BedrockDestinationRegistry, object] | None = None
     for destination in destinations:
         dedicated = is_dedicated_probe_destination(destination)
@@ -298,7 +317,7 @@ async def claim_probe(
             continue
         if not destination.is_usable_for_routing and destination.region not in {"us-east-1", "us-east-2", "us-west-2"}:
             continue
-        for model in _probe_profiles(task_persona, native_persona, task_input_transport):
+        for model in profiles:
             if claude_model is not None and model.canonical_model_id != claude_model:
                 continue
             if native_model is not None and model.canonical_model_id != native_model:
@@ -348,8 +367,15 @@ async def claim_probe(
                     expected_digest,
                 ),
             )
-            if evidence is not None and _utc(evidence.expires_at) > now:
-                continue
+            if evidence is not None:
+                # Renew proven evidence ahead of expiry. The 30-hour cap also
+                # covers daily schedules with a configured 48-hour proof TTL.
+                # Failed evidence retains its existing retry cooldown. Admission
+                # still requires unexpired proof; this only schedules real probes.
+                renew_ahead = timedelta(hours=min(30, settings.model_probe_evidence_ttl_hours * 0.75))
+                due_at = _utc(evidence.expires_at) - (renew_ahead if evidence.outcome == "proven" else timedelta())
+                if due_at > now:
+                    continue
             candidate = (destination, model)
             break
         if candidate:

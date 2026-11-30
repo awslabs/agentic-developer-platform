@@ -80,6 +80,27 @@ Task. Refusals are not presented as confirmed tool artifacts or successful work.
 
 ## Scheduling and visibility
 
+The existing model-probe CronJob checks configured supervisor Task profiles as well as
+ordinary SDK profiles. Both use the same dedicated identity, model allowlist,
+daily slot/spend limits and real provider receipts. Proven evidence becomes
+eligible for renewal before expiry (75% of its TTL, capped at 30 hours ahead);
+failed evidence keeps its original cooldown. Renewal never extends proof
+without another successful provider invocation.
+Supervisor probes cover the platform default and explicit human supervisor
+preferences, so unused compatible models do not consume ordinary agents' slots.
+
+New installations retain the daily schedule and remain disabled until explicitly
+configured. The default proof TTL is 48 hours, matching the existing dev setting,
+so daily renewal has headroom. Custom intervals must be shorter than the renewal
+window and evidence TTL. The daily cycle permits at most one attempt per profile;
+a TTL of 24 hours or less cannot guarantee continuous coverage.
+Insufficient probe budgets or provider failures can still prevent renewal.
+
+If model verification is unavailable, the card shows **Supervisor needs
+attention** with the reason. The existing check retries admission after proof
+recovers, retaining its idempotency key and reservation. It does not restart the
+delivery flow, bypass verification or create another paid check.
+
 Enabling supervision makes a check eligible immediately. The scheduler examines
 eligibility approximately every 30 seconds, normally schedules another paid
 check ten minutes after completion, and wakes sooner for a new engine stall.

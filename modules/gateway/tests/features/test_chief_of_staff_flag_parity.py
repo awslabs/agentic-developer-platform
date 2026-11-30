@@ -256,7 +256,7 @@ MODEL_PROBE_VALUES = {
         "0",
     ),
     "BG_MODEL_PROBE_MODEL_ALLOWLIST": ("MODEL_PROBE_MODEL_ALLOWLIST", "model-probe-model-allowlist", "model_probe_model_allowlist", "[]"),
-    "BG_MODEL_PROBE_EVIDENCE_TTL_HOURS": ("MODEL_PROBE_EVIDENCE_TTL_HOURS", "model-probe-evidence-ttl-hours", "model_probe_evidence_ttl_hours", "24"),
+    "BG_MODEL_PROBE_EVIDENCE_TTL_HOURS": ("MODEL_PROBE_EVIDENCE_TTL_HOURS", "model-probe-evidence-ttl-hours", "model_probe_evidence_ttl_hours", "48"),
 }
 
 
@@ -305,7 +305,7 @@ def test_both_renderers_validate_model_probe_values_identically(renderer):
     assert '[[ "$MODEL_PROBE_BUDGET_USD_PER_CYCLE" =~ ^[0-9]+(\\.[0-9]{1,6})?$ ]] || MODEL_PROBE_BUDGET_USD_PER_CYCLE="0"' in source
     assert ('[[ "$MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT" =~ ^[0-9]+(\\.[0-9]{1,6})?$ ]] || MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT="0"') in source
     assert "assert isinstance(v, list) and all(isinstance(x, str) for x in v)" in source
-    assert '[[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="24"' in source
+    assert '[[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="48"' in source
     # The JSON allowlist goes through the same sed escaping as the other JSON values.
     assert r"MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//|/\\|}" in source
 

@@ -526,7 +526,7 @@ sed -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \\
     def test_an_absent_parameter_set_renders_the_fail_closed_defaults(self):
         for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
             with self.subTest(renderer=renderer):
-                self.assertEqual(list(self._render(renderer, {}).values()), ["false", "0", "0", "0", "[]", "24"])
+                self.assertEqual(list(self._render(renderer, {}).values()), ["false", "0", "0", "0", "[]", "48"])
 
     def test_well_formed_values_render_verbatim_including_a_json_allowlist(self):
         values = dict(zip(self.PARAMETERS, ("true", "24", "5", "0.50", '["global.anthropic.claude-opus-5", "x|y&z"]', "48")))
@@ -539,7 +539,7 @@ sed -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \\
         values = dict(zip(self.PARAMETERS, ("yes", "-1", "5.1234567", "abc", '{"not": "a list"}', "None")))
         for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
             with self.subTest(renderer=renderer):
-                self.assertEqual(list(self._render(renderer, values).values()), ["false", "0", "0", "0", "[]", "24"])
+                self.assertEqual(list(self._render(renderer, values).values()), ["false", "0", "0", "0", "[]", "48"])
         values["model-probe-model-allowlist"] = '["ok", 1]'
         self.assertEqual(self._render("deploy-all.sh", values)["BG_MODEL_PROBE_MODEL_ALLOWLIST"], "[]")
 

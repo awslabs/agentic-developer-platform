@@ -20,6 +20,7 @@ export type SupervisorState = {
 const labels: Record<string, string> = {
   off: 'Supervisor off', complete: 'Flow complete', paused: 'Checks paused',
   checking: 'Checking progress', monitoring: 'Monitoring', overdue: 'Check-in overdue',
+  blocked: 'Supervisor needs attention', admission_pending: 'Awaiting admission',
   pending: 'Guidance pending', queued: 'Guidance queued', delivered: 'Guidance delivered',
   handoff_authorized: 'Handoff authorized — delivery not yet confirmed', uncertain: 'Delivery unconfirmed',
   superseded: 'Guidance no longer applicable',
@@ -50,7 +51,7 @@ export function FlowSupervisorCard({ flowId, archived = false }: { flowId: strin
     onError: () => { void queryClient.invalidateQueries({ queryKey: key }); },
   });
   const remaining = state?.next_check_at ? Math.ceil((Date.parse(state.next_check_at) - now) / 1000) : null;
-  const overdue = remaining !== null && remaining < 0 && state?.status !== 'checking';
+  const overdue = remaining !== null && remaining < 0 && ['monitoring', 'overdue'].includes(state?.status ?? '');
 
   const status = overdue ? 'overdue' : state?.status ?? 'off';
   const latest = state?.activities[0];
@@ -59,7 +60,7 @@ export function FlowSupervisorCard({ flowId, archived = false }: { flowId: strin
   const model = state?.model_id === 'global.anthropic.claude-opus-5-5' ? 'Claude Opus 5.5' : state?.model_id;
   const muted = 'text-gray-500 dark:text-gray-400';
   const label = (value: string) => labels[value] ?? value.replace(/_/g, ' ');
-  const variant = status === 'complete' ? 'success' : status === 'overdue' ? 'warning' : ['checking', 'monitoring'].includes(status) ? 'info' : 'default';
+  const variant = status === 'complete' ? 'success' : ['overdue', 'blocked'].includes(status) ? 'warning' : ['checking', 'monitoring'].includes(status) ? 'info' : 'default';
 
   return <section aria-label="Delivery flow supervisor" className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-100 px-5 py-4 dark:border-gray-700">
@@ -82,7 +83,7 @@ export function FlowSupervisorCard({ flowId, archived = false }: { flowId: strin
         </div>
         <dl className="grid gap-4 rounded-lg bg-gray-50 p-4 sm:grid-cols-2 dark:bg-gray-900/50">
           <div><dt className={`text-xs ${muted}`}>Last check-in</dt><dd className="mt-1 text-sm font-medium"><time dateTime={state.last_check_at ?? undefined} title={state.last_check_at ? new Date(state.last_check_at).toLocaleString() : undefined}>{timestamp(state.last_check_at)}</time></dd></div>
-          <div><dt className={`text-xs ${muted}`}>Upcoming check-in</dt><dd className="mt-1 text-sm font-medium">{state.status === 'checking' ? 'Check in progress' : state.next_check_at ? <>
+          <div><dt className={`text-xs ${muted}`}>Upcoming check-in</dt><dd className="mt-1 text-sm font-medium">{state.status === 'blocked' ? 'Waiting for recovery' : state.status === 'checking' ? 'Check in progress' : state.next_check_at ? <>
             <time dateTime={state.next_check_at} title={new Date(state.next_check_at).toLocaleString()}>{timestamp(state.next_check_at)}</time>
             <span className={`mt-0.5 block text-xs font-normal ${overdue ? 'text-amber-700 dark:text-amber-300' : muted}`}>{overdue ? `${Math.abs(remaining!)} seconds overdue` : `in ${Math.floor(remaining! / 60)}m ${remaining! % 60}s`}</span>
           </> : 'No check-in scheduled'}</dd></div>

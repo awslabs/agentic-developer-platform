@@ -439,7 +439,7 @@ class Settings(BaseSettings):
     model_probe_max_budget_usd_per_attempt: Decimal = Field(default=Decimal("0"), ge=0)
     model_probe_slot_ttl_seconds: int = Field(default=120, ge=10, le=900)
     model_probe_cycle_ttl_hours: int = Field(default=24, ge=1, le=168)
-    model_probe_evidence_ttl_hours: int = Field(default=24, ge=1, le=720)
+    model_probe_evidence_ttl_hours: int = Field(default=48, ge=1, le=720)
     model_probe_timeout_seconds: int = Field(default=30, ge=1, le=300)
 
     # Model policy posture for chat (#7997): how the delegated chat decision route

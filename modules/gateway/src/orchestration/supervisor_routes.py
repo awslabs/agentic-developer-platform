@@ -133,6 +133,7 @@ async def view(db, flow):
             paused=flow.execution_paused or bool(flow.archived_at),
             complete=complete,
             active=bool(supervisor and supervisor.active_check_id),
+            blocked=bool(supervisor and supervisor.error),
             next_check_at=upcoming,
             now=datetime.now(UTC),
         ),

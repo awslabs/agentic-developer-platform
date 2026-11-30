@@ -60,11 +60,133 @@ def test_gateway_manifest_is_the_sdk_generated_artifact():
     }
 
 
+@pytest.mark.parametrize("outcome,hours_remaining,claimed", [("proven", 32, False), ("proven", 29, True), ("error", 29, False), ("error", -1, True)])
+async def test_supervisor_evidence_renews_before_expiry_without_bypassing_failure_cooldown(
+    db_session, monkeypatch, outcome, hours_remaining, claimed
+):
+    from src.internal.persona_model_probe_service import _probe_profiles
+    from src.shared.models.persona_models import PersonaPlatformDefault
+
+    _enable(monkeypatch)
+    model = _probe_profiles("agent-task-flow-supervisor")[0]
+    monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([model.canonical_model_id]))
+    monkeypatch.setenv("BG_MODEL_PROBE_EVIDENCE_TTL_HOURS", "48")
+    now = datetime.now(UTC)
+    evidence = ModelInvocabilityEvidence(
+        account_id="111111111111",
+        region="us-east-1",
+        canonical_model_id=model.canonical_model_id,
+        compatibility_class=model.compatibility_class,
+        harness_contract_revision=model.harness_contract_revision,
+        request_shape_sha256=model.digest,
+        outcome=outcome,
+        provider_request_id="old-receipt",
+        verified_at=now - timedelta(hours=24),
+        expires_at=now + timedelta(hours=hours_remaining),
+        updated_at=now,
+    )
+    db_session.add_all(
+        [
+            _destination(),
+            evidence,
+            PersonaPlatformDefault(
+                persona_key="agent-task-flow-supervisor",
+                compatibility_class="anthropic_messages",
+                canonical_model_id=model.canonical_model_id,
+            ),
+        ]
+    )
+    await db_session.commit()
+    expiry = evidence.expires_at
+    result = await claim_probe(db_session, task_persona="agent-task-flow-supervisor")
+    assert result.claimed is claimed
+    # Scheduling does not extend proof; only a real completed probe can do so.
+    await db_session.refresh(evidence)
+    assert evidence.expires_at.replace(tzinfo=UTC) == expiry.replace(tzinfo=UTC)
+    if claimed:
+        assert result.slot.harness_contract_revision == model.harness_contract_revision
+        assert not (await claim_probe(db_session, task_persona="agent-task-flow-supervisor")).claimed
+
+
 @pytest.mark.asyncio
 async def test_default_configuration_is_inert(db_session):
     result = await claim_probe(db_session)
     assert result == result.__class__(claimed=False, reason="disabled")
     assert await db_session.scalar(select(ModelProbeCycle.id)) is None
+
+
+async def test_supervisor_only_probes_configured_models_and_keeps_operator_allowlist(db_session, monkeypatch):
+    from src.internal.persona_model_probe_service import _probe_profiles
+    from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
+
+    _enable(monkeypatch)
+    persona = "agent-task-flow-supervisor"
+    db_session.add_all(
+        [
+            _destination(),
+            PersonaPlatformDefault(
+                persona_key=persona,
+                compatibility_class="anthropic_messages",
+                canonical_model_id=_probe_profiles(persona)[0].canonical_model_id,
+            ),
+        ]
+    )
+    await db_session.commit()
+    first = await claim_probe(db_session, task_persona=persona)
+    assert first.claimed
+    # The ordinary default consumes one slot, not fourteen compatible models.
+    assert not (await claim_probe(db_session, task_persona=persona)).claimed
+    other = next(p.canonical_model_id for p in _probe_profiles(persona) if p.canonical_model_id != first.slot.canonical_model_id)
+    db_session.add(
+        PersonaModelPreference(
+            org_id="another-product-org",
+            principal_kind="human",
+            principal_source="self",
+            principal_id="owner",
+            persona_key=persona,
+            canonical_model_id=other,
+            updated_by="owner",
+            updated_by_source="self",
+        )
+    )
+    await db_session.commit()
+    monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([first.slot.canonical_model_id]))
+    assert not (await claim_probe(db_session, task_persona=persona)).claimed
+    monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps([other]))
+    second = await claim_probe(db_session, task_persona=persona)
+    assert second.claimed and second.slot.canonical_model_id == other
+
+
+async def test_supervisor_uses_changed_platform_default(db_session, monkeypatch):
+    from src.internal.persona_model_probe_service import _probe_profiles
+    from src.shared.models.persona_models import PersonaPlatformDefault
+
+    _enable(monkeypatch)
+    persona = "agent-task-flow-supervisor"
+    other = _probe_profiles(persona)[1].canonical_model_id
+    db_session.add_all(
+        [
+            _destination(),
+            PersonaPlatformDefault(
+                persona_key=persona,
+                compatibility_class="anthropic_messages",
+                canonical_model_id=other,
+            ),
+        ]
+    )
+    await db_session.commit()
+    result = await claim_probe(db_session, task_persona=persona)
+    assert result.claimed and result.slot.canonical_model_id == other
+    assert not (await claim_probe(db_session, task_persona=persona)).claimed
+
+
+async def test_supervisor_does_not_invent_a_model_when_none_is_configured(db_session, monkeypatch):
+    _enable(monkeypatch)
+    db_session.add(_destination())
+    await db_session.commit()
+    result = await claim_probe(db_session, task_persona="agent-task-flow-supervisor")
+    assert not result.claimed and result.reason == "no_candidates"
+    assert await db_session.scalar(select(ModelProbeSlot.id)) is None
 
 
 @pytest.mark.asyncio

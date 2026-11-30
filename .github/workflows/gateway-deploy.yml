@@ -653,8 +653,8 @@ jobs:
           MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST//\\/\\\\}
           MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//&/\\&}
           MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//|/\\|}
-          MODEL_PROBE_EVIDENCE_TTL_HOURS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-evidence-ttl-hours" "24")
-          [[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="24"
+          MODEL_PROBE_EVIDENCE_TTL_HOURS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-evidence-ttl-hours" "48")
+          [[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="48"
           # Dev Box (#7998, optional module): /adp/${ENVIRONMENT}/dev-box/* exists only
           # where modules/user-services/dev-box/scripts/deploy-dev-box.sh ran. Absent =>
           # "" / "0": admission disabled, bounds fail closed, no desktop option in the UI.

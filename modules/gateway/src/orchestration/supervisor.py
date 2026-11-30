@@ -316,6 +316,7 @@ async def prepare(db, flow, supervisor, *, now):
 
 
 async def reconcile(db, flow, supervisor, check, *, now):
+    from src.agentauth.model_policy import ModelPolicyError
     from src.agentauth.task_admission import TaskAdmissionError
     from src.agentauth.task_admission_routes import get_admission
     from src.tasks.authz import Caller
@@ -368,8 +369,8 @@ async def reconcile(db, flow, supervisor, check, *, now):
                     db=db,
                     limit_overrides={**LIMITS, "max_usd_per_task": float(check.charged_usd)},
                 )
-            except TaskAdmissionError as exc:
-                if exc.status >= 500 or exc.status == 429:
+            except (TaskAdmissionError, ModelPolicyError) as exc:
+                if isinstance(exc, TaskAdmissionError) and (exc.status >= 500 or exc.status == 429):
                     raise
                 # A definite refusal must not strand the flow in checking. A
                 # consistent receipt read first resolves a possible earlier ACK loss.
@@ -380,6 +381,16 @@ async def reconcile(db, flow, supervisor, check, *, now):
                 )
                 receipt = await run_in_threadpool(get_admission().repository._read_idempotency, key)
                 if not receipt:
+                    if isinstance(exc, ModelPolicyError):
+                        # Keep this check, its reservation and idempotency key.
+                        # Renewal can unblock it without a new paid check.
+                        supervisor.error = (
+                            "Model verification is missing or expired. This check will retry automatically after verification succeeds. "
+                            "Ordinary delivery continues."
+                            if exc.reason == "task_model_probe_required"
+                            else "Supervisor model unavailable: " + exc.reason
+                        )[:512]
+                        return
                     check.status, check.completed_at = "cancelled", now
                     supervisor.active_check_id = None
                     supervisor.next_check_at = now + timedelta(seconds=INTERVAL_SECONDS) if supervisor.enabled else None
@@ -387,10 +398,12 @@ async def reconcile(db, flow, supervisor, check, *, now):
                     return
             check.task_id = receipt["task_id"]
         check.status = "checking"
+        supervisor.error = None
         await db.commit()
     record = await run_in_threadpool(get_store().load_task, task_id=check.task_id)
     if record is None or record.tenant_id != flow.org_id or record.owner_principal_id != "human:" + check.owner_id:
         raise ValueError("Supervisor Task readback is unavailable")
+    supervisor.error = None
     if not record.is_terminal:
         if not supervisor.enabled and record.runtime_attempt_id is None:
             from src.tasks.task_commands import TaskCommands

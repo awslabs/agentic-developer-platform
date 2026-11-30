@@ -305,13 +305,13 @@ variable "agent_image_prepull_enabled" {
 # -----------------------------------------------------------------------------
 
 variable "persona_model_probe_enabled" {
-  description = "Enable the scheduled Claude Agent SDK invocability probe. Ships false; PMM-09 may enable it only after the destination account and spend ceiling are approved."
+  description = "Enable scheduled SDK and flow-supervisor invocability probes. Ships false; enable only after the destination account and spend ceiling are approved."
   type        = bool
   default     = false
 }
 
 variable "persona_model_probe_schedule" {
-  description = "UTC cron schedule for the server-side invocability-probe tick. The CronJob is suspended while persona_model_probe_enabled is false."
+  description = "UTC probe schedule; keep the interval shorter than the evidence TTL and renewal window. Suspended while persona_model_probe_enabled is false."
   type        = string
   default     = "17 2 * * *"
 

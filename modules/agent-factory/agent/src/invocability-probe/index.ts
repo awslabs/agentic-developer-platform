@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { runOneProbe, runProbeCycle } from './runner';
+import { runOneProbe } from './runner';
+import { runScheduledProbeCycle } from './scheduled-cycle';
 import { runTaskProbe } from './task-runner';
 import { runNativeProbe } from './native-runner';
 
@@ -27,7 +28,7 @@ async function main(): Promise<void> {
     ? await runNativeProbe(process.env.ADP_NATIVE_PROBE_PERSONA)
     : process.env.ADP_TASK_PROBE_PERSONA
     ? await runTaskProbe(process.env.ADP_TASK_PROBE_PERSONA, undefined, undefined, inputTransport)
-    : await runProbeCycle();
+    : await runScheduledProbeCycle();
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
