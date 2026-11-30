@@ -4,21 +4,24 @@ Money comes from the same attributed ledger keys and policy resolver as enforcem
 Global directory/spend reads require platform authority before reading any rows.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.admin.access_control import AccessControl
 from src.auth.dependencies import get_current_user
 from src.shared.database import get_db
 from src.shared.models.budget import BudgetUsage, PersonBudgetConfig, PersonBudgetDefault
+from src.shared.models.metering import MeteringAttempt
 from src.shared.models.organization import Organization, Team, User
+from src.shared.models.usage import UsageLog
 from src.shared.schemas.auth import TokenContext
+from src.usage.config import get_usage_config
 
 from .person_ledger import (
     PersonLimit,
@@ -115,13 +118,117 @@ async def monthly_spend(db: AsyncSession, user_ids: list[str], org_ids: list[str
     )
 
 
-@router.get("/me/budget/monthly-spend", response_model=MonthlySpend)
-async def get_monthly_spend(current_user: Caller, db: DB):
+async def _person_scope(current_user: TokenContext, db: AsyncSession) -> tuple[list[str], list[str]]:
     user = await db.scalar(select(User).where(or_(User.cognito_sub == current_user.user_id, User.id == current_user.user_id)).limit(1))
     if not user or user.user_kind != "human" or current_user.account_type != "human":
         raise HTTPException(422, "Personal spend is unavailable for this identity")
     _, ids = await resolve_person_identity(db, user.id)
-    return await monthly_spend(db, ids, await resolve_member_partitions(db, ids, None))
+    return ids, await resolve_member_partitions(db, ids, None)
+
+
+@router.get("/me/budget/monthly-spend", response_model=MonthlySpend)
+async def get_monthly_spend(current_user: Caller, db: DB):
+    ids, partitions = await _person_scope(current_user, db)
+    return await monthly_spend(db, ids, partitions)
+
+
+class DevBoxModelUsage(BaseModel):
+    model: str
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    cache_read_input_tokens: int | None
+    cache_creation_input_tokens: int | None
+    recorded_cost_usd: str | None
+    unpriced_requests: int
+
+
+class DevBoxUsage(BaseModel):
+    month: date
+    observed_at: datetime
+    within_retention: bool
+    models: list[DevBoxModelUsage]
+
+
+@router.get("/me/budget/dev-box-usage", response_model=DevBoxUsage)
+async def get_dev_box_usage(request: Request, current_user: Caller, db: DB, month: date):
+    """Explain recorded host inference already included in the person's cloud spend.
+
+    The IAM guest is shared by every host, so its user_id is never an ownership
+    predicate. Only the gateway-verified root human and the same member partitions
+    as the monthly budget authorize these metadata-only aggregates. This does not
+    recalculate or debit the authoritative settled budget ledger.
+    """
+    if set(request.query_params) - {"month"} or month.day != 1:
+        raise HTTPException(422, "Use a calendar month without identity or scope overrides")
+    start = datetime.combine(month, datetime.min.time(), tzinfo=UTC)
+    try:
+        end = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    except OverflowError:
+        raise HTTPException(422, "Calendar month is outside the supported range") from None
+    ids, partitions = await _person_scope(current_user, db)
+    priced = UsageLog.pricing_confidence.in_(("verified", "estimated"))
+    # Durable Responses settlement does not always copy origin onto host rows. Its
+    # immutable admission snapshot proves the source without relabelling history
+    # or trusting the shared guest identity. EXISTS cannot multiply usage rows.
+    durable_host = (
+        select(MeteringAttempt.request_id)
+        .where(
+            MeteringAttempt.tenant_id == UsageLog.org_id,
+            MeteringAttempt.request_id == UsageLog.request_id,
+            MeteringAttempt.owner_id == UsageLog.user_id,
+            MeteringAttempt.model_id == UsageLog.model,
+            MeteringAttempt.state == "settled",
+            MeteringAttempt.attribution_snapshot["account_type"].as_string() == "service",
+            MeteringAttempt.attribution_snapshot["host_run_id"].as_string() == UsageLog.agent_run_id,
+            MeteringAttempt.attribution_snapshot["root_user_id"].as_string() == UsageLog.root_human_id,
+        )
+        .exists()
+    )
+    rows = (
+        await db.execute(
+            select(
+                UsageLog.model,
+                func.count().label("requests"),
+                func.sum(UsageLog.input_tokens).label("input_tokens"),
+                func.sum(UsageLog.output_tokens).label("output_tokens"),
+                func.sum(UsageLog.cache_read_input_tokens).label("cache_read_input_tokens"),
+                func.count(UsageLog.cache_read_input_tokens).label("cache_read_records"),
+                func.sum(UsageLog.cache_creation_input_tokens).label("cache_creation_input_tokens"),
+                func.count(UsageLog.cache_creation_input_tokens).label("cache_creation_records"),
+                func.sum(case((priced, UsageLog.cost_usd))).label("recorded_cost_usd"),
+                func.count(case((priced, 1))).label("priced_requests"),
+            )
+            .where(
+                UsageLog.org_id.in_(partitions),
+                UsageLog.root_human_id.in_(ids),
+                or_(UsageLog.origin == "dev_box", and_(UsageLog.origin.is_(None), durable_host)),
+                UsageLog.timestamp >= start,
+                UsageLog.timestamp < end,
+            )
+            .group_by(UsageLog.model)
+            .order_by(UsageLog.model)
+        )
+    ).mappings()
+    observed = datetime.now(UTC)
+    return DevBoxUsage(
+        month=month,
+        observed_at=observed,
+        within_retention=start >= observed - timedelta(days=get_usage_config().raw_log_retention_days),
+        models=[
+            DevBoxModelUsage(
+                model=row["model"],
+                requests=row["requests"],
+                input_tokens=row["input_tokens"],
+                output_tokens=row["output_tokens"],
+                cache_read_input_tokens=row["cache_read_input_tokens"] if row["cache_read_records"] == row["requests"] else None,
+                cache_creation_input_tokens=row["cache_creation_input_tokens"] if row["cache_creation_records"] == row["requests"] else None,
+                recorded_cost_usd=format_money(row["recorded_cost_usd"], SPEND_PLACES) if row["recorded_cost_usd"] is not None else None,
+                unpriced_requests=row["requests"] - row["priced_requests"],
+            )
+            for row in rows
+        ],
+    )
 
 
 class LimitView(BaseModel):
