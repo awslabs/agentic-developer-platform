@@ -162,6 +162,14 @@ async def load_merge_review(session, *, context, node, binding, reviewer_run_id,
         require_verified_state(evidence)
         if not evidence.is_complete_review or evidence.publication_blockers:
             raise CycleBlockedError("review_incomplete")
+        if result.repository.provider == "github" and result.publication.outcome.value == "engine-recorded":
+            from .github_review_publication import verify_review_publication
+            from .review_evidence import ReviewEvidenceError
+
+            try:
+                await verify_review_publication(binding, result)
+            except ReviewEvidenceError:
+                raise CycleBlockedError("review_publication_unverifiable") from None
         return replace(evidence, artifact_ref=row.artifact_ref)
     if ci_snapshot_skipped:
         raise CycleBlockedError("review_incomplete")

@@ -735,3 +735,33 @@ class TestGitlabReviewScope:
         body["publication"]["reference"] = "unverified-note"
         with pytest.raises(ValidationError):
             ReviewResult.model_validate(body)
+
+
+class TestGithubEnginePublication:
+    def document(self):
+        body = json.loads(json.dumps(APPROVE_DOC))
+        body["publication"].update(outcome="engine-recorded", reference=f"github-comment:{body['subject']['pr_number']}:34",
+                                   content_sha256="a" * 64)
+        return body
+
+    def test_native_comment_is_engine_evidence_not_a_formal_review(self):
+        result = ReviewResult.model_validate(self.document())
+        assert result.publication.outcome is PublicationOutcome.ENGINE_RECORDED
+        assert result.publication.outcome is not PublicationOutcome.PUBLISHED
+        assert not result.publication_blockers()
+
+    @pytest.mark.parametrize("change", ["missing_digest", "bad_digest", "other_pr", "gitlab_ref", "self_review"])
+    def test_publication_requires_exact_native_reference_and_distinct_run(self, change):
+        body = self.document()
+        if change == "missing_digest":
+            del body["publication"]["content_sha256"]
+        elif change == "bad_digest":
+            body["publication"]["content_sha256"] = "not-a-digest"
+        elif change == "other_pr":
+            body["publication"]["reference"] = "github-comment:99999:34"
+        elif change == "gitlab_ref":
+            body["publication"]["reference"] = "gitlab-note:12:34"
+        else:
+            body["lineage"]["reviewer_run_id"] = body["lineage"]["author_run_id"]
+        with pytest.raises(ValidationError):
+            ReviewResult.model_validate(body)

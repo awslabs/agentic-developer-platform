@@ -102,8 +102,14 @@ def finish_engine_review(output: str, *, envelope: dict, delivery, run, cwd) -> 
     else:
         try:
             token, identity = mint_review_token(repo=cycle["repo"])
+            from lib.github_flow_review import submit as publish_engine_review
+
             submission = submit_review(repo=cycle["repo"], pr_number=cycle["pr_number"],
-                                       event=event, body=result["body"], commit_id=head, token=token)
+                                       event=event, body=result["body"], commit_id=head, token=token,
+                                       self_review_fallback=(lambda: publish_engine_review(
+                                           delivery.expectation, head=head, verdict=report["verdict"],
+                                           body=result["body"], token=token,
+                                       )) if identity == "default" else None)
             submission["identity"] = identity
         except ReviewError:
             # Retain the real review and an honest publication failure. Never turn a

@@ -47,9 +47,31 @@ async def _app_review_opinion_with_login(
     means no App verdict; False means its latest verdict cannot approve this head.
     Read all pages within a fixed bound so an unseen withdrawal cannot pass.
     """
+    comment = await latest_app_review_comment(client, token=token, repo=repo, pr_number=pr_number, app_id=app_id)
+    if comment is None:
+        return None, None, None, None
+    body = (comment.get("body") or "").replace("\r\n", "\n")
+    match = re.match(
+        r"\A## agent-codex-reviewer — (APPROVE|FIXES PUSHED AND APPROVED)\n\n"
+        r"\*\*Reviewed head:\*\* `([0-9a-f]{40})`\n\*\*Blockers:\*\* 0\n\*\*Engine:\*\* [^\n]+\n",
+        body,
+    )
+    approved = bool(match and match[2] == head)
+    state = (
+        "approved"
+        if approved
+        else "stale"
+        if match
+        else "changes_requested"
+        if body.startswith("## agent-codex-reviewer — REQUEST CHANGES\n")
+        else "unverified"
+    )
+    return approved, state, comment.get("updated_at") or comment["created_at"], (comment.get("user") or {}).get("login")
+
+
+async def latest_app_review_comment(client, *, token, repo, pr_number, app_id):
+    """Shared native inventory for legacy evidence and protected durable publication."""
     latest = None
-    latest_state = None
-    latest_login = None
     latest_key = ("", 0)
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     for page in range(1, 11):
@@ -59,6 +81,8 @@ async def _app_review_opinion_with_login(
             params={"per_page": 100, "page": page},
         )
         response.raise_for_status()
+        if len(response.content) > 4 * 1024 * 1024:
+            raise RuntimeError("GitHub reviewer comment evidence exceeded its bound")
         comments = response.json()
         if not isinstance(comments, list):
             raise RuntimeError("GitHub returned incomplete reviewer comment evidence")
@@ -77,24 +101,9 @@ async def _app_review_opinion_with_login(
             if key <= latest_key:
                 continue
             latest_key = key
-            latest_login = (comment.get("user") or {}).get("login")
-            match = re.match(
-                r"\A## agent-codex-reviewer — (APPROVE|FIXES PUSHED AND APPROVED)\n\n"
-                r"\*\*Reviewed head:\*\* `([0-9a-f]{40})`\n\*\*Blockers:\*\* 0\n\*\*Engine:\*\* [^\n]+\n",
-                body,
-            )
-            latest = bool(match and match[2] == head)
-            latest_state = (
-                "approved"
-                if latest
-                else "stale"
-                if match
-                else "changes_requested"
-                if body.startswith("## agent-codex-reviewer — REQUEST CHANGES\n")
-                else "unverified"
-            )
+            latest = comment
         if "next" not in response.links:
-            return latest, latest_state, latest_key[0] or None, latest_login
+            return latest
     raise RuntimeError("GitHub reviewer comment pagination exceeded the evidence bound")
 
 
@@ -760,6 +769,27 @@ def evaluate_required_checks(observation: PullRequestObservation):
     return tuple(dict.fromkeys(blocked + waiting)), tuple(selected)
 
 
+def evaluate_review_requirements(observation: PullRequestObservation) -> tuple[EligibilityReason, ...]:
+    """Native approvals are separate from an independent ADP engine verdict."""
+    blocked: list[EligibilityReason] = []
+    req = observation.requirements
+    if not req.complete:
+        blocked.append(EligibilityReason.RULES_UNAVAILABLE)
+    latest: dict[int, ReviewOpinion] = {}
+    for opinion in sorted(observation.reviews, key=lambda r: (r.submitted_at, r.provider_id)):
+        if opinion.state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+            latest[opinion.actor_id] = opinion
+    independent = [r for actor, r in latest.items() if actor != observation.author_id]
+    if any(r.state == "CHANGES_REQUESTED" for r in independent) or observation.review_decision == "CHANGES_REQUESTED":
+        blocked.append(EligibilityReason.CHANGES_REQUESTED)
+    approvals = sum(r.state == "APPROVED" and r.head_sha == observation.head_sha for r in independent)
+    if approvals < req.required_approvals or observation.review_decision == "REVIEW_REQUIRED":
+        blocked.append(EligibilityReason.REVIEW_REQUIRED)
+    if (req.code_owner_review or req.last_push_review) and observation.review_decision != "APPROVED":
+        blocked.append(EligibilityReason.REVIEW_REQUIRED)
+    return tuple(dict.fromkeys(blocked))
+
+
 def evaluate_observation(observation: PullRequestObservation) -> MergeEligibility:
     """Repository eligibility only; the public adapter also checks R1 and current A1."""
     blocked: list[EligibilityReason] = []
@@ -777,18 +807,7 @@ def evaluate_observation(observation: PullRequestObservation) -> MergeEligibilit
         waiting.append(EligibilityReason.MERGEABILITY_UNKNOWN)
     if req.strict_checks and observation.mergeable_state == "behind":
         blocked.append(EligibilityReason.BASE_OUTDATED)
-    latest: dict[int, ReviewOpinion] = {}
-    for opinion in sorted(observation.reviews, key=lambda r: (r.submitted_at, r.provider_id)):
-        if opinion.state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
-            latest[opinion.actor_id] = opinion
-    independent = [r for actor, r in latest.items() if actor != observation.author_id]
-    if any(r.state == "CHANGES_REQUESTED" for r in independent) or observation.review_decision == "CHANGES_REQUESTED":
-        blocked.append(EligibilityReason.CHANGES_REQUESTED)
-    approvals = sum(r.state == "APPROVED" and r.head_sha == observation.head_sha for r in independent)
-    if approvals < req.required_approvals or observation.review_decision == "REVIEW_REQUIRED":
-        blocked.append(EligibilityReason.REVIEW_REQUIRED)
-    if (req.code_owner_review or req.last_push_review) and observation.review_decision != "APPROVED":
-        blocked.append(EligibilityReason.REVIEW_REQUIRED)
+    blocked.extend(evaluate_review_requirements(observation))
     # The provider adapter resolves expected CI before returning an observation.
     # An empty resolved set is valid; missing expected workflows are pending.
     if not req.allowed_merge_methods:

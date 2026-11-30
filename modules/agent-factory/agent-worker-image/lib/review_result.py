@@ -362,7 +362,8 @@ _REFUSAL_DETAILS: dict[str, str] = {
     "self_review": (
         "the provider refused to record the verdict because the author and the reviewer "
         "are the same identity; the analysis was published as a comment, which sets no "
-        "review decision. A distinct reviewer identity is required"
+        "review decision. A distinct reviewer identity is required for a formal provider "
+        "verdict; independently verified ADP engine publication is a separate path"
     ),
     "state_downgraded": (
         "the provider accepted the submission but recorded a state carrying no verdict, "
@@ -453,6 +454,15 @@ def publication_from_adp_review(
     raw_reference = result.get("url") or result.get("review_id")
     reference = str(raw_reference)[:500] if raw_reference else None
     provider_commit = _provider_commit(result.get("commit_id"))
+
+    if (result.get("provider") == "github" and outcome == "engine-recorded"
+            and result.get("engine_verdict_recorded") is True and not recorded
+            and result.get("refusal_reason") == "self_review" and provider_commit == reviewed_head_sha
+            and re.fullmatch(r"[0-9a-f]{64}", str(result.get("content_sha256") or ""))
+            and re.fullmatch(r"github-comment:[1-9][0-9]*:[1-9][0-9]*", reference or "")):
+        return {"outcome": "engine-recorded", "published_head_sha": provider_commit, "reference": reference,
+                "content_sha256": result["content_sha256"],
+                "detail": "Independent ADP review published; no formal GitHub approval was recorded. Native review rules still apply."}
 
     if (result.get("provider") == "gitlab" and outcome == "engine-recorded" and recorded
             and provider_commit == reviewed_head_sha and re.fullmatch(r"gitlab-note:[1-9][0-9]*:[1-9][0-9]*", reference or "")):
