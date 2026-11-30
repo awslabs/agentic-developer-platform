@@ -148,7 +148,9 @@ export default function DevOpsCodeReviewSetup({ productId, projectId, tenantId, 
       <button type="button" disabled={!savedForChange || !writable} onClick={() => void act(run)}>Run code change review</button>
     </fieldset>
     {!bindingId && <p>Complete the shared AWS Agent Space setup above first.</p>}
-    {credential?.error_code && <p role="alert">Repository access needs attention: {credential.error_code.replace(/_/g, ' ')}</p>}
+    {credential?.error_code && <p role="alert">{credential.error_code === 'gitlab_container_registry_required'
+      ? 'The GitLab container registry must be enabled by your platform administrator before AWS repository access can be prepared.'
+      : `Repository access needs attention: ${credential.error_code.replace(/_/g, ' ')}`}</p>}
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     {operation && <ol aria-label="Repository connection progress"><li>Dedicated credential: {credential?.status || 'Unavailable'}</li>
       <li>Native registration: {operation.native.service_id ? 'Completed' : operation.native.registration_submitted_at ? 'Awaiting confirmation' : 'Pending'}</li>

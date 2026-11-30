@@ -34,7 +34,7 @@ CONFIG_KEYS = {
     "instance_type", "root_volume_size", "root_volume_type", "gitlab_package_version",
     "gitlab_domain", "route53_zone_name", "certificate_arn", "backup_enabled",
     "backup_retention_days", "backup_schedule", "key_name", "runner_ca_exporter_role_name",
-    "flow_engine_role_name",
+    "flow_engine_role_name", "container_registry_enabled", "container_registry_domain",
 }
 PACKAGE_VERSION = "19.5.1-ce.0"
 ROUTE = "module.cloudfront.aws_cloudfront_distribution.frontend"
@@ -73,12 +73,12 @@ def validate_config(value, environment, region):
     for key, item in value.items():
         if key in {"root_volume_size", "backup_retention_days"}:
             require(type(item) is int and item >= (100 if key == "root_volume_size" else 31), f"Invalid {key}")
-        elif key == "backup_enabled":
-            require(type(item) is bool, "backup_enabled must be a boolean")
+        elif key in {"backup_enabled", "container_registry_enabled"}:
+            require(type(item) is bool, f"{key} must be a boolean")
         else:
             require(isinstance(item, str) and len(item) <= 253 and not any(ord(c) < 32 for c in item), f"Invalid {key}")
-    for key in ("gitlab_domain", "route53_zone_name"):
-        if key in value:
+    for key in ("gitlab_domain", "route53_zone_name", "container_registry_domain"):
+        if value.get(key):
             require(re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*", value[key]), f"Invalid {key}")
     if "instance_type" in value:
         require(re.fullmatch(r"[a-z0-9]+\.[a-z0-9]+", value["instance_type"]), "Invalid instance_type")
@@ -115,7 +115,7 @@ def module_configuration(previous, config, environment, region, account):
     validate_config(config, environment, region)
     variables = {"instance_type": "m6i.xlarge", "root_volume_size": 100, "root_volume_type": "gp3", "gitlab_package_version": PACKAGE_VERSION,
                  "route53_zone_name": f"{environment}.adp.internal", "gitlab_domain": f"gitlab.{environment}.adp.internal",
-                 "backup_enabled": True, "backup_retention_days": 90, "backup_schedule": "cron(0 2 * * ? *)",
+                 "backup_enabled": True, "container_registry_enabled": False, "container_registry_domain": "", "backup_retention_days": 90, "backup_schedule": "cron(0 2 * * ? *)",
                  "certificate_arn": "", "key_name": "", "runner_ca_exporter_role_name": "", "flow_engine_role_name": ""}
     variables.update(copy.deepcopy(previous))
     variables.update(config)
@@ -620,6 +620,8 @@ asyncio.run(main())
         files["selected-first-boot.sh"] = base64.b64encode(selected_bootstrap).decode()
         bundle = base64.b64encode(gzip.compress(json.dumps(files, sort_keys=True).encode(), mtime=0)).decode()
         environment, region = shlex.quote(self.args.env), shlex.quote(self.args.region)
+        root_credential = (f"python3 /opt/adp-gitlab/seed-root-credential.py --environment {environment} --region {region}"
+                           if self.variables.get("root_password_bootstrap_managed", True) else "# Retained external break-glass credential ownership; no root bootstrap.")
         script = f"""#!/bin/bash
 set -euo pipefail
 umask 077
@@ -639,7 +641,7 @@ test "$(dpkg-query -W -f='${{Version}}' gitlab-ce)" = {shlex.quote(self.variable
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y python3-boto3
-python3 /opt/adp-gitlab/seed-root-credential.py --environment {environment} --region {region}
+{root_credential}
 python3 /opt/adp-gitlab/configure-portal-sso.py --environment {environment} --region {region} --portal-url {shlex.quote(self.portal_url)} --guard-file /opt/adp-gitlab/adp_jwt_validation.rb
 python3 /opt/adp-gitlab/seed-reconciler-token.py --environment {environment} --region {region}
 rm -f /etc/cron.d/gitlab-backup

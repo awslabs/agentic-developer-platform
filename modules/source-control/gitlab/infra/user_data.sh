@@ -89,6 +89,17 @@ nginx['relative_url_root'] = "/gitlab"
 GITLAB_CF_CONFIG
 %{ endif ~}
 
+%{ if registry_configuration != "" ~}
+cat > /etc/gitlab/adp-container-registry.rb <<'ADP_REGISTRY_CONFIG'
+${registry_configuration}
+ADP_REGISTRY_CONFIG
+chmod 0600 /etc/gitlab/adp-container-registry.rb
+cat >> /etc/gitlab/gitlab.rb <<'ADP_REGISTRY_INCLUDE'
+
+from_file '/etc/gitlab/adp-container-registry.rb'
+ADP_REGISTRY_INCLUDE
+%{ endif ~}
+
 # A failed initial converge can leave public_attributes.json incomplete. The
 # vendor upgrade hook checks it before honoring skip-auto-reconfigure, and any
 # apt action can retry that hook. Complete the safe configuration first, only

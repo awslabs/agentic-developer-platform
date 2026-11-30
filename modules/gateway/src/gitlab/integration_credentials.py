@@ -78,6 +78,14 @@ async def prepare_one(admin, store, product, home, project, row):
         and row.repository != project["path_with_namespace"]
     ):
         raise ProvisioningError("integration_repository_not_owned")
+    # GitLab's per-project container_registry_enabled flag can be true while
+    # the instance registry is disabled. The Projects API exposes this prefix
+    # only when the instance registry is enabled; without it GitLab rejects
+    # AWS's required read_registry scope for BOTH project and personal tokens.
+    # Check before creating a secret container or attempting token creation.
+    prefix = project.get("container_registry_image_prefix")
+    if not isinstance(prefix, str) or not prefix.strip():
+        raise ProvisioningError("gitlab_container_registry_required")
     arn = await store.container(row.native_project_id, product, integration=True)
     if row.credential_ref is not None and row.credential_ref != arn:
         raise ProvisioningError("integration_credential_identity_changed")

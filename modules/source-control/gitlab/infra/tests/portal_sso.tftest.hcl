@@ -191,3 +191,25 @@ run "worker_cannot_be_enrolled_as_native_owner_signer" {
   }
   expect_failures = [data.aws_iam_role.portal_engine]
 }
+
+run "retained_legacy_host_ownership_is_explicit" {
+  command = plan
+  variables {
+    home_reconciler_policy_name           = "terraform-20261027213118489400000004"
+    home_reconciler_runtime_reads_enabled = false
+    root_password_bootstrap_managed       = false
+  }
+  assert {
+    condition     = aws_iam_role_policy.home_reconciler[0].name == "terraform-20261027213118489400000004" && length(jsondecode(aws_iam_role_policy.home_reconciler[0].policy).Statement) == 3
+    error_message = "Legacy maintenance must preserve the exact inline-policy identity and base reads."
+  }
+  assert {
+    condition = (length(aws_secretsmanager_secret_policy.gitlab_root_password) == 0 &&
+    length(jsondecode(aws_iam_role_policy.instance_portal_sso.policy).Statement[1].Resource) == 1)
+    error_message = "Legacy maintenance must not take over break-glass credential permissions."
+  }
+  assert {
+    condition     = output.release_configuration.home_reconciler_policy_name == var.home_reconciler_policy_name && !output.release_configuration.root_password_bootstrap_managed
+    error_message = "Retained ownership must survive subsequent updates."
+  }
+}

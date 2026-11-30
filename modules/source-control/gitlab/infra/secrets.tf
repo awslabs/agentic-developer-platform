@@ -9,7 +9,7 @@
 
 resource "aws_secretsmanager_secret" "gitlab_root_password" {
   name                    = "adp/${var.environment}/gitlab-root-password"
-  description             = "Break-glass root password for GitLab instance; populated by the private host bootstrap."
+  description             = var.root_password_bootstrap_managed ? "Break-glass root password for GitLab instance; populated by the private host bootstrap." : "Break-glass root password for GitLab instance. Rotate before internet exposure."
   recovery_window_in_days = 30
 
   tags = merge(local.common_tags, {
@@ -19,7 +19,7 @@ resource "aws_secretsmanager_secret" "gitlab_root_password" {
 }
 
 resource "aws_secretsmanager_secret_policy" "gitlab_root_password" {
-  count      = local.portal_wiring_enabled ? 1 : 0
+  count      = local.portal_wiring_enabled && var.root_password_bootstrap_managed ? 1 : 0
   secret_arn = aws_secretsmanager_secret.gitlab_root_password.arn
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Sid       = "DenyUntrustedBreakGlassAccess", Effect = "Deny", Principal = "*",

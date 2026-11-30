@@ -36,6 +36,7 @@ async def project_fixture(db, admin, product, fixture):
         "path_with_namespace": home.full_path + "/demo",
         "namespace": {"id": home.group_id},
         "visibility": "private",
+        "container_registry_image_prefix": "registry.example/" + home.full_path + "/demo",
     }
     fixture.acl[900] = {}
     await db.commit()
@@ -160,6 +161,38 @@ async def test_foreign_repository_intent_never_mints_a_token(home_setup, test_cl
         row = await db_session.get(ProductGitlabIntegrationCredential, (product.tenant_id, product.id, 900, PURPOSE))
         assert row.status == "error" and row.error_code == "integration_repository_not_owned"
         assert not fixture.tokens and not store.values
+
+
+@pytest.mark.parametrize("prefix", [None, "", "   "])
+async def test_disabled_instance_registry_stops_before_secret_or_token_creation(home_setup, test_client, db_session, monkeypatch, prefix):
+    from src.gitlab.integration_credentials import prepare_integrations
+
+    product, _, _ = home_setup
+    fixture, store = RetainedBotGitlab(), ProviderCredentials()
+    store.container = AsyncMock(wraps=store.container)
+    async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
+        home = await project_fixture(db_session, admin, product, fixture)
+        # The project toggle alone does not prove the instance service exists.
+        fixture.projects[900]["container_registry_enabled"] = True
+        fixture.projects[900]["container_registry_image_prefix"] = prefix
+        path = f"/v1/products/{product.id}/gitlab/devops-code-review"
+        assert (await test_client.put(path, json={"native_project_id": 900})).status_code == 202
+        assert await prepare_integrations(db_session, admin, product, home, store=store) == []
+        await db_session.commit()
+        row = await db_session.get(ProductGitlabIntegrationCredential, (product.tenant_id, product.id, 900, PURPOSE))
+        assert row.status == "error" and row.error_code == "gitlab_container_registry_required"
+        assert row.revision == 1 and row.enabled
+        store.container.assert_not_awaited()
+        assert not fixture.tokens and not store.values
+        # An ordinary later reconciliation can continue the SAME owner intent
+        # when the canonical deployment makes the service available.
+        fixture.projects[900]["container_registry_image_prefix"] = "registry.example/" + home.full_path + "/demo"
+        monkeypatch.setattr("src.gitlab.integration_credentials.verify_token", AsyncMock())
+        assert len(await prepare_integrations(db_session, admin, product, home, store=store)) == 1
+        await db_session.commit()
+        assert row.status == "ready" and row.revision == 1 and row.enabled
+        assert len(fixture.tokens) == 1
+        assert set(SCOPES) == {"read_repository", "read_virtual_registry", "read_registry", "api", "self_rotate"}
 
 
 async def test_native_secret_excludes_automation_engine(monkeypatch):
