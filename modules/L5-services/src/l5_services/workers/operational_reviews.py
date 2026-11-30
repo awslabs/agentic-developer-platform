@@ -75,14 +75,22 @@ async def reconcile(db, run, review, row, adapter, *, now, work_id):
     if run.native_job_ref not in (None, native):
         raise ValueError("native custom review identity changed")
     run.native_job_ref = native
-    if row.cleanup_state != "paused":
-        await asyncio.to_thread(adapter.pause_trigger, review, row)
-        row.cleanup_state = "paused"
+    if row.cleanup_state not in {"paused", "schedule_exhausted"}:
+        retirement = await asyncio.to_thread(adapter.retire_trigger, review, row, observed)
+        row.cleanup_state = retirement["state"]
+        run.monitoring = {**(run.monitoring or {}), "operational_review_retirement": retirement}
     outcome = TERMINAL_STATUS.get(task.get("status"))
     row.last_error = None
     if outcome == "completed":
         row.state, run.state, run.provider_state = "collecting", "collecting", "completed"
         collected = await asyncio.to_thread(adapter.collect, review, row, observed)
+        # The collector rechecks native state after reading the report. Keep
+        # SQL status and monitoring aligned with that final retained proof.
+        retirement = collected["trigger_retirement"]
+        if retirement.get("state") not in {"paused", "schedule_exhausted"}:
+            raise ValueError("native trigger retirement was not verified during collection")
+        row.cleanup_state = retirement["state"]
+        run.monitoring = {**(run.monitoring or {}), "operational_review_retirement": retirement}
         row.result_id = await store_result(db, run, review, collected, now)
         row.state, run.state = "completed", "succeeded"
     elif outcome:
@@ -120,7 +128,7 @@ async def execute_operational_review(service, envelope, *, adapter_factory=Opera
                 or (review.binding_id, review.binding_generation) != (run.binding_id, run.binding_generation)):
             return False
         now = service.clock()
-        terminal = row.state in {"completed", "failed", "stopped"} and row.cleanup_state == "paused"
+        terminal = row.state in {"completed", "failed", "stopped"} and row.cleanup_state in {"paused", "schedule_exhausted"}
         poll_limit = (run.admission.get("limits") or {}).get("max_polls")
         if aware(run.deadline_at) <= now:
             row.state, run.state = "observation_expired", "expired"

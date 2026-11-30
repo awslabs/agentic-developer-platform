@@ -47,6 +47,8 @@ def collection_adapter(client):
     adapter.trigger = Mock(return_value={"triggerId": "trigger-one", "status": "Inactive",
                                         "action": adapter.action(review())})
     client.list_goals.return_value = {"goals": [goal()]}
+    client.get_backlog_task.return_value = {"task": {"agentSpaceId": SPACE, "taskId": "task",
+        "executionId": "execution", "status": "COMPLETED", "taskType": "CUSTOM"}}
     return adapter
 
 
@@ -164,6 +166,111 @@ def test_retirement_never_pauses_another_trigger_or_unbounded_schedule():
     client.update_trigger.assert_not_called()
 
 
+def retirement_fixture():
+    selected, scheduled, client = review(), schedule(), Mock()
+    scheduled.scheduled_at = NOW
+    scheduled.native_task_id, scheduled.native_execution_id = "task", "execution"
+    adapter = OperationalReviewAdapter(client, SPACE, space_arn=SPACE_ARN, clock=lambda: NOW + timedelta(minutes=1))
+    client.get_trigger.return_value = {"trigger": {"triggerId": "trigger-one", "agentSpaceId": SPACE,
+        "type": "TIME_BASED", "condition": {"schedule": {"expression": "cron(0 21 29 11 ? 2026)"}},
+        "action": adapter.action(selected), "status": "Active"}}
+    task = {"agentSpaceId": SPACE, "taskId": "task", "executionId": "execution", "status": "COMPLETED", "taskType": "CUSTOM"}
+    client.list_goals.return_value = {"goals": [goal()]}
+    client.get_backlog_task.return_value = {"task": task}
+    client.list_journal_records.return_value = {"records": [{"agentSpaceId": SPACE, "executionId": "execution",
+        "content": {"text": "AV-1 failed: desiredCount=1."}}]}
+    client.list_recommendations.return_value = {"recommendations": []}
+    return selected, scheduled, client, adapter, ReviewTask(task, "execution", trigger_goal=goal())
+
+
+def test_exhausted_exact_dated_occurrence_retains_active_native_status_without_writes():
+    selected, scheduled, client, adapter, observed = retirement_fixture()
+    proof = adapter.retire_trigger(selected, scheduled, observed)
+    assert proof["state"] == "schedule_exhausted" and proof["provider_trigger_status"] == "Active"
+    assert proof["no_future_scheduled_occurrences"] is True
+    assert proof["delivery_retries"] == "not_asserted_absent"
+    result = adapter.collect(selected, scheduled, observed)
+    assert result["trigger"]["status"] == "Active" and result["trigger_retirement"] == proof
+    assert result["task"]["taskId"] == "task" and result["native_execution_id"] == "execution"
+    for method in ("create_trigger", "update_trigger", "delete_trigger", "create_backlog_task", "update_backlog_task"):
+        getattr(client, method).assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ["second59", "future", "running", "missing_status", "missing_task_pin", "missing_execution_pin"])
+def test_exhaustion_needs_elapsed_minute_and_terminal_task(fault):
+    selected, scheduled, client, adapter, observed = retirement_fixture()
+    if fault == "second59":
+        adapter.clock = lambda: NOW + timedelta(seconds=59)
+    elif fault == "future":
+        adapter.clock = lambda: NOW - timedelta(minutes=1)
+    elif fault == "running":
+        observed.native["status"] = "IN_PROGRESS"
+    elif fault == "missing_status":
+        observed.native.pop("status")
+    elif fault == "missing_task_pin":
+        scheduled.native_task_id = None
+    else:
+        scheduled.native_execution_id = None
+    assert adapter.retirement_proof(scheduled, observed, client.get_trigger.return_value["trigger"], goal()) is None
+    with pytest.raises(ReviewContractError, match="future scheduled|has not completed"):
+        adapter.collect(selected, scheduled, observed)
+    client.update_trigger.assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ["wildcard_year", "other_date", "extra_spec", "action", "space", "goal", "task", "execution"])
+def test_exhaustion_cannot_accept_drifted_trigger_or_native_work(fault):
+    selected, scheduled, client, adapter, observed = retirement_fixture()
+    trigger = client.get_trigger.return_value["trigger"]
+    if fault == "wildcard_year":
+        trigger["condition"]["schedule"]["expression"] = "cron(0 21 29 11 ? *)"
+    elif fault == "other_date":
+        trigger["condition"]["schedule"]["expression"] = "cron(0 21 30 11 ? 2026)"
+    elif fault == "extra_spec":
+        trigger["condition"]["schedule"]["spec"] = {"cron": {"expression": "rate(1 minute)"}}
+    elif fault == "action":
+        trigger["action"] = {"actionType": "create:task", "task": {"agent": "custom:foreign"}}
+    elif fault == "space":
+        trigger["agentSpaceId"] = "foreign"
+    elif fault == "goal":
+        client.list_goals.return_value = {"goals": [goal("other-task")]}
+    elif fault == "task":
+        scheduled.native_task_id = "original-other-task"
+    else:
+        scheduled.native_execution_id = "original-other-execution"
+    with pytest.raises(ReviewContractError):
+        adapter.retire_trigger(selected, scheduled, observed)
+    client.update_trigger.assert_not_called()
+    client.delete_trigger.assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ["goal", "task", "execution", "status"])
+def test_collect_rechecks_native_work_after_report_reads_before_accepting_exhaustion(fault):
+    selected, scheduled, client, adapter, observed = retirement_fixture()
+    def output(**kwargs):
+        if fault == "goal":
+            client.list_goals.return_value = {"goals": [goal("changed")]}
+        else:
+            task = dict(observed.native)
+            task[{"task": "taskId", "execution": "executionId", "status": "status"}[fault]] = "changed"
+            client.get_backlog_task.return_value = {"task": task}
+        return {"records": [{"agentSpaceId": SPACE, "executionId": "execution", "content": "real report"}]}
+    client.list_journal_records.side_effect = output
+    with pytest.raises(ReviewContractError):
+        adapter.collect(selected, scheduled, observed)
+    client.update_trigger.assert_not_called()
+
+
+@pytest.mark.parametrize("code", ["ValidationException", "AccessDeniedException"])
+def test_retirement_never_relabels_unrelated_native_errors_as_exhaustion(code):
+    from botocore.exceptions import ClientError
+    selected, scheduled, client, adapter, observed = retirement_fixture()
+    adapter.clock = lambda: NOW + timedelta(seconds=59)
+    client.update_trigger.side_effect = ClientError({"Error": {"Code": code, "Message": "different failure"}}, "UpdateTrigger")
+    with pytest.raises(ClientError) as caught:
+        adapter.retire_trigger(selected, scheduled, observed)
+    assert caught.value.response["Error"]["Code"] == code
+
+
 def test_reconciliation_does_not_replay_asset_or_trigger_creation():
     selected, scheduled, client = review(), schedule(), Mock()
     client.list_assets.return_value = {"items": []}
@@ -229,7 +336,7 @@ def test_native_task_retains_provider_payload_and_resolves_optional_execution_fr
     client.list_executions.side_effect = [
         {"executions": [], "nextToken": "second-page"},
         {"executions": [{"agentSpaceId": SPACE, "executionId": "execution", "agentSubTask": "OperationalReview"}]},
-    ]
+    ] * 2
     observed = adapter.task(selected, scheduled)
     assert observed.native == task and observed.execution_id == "execution"
     assert observed.trigger_goal == goal()
@@ -309,7 +416,7 @@ def test_collect_rechecks_original_goal_task_link_after_trigger_retirement():
     client.list_goals.return_value = {"goals": [goal("replacement")]}
     with pytest.raises(ReviewContractError):
         adapter.collect(selected, scheduled, observed)
-    adapter.trigger.assert_called_with(selected, scheduled, scheduled.native_trigger_id, status="Inactive")
+    adapter.trigger.assert_called_with(selected, scheduled, scheduled.native_trigger_id)
     client.list_journal_records.assert_not_called()
 
 

@@ -46,8 +46,10 @@ async def fixture(tmp_path):
         db.add(Work(tenant_id="tenant", work_id="work", run_id="run", kind="operational_review", generation=1, step=0, due_at=NOW))
         await db.commit()
     task = {"agentSpaceId": "space", "taskId": "native-task", "executionId": "execution", "status": "COMPLETED"}
-    adapter = Mock(asset=Mock(return_value=asset), task=Mock(return_value=ReviewTask(task, "execution")), collect=Mock(return_value={
+    adapter = Mock(asset=Mock(return_value=asset), task=Mock(return_value=ReviewTask(task, "execution")),
+        retire_trigger=Mock(return_value={"state": "paused", "provider_trigger_status": "Inactive"}), collect=Mock(return_value={
         "native_trigger_id": "trigger", "task": task, "journal_records": [{"content": "report"}],
+        "trigger_retirement": {"state": "paused", "provider_trigger_status": "Inactive"},
         "operational_recommendations": [{"recommendationId": "finding", "title": "Desired count below policy"}]}))
     clock = [NOW]
     service = ExecutionService(sessions, None, None, AsyncMock(), AsyncMock(return_value=Mock()),
@@ -76,6 +78,63 @@ async def test_worker_completes_one_owned_schedule_with_results_and_no_native_su
     assert (await read(fixture))[3:] == (1, 1)
 
 
+async def test_worker_preserves_exhaustion_proof_and_active_provider_status_without_native_pause(fixture):
+    proof = {"state": "schedule_exhausted", "provider_trigger_status": "Active",
+             "no_future_scheduled_occurrences": True, "delivery_retries": "not_asserted_absent",
+             "native_task_id": "native-task", "native_execution_id": "execution"}
+    fixture.adapter.retire_trigger.return_value = proof
+    fixture.adapter.collect.return_value["trigger"] = {"status": "Active"}
+    fixture.adapter.collect.return_value["trigger_retirement"] = proof
+    assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=Mock(return_value=fixture.adapter))
+    run, row, work, results, findings = await read(fixture)
+    assert (run.state, row.state, row.cleanup_state, results, findings) == ("succeeded", "completed", "schedule_exhausted", 1, 1)
+    assert run.monitoring["operational_review_retirement"] == proof
+    assert run.deadline_at.replace(tzinfo=UTC) == NOW + timedelta(hours=1)
+    assert len(work) == 1 and work[0].completed_at
+    async with fixture.sessions() as db:
+        report = await db.get(AssessmentResult, ("tenant", row.result_id))
+        assert report.payload["trigger"]["status"] == "Active"
+        assert report.payload["trigger_retirement"] == proof
+    fixture.adapter.pause_trigger.assert_not_called()
+    fixture.adapter.create_trigger.assert_not_called()
+
+
+@pytest.mark.parametrize(("initial", "final"), [("paused", "schedule_exhausted"), ("schedule_exhausted", "paused")])
+async def test_worker_state_matches_final_collected_retirement_when_provider_status_changes(fixture, initial, final):
+    def proof(state):
+        return {"state": state, "provider_trigger_status": "Inactive" if state == "paused" else "Active",
+                "no_future_scheduled_occurrences": True, "delivery_retries": "not_asserted_absent"}
+    fixture.adapter.retire_trigger.return_value = proof(initial)
+    fixture.adapter.collect.return_value["trigger_retirement"] = proof(final)
+    fixture.adapter.collect.return_value["trigger"] = {"status": proof(final)["provider_trigger_status"]}
+    assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=Mock(return_value=fixture.adapter))
+    run, row, _, results, findings = await read(fixture)
+    assert (run.state, row.cleanup_state, results, findings) == ("succeeded", final, 1, 1)
+    assert run.monitoring["operational_review_retirement"] == proof(final)
+    async with fixture.sessions() as db:
+        report = await db.get(AssessmentResult, ("tenant", row.result_id))
+        assert report.payload["trigger_retirement"] == proof(final)
+        assert report.payload["trigger"]["status"] == proof(final)["provider_trigger_status"]
+
+
+async def test_exhausted_schedule_does_not_extend_deadline_or_authorize_collection(fixture):
+    async with fixture.sessions() as db:
+        row = await db.get(DevopsOperationalReviewRun, ("tenant", "run"))
+        row.cleanup_state, row.state = "schedule_exhausted", "collecting"
+        run = await db.get(Run, ("tenant", "run"))
+        run.state, run.provider_state = "collecting", "completed"
+        await db.commit()
+    fixture.clock[0] += timedelta(hours=1)
+    factory = Mock(return_value=fixture.adapter)
+    assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=factory)
+    run, row, work, results, findings = await read(fixture)
+    assert (run.state, row.state, row.cleanup_state, results, findings) == ("expired", "observation_expired", "schedule_exhausted", 0, 0)
+    assert row.last_error["code"] == "operational_review_observation_expired"
+    assert len(work) == 1 and work[0].completed_at
+    factory.assert_not_called()
+    fixture.service.authorize.assert_not_called()
+
+
 async def test_collection_failure_stays_collecting_and_successor_collects_same_run(fixture):
     fixture.adapter.collect.side_effect = TimeoutError("report not ready")
     assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=Mock(return_value=fixture.adapter))
@@ -88,7 +147,7 @@ async def test_collection_failure_stays_collecting_and_successor_collects_same_r
     assert await execute_operational_review(fixture.service, {**ENVELOPE, "work_id": work[-1].work_id},
                                             adapter_factory=Mock(return_value=fixture.adapter))
     assert (await read(fixture))[0].state == "succeeded"
-    assert fixture.adapter.pause_trigger.call_count == 1
+    assert fixture.adapter.retire_trigger.call_count == 1
     fixture.adapter.create_trigger.assert_not_called()
 
 
@@ -135,6 +194,9 @@ async def test_delayed_native_report_keeps_same_task_collecting_then_registers_r
     collector.trigger = Mock(return_value={"triggerId": "trigger", "status": "Inactive",
                                           "action": {"actionType": "create:task", "task": {"agent": "custom:custom-agent"}}})
     native.list_goals.return_value = {"goals": [goal]}
+    native.get_backlog_task.return_value = {"task": fixture.adapter.task.return_value.native}
+    if not task_has_execution:
+        native.list_executions.return_value = fixture.adapter.task.return_value.execution_lookup["pages"][0]
     fixture.adapter.collect.side_effect = collector.collect
     assert await execute_operational_review(fixture.service, ENVELOPE, adapter_factory=Mock(return_value=fixture.adapter))
     run, row, work, results, findings = await read(fixture)
@@ -156,7 +218,7 @@ async def test_delayed_native_report_keeps_same_task_collecting_then_registers_r
         assert report.payload["native_execution_id"] == "execution"
         if not task_has_execution:
             assert report.payload["execution_lookup"]["task_id"] == "native-task"
-    assert fixture.adapter.pause_trigger.call_count == 1
+    assert fixture.adapter.retire_trigger.call_count == 1
     fixture.adapter.create.assert_not_called()
     fixture.adapter.create_trigger.assert_not_called()
 

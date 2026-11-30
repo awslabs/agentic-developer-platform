@@ -6,7 +6,7 @@ its existing investigation capability. Their AWS contracts are distinct:
 | Capability | Native AWS execution | ADP responsibilities |
 |---|---|---|
 | Code change risk analysis | Review a GitLab merge request; optionally build and test it in AWS's verification environment | Verify repository ownership, exact base/candidate commits, target-branch review policy, native repository association and budget; retain the native report and findings |
-| Operational reviews | Run a custom SRE agent from an Asset and a dated TIME_BASED Trigger | Verify workload selection and read-only policy, admit one scheduled invocation, collect its report in the background and pause its exact trigger |
+| Operational reviews | Run a custom SRE agent from an Asset and a dated TIME_BASED Trigger | Verify workload selection and read-only policy, admit one scheduled invocation, collect its report and verify the original schedule's retirement state |
 
 These are grounded in AWS's [code-change review guide](https://docs.aws.amazon.com/devopsagent/latest/userguide/code-change-risk-analysis-reviewing-code-changes.html),
 [GitLab connection guide](https://docs.aws.amazon.com/devopsagent/latest/userguide/connecting-to-cicd-pipelines-connecting-gitlab.html),
@@ -52,9 +52,20 @@ changing a configuration revision invalidates the old consent scope. Custom
 review collection follows the exact Trigger action and its same-ID
 [Goal.lastTaskId](https://docs.aws.amazon.com/devopsagent/latest/APIReference/API_Goal.html)
 to the native Task and execution. The collector checks the admitted Agent Space
-ARN, rechecks this link after retiring the trigger, and retains both native
+ARN, rechecks this link when collecting the result, and retains both native
 records in the report. It does not rely on undocumented Task metadata keys,
 titles or approximate timestamps.
+
+An already-fired dated schedule can remain `Active` in AWS even though its
+fixed calendar date has passed. AWS may reject an attempt to set it `Inactive`
+because the old expression cannot schedule another occurrence. ADP records
+`schedule_exhausted` separately when the exact original schedule's entire UTC
+minute has elapsed and its exact terminal task and execution are verified. The report
+retains AWS's actual status and the matching trigger, Goal and task evidence;
+it does not describe the trigger as paused or rule out delayed delivery retries.
+Future, recurring, modified or unlinked schedules do not qualify. See the
+[custom-agent schedule guide](https://docs.aws.amazon.com/devopsagent/latest/userguide/custom-agents-executing-custom-agents.html)
+and [Scheduler timing and syntax](https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html).
 
 A temporary credential-broker timeout postpones observation within the original
 deadline and poll allowance; it does not authorize a native call or mean that

@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from l5_services.adapters.devops.operational_reviews import ReviewTask
 from l5_services.api.configuration import view
 from l5_services.models import AssessmentResult, Binding, ConfigurationVersion, Finding, Run, Work
-from l5_services.models.devops_operational_review import DevopsOperationalReview
+from l5_services.models.devops_operational_review import DevopsOperationalReview, DevopsOperationalReviewRun
 from l5_services.workers.execution import ExecutionService
 from l5_services.workers.operational_reviews import execute_operational_review
 from sqlalchemy import func, select
@@ -143,7 +143,10 @@ async def create(client, fixture, *, key="operational_review_create_01", actions
     )
 
 
-async def test_owner_schedule_is_collected_by_real_scoped_worker_and_retains_identity(test_client, db_session, review_fixture):
+@pytest.mark.parametrize(("cleanup_state", "provider_trigger_status"), [("paused", "Inactive"), ("schedule_exhausted", "Active")])
+async def test_owner_schedule_is_collected_by_real_scoped_worker_and_retains_identity(
+    test_client, db_session, review_fixture, cleanup_state, provider_trigger_status
+):
     fixture = review_fixture
     response = await create(test_client, fixture)
     assert response.status_code == 200, response.text
@@ -164,6 +167,7 @@ async def test_owner_schedule_is_collected_by_real_scoped_worker_and_retains_ide
     assert child.parent_delegation_id == fixture.parent.id and child.capabilities == ["prevention"]
     assert child.execution_scope == fixture.parent.execution_scope
     assert child.operations == ["product:read", "credential:session"]
+    original_admission, original_deadline = dict(run.admission), run.deadline_at
     work = await db_session.scalar(select(Work).where(Work.run_id == run_id))
     # Make the already admitted collection due in the offline clock; no real
     # native schedule or task is submitted by this test.
@@ -171,15 +175,32 @@ async def test_owner_schedule_is_collected_by_real_scoped_worker_and_retains_ide
     await db_session.commit()
     sessions = async_sessionmaker(db_session.bind, expire_on_commit=False)
     task = {"taskId": "task", "executionId": "execution", "status": "COMPLETED"}
+    observed_at = at + timedelta(minutes=2)
+    assert at + timedelta(minutes=1) <= observed_at < original_deadline.replace(tzinfo=UTC)
+    retirement = {
+        "state": cleanup_state,
+        "provider_trigger_status": provider_trigger_status,
+        "no_future_scheduled_occurrences": True,
+        "delivery_retries": "not_asserted_absent",
+        "scheduled_at": at.isoformat(),
+        "scheduled_minute_ended_at": (at + timedelta(minutes=1)).isoformat(),
+        "observed_at": observed_at.isoformat(),
+        "native_task_id": "task",
+        "native_execution_id": "execution",
+        "native_task_status": "COMPLETED",
+    }
     collector = Mock(
         asset=Mock(return_value=fixture.adapter.create.return_value),
         task=Mock(return_value=ReviewTask(task, "execution")),
+        retire_trigger=Mock(return_value=retirement),
         collect=Mock(
             return_value={
                 "kind": "devops_operational_review",
                 "review_id": review_id,
                 "native_asset_ref": fixture.adapter.create.return_value,
                 "native_trigger_id": "trigger",
+                "trigger": {"status": provider_trigger_status},
+                "trigger_retirement": retirement,
                 "task": task,
                 "journal_records": [{"content": "AV-1 failed: desired count 1"}],
                 "operational_recommendations": [{"recommendationId": "recommendation", "title": "Add a second desired task"}],
@@ -205,14 +226,28 @@ async def test_owner_schedule_is_collected_by_real_scoped_worker_and_retains_ide
             permits.append(json.loads(permit.session_policy))
             return Mock()
 
-    service = ExecutionService(sessions, None, None, fixture.publisher, authorize, service_id="devops")
+    service = ExecutionService(sessions, None, None, fixture.publisher, authorize, clock=lambda: observed_at, service_id="devops")
     assert await execute_operational_review(
         service, {"schema_version": "1.0", "work_id": work.work_id, "generation": 1}, adapter_factory=Mock(return_value=collector)
     )
     response = await test_client.get(fixture.root)
     scheduled = response.json()["reviews"][0]["runs"][0]
     assert scheduled["run_id"] == run_id and scheduled["state"] == "completed" and scheduled["result_id"]
-    assert scheduled["cleanup_state"] == "paused" and scheduled["native_execution_id"] == "execution"
+    assert scheduled["cleanup_state"] == cleanup_state and scheduled["native_execution_id"] == "execution"
+    assert scheduled["native_task_id"] == "task" and scheduled["native_trigger_id"] == "trigger"
+    stored_run = await db_session.get(Run, (fixture.binding.tenant_id, run_id), populate_existing=True)
+    stored_review = await db_session.get(DevopsOperationalReviewRun, (fixture.binding.tenant_id, run_id), populate_existing=True)
+    report = await db_session.get(AssessmentResult, (fixture.binding.tenant_id, scheduled["result_id"]))
+    assert (stored_run.state, stored_run.provider_state, stored_review.cleanup_state) == ("succeeded", "completed", cleanup_state)
+    assert stored_run.admission == original_admission and stored_run.deadline_at == original_deadline
+    assert stored_run.monitoring["operational_review_retirement"] == retirement
+    assert stored_run.monitoring["operational_review"] == scheduled
+    assert report.payload["trigger_retirement"] == retirement
+    assert report.payload["trigger"]["status"] == provider_trigger_status
+    assert report.payload["native_job_ref"] == stored_run.native_job_ref
+    collector.retire_trigger.assert_called_once()
+    collector.pause_trigger.assert_not_called()
+    collector.create_trigger.assert_not_called()
     assert len(permits) == 1 and "aidevops:CreateTrigger" not in permits[0]["Statement"][0]["Action"]
     assert "aidevops:ListExecutions" in permits[0]["Statement"][0]["Action"]
     assert await db_session.scalar(select(func.count()).select_from(AssessmentResult)) == 1

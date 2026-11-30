@@ -1,12 +1,12 @@
 """Supported Asset/Trigger APIs for read-only AWS custom SRE reviews."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from dataclasses import dataclass
 import json
 import re
 
 from l5_services.devops.operational_reviews import OperationalReviewDefinition, canonical_digest, scheduled_expression
-from l5_services.devops.results import evidence_bytes
+from l5_services.devops.results import TERMINAL_STATUS, evidence_bytes
 from l5_services.devops.task_execution import review_execution
 
 
@@ -230,16 +230,59 @@ class OperationalReviewAdapter:
                                        status="Inactive", clientToken=canonical_digest([scheduled.run_id, "retire"]))
         return self.trigger(review, scheduled, scheduled.native_trigger_id, status="Inactive")
 
+    def retirement_proof(self, scheduled, observed, trigger, goal):
+        """Classify scheduled occurrences, never provider delivery retries.
+
+        A dated EventBridge cron has only its admitted UTC minute. AWS may
+        reject disabling it afterwards because it has no future occurrence.
+        Keep its actual Active status; exhaustion is an ADP observation, not
+        an AWS status or evidence that every possible delivery retry stopped.
+        """
+        task = observed.native
+        execution = review_execution(task, observed.execution_lookup)
+        if (not self.linked_task(task, scheduled, observed.trigger_goal)
+                or not self.linked_task(task, scheduled, goal)
+                or execution != observed.execution_id
+                or scheduled.native_task_id not in (None, task["taskId"])
+                or scheduled.native_execution_id not in (None, execution)):
+            raise ReviewContractError("trigger retirement task or execution changed")
+        now = self.clock().astimezone(UTC)
+        at = scheduled.scheduled_at.replace(tzinfo=scheduled.scheduled_at.tzinfo or UTC).astimezone(UTC)
+        ended = at + timedelta(minutes=1)
+        state = "paused" if trigger["status"] == "Inactive" else None
+        if (state is None and trigger["status"] == "Active" and now >= ended
+                and task.get("status") in TERMINAL_STATUS
+                and scheduled.native_task_id == task["taskId"] and scheduled.native_execution_id == execution):
+            state = "schedule_exhausted"
+        if state is None:
+            return None
+        return {"state": state, "provider_trigger_status": trigger["status"],
+                "no_future_scheduled_occurrences": True, "delivery_retries": "not_asserted_absent",
+                "scheduled_at": at.isoformat(), "scheduled_minute_ended_at": ended.isoformat(),
+                "observed_at": now.isoformat(), "native_task_id": task["taskId"],
+                "native_execution_id": execution, "native_task_status": task.get("status")}
+
+    def retire_trigger(self, review, scheduled, observed):
+        trigger = self.trigger(review, scheduled, scheduled.native_trigger_id)
+        proof = self.retirement_proof(scheduled, observed, trigger, self.goal(scheduled))
+        if proof is None:
+            trigger = self.pause_trigger(review, scheduled)
+            proof = self.retirement_proof(scheduled, observed, trigger, self.goal(scheduled))
+        return proof
+
     def collect(self, review, scheduled, observed):
         task = observed.native
         execution = review_execution(task, observed.execution_lookup)
-        trigger = self.trigger(review, scheduled, scheduled.native_trigger_id, status="Inactive")
+        trigger = self.trigger(review, scheduled, scheduled.native_trigger_id)
         current_goal = self.goal(scheduled)
         if (task.get("agentSpaceId") != self.space_id or task.get("status") != "COMPLETED"
                 or not self.linked_task(task, scheduled, observed.trigger_goal)
                 or not self.linked_task(task, scheduled, current_goal) or execution != observed.execution_id
                 or scheduled.native_execution_id is not None and execution != scheduled.native_execution_id):
             raise ReviewContractError("native custom review has not completed")
+        retirement = self.retirement_proof(scheduled, observed, trigger, current_goal)
+        if retirement is None:
+            raise ReviewContractError("native custom review trigger has future scheduled occurrences")
         records = pages(self.client.list_journal_records, "records", size_key="limit",
                         agentSpaceId=self.space_id, executionId=execution, order="ASC")
         if any(item.get("agentSpaceId") != self.space_id or item.get("executionId") != execution for item in records):
@@ -259,10 +302,22 @@ class OperationalReviewAdapter:
             recommendations.append(detail)
         if not recommendations and not any(has_output(item.get("content")) for item in records):
             raise ReviewContractError("native custom review output is not available yet")
+        # Collection may span multiple paginated reads. Recheck the complete
+        # exact trigger/goal/task/execution chain before publishing evidence.
+        final = self.task(review, scheduled)
+        if (final is None or final.native.get("status") != "COMPLETED"
+                or final.native["taskId"] != task["taskId"] or final.execution_id != execution):
+            raise ReviewContractError("native custom review changed during collection")
+        observed, task = final, final.native
+        trigger = self.trigger(review, scheduled, scheduled.native_trigger_id)
+        current_goal = self.goal(scheduled)
+        retirement = self.retirement_proof(scheduled, final, trigger, current_goal)
+        if retirement is None:
+            raise ReviewContractError("native custom review trigger changed during collection")
         result = {"kind": "devops_operational_review", "review_id": review.review_id,
                   "definition_hash": review.definition_hash, "native_asset_ref": review.native_asset_ref,
                   "native_trigger_id": scheduled.native_trigger_id, "task": task,
-                  "trigger": trigger, "trigger_goal": current_goal,
+                  "trigger": trigger, "trigger_goal": current_goal, "trigger_retirement": retirement,
                   "native_execution_id": execution,
                   **({"execution_lookup": observed.execution_lookup} if observed.execution_lookup is not None else {}),
                   "journal_records": records, "operational_recommendations": recommendations,
