@@ -39,6 +39,9 @@ jobs:
         run: npx playwright install --with-deps chromium
       - run: npx vitest run src/__tests__/components/LiveExplanations.test.tsx src/__tests__/services/agentExplanations.test.ts
       - run: npx playwright test --config tests/e2e/explanations.config.ts
+      - name: Check app appearance across OS color schemes
+        # Keep the preceding explanation screenshots when Playwright clears its output.
+        run: npm run test:appearance -- --output test-results/appearance
       - uses: ./.github/actions/upload-ci-evidence-s3
         if: always()
         with:

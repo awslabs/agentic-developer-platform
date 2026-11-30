@@ -1,6 +1,7 @@
 /**
  * Real production CSS/components with localhost-only identity/API fixtures.
- * Run `npm run test:appearance` (also in gateway-ci's opt-in browser checks).
+ * Run `npm run test:appearance`. Live explanation browser CI runs it on frontend
+ * PRs; gateway-ci's opt-in browser checks also retain the manual option.
  * Kept outside src so the ordinary Vitest runner never loads Playwright tests.
  */
 import { expect, test, type Page } from '@playwright/test';
