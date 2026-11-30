@@ -457,6 +457,9 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                 created_at=format_timestamp(now()), expires_at=format_timestamp(now() + timedelta(hours=24))), content=content)
             task_artifacts.append(identifier)
         task_inputs["task_board"] = {"artifact_id": board_id, "version": 1, "content_sha256": hashlib.sha256(board_bytes).hexdigest()}
+    # This isolated lifecycle fixture represents a ready runtime. Open its new
+    # Task intake explicitly; production admission remains closed by default.
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "true")
     admission = TaskAdmission(
         store,
         policies=SimpleNamespace(get=lambda **kw: policy),
