@@ -30,6 +30,7 @@ from src.auth.l5_execution_scope import require_execution_scope
 from src.budget.devops_budget import require_devops_budget
 from src.l5_backend_devops import DevopsService
 from src.l5_devops_resources import require_workload_refs
+from src.l5_devops_review_preflight import authority_selection, predecessor_proofs, recheck_authority
 from src.l5_service_identity import worker_id
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
@@ -322,6 +323,7 @@ class OperationalReviewService:
         review = await self.selected(binding, review_id)
         if review.state != "ready" or not review.native_asset_ref:
             raise error("operational_review_not_ready", "Reconcile the native custom agent before scheduling it.")
+        selected_authority = authority_selection(config, version, binding, grant, review)
         now = self.clock()
         scheduled = body.scheduled_at.astimezone(UTC)
         request = body.model_dump(mode="json")
@@ -359,8 +361,8 @@ class OperationalReviewService:
             validate_resources(review.definition, binding.provider_identity, [ref["record_id"] for ref in refs])
         except ValueError as exc:
             raise error("operational_review_scope_invalid", str(exc), 422) from None
-        adapter = await self.adapter(binding, grant, run_id, write=True)
-        observed = await run_in_threadpool(adapter.asset, review)
+        reader = await self.adapter(binding, grant, run_id, write=False)
+        observed = await run_in_threadpool(reader.asset, review)
         if observed != review.native_asset_ref:
             raise error("operational_review_asset_changed", "The native review definition changed.")
         scope = view(config, version)["scope"]
@@ -374,17 +376,12 @@ class OperationalReviewService:
             if existing.request_hash != canonical_digest(request):
                 raise error("idempotency_conflict", "This schedule key already identifies a different run.")
             return run_view(existing)
-        active = await self.db.scalar(
-            select(DevopsOperationalReviewRun)
-            .where(
-                DevopsOperationalReviewRun.tenant_id == binding.tenant_id,
-                DevopsOperationalReviewRun.review_id == review_id,
-                DevopsOperationalReviewRun.state.not_in(("completed", "failed", "stopped")),
-            )
-            .limit(1)
-        )
-        if active is not None:
-            raise error("operational_review_already_active", "Reconcile the existing invocation before scheduling another.")
+        predecessors = await predecessor_proofs(self, binding, review, reader)
+        # Provider reads may span multiple pages. Re-read the current native
+        # gates before admitting anything; the expired predecessors are never
+        # resumed or modified by the separately authorized new schedule.
+        config, version, binding, grant, review = await recheck_authority(self, selected_authority, scheduled, deadline)
+        adapter = await self.adapter(binding, grant, run_id, write=True)
         credential = await self.db.get(UserCredential, binding.connection_ref["record_id"], populate_existing=True)
         if credential is None:
             raise error("delegation_denied", "The selected AWS connection is no longer available.", 403)
@@ -423,6 +420,7 @@ class OperationalReviewService:
             "native_asset_ref": review.native_asset_ref,
             "definition_hash": review.definition_hash,
             "scheduled_at": scheduled.isoformat(),
+            **({"predecessor_retirement": predecessors} if predecessors else {}),
         }
         run = Run(
             tenant_id=binding.tenant_id,
@@ -466,21 +464,34 @@ class OperationalReviewService:
         # Persist collection work with submission intent. If the process dies
         # after AWS accepts the trigger, the worker reconciles its exact identity.
         work_id = str(uuid4())
-        self.db.add(
-            Work(tenant_id=binding.tenant_id, work_id=work_id, run_id=run_id, kind="operational_review", generation=1, step=0, due_at=scheduled)
-        )
+        work = Work(tenant_id=binding.tenant_id, work_id=work_id, run_id=run_id, kind="operational_review", generation=1, step=0, due_at=scheduled)
+        self.db.add(work)
         await self.db.commit()
+        attempted = False
         try:
+            # The durable intent precedes AWS effects. Recheck after that
+            # commit and hold the selected authority rows through submission.
+            await recheck_authority(self, selected_authority, scheduled, deadline, lock=True)
+            attempted = True
             row.native_trigger_id = await run_in_threadpool(adapter.create_trigger, review, row)
             row.state, row.cleanup_state = "scheduled", "pending"
             run.provider_state = "running"
             run.monitoring = {"operational_review": run_view(row)}
         except Exception as exc:
-            row.state, row.last_error = "outcome_unknown", failure(exc)
+            if attempted:
+                row.state, row.last_error = "outcome_unknown", failure(exc)
+            else:
+                # Known no-create outcome: do not enqueue a reconciler for a
+                # submission that current consent/configuration prohibited.
+                row.state, run.state, run.provider_state = "failed", "blocked", "not_started"
+                row.last_error = exc.detail if isinstance(exc, HTTPException) else failure(exc)
+                work.completed_at = self.clock()
+                run.monitoring = {"operational_review": run_view(row)}
         await self.db.commit()
         from l5_services.dispatcher import dispatch_work
 
-        await dispatch_work(self.backend.sessions, binding.tenant_id, work_id, self.backend.publish, now=self.clock(), service_id="devops")
+        if attempted:
+            await dispatch_work(self.backend.sessions, binding.tenant_id, work_id, self.backend.publish, now=self.clock(), service_id="devops")
         return run_view(row)
 
     async def reconcile_run(self, product_id, project_id, binding_id, review_id, run_id):

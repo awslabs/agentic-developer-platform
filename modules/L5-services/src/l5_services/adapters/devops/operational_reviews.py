@@ -270,6 +270,29 @@ class OperationalReviewAdapter:
             proof = self.retirement_proof(scheduled, observed, trigger, self.goal(scheduled))
         return proof
 
+    def observe_retired_invocation(self, review, scheduled):
+        """GET/List-only admission proof for a separately authorized next run.
+
+        Never discover missing retained IDs or pause the old trigger. An
+        Inactive trigger alone does not prove its already-created task ended.
+        """
+        if not all(isinstance(value, str) and value for value in (
+                scheduled.native_trigger_id, scheduled.native_task_id, scheduled.native_execution_id)):
+            raise ReviewContractError("predecessor lacks retained native identities")
+        if self.asset(review) != review.native_asset_ref:
+            raise ReviewContractError("predecessor review definition changed")
+        observed = self.task(review, scheduled)
+        if (observed is None or observed.native.get("status") not in TERMINAL_STATUS
+                or observed.native.get("taskId") != scheduled.native_task_id
+                or observed.execution_id != scheduled.native_execution_id):
+            raise ReviewContractError("predecessor native task is not terminal")
+        trigger = self.trigger(review, scheduled, scheduled.native_trigger_id)
+        goal = self.goal(scheduled)
+        proof = self.retirement_proof(scheduled, observed, trigger, goal)
+        if proof is None:
+            raise ReviewContractError("predecessor schedule still has future occurrences")
+        return json.loads(evidence_bytes({"trigger": trigger, "trigger_goal": goal, "trigger_retirement": proof}))
+
     def collect(self, review, scheduled, observed):
         task = observed.native
         execution = review_execution(task, observed.execution_lookup)

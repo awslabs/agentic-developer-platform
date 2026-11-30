@@ -196,6 +196,55 @@ def test_exhausted_exact_dated_occurrence_retains_active_native_status_without_w
         getattr(client, method).assert_not_called()
 
 
+@pytest.mark.parametrize("status", ["Active", "Inactive"])
+@pytest.mark.parametrize("outcome", ["COMPLETED", "FAILED", "TIMED_OUT", "CANCELED"])
+def test_predecessor_preflight_is_read_only_and_requires_pinned_terminal_work(status, outcome):
+    selected, scheduled, client, adapter, observed = retirement_fixture()
+    adapter.asset = Mock(return_value=selected.native_asset_ref)
+    client.get_trigger.return_value["trigger"]["status"] = status
+    client.get_trigger.return_value["trigger"]["createdAt"] = NOW
+    observed.native["status"] = outcome
+    proof = adapter.observe_retired_invocation(selected, scheduled)
+    assert proof["trigger_retirement"]["state"] == ("paused" if status == "Inactive" else "schedule_exhausted")
+    assert proof["trigger_retirement"]["native_task_status"] == outcome
+    assert proof["trigger_retirement"]["delivery_retries"] == "not_asserted_absent"
+    assert proof["trigger"]["createdAt"] == NOW.isoformat().replace("+00:00", "Z")
+    assert {call[0] for call in client.mock_calls} <= {"get_trigger", "list_goals", "get_backlog_task"}
+    assert (scheduled.native_task_id, scheduled.native_execution_id) == ("task", "execution")
+
+
+@pytest.mark.parametrize("fault", ["task_pin", "execution_pin", "trigger_pin", "running_inactive", "unknown", "future",
+                                   "wrong_task", "wrong_execution", "goal", "asset", "repeated_cursor", "goal_during_read"])
+def test_predecessor_preflight_rejects_unknown_or_changed_native_scope_without_retiring(fault):
+    selected, scheduled, client, adapter, observed = retirement_fixture()
+    adapter.asset = Mock(return_value=selected.native_asset_ref)
+    if fault.endswith("_pin"):
+        setattr(scheduled, "native_" + fault.removesuffix("_pin") + "_id", None)
+    elif fault == "running_inactive":
+        client.get_trigger.return_value["trigger"]["status"] = "Inactive"
+        observed.native["status"] = "IN_PROGRESS"
+    elif fault == "unknown":
+        observed.native["status"] = "UNKNOWN"
+    elif fault == "future":
+        adapter.clock = lambda: NOW - timedelta(minutes=1)
+    elif fault == "wrong_task":
+        observed.native["taskId"] = "different"
+    elif fault == "wrong_execution":
+        observed.native["executionId"] = "different"
+    elif fault == "goal":
+        client.list_goals.return_value = {"goals": [goal("different")]}
+    elif fault == "asset":
+        adapter.asset.return_value = {**selected.native_asset_ref, "version": 2}
+    elif fault == "repeated_cursor":
+        client.list_goals.return_value = {"goals": [], "nextToken": "again"}
+    elif fault == "goal_during_read":
+        client.list_goals.side_effect = [{"goals": [goal()]}, {"goals": [goal("different")]}]
+    with pytest.raises(ReviewContractError):
+        adapter.observe_retired_invocation(selected, scheduled)
+    for method in ("create_asset", "create_trigger", "update_trigger", "delete_trigger", "create_backlog_task"):
+        getattr(client, method).assert_not_called()
+
+
 @pytest.mark.parametrize("fault", ["second59", "future", "running", "missing_status", "missing_task_pin", "missing_execution_pin"])
 def test_exhaustion_needs_elapsed_minute_and_terminal_task(fault):
     selected, scheduled, client, adapter, observed = retirement_fixture()

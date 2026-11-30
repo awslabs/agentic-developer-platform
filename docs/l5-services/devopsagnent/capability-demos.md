@@ -74,6 +74,20 @@ review stopped by an older worker, provided its original consent, configuration,
 native identities and allocation still match. This queues only observation of
 that run; it never creates another trigger or task or renews consent.
 
+An expired review whose observation stopped can remain in history as `blocked`
+or `observation_expired`. A separately authorized new schedule on the same review
+can proceed only after a fresh read-only preflight verifies every such prior
+invocation: its original deadline elapsed, all original SQL work settled, and
+its exact retained Task/execution is terminal with a matching paused or exhausted
+dated Trigger. An inactive Trigger with a running Task does not qualify. Missing
+identities, changed scope, unknown outcomes and incomplete or excessive inventories
+still block admission. The preflight uses the new schedule's current owner
+authority, never reopens the old grant, and performs no native update or report
+collection. ADP retains the proof on the new admission; all prior run states,
+errors, deadlines, grants and results remain unchanged. The original budget
+exposure is retained. Current consent, configuration and binding are checked again
+after provider reads and before the single new native submission.
+
 Both workflows retain ordinary ADP run history, Results and Findings. Offline
 tests validate the integration boundaries. Installation and passing CI do not
 establish live provider qualification; retain a real accepted run, native report,
