@@ -218,8 +218,15 @@ def close_task_intake(directory, record, webhook, gateway):
                             kube=kube, save=save, overlay=overlay)
     task = record['human_tasks']
     prior = internal_tasks.settings(webhook)
+    # Legacy scheduled producers could persist accepted Tasks independently of
+    # the old worker flags. A default-on upgrade of an existing request owner
+    # must inspect durable work rather than infer absence from those flags.
+    existing_requests = any(resource.get('mode') == 'managed' and not resource.get('module')
+        and resource.get('type') == 'aws_dynamodb_table' and resource.get('name') == 'webhook_events'
+        and resource.get('instances') for resource in webhook.get('resources', []))
     task['drain_required'] = (task.get('drain_required', False)
         or prior.get('task_api_worker_enabled', False) or prior.get(internal_tasks.READY, False)
+        or (task.get('selected') and existing_requests)
         or task.get('phase') in ('admitting', 'ready', 'failed_admission_uncertain', 'draining'))
     task['close_in_progress'] = True
     if task['drain_required']:

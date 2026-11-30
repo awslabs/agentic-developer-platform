@@ -519,6 +519,20 @@ def test_unconfirmed_task_close_does_not_reach_worker_drain(startup, monkeypatch
     drain.assert_not_called()
 
 
+def test_legacy_default_on_does_not_infer_no_accepted_tasks_from_disabled_flags(startup, monkeypatch):
+    startup.state['snapshot']['resources'].append({
+        'mode': 'managed', 'type': 'aws_dynamodb_table', 'name': 'webhook_events',
+        'instances': [{'attributes': {'name': 'adp-dev-webhook-events'}}]})
+    (startup.directory / 'webhook-ingress-preflight.tfstate').write_text(json.dumps(startup.state['snapshot']))
+    events = []
+    monkeypatch.setattr(installation.internal_tasks, 'drain', lambda *args: events.append('durable'))
+    monkeypatch.setattr(installation, 'pause_and_drain', lambda *args: events.append('pause'))
+    record = installation.prepare(startup.directory, ACCOUNT, 'us-east-1', 'dev')
+    assert record['human_tasks']['selection_reason'] == 'legacy_unconfigured_default'
+    assert record['human_tasks']['drain_required'] is True
+    assert events == ['durable', 'pause']
+
+
 def interrupted_gateway_configuration(initial_mode="prepared", source="d" * 40):
     state, job = owned_state(active=True), live_job(active=True)
     state["serial"] = 103
