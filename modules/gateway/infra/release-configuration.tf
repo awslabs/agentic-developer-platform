@@ -40,6 +40,7 @@ output "release_configuration" {
     github_auth_allow_open_signup                = var.github_auth_allow_open_signup
     github_auth_allowed_orgs                     = var.github_auth_allowed_orgs
     github_auth_allowlist_mode                   = var.github_auth_allowlist_mode
+    github_user_access_enabled                   = var.github_user_access_enabled
     orchestration_agent_authority_enabled        = var.orchestration_agent_authority_enabled
     orchestration_product_story_dispatch_enabled = var.orchestration_product_story_dispatch_enabled
     orchestration_gitlab_flow_enabled            = var.orchestration_gitlab_flow_enabled
