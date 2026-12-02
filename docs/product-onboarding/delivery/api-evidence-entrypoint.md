@@ -132,6 +132,25 @@ the original Product/history/idempotency receipt, then restores the candidate an
 verifies idempotency replay. Unsupported onboarding stays disabled; no down
 migration or database mutation shortcut is used.
 
+The private `CLI_UPLIFT_EVAL_BINDINGS_JSON` configuration can select a baseline
+using `product_rollback_baseline`, an object containing exactly `source_revision`
+(a full commit SHA), `run_id` (a positive integer) and `run_attempt` (a positive
+integer). Qualification, observation and restoration all use that selection.
+An absent selection retains the historical D01 baseline; an invalid or unavailable
+selection fails rather than falling back. Changing it during a held attempt is
+rejected against the retained signed release. Selection still requires a verified
+receipt, immutable images, compatible schema and reviewed ancestry. This does
+not by itself implement the separate V10 release fixture.
+
+The shared recovery helpers also support releases with onboarding enabled when
+both signed artifacts and the serving runtime agree on that setting. The held
+release supplies the setting to the protected switch. Quiescence and baseline
+readback require both admission controls off; restoration reopens Profile and
+restores the signed onboarding setting. An interrupted legacy D01 hold retains
+its original meaning of onboarding off. The D01 preliminary evidence still
+describes its original Profile-only scenario; V10 needs its own prior live
+acceptance evidence and release fixture before execution.
+
 The maintained restoration job makes at most three attempts with five-second
 delays, within its 30-minute job bound. Independent readback jobs are bounded to
 20 minutes; the final cleanup job to 35 minutes. A failed intermediate switch or

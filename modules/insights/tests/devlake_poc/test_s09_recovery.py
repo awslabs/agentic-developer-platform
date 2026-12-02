@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import importlib.util
 import json
@@ -22,7 +23,8 @@ class RecoveryTest(unittest.TestCase):
         spec.loader.exec_module(self.publisher)
         environment = mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "aws-e/adp",
                                                 "GITHUB_REF": "refs/heads/main",
-                                                "GITHUB_EVENT_NAME": "workflow_dispatch"})
+                                                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                                                "GITHUB_ACTOR": "fixture-operator"})
         environment.start()
         self.addCleanup(environment.stop)
         self.temporary = tempfile.TemporaryDirectory()
@@ -99,6 +101,10 @@ class RecoveryTest(unittest.TestCase):
     def preflight(self, *scope):
         self.assertEqual(scope, (self.uri, self.digest, "api"))
         self.calls.append("finalizer")
+        return {"pilot_id": "devlake-" + self.revision, "ledger_table": "protected-ledger",
+                "ledger_sha256": hashlib.sha256(b"registered-fixture").hexdigest(),
+                "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "operator": "fixture-operator"}
 
     def invoke(self, checks, receipt):
         arguments = ["publish.py", "--publish", "--component", "api", "--layout",
@@ -197,6 +203,7 @@ class RecoveryTest(unittest.TestCase):
             calls.append(scope)
             if len(calls) == 2:
                 raise ValueError("terminal pilot cannot authorize publication")
+            return RecoveryTest.preflight(self, *scope)
 
         receipt = Path(self.temporary.name) / "terminal.json"
         with mock.patch("subprocess.check_output", side_effect=self.read), \
@@ -207,6 +214,9 @@ class RecoveryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "terminal pilot"):
                 self.invoke(self.checks("terminal"), receipt)
         self.assertEqual(len(calls), 2)
+        self.assertEqual(self.pushes, 1)
+        self.assertEqual(self.images[self.tag], self.digest)
+        self.assertEqual(self.calls.count("describe-images"), 1)
         self.assert_no_receipt(receipt)
         self.assertEqual(self.images[self.accepted_tag], self.accepted_digest)
 

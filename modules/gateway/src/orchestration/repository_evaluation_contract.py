@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, StrictInt, model_serializer, model_validator
 
+from .repository_connection import RepositoryConnection
 from .repository_producer_contract import RepositoryProducer
 
 Name = Annotated[str, Field(min_length=1, max_length=256)]
@@ -24,16 +25,31 @@ class Contract(BaseModel):
 
 class Runner(Contract):
     adapter: Literal["engine-repository-evidence-v1"]
-    repository: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    repository: str = Field(pattern=r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
     repository_id: Count
     harness_sha256: Digest
     harness_policy: Literal["contract", "exact"] = "contract"
+    repository_connection: RepositoryConnection | None = None
+
+    @model_validator(mode="after")
+    def repository_scope(self):
+        connection = self.repository_connection
+        if any(part in {".", ".."} for part in self.repository.split("/")):
+            raise ValueError("repository path is invalid")
+        if connection is not None and connection.provider == "gitlab":
+            if connection.project_id != self.repository_id:
+                raise ValueError("GitLab repository identity disagrees")
+        elif self.repository.count("/") != 1:
+            raise ValueError("GitHub repository must use owner/name")
+        return self
 
     @model_serializer(mode="wrap")
     def preserve_existing_contract(self, handler):
         document = handler(self)
         if self.harness_policy == "contract":
             document.pop("harness_policy", None)
+        if self.repository_connection is None:
+            document.pop("repository_connection", None)
         return document
 
 
@@ -55,12 +71,17 @@ class Check(Contract):
         return document
 
 
+class GitlabCheck(Contract):
+    provider: Literal["gitlab"]
+    name: Name
+
+
 class Predecessor(Contract):
     address: Name
     # A pull-request predecessor must name at least one check (sources_for refuses
     # otherwise); an operations predecessor is proven by its deployment receipt and
     # may name none, or checks to verify on the deployed revision (#7880).
-    required_checks: list[Check] = Field(default_factory=list, max_length=64)
+    required_checks: list[Check | GitlabCheck] = Field(default_factory=list, max_length=64)
     # Bind historical owner acceptance explicitly; GitHub still verifies evidence.
     accepted_merge_decision_id: str | None = Field(default=None, min_length=1, max_length=36)
 
@@ -146,8 +167,22 @@ class Workflow(Contract):
     source: Revision
     definition: Revision
     dispatch_only: bool = True
+    run_events: list[Literal["workflow_dispatch", "push"]] = Field(default_factory=lambda: ["workflow_dispatch"], min_length=1, max_length=2)
     required_jobs: list[Name] = Field(min_length=1, max_length=64)
     artifacts: list[Artifact] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def explicit_events(self):
+        if len(set(self.run_events)) != len(self.run_events) or (self.dispatch_only and self.run_events != ["workflow_dispatch"]):
+            raise ValueError("push evidence requires an explicit non-dispatch-only contract")
+        return self
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_contract(self, handler):
+        document = handler(self)
+        if self.run_events == ["workflow_dispatch"]:
+            document.pop("run_events", None)
+        return document
 
 
 class RepositoryEvaluationSpecification(Contract):
@@ -163,6 +198,14 @@ class RepositoryEvaluationSpecification(Contract):
 
     @model_validator(mode="after")
     def complete(self):
+        gitlab = self.runner.repository_connection is not None and self.runner.repository_connection.provider == "gitlab"
+        if gitlab and (self.workflows or self.external_pull_requests or self.producer or self.evidence_schema != "repository-evaluation/v1"):
+            raise ValueError("GitLab repository evaluation requires flow-owned merged predecessors")
+        for predecessor in self.predecessors:
+            if any(isinstance(check, GitlabCheck) != gitlab for check in predecessor.required_checks):
+                raise ValueError("required checks must belong to the selected repository provider")
+            if gitlab and predecessor.accepted_merge_decision_id:
+                raise ValueError("GitLab evaluation requires the authenticated engine merge receipt")
         if not self.predecessors and not self.external_pull_requests and not self.workflows:
             raise ValueError("evaluation must declare real evidence")
         addresses = [item.address for item in self.predecessors]
@@ -206,13 +249,23 @@ class CheckReceipt(Contract):
         return document
 
 
+class GitlabCheckReceipt(Contract):
+    provider: Literal["gitlab"]
+    name: Name
+    pipeline_id: Count
+    job_id: Count
+    head_sha: Sha
+
+
 class PullReceipt(Contract):
     pr_number: Count
     head_sha: Sha
     merge_sha: Sha
     provider_pr_node_id: Name
     merged_at: datetime
-    checks: list[CheckReceipt] = Field(min_length=1, max_length=64)
+    checks: list[CheckReceipt | GitlabCheckReceipt] = Field(min_length=1, max_length=64)
+    provider: Literal["github", "gitlab"] = "github"
+    provider_instance: str = "https://github.com"
     criterion_id: Name | None = None
     issue_number: Count | None = None
     address: Name | None = None
@@ -227,7 +280,15 @@ class PullReceipt(Contract):
     accepted_merge_decision_id: str | None = Field(default=None, min_length=1, max_length=36)
     accepted_merge_at: datetime | None = None
     provider_review_state: Name | None = None
-    review_acceptance: Literal["provider", "owner_acceptance", "own_snapshot_withdrawn"] | None = None
+    review_acceptance: Literal["provider", "owner_acceptance", "own_snapshot_withdrawn", "engine"] | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_provider_identity(self, handler):
+        document = handler(self)
+        if self.provider == "github":
+            document.pop("provider", None)
+            document.pop("provider_instance", None)
+        return document
 
 
 class IdentityProofArtifactTarget(Contract):
@@ -306,7 +367,7 @@ class WorkflowReceipt(Contract):
     workflow_blob_sha: Sha
     run_id: Count
     run_attempt: Count
-    event: Literal["workflow_dispatch"]
+    event: Literal["workflow_dispatch", "push"]
     jobs: list[JobReceipt] = Field(min_length=1, max_length=64)
     artifacts: list[ArtifactReceipt] = Field(min_length=1, max_length=16)
     criteria: list[CriterionReceipt] = Field(min_length=1, max_length=2048)
@@ -322,6 +383,7 @@ def harness_digest():
     for name in (
         "repository_evaluation_contract.py",
         "repository_evaluation_provider.py",
+        "gitlab_repository_evidence.py",
         "deployment_workflow_provider.py",
         "repository_evaluation.py",
         "delivery_recovery.py",

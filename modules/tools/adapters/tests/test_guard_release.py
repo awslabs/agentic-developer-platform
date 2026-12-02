@@ -60,7 +60,7 @@ class Opener:
         self.identity = identity
 
     def open(self, request, timeout):
-        assert timeout == (15 if not self.calls else 45)
+        assert timeout == (15 if not self.calls else 60)
         self.calls.append(request)
         return Response({"value": self.identity} if len(self.calls) == 1 else self.decision)
 
@@ -87,7 +87,7 @@ def test_signed_first_attempt_uses_exact_job_and_no_secret_in_body(guard, enviro
     assert b"header.body.signature" not in check.data
 
 
-@pytest.mark.parametrize("elapsed,allowed", [(16.853, True), (46, False)])
+@pytest.mark.parametrize("elapsed,allowed", [(16.853, True), (46, True), (51.2, True), (61, False)])
 @pytest.mark.parametrize(
     "kwargs,decision",
     [

@@ -4,7 +4,7 @@ import { z } from "zod";
 export const capabilitySchema = z.enum([
   "repository.read", "repository.write", "branch.push", "change.create",
   "change.update", "review.submit", "change.merge", "story.create", "tests.run",
-  "artifacts.publish", "agents.delegate", "aws.assume", "aws.mutate",
+  "artifacts.publish", "agents.delegate", "setup.inspect", "setup.execute", "aws.assume", "aws.mutate",
   "actions.read", "actions.write",
 ]);
 export type Capability = z.infer<typeof capabilitySchema>;
@@ -32,6 +32,8 @@ export const personaSchema = z.object({
   surfaces: z.array(surfaceSchema).min(1).refine(unique),
   completionPolicy: z.enum(["report", "validated-change", "review-repair-merge", "operations", "aidlc"]),
   effort: z.enum(["low", "medium", "high", "xhigh"]),
+  /** Optional signed ceiling used only for explicitly admitted Task boards. */
+  taskBoardMaxTurns: z.number().int().min(1).max(100).optional(),
   limits: z.object({
     maxTurns: z.number().int().min(1).max(100),
     // Legacy signed-snapshot field; no runtime context-size gate.

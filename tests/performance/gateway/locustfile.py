@@ -14,7 +14,11 @@ from campaign_controller import private_path
 
 ROOT = Path(os.environ.get("ADP_PERF_OUTPUT_DIR", "/tmp/adp-gateway-perf"))
 ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
-TOKEN = Path(os.environ["ADP_PERF_TOKEN_FILE"]).read_text().strip()
+API = os.environ.get("PERF_API", "chat")
+if API not in {"chat", "responses", "smart_endpoint"}:
+    raise ValueError("PERF_API must be chat, responses or smart_endpoint")
+TOKEN = None if API == "smart_endpoint" else Path(os.environ["ADP_PERF_TOKEN_FILE"]).read_text().strip()
+CHOICE = json.loads((Path(__file__).resolve().parents[3] / "modules/smart-gateway/endpoint/eval/choice_schema.json").read_text()) if API == "smart_endpoint" else None
 LABEL = os.environ.get("PERF_LABEL", "trial")
 MAX_REQUESTS = int(os.environ.get("PERF_MAX_REQUESTS", "1200"))
 REQUESTS = 0
@@ -27,6 +31,8 @@ CONTROLLER_TOKEN_FILE = os.environ.get("PERF_CONTROLLER_TOKEN_FILE")
 if bool(CONTROLLER_URL) != bool(CONTROLLER_TOKEN_FILE):
     raise ValueError("controller URL and private token file must be set together")
 WORKER_CLIENT = None
+if CONTROLLER_URL and API == "smart_endpoint":
+    raise ValueError("smart_endpoint mode does not use billed-request controller permits")
 if CONTROLLER_URL:
     WORKER_CLIENT = WorkerClient(
         CONTROLLER_URL, private_path(CONTROLLER_TOKEN_FILE, "controller token").read_text().strip(),
@@ -70,6 +76,9 @@ class GatewayUser(HttpUser):
             gevent.sleep(1)
             return
         REQUESTS += 1
+        if API == "smart_endpoint":
+            self.probe_smart_endpoint()
+            return
         long = random.random() < float(os.environ.get("PERF_LONG_RATIO", ".7"))
         stream = True
         if long:
@@ -99,9 +108,7 @@ class GatewayUser(HttpUser):
             "stream": stream,
             "messages": [{"role": "user", "content": prompt}],
         }
-        api = os.environ.get("PERF_API", "chat")
-        if api not in {"chat", "responses"}:
-            raise ValueError("PERF_API must be chat or responses")
+        api = API
         path = "/v1/chat/completions"
         if api == "responses":
             path = "/openai/v1/responses"
@@ -263,6 +270,60 @@ class GatewayUser(HttpUser):
                 self.environment.runner.stop()
             RESULTS.append(row)
             OUT.write(json.dumps(row) + "\n")
+
+
+    def probe_smart_endpoint(self):
+        global ACTIVE
+        row = {"api": "smart_endpoint", "started_epoch": time.time()}
+        started = time.monotonic()
+        ACTIVE += 1
+        try:
+            with self.client.post(
+                "/v1/systemone",
+                json={"state": "Classify this coding query's complexity", "questions": {"route": CHOICE}},
+                catch_response=True,
+                name="Smart Endpoint",
+                timeout=10,
+            ) as response:
+                row["status"] = response.status_code
+                if response.status_code != 200:
+                    row["error"] = "HTTP " + str(response.status_code)
+                    response.failure(row["error"])
+                else:
+                    answer = response.json().get("answers", {}).get("route", {}).get("choice")
+                    if answer not in CHOICE["criteria"]:
+                        row["error"] = "invalid_choice"
+                        response.failure(row["error"])
+                    else:
+                        row["success"] = True
+                        response.success()
+                row["duration_ms"] = (time.monotonic() - started) * 1000
+                response.request_meta["response_time"] = row["duration_ms"]
+        except Exception as exc:
+            row["error"] = type(exc).__name__
+            row["duration_ms"] = (time.monotonic() - started) * 1000
+        finally:
+            ACTIVE -= 1
+            RESULTS.append(row)
+            OUT.write(json.dumps(row) + "\n")
+
+
+def smart_endpoint_summary(rows):
+    durations = sorted(row["duration_ms"] for row in rows if row.get("success"))
+    percentiles = {f"P{level}": durations[math.ceil(level * len(durations) / 100) - 1] if durations else None
+                   for level in (50, 95, 99)}
+    percentiles["target"] = "FAIL" if (not durations or percentiles["P99"] >= 200 or
+                                        any(not row.get("success") for row in rows)) else "PASS"
+    return percentiles
+
+
+@events.test_stop.add_listener
+def report_smart_endpoint(environment, **kwargs):
+    if API == "smart_endpoint":
+        summary = smart_endpoint_summary(RESULTS)
+        values = " ".join(f"{name}={summary[name]:.1f}ms" if summary[name] is not None else f"{name}=n/a"
+                          for name in ("P50", "P95", "P99"))
+        print(f"Smart Endpoint latency: {values}; P99 <200ms target: {summary['target']}")
 
 
 @events.init.add_listener

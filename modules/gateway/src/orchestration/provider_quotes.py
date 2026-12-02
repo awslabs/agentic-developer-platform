@@ -705,7 +705,8 @@ async def quote_request(body: bytes, path: str, *, now: datetime | None = None) 
     """Bound a request's total cost, or raise ``QuoteRefusedError``.
 
     The single entry point for callers. No registered adapter for the route is
-    ``NO_ADAPTER`` — the caller must forward nothing upstream.
+    ``NO_ADAPTER``. Enforced admission refuses it; off-mode observation records
+    unknown exposure without inventing a price.
     """
     adapter = adapter_for(path)
     if adapter is None:
@@ -738,8 +739,8 @@ async def confirm_quote_spendable(quote: ProviderQuote, *, now: datetime | None 
     down to the budget layer to do it would carry up to 16 MB for no gain.
 
     Returns ``None`` when the quote may still be spent, or the refusal explaining
-    why it may not. A refusal never carries an amount: the only correct handling
-    is to reserve nothing and forward nothing upstream.
+    why it may not. A refusal never carries an amount. Enforced admission must
+    forward nothing; off-mode observation cannot use the unconfirmed ceiling.
     """
     adapter = adapter_for(quote.endpoint)
     if adapter is None:

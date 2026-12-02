@@ -19,8 +19,11 @@ _REASONS = frozenset({
     "fresh_verified_review_missing", "review_incomplete", "review_author_changed",
     "review_artifact_unverifiable", "review_artifact_namespace_mismatch",
     "review_artifact_integrity_failed", "review_history_limit",
+    "review_publication_unverifiable",
+    "review_merge_not_assigned", "review_merge_requirements_changed",
+    "review_merge_unverifiable", "review_merge_unavailable",
 })
-_PATHS = frozenset({"/review-checks", "/review-result", "/artifacts/review-result"})
+_PATHS = frozenset({"/review-checks", "/review-result", "/artifacts/review-result", "/review-merge"})
 
 
 def review_refusal(response, path, fallback):
@@ -39,6 +42,7 @@ def review_refusal(response, path, fallback):
                 # doing GitHub work; the same request must be authorized afresh.
                 retryable = status in {409, 429, 500, 502, 503, 504} and reason in {
                     "spend_unknown", "budget_unavailable", "review_checks_unavailable",
+                    "review_merge_requirements_changed", "review_merge_unavailable", "review_merge_unverifiable",
                 }
         except (ValueError, TypeError, OSError, HTTPError):
             pass

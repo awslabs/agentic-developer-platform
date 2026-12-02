@@ -1,6 +1,7 @@
 """Trusted terminal reconciliation through real HTTP and transactional emulators."""
 
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -435,3 +436,86 @@ async def test_tampered_evidence_on_the_candidate_refuses_finalization(client, r
         ExpressionAttributeValues={":forged": "invented"},
     )
     assert (await request(client, runtime)).status_code == 404
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+@pytest.mark.parametrize("with_correction", [False, True])
+async def test_product_evidence_numbers_survive_dynamodb_finalization(client, runtime, ready, tamper, with_correction):
+    evidence = {
+        "status": "partial",
+        "coverage": [],
+        "sources": [],
+        "has_more": False,
+        "product_answer": {
+            "sections": [
+                {
+                    "claims": [
+                        {
+                            "text": "Indexed source passage",
+                            "citation_id": "a" * 64,
+                            "source_id": "source-a",
+                            "kind": "indexed_passage",
+                            "native_revision": "revision-a",
+                            "analyzed_revision": "revision-a",
+                            "evidence": [{"ref": "README.md:8", "url": "https://example.test/source", "line": 8}],
+                            "corrections": [{"revision": 2, "effective": {"count": 3}, "conflicting_inference": True}],
+                        }
+                    ]
+                }
+            ],
+            "coverage": {"status": "partial", "missing_sources": [], "unavailable_services": []},
+            "mixed_revisions": [],
+            "truncation": {"truncated": True, "effective_max_tokens": 4000, "omitted_at_least": {"items": 0, "tokens": 17}},
+        },
+    }
+    if not with_correction:
+        evidence["product_answer"]["sections"][0]["claims"][0]["corrections"] = []
+    message_id = (await history.append(client, ready)).json()["message_id"]
+    committed = await results.commit(client, ready, outcome="completed", message_id=message_id, evidence=evidence)
+    assert committed.status_code == 200, committed.text
+    stored = results.turn(runtime)["result_candidate"]["evidence"]
+    assert type(stored["product_answer"]["truncation"]["effective_max_tokens"]) is Decimal
+    if with_correction:
+        assert type(stored["product_answer"]["sections"][0]["claims"][0]["corrections"][0]["revision"]) is Decimal
+    if tamper:
+        if with_correction:
+            stored["product_answer"]["sections"][0]["claims"][0]["corrections"][0]["revision"] = Decimal("2.5")
+        else:
+            stored["product_answer"]["truncation"]["truncated"] = Decimal(1)
+        runtime[2].update_item(
+            Key=results.TURN, UpdateExpression="SET result_candidate.evidence = :evidence", ExpressionAttributeValues={":evidence": stored}
+        )
+    response = await request(client, runtime)
+    assert response.status_code == (404 if tamper else 200), response.text
+    if tamper:
+        assert "terminal_result" not in results.turn(runtime)
+    else:
+        assert response.json()["outcome"] == "completed"
+        assert (await request(client, runtime)).json() == response.json()
+        assert results.turn(runtime)["result_candidate"]["evidence"] == stored
+
+
+async def test_architecture_view_reference_survives_durable_finalization(client, runtime, ready):
+    evidence = {
+        "status": "partial",
+        "coverage": [],
+        "sources": [],
+        "has_more": False,
+        "product_answer": {
+            "sections": [{"claims": []}],
+            "architecture_view": {"product_id": "10000000-0000-4000-8000-000000000001", "source_ids": []},
+            "coverage": {"status": "partial", "missing_sources": ["architecture_pending_read"], "unavailable_services": []},
+            "mixed_revisions": [],
+            "truncation": {"truncated": False},
+        },
+    }
+    message_id = (await history.append(client, ready)).json()["message_id"]
+    committed = await results.commit(client, ready, outcome="completed", message_id=message_id, evidence=evidence)
+    assert committed.status_code == 200, committed.text
+    response = await request(client, runtime)
+    assert response.status_code == 200, response.text
+    assert response.json()["outcome"] == "completed"
+    assert (
+        results.turn(runtime)["result_candidate"]["evidence"]["product_answer"]["architecture_view"]
+        == evidence["product_answer"]["architecture_view"]
+    )

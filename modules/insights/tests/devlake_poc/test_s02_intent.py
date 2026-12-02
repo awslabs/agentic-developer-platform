@@ -165,12 +165,20 @@ class OptionalIntentTest(unittest.TestCase):
                   "aws_region": "us-east-1", "deployment_label": "fixture-deployer",
                   "deployment_role": "approved-deployer", "api_receipt": "/private/api.json",
                   "api_role_boundary_arn": "arn:aws:iam::000000000000:policy/api-boundary",
-                  "provider_egress_cidrs": ["198.51.100.0/24"]}
+                  "provider_egress_cidrs": ["198.51.100.0/24"],
+                  "gateway_api_url": "https://gateway.example.invalid/test",
+                  "gateway_api_arn": "arn:aws:execute-api:us-east-1:000000000000:example/test/POST/internal/v1/profile-discovery/github-page",
+                  "gateway_api_egress_cidrs": ["198.51.100.0/24"]}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
             for candidate, permitted in ((config, True),
                                          ({**config, "api_role_boundary_arn": "arn:aws:iam::111111111111:policy/other"}, False),
-                                         ({**config, "provider_egress_cidrs": ["not-a-cidr"]}, False)):
+                                         ({**config, "provider_egress_cidrs": ["not-a-cidr"]}, False),
+                                         ({**config, "gateway_api_arn": config["gateway_api_arn"].replace("000000000000", "111111111111")}, False),
+                                         ({**config, "gateway_api_arn": config["gateway_api_arn"].replace("github-page", "wildcard")}, False),
+                                         ({**config, "gateway_api_url": "https://gateway.example.invalid/test?token=secret"}, False),
+                                         ({**config, "gateway_api_egress_cidrs": ["0.0.0.0/0"]}, False),
+                                         ({**config, "gateway_api_egress_cidrs": []}, False)):
                 path.write_text(json.dumps(candidate))
                 path.chmod(0o600)
                 if permitted:
@@ -178,6 +186,32 @@ class OptionalIntentTest(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "boundary or provider egress"):
                         installer.selected_config(path)
+
+    def test_connector_checked_install_passes_gateway_to_reviewed_plan(self):
+        spec = importlib.util.spec_from_file_location("fixture_connector_handoff", MODULE / "deploy_connectors.py")
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        config = {"enabled": True, "environment": "dev", "aws_account_id": "000000000000",
+                  "aws_region": "us-east-1", "deployment_label": "fixture-deployer",
+                  "deployment_role": "approved-deployer", "api_receipt": "/private/api.json",
+                  "api_role_boundary_arn": "arn:aws:iam::000000000000:policy/api-boundary",
+                  "provider_egress_cidrs": ["198.51.100.0/24"],
+                  "gateway_api_url": "https://gateway.example.invalid/test",
+                  "gateway_api_arn": "arn:aws:execute-api:us-east-1:000000000000:example/test/POST/internal/v1/profile-discovery/github-page",
+                  "gateway_api_egress_cidrs": ["198.51.100.0/24"]}
+        role = '{"Account":"000000000000","Arn":"arn:aws:sts::000000000000:assumed-role/approved-deployer/session"}'
+        with mock.patch.object(installer.publish, "broker", return_value=role) as broker, \
+                mock.patch.object(installer.admission, "load_receipt", return_value={}), \
+                mock.patch.object(installer.admission, "image_preflight", return_value={"api": self.api_image}):
+            variables = installer.checked_install(config)
+            for field in ("gateway_api_url", "gateway_api_arn", "gateway_api_egress_cidrs"):
+                self.assertEqual(variables[field], config[field])
+            broker.assert_called_once_with("fixture-deployer", "aws", "sts", "get-caller-identity", "--output", "json")
+        with mock.patch.object(installer.publish, "broker", return_value=role.replace("approved-deployer", "wrong-role")), \
+                mock.patch.object(installer.admission, "load_receipt") as receipt:
+            with self.assertRaisesRegex(ValueError, "selected connector deployment role"):
+                installer.checked_install(config)
+            receipt.assert_not_called()
 
     def test_finalizer_label_override_requires_finalizer_role(self):
         import finalize

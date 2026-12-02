@@ -8,6 +8,18 @@ const saved = { value: configuration, etag: '"config-hash"' };
 const journal = { version: 1, service: 'devops', original: saved, binding: { value: { ...binding, readiness: [] }, etag: '"4"' }, plan: 'devops-resources', effects: {} } as RunPreparation;
 beforeEach(() => { vi.resetAllMocks(); vi.mocked(readRunPreparation).mockReturnValue(null); vi.mocked(beginRunPreparation).mockResolvedValue(journal); });
 describe('run access recovery panel', () => {
+  it('opens the shared review from a card without approving or advancing it', async () => {
+    const view = render(<RunAccess service="devops" configuration={saved} bindingId="binding" hideTrigger onReady={vi.fn()} />);
+    expect(beginRunPreparation).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Refresh run access' })).not.toBeInTheDocument();
+    const request = {};
+    view.rerender(<RunAccess service="devops" configuration={saved} bindingId="binding" hideTrigger openRequest={request} onReady={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Review access' })).toBeVisible();
+    expect(beginRunPreparation).toHaveBeenCalledOnce();
+    expect(advanceRunPreparation).not.toHaveBeenCalled();
+    view.rerender(<RunAccess service="devops" configuration={saved} bindingId="binding" hideTrigger openRequest={request} onReady={vi.fn()} />);
+    expect(beginRunPreparation).toHaveBeenCalledOnce();
+  });
   it('does not renew access on mount or before the owner reviews it', async () => {
     render(<RunAccess service="devops" configuration={saved} bindingId="binding" onReady={vi.fn()} />);
     expect(beginRunPreparation).not.toHaveBeenCalled(); expect(advanceRunPreparation).not.toHaveBeenCalled();

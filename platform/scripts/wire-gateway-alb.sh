@@ -241,6 +241,8 @@ fi
 ALB_SG_IDS="[]"
 if [ -n "$ALB_ARN" ] && [ "$ALB_ARN" != "None" ]; then
   ALB_SG_IDS=$(read_alb_security_groups "$ALB_ARN") || exit 1
+  ALB_SG_IDS=$(python3 "$SCRIPT_DIR/alb-rule-order.py" --arn "$ALB_ARN" \
+    --groups "$ALB_SG_IDS" --environment "$ENVIRONMENT" --region "$AWS_REGION") || exit 1
   aws ssm put-parameter \
     --name "/adp/$ENVIRONMENT/gateway/internal-alb-security-group-ids" \
     --value "$ALB_SG_IDS" --type String --overwrite \
@@ -272,6 +274,9 @@ if [ -n "$INTERNAL_PLANE_ALB_ARN" ] && [ "$INTERNAL_PLANE_ALB_ARN" != "None" ]; 
     --query 'LoadBalancers[0].DNSName' --output text 2>/dev/null || echo "")
 
   INTERNAL_PLANE_ALB_SG_IDS=$(read_alb_security_groups "$INTERNAL_PLANE_ALB_ARN") || exit 1
+  INTERNAL_PLANE_ALB_SG_IDS=$(python3 "$SCRIPT_DIR/alb-rule-order.py" --arn "$INTERNAL_PLANE_ALB_ARN" \
+    --groups "$INTERNAL_PLANE_ALB_SG_IDS" --environment "$ENVIRONMENT" --region "$AWS_REGION" \
+    --plane internal --edge-groups "$ALB_SG_IDS") || exit 1
 
   # Guard against the catastrophic case: if the internal-plane ALB were ever
   # discovered as the SAME load balancer as the edge ALB, the separation this

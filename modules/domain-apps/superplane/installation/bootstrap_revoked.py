@@ -109,6 +109,7 @@ def collect_revoked(
     read_expiry,
     retained_namespace=False,
     acquisition=False,
+    cleanup_permit=None,
     **source_options,
 ):
     before, expiry = read_snapshot(), read_expiry()
@@ -176,13 +177,26 @@ def collect_revoked(
     eks = session.client("eks", region_name=enrollment["authority"]["region"])
     for row in rows:
         require(row["revoked"] is True)
-        verify_absence(
+        entries = verify_absence(
             eks,
             json.loads(row["plan_json"]),
             cluster_name=row["cluster_arn"].split("/")[-1],
         )
         if acquisition:
+            # A service reader must be independently absent before owner proof.
+            require(
+                all(
+                    entry["principalArn"] != enrollment["authority"]["role_arn"]
+                    and "superplane-cleanup-permit" not in entry.get("tags", {})
+                    for entry in entries
+                )
+            )
             verify_cleanup_absence(session, row)
+    if cleanup_permit is not None:
+        from .closed_cleanup import verify_teardown
+
+        require(acquisition)
+        verify_teardown(enrollment, cleanup_permit, session)
     require(before == read_snapshot() and expiry == read_expiry())
     return evidence
 

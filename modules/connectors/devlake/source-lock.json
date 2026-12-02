@@ -24,16 +24,20 @@
     {
       "path": "0004-workflow-providers.patch",
       "sha256": "8b2041a2d934e9108a8bccc43c63cd5d855ea6d6c807fb2eba04800bf7dfe2df"
+    },
+    {
+      "path": "0005-scope-github-review-conversion.patch",
+      "sha256": "23d5b735e83febe0358eee49eeb63714ab4cab6c3326f30934b8718f4b045e7a"
     }
   ],
   "images": {
     "builder": "mirror.gcr.io/library/golang:1.26-bookworm@sha256:98e20eb89c0b04076da4e5a6c1ebf3cd7499042c6db8807a66fb8c83f65074c1",
-    "runtime": "mirror.gcr.io/library/debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3"
+    "runtime": "gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab"
   },
   "oci_packager": {
     "module": "github.com/google/go-containerregistry",
     "version": "v0.20.7",
-    "go_mod_sha256": "7937457d0000ea1e7d68d6244ed3c3e0d8764475d6afa1a110838b1da18f8fda",
-    "go_sum_sha256": "5191d1e02e095cd187b659e104e07d2e14264c00a1bfb17c51f67d2d87daf04a"
+    "go_mod_sha256": "93d615ce56b9f005cfe1671b124c5ff7139f45348a59c51d14a9c9bb4a545f07",
+    "go_sum_sha256": "763d67319370d5f3ee03d558596e0b25dc2b0738710815e3430246a8f214198c"
   }
 }

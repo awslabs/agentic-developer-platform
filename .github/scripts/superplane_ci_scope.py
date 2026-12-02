@@ -39,8 +39,11 @@ MODULE = "modules/domain-apps/superplane/"
 CI_DEFINITIONS = frozenset(
     {
         ".github/workflows/superplane-domain-ci.yml",
+        ".github/workflows/superplane-k8s-deploy.yml",
         ".github/scripts/superplane_ci_scope.py",
         ".github/scripts/tests/test_superplane_ci_scope.py",
+        ".github/scripts/superplane_release_scope.py",
+        ".github/scripts/tests/test_superplane_release_scope.py",
         ".github/scripts/superplane_postgres_gate.py",
         ".github/scripts/tests/test_superplane_postgres_gate.py",
     }
@@ -73,6 +76,18 @@ def classify(paths: list[str]) -> set[str]:
             for name in ("demo1_browser", "demo1_c1", "demo1_journey", "demo1_session")
         }:
             selected.add("ui")
+        if path in {
+            ".github/workflows/superplane-api-build.yml",
+            ".github/workflows/superplane-controller-build.yml",
+            ".github/workflows/superplane-monitor-build.yml",
+        }:
+            selected.add("domain")
+            selected.add(path.rsplit("-build.yml", 1)[0].rsplit("-", 1)[-1])
+        if path in {
+            ".github/workflows/superplane-executor-build.yml",
+            ".github/workflows/superplane-paid-worker-build.yml",
+        }:
+            selected.update({"domain", "worker"})
         if (
             path.startswith(MODULE + "ui/")
             or path == ".github/workflows/superplane-ui-browser-ci.yml"
@@ -109,6 +124,8 @@ def classify(paths: list[str]) -> set[str]:
             )
         ):
             selected.update({"domain", "api", "controller", "worker"})
+        elif path.startswith("libs/python/adp-provider-metadata/"):
+            selected.update({"domain", "api"})
         elif path.startswith(("libs/python/adp-common/", MODULE + "auth/")):
             selected.update({"domain", "api", "gateway"})
         elif path.startswith((MODULE + "executor/", "modules/harness/jobs/")):

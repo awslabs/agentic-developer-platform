@@ -361,7 +361,7 @@ async def test_invalid_proposal_is_refused_without_writes(session, draft, operat
             update={"edges": [*request.proposal.edges, ProposedEdge(from_address=reg.address("eval-w1"), to_address=reg.address("story-a"))]}
         )
     else:
-        # Even a runtime specification supplied in a draft must be refused.
+        # Malformed runtime specifications are refused by the shared validator.
         nodes = [n.model_copy(update={"evaluation": {"mode": "machine"}}) if n.kind == "eval" else n for n in request.proposal.nodes]
         proposal = request.proposal.model_copy(update={"nodes": nodes})
     with pytest.raises(revision.ProposalRejectedError):

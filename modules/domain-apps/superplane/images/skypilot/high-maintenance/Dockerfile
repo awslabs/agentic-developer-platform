@@ -34,7 +34,7 @@ RUN rm -rf /usr/local/lib/python3.10/site-packages
 FROM python-security AS seed-build
 ADD --checksum=sha256:1bea5af7463f59c4719db48fe739579a2a4f569c96f26c086edda85c96da9f59 https://files.pythonhosted.org/packages/9a/ce/e74453531b0c49a58d0e8a4f9bab4495705859fee4a4f7de27d58f4a791a/virtualenv-21.7.13-py3-none-any.whl /seed-inputs/virtualenv-21.7.13-py3-none-any.whl
 ADD --checksum=sha256:42d35340cc5b9ba78e818ddbff0c5b1c2b779de448a340fd1b989f5fa8670e1b https://files.pythonhosted.org/packages/c4/51/29046e48f693c54e5b7412216d447a1d8362c9653148d98c02cdf65fa733/certifi-2026.10.19-py3-none-any.whl /seed-inputs/certifi-2026.10.19-py3-none-any.whl
-ADD --checksum=sha256:fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70 https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl /seed-inputs/pip-26.2.2-py3-none-any.whl
+ADD --checksum=sha256:f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13 https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl /seed-inputs/pip-26.3-py3-none-any.whl
 COPY seed-source-lock.json build_seeds.py /seed-inputs/
 RUN python /seed-inputs/build_seeds.py
 FROM scratch
@@ -48,16 +48,20 @@ COPY --from=python-security /usr/local/lib/python3.10 /python-runtime/lib/python
 COPY --from=python-security /usr/local/include/python3.10 /python-runtime/include/python3.10/
 COPY --from=go-security /bin/ /go-tools/
 COPY --from=go-security /usr/share/licenses/skypilot-go-tools/ /licenses/
-ADD --checksum=sha256:7002251225e10e29d2e1f49e6532613fe5d5d9f0b6f1f02997a52b38fe56899e https://files.pythonhosted.org/packages/d6/0b/29d7965215f8ef830a7ca1f42997fe13e5693d85e9edb18f938d063ef5f2/gitpython-3.1.62-py3-none-any.whl /wheels/gitpython-3.1.62-py3-none-any.whl
+ADD --checksum=sha256:d66b0832aa8755c1a84892937282df0befb16c97e5a64aeebd68be9c5e323f53 https://files.pythonhosted.org/packages/6b/50/2a923c4dc02522ff9567f07c67ed1deca6d5fa9474f4708168b8088dfa37/gitpython-3.2.1-py3-none-any.whl /wheels/gitpython-3.2.1-py3-none-any.whl
+ADD --checksum=sha256:f375db73a39f5cf83696d500e21a67f418dc9a988955756f254be8f03b7b3651 https://files.pythonhosted.org/packages/5d/38/01f5fc732d5373d6c099db0343279cd4e6607287d336bab6ff6ae9085a0d/aiohttp-3.14.5-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl /wheels/aiohttp-3.14.5-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+ADD --checksum=sha256:5bf390259cb25a6a1cd197c65810999b811f64cd38683251538bcc5a1e41f7d3 https://files.pythonhosted.org/packages/2b/21/ea60a8fd0d9e0897fce823e9fd9bf6742567784b35c7eee8f4a18a56eb19/msgpack-1.2.3-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl /wheels/msgpack-1.2.3-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+ADD --checksum=sha256:4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587 https://files.pythonhosted.org/packages/19/1f/3eefd5c84c35cae44549ce1c7f7e58f7945b34f5a6bce07a135438522073/pyasn1-0.6.5-py3-none-any.whl /wheels/pyasn1-0.6.5-py3-none-any.whl
+ADD --checksum=sha256:e5637ca8d0bd7fb72648a6c7934af4baaccb697657f7438c9d264fc2abb8b0b1 https://files.pythonhosted.org/packages/28/b9/7818ac6dec7fbcd16be2d19495807c01e2c38834e57d41c63356a75e786b/yarl-1.25.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl /wheels/yarl-1.25.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
 ADD --checksum=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl /wheels/urllib3-2.8.0-py3-none-any.whl
 ADD --checksum=sha256:d4e244cf17b8b29819ed78003d55fbacf86eda23425b075454fff9271b79377a https://files.pythonhosted.org/packages/43/5e/21abf578182fb15006a57faf3711a1e659e29d600d19b6e557eae908c81d/python_discovery-1.6.0-py3-none-any.whl /wheels/python_discovery-1.6.0-py3-none-any.whl
 ADD --checksum=sha256:42d35340cc5b9ba78e818ddbff0c5b1c2b779de448a340fd1b989f5fa8670e1b https://files.pythonhosted.org/packages/c4/51/29046e48f693c54e5b7412216d447a1d8362c9653148d98c02cdf65fa733/certifi-2026.10.19-py3-none-any.whl /wheels/certifi-2026.10.19-py3-none-any.whl
 ADD --checksum=sha256:05e4332791b4d55b6dde8695b7fa6079b26991519f44760887c5dfbd5ca4fe53 https://files.pythonhosted.org/packages/4b/a1/de02c0913726728eca56ee258875cbba9c7b0572c63f494fd9f55c7852e3/uv-0.13.4-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl /wheels/uv-0.13.4-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
-ADD --checksum=sha256:fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70 https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl /wheels/pip-26.2.2-py3-none-any.whl
+ADD --checksum=sha256:f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13 https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl /wheels/pip-26.3-py3-none-any.whl
 ADD --checksum=sha256:f760d9a9c441bfc87eee720ddb0946d3e19995b20983ae14038e033f1664efcb https://files.pythonhosted.org/packages/aa/f6/8965fda7552aaa285804b9e07c6eac7c475d25fd1de8696103bf8e192bfb/brotli-1.2.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl /wheels/brotli-1.2.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
 COPY --from=pillow-build /out/*.whl /wheels/
 COPY --from=pillow-build /out/pillow-wheel-lock.json /maintenance/
 COPY --from=pillow-build /out/patched-source.json /out/source-lock.json /maintenance/pillow/
 COPY pillow/patches/ /maintenance/pillow/patches/
-COPY wheel-lock.json uv-lock.json go-lock.json install.py install_python.py verify_runtime.py verify_critical.py verify_tls.py verify_brotli.py pillow_regression.py /maintenance/
+COPY wheel-lock.json uv-lock.json go-lock.json install.py install_dependencies.py verify_dependencies.py install_python.py verify_runtime.py verify_critical.py verify_tls.py verify_brotli.py pillow_regression.py /maintenance/
 USER 65532:65532

@@ -16,20 +16,23 @@ MODULE_PATH = Path(__file__).resolve().parents[1] / "image" / "install_crew.py"
 SPEC = importlib.util.spec_from_file_location("dev_box_install_crew", MODULE_PATH)
 INSTALLER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(INSTALLER)
+CLI = MODULE_PATH.parents[4] / "modules/gateway/cli"
 
 REQUIRED = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude", "clients/node_modules/.bin/codex",
             "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json", "host/crew-host-bootstrap.js",
             "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
             "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/adp/adp-mcp.py", "host/adp/adp",
             "host/adp/adp_common.py", "host/adp/adp_deployments.py", "host/adp/adp-flow.py", "host/adp/adp-product.py", "host/adp/adp-github.py",
+            "host/adp/adp-gitlab.py", "host/adp/adp_gitlab_auth.py", "host/glab",
             "host/adp/adp_skills.py", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json")
+REQUIRED = tuple(dict.fromkeys((*REQUIRED, *("host/adp/" + name for name in INSTALLER.cli_members((CLI / "adp").read_text())))))
 
 
 def bundle(tmp_path, paths=REQUIRED):
     output = tmp_path / "crew.tar.gz"
     with tarfile.open(output, "w:gz") as archive:
         for path in paths:
-            data = b"approved-crew-artifact"
+            data = (CLI / "adp").read_bytes() if path == "host/adp/adp" else b"approved-crew-artifact"
             member = tarfile.TarInfo(path)
             member.size = len(data)
             member.mode = 0o755 if "/bin/" in path or "/.bin/" in path else 0o644
@@ -179,7 +182,7 @@ def test_failed_daemon_reload_restores_previous_units_and_current_profile(tmp_pa
     assert (prefix / "current").readlink() == Path("crew-r2")
 
 
-@pytest.mark.parametrize("missing", ["host/node", "clients/node_modules/.bin/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json"])
+@pytest.mark.parametrize("missing", ["host/node", "clients/node_modules/.bin/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json", "host/adp/adp-gitlab.py", "host/adp/adp_gitlab_auth.py", "host/glab", "host/adp/adp-doctor.py", "host/adp/adp_native_test.py", "host/adp/command-manifest.json"])
 def test_missing_pinned_host_transport_is_not_published(tmp_path, missing):
     archive, manifest = bundle(tmp_path, paths=tuple(path for path in REQUIRED if path != missing))
     with pytest.raises(ValueError, match="incomplete"):

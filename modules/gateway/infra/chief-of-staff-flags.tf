@@ -149,14 +149,28 @@ resource "aws_ssm_parameter" "chat_persistent_executor" {
 variable "model_root_bindings" {
   description = "Producer bindings the gateway admits model roots for (source, producer_role, chat_supervisor_role, tenant_id, personas, optional instance/project_id/repo)."
   type = list(object({
-    source               = string
-    producer_role        = string
-    chat_supervisor_role = optional(string)
-    tenant_id            = string
-    personas             = list(string)
-    instance             = optional(string, "")
-    project_id           = optional(number, 0)
-    repo                 = optional(string, "")
+    source                = string
+    producer_role         = string
+    chat_supervisor_role  = optional(string)
+    tenant_id             = string
+    personas              = list(string)
+    instance              = optional(string, "")
+    project_id            = optional(number, 0)
+    repo                  = optional(string, "")
+    product_id            = optional(string, "")
+    adp_project_id        = optional(string, "")
+    credential_secret_arn = optional(string, "")
+    agent_user_id         = optional(number, 0)
+    operations = optional(object({
+      issue           = number
+      ref             = string
+      base_sha        = string
+      paths           = list(string)
+      retry_job_ids   = list(number)
+      acceptance_jobs = list(string)
+      allow_merge     = bool
+      expires_at      = string
+    }))
   }))
   default = []
   validation {
@@ -177,15 +191,20 @@ resource "aws_ssm_parameter" "model_root_bindings" {
   value = jsonencode([
     for b in var.model_root_bindings : merge(
       {
-        source        = b.source
-        producer_role = b.producer_role
-        tenant_id     = b.tenant_id
-        personas      = b.personas
-        instance      = b.instance
-        project_id    = b.project_id
-        repo          = b.repo
+        source                = b.source
+        producer_role         = b.producer_role
+        tenant_id             = b.tenant_id
+        personas              = b.personas
+        instance              = b.instance
+        project_id            = b.project_id
+        repo                  = b.repo
+        product_id            = b.product_id
+        adp_project_id        = b.adp_project_id
+        credential_secret_arn = b.credential_secret_arn
+        agent_user_id         = b.agent_user_id
       },
-      b.chat_supervisor_role == null ? {} : { chat_supervisor_role = b.chat_supervisor_role }
+      b.chat_supervisor_role == null ? {} : { chat_supervisor_role = b.chat_supervisor_role },
+      b.operations == null ? {} : { operations = b.operations }
     )
   ])
 }

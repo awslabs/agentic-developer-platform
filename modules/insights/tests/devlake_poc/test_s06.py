@@ -1,15 +1,19 @@
 """Local S06 candidate checks; real-source readback requires deployed authority."""
 
 import copy
+import hashlib
 import importlib.util
 import itertools
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "poc" / "devlake"))
 from insights import projection, results
 from insights.poc.devlake.dataset import build_candidate
 
@@ -172,6 +176,388 @@ def test_api_cli_projection():
     assert (stored_quality["cost_basis"], stored_quality["source_scope"],
             stored_quality["evidence_scope"]) == ("actual_charge", "source-policy", "evidence-policy")
     assert "actor" not in json.dumps(result)
+
+
+def test_campaign_checks_original_result_scenarios_against_published_readbacks():
+    from insights.poc.devlake.results_publisher import publish_candidate
+    import verify_campaign
+
+    fixture_spec = importlib.util.spec_from_file_location(
+        "s06_campaign_reader", Path(__file__).resolve().parents[1] / "test_i23_registry.py")
+    fixture = importlib.util.module_from_spec(fixture_spec)
+    fixture_spec.loader.exec_module(fixture)
+    storage = MemoryObjects()
+    options = {"storage": storage, "bucket": "example-bucket", "tenant_id": "example-tenant",
+               "project_id": "example-project", "authorize": lambda descriptor: True}
+
+    def selected(inputs, as_of):
+        snapshot, quality = build_candidate(**inputs)
+        pointer = publish_candidate(**options, snapshot=snapshot, quality=quality,
+                                    policy=fixture.qualified_shared_policy(snapshot))
+        with fixture.installed_gateway(snapshot, {"snapshot": snapshot,
+                                                  "policy": fixture.qualified_shared_policy(snapshot),
+                                                  "granted": True}) as (binary, environment, token, gateway_url):
+            api = fixture.read_result(binary, environment, token, gateway_url, as_of)
+        return {"snapshot": snapshot, "quality": quality, "pointer": pointer,
+                "api": api, "cli": {"status": "ok", "detail": api}}
+
+    original_inputs = candidate_inputs()
+    original_inputs.update(source_scope="source-policy", evidence_scope="evidence-policy")
+    historical = selected(original_inputs, TIME)
+    current = selected(revised_inputs(), LATER)
+    with fixture.installed_gateway(current["snapshot"], {"snapshot": current["snapshot"],
+                                                       "policy": fixture.qualified_shared_policy(current["snapshot"]),
+                                                       "granted": False}) as (binary, environment, token, gateway_url):
+        cli_status, cli = fixture.error_command(binary, environment, token)
+        api_status, api = fixture.error_readback(gateway_url, token)
+    denial = {"api_status": api_status, "api": api, "cli_status": cli_status, "cli": cli,
+              "pointer": json.loads(storage.objects["results/v1/example-tenant/example-project/published.json"])}
+
+    manifest = {"source_revision": "a" * 40, "definition_revision": "selected-definition",
+                "run_id": "123", "run_attempt": "1",
+                "component_digests": {name: "b" * 64 for name in verify_campaign.COMPONENTS}}
+
+    def consume(criterion_id, proof, outcome="pass"):
+        mapping = Path(__file__).resolve().parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"
+        row = next(row for row in json.loads(mapping.read_text())["criteria"]
+                   if row["criterion_id"] == criterion_id)
+        receipt = {**verify_campaign._pilot_pins(manifest), "criterion_id": criterion_id,
+                   "scenario_id": row["scenario_id"], "evidence_ref": row["scenario_reference"],
+                   "observer": "independent-result-projection-source", "outcome": outcome,
+                   "observations": {"result_projection": proof}}
+        raw = json.dumps(receipt).encode()
+        manifest["criteria"] = {criterion_id: {"ref": "protected-result-source",
+                                               "sha256": hashlib.sha256(raw).hexdigest()}}
+        return verify_campaign._criterion_document(manifest, {criterion_id: row},
+                                                    lambda reference: raw, "pilot")
+
+    base = {"source_revision": manifest["source_revision"], "selected": current}
+    cases = (("S06-AC-01", base), ("S06-AC-02", {**base, "historical": historical}),
+             ("S06-AC-03", {**base, "denial": denial}))
+    for criterion_id, proof in cases:
+        assert consume(criterion_id, proof)["required_passed"] == 1
+        changed = copy.deepcopy(proof)
+        changed["selected"]["api"]["cost_by_currency"] = {"USD": "999.00"}
+        with pytest.raises(ValueError, match="published API and CLI readback"):
+            consume(criterion_id, changed)
+
+
+@pytest.mark.parametrize("include_other_product", (False, True))
+def test_protected_projection_producer_reads_publication_api_and_cli_for_both_consumers(
+        monkeypatch, tmp_path, include_other_product):
+    from insights.poc.devlake.results_publisher import publish_candidate
+    import result_criterion_source
+    import verify_campaign
+
+    spec = importlib.util.spec_from_file_location(
+        "s06_protected_fixture", Path(__file__).resolve().parents[1] / "test_i23_registry.py")
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    published = {}
+    for inputs in (candidate_inputs(), revised_inputs()):
+        inputs.update(source_scope="source-policy", evidence_scope="evidence-policy")
+        if include_other_product:
+            inputs["allocations"] = [{"source_ref": inputs["facts"][-1]["subject_ref"],
+                                      "target_ref": inputs["relationships"][0]["to_ref"],
+                                      "allocation_id": "example-allocation", "allocation_policy_version": "1",
+                                      "allocation_basis": "approved", "amount": "3.00", "currency": "USD"}]
+            other = candidate_inputs()
+            other["facts"][0]["subject_ref"]["record_id"] = "other-work"
+            other["facts"][1]["subject_ref"]["record_id"] = "other-charge"
+            other["relationships"][0]["to_ref"]["record_id"] = "other-product"
+            for link in other["relationships"]:
+                link["relationship_id"] = "other-" + link["relationship_id"]
+            inputs["facts"].extend(other["facts"])
+            inputs["relationships"].extend(other["relationships"])
+        snapshot, quality = build_candidate(**inputs)
+        storage = MemoryObjects()
+        pointer = publish_candidate(storage=storage, bucket="example-bucket",
+                                    tenant_id="example-tenant", project_id="example-project",
+                                    authorize=lambda descriptor: True, snapshot=snapshot, quality=quality,
+                                    policy=fixture.qualified_shared_policy(snapshot))
+        with fixture.installed_gateway(snapshot, {"snapshot": snapshot,
+                                                  "policy": fixture.qualified_shared_policy(snapshot),
+                                                  "granted": True}) as (binary, environment, token, gateway_url):
+            response = fixture.read_result(binary, environment, token, gateway_url, quality["as_of"])
+        assert response["work_count"] == 1
+        assert response["cost_by_currency"] == {"USD": "12.50" if quality["as_of"] == TIME else "9.25"}
+        assert response["allocated_by_currency"] == ({"USD": "3.00"} if include_other_product else {})
+        assert response["unallocated_by_currency"] == (
+            {"USD": "9.50" if quality["as_of"] == TIME else "6.25"}
+            if include_other_product else response["cost_by_currency"])
+        published[snapshot["dataset_version"]] = {"snapshot": snapshot, "quality": quality,
+                                                  "pointer": pointer, "api": response, "storage": storage}
+
+    revision = "a" * 40
+    manifest = {"source_revision": revision, "definition_revision": "selected-definition",
+                "run_id": "123", "run_attempt": "1",
+                "component_digests": {component: "a" * 64 for component in verify_campaign.COMPONENTS}}
+    mapping = Path(__file__).resolve().parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"
+    rows = {row["criterion_id"]: row for row in json.loads(mapping.read_text())["criteria"]}
+    versions = list(published)
+    source_selection = {"source_revision": revision, "account": "123456789012", "role": "observer-role",
+                        "label": "private-test", "region": "us-east-1", "bucket": "private-test-bucket",
+                        "tenant_id": "example-tenant", "project_id": "example-project",
+                        "versions": {version: {f"{kind}_version": f"{version}-{kind}-version" for kind in
+                                               ("pointer", "snapshot", "policy", "quality")}
+                                     for version in versions}}
+
+    def binding(version):
+        return {"url": "https://example.invalid/engineering-insights/v1/projects/example-project/results",
+                "authorization": "Bearer example", "allowed_hosts": ["example.invalid"],
+                "project_id": "example-project", "product_id": "example-product",
+                "as_of": published[version]["quality"]["as_of"], "dataset_version": version}
+
+    config = {"source_revision": revision, "tenant_id": "example-tenant",
+              "publication_source": source_selection,
+              "selected": binding(versions[-1]), "historical": binding(versions[0]),
+              "denied": {**binding(versions[-1]), "authorization": "Bearer revoked"}}
+    calls = []
+
+    import infrastructure_source
+
+    monkeypatch.setattr(infrastructure_source, "selected_role",
+                        lambda account, role, label: (account, role, label) ==
+                        ("123456789012", "observer-role", "private-test") or
+                        (_ for _ in ()).throw(ValueError("wrong observer role")))
+
+    def broker(label, service, operation, *arguments):
+        assert label == "private-test" and service == "aws" and operation == "s3api"
+        action = arguments[0]
+        assert arguments[arguments.index("--region") + 1] == "us-east-1"
+        assert arguments[arguments.index("--bucket") + 1] == "private-test-bucket"
+        key = arguments[arguments.index("--key") + 1]
+        version = arguments[arguments.index("--version-id") + 1]
+        dataset_version = next(item for item in versions if version.startswith(item + "-"))
+        kind = version.removeprefix(dataset_version + "-").removesuffix("-version")
+        assert source_selection["versions"][dataset_version][kind + "_version"] == version
+        if kind == "pointer":
+            raw = json.dumps(published[dataset_version]["pointer"], sort_keys=True, separators=(",", ":")).encode()
+        else:
+            raw = published[dataset_version]["storage"].objects[key]
+        if action == "head-object":
+            return json.dumps({"VersionId": version, "ContentLength": len(raw)})
+        assert action == "get-object"
+        Path(arguments[-3]).write_bytes(raw)
+        calls.append((action, dataset_version, kind))
+        return json.dumps({"VersionId": version})
+
+    def source(selection, operation, request):
+        assert selection == source_selection and operation == "publication"
+        return result_criterion_source.read_publication(selection, operation, request,
+            read=lambda config, key, version, limit: infrastructure_source.s3_document(
+                config, key, version, limit, broker=broker))
+
+    def api(selection, *, cursor=None, limit=100):
+        assert cursor is None and limit == 100
+        calls.append(("api", selection["dataset_version"]))
+        if selection["authorization"] == "Bearer revoked":
+            return 404, {"error": {"code": "not_found", "message": "Result unavailable"}}
+        return 200, published[selection["dataset_version"]]["api"]
+
+    def cli(selection, *, cursor=None):
+        assert cursor is None
+        calls.append(("cli", selection["dataset_version"]))
+        if selection["authorization"] == "Bearer revoked":
+            return 5, {"status": "failed", "detail": {}, "error": {"code": "not_found"}}
+        return 0, {"status": "ok", "detail": published[selection["dataset_version"]]["api"]}
+
+    for criterion_id in ("S06-AC-01", "S06-AC-02", "S06-AC-03"):
+        receipt = result_criterion_source.observe_projection(manifest, rows[criterion_id], config,
+                                                              source=source, api=api, cli=cli)
+        assert receipt["outcome"] == "pass"
+        raw = json.dumps(receipt).encode()
+        manifest["criteria"] = {criterion_id: {"ref": "protected-result",
+                                                "sha256": hashlib.sha256(raw).hexdigest()}}
+        for phase in ("pilot", "closure"):
+            assert verify_campaign._criterion_document(manifest, {criterion_id: rows[criterion_id]},
+                                                       lambda ref: raw, phase)["required_passed"] == 1
+    assert sum(call[0] == "get-object" for call in calls) == 16
+    assert sum(call[0] == "api" for call in calls) == 5
+    assert sum(call[0] == "cli" for call in calls) == 5
+
+    payload = {"manifest": manifest, "rows": {key: row for key, row in rows.items() if key.startswith("S06-")},
+               "config": config,
+               "published": {version: {key: value[key] for key in ("snapshot", "quality", "pointer", "api")}
+                             for version, value in published.items()},
+               "objects": {version: {key: json.loads(raw) for key, raw in value["storage"].objects.items()}
+                           for version, value in published.items()}}
+    producer = '''
+import json
+import sys
+sys.path.insert(0, sys.argv[1])
+import result_criterion_source
+data = json.load(sys.stdin)
+result_criterion_source.infrastructure_source.selected_role = lambda *args: None
+def source(selection, operation, request):
+    def read(config, key, version, limit):
+        import hashlib
+        document = data["objects"][request["dataset_version"]][key]
+        raw = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+        return document, hashlib.sha256(raw).hexdigest()
+    return result_criterion_source.read_publication(selection, operation, request, read=read)
+def api(binding, **options):
+    if binding["authorization"] == "Bearer revoked":
+        return 404, {"error": {"code": "not_found", "message": "Result unavailable"}}
+    return 200, data["published"][binding["dataset_version"]]["api"]
+def cli(binding, **options):
+    if binding["authorization"] == "Bearer revoked":
+        return 5, {"status": "failed", "detail": {}, "error": {"code": "not_found"}}
+    return 0, {"status": "ok", "detail": api(binding)[1]}
+receipts = [result_criterion_source.observe_projection(
+    data["manifest"], row, data["config"], source=source, api=api, cli=cli)
+    for row in data["rows"].values()]
+assert all(receipt["outcome"] == "pass" for receipt in receipts)
+print(json.dumps({**data, "receipts": receipts}))
+'''
+    consumer = '''
+import hashlib
+import json
+import sys
+sys.path.insert(0, sys.argv[1])
+import verify_campaign
+data = json.load(sys.stdin)
+for receipt in data["receipts"]:
+    criterion = receipt["criterion_id"]
+    raw = json.dumps(receipt).encode()
+    data["manifest"]["criteria"] = {criterion: {"ref": "protected-result", "sha256": hashlib.sha256(raw).hexdigest()}}
+    for phase in ("pilot", "closure"):
+        result = verify_campaign._criterion_document(
+            data["manifest"], {criterion: data["rows"][criterion]}, lambda ref: raw, phase)
+        assert result["required_passed"] == 1
+'''
+    script_directory = Path(__file__).resolve().parents[2] / "poc" / "devlake"
+    environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    produced = subprocess.run([sys.executable, "-c", producer, str(script_directory)],
+                              input=json.dumps(payload), text=True, capture_output=True,
+                              cwd=tmp_path, env=environment, timeout=30)
+    assert produced.returncode == 0, produced.stderr
+    consumed = subprocess.run([sys.executable, "-c", consumer, str(script_directory)],
+                              input=produced.stdout, text=True, capture_output=True,
+                              cwd=tmp_path, env=environment, timeout=30)
+    assert consumed.returncode == 0, consumed.stderr
+
+    for field in ("product_refs", "allocated_by_currency", "unallocated_by_currency"):
+        def wrong_api(selection, **options):
+            status, result = api(selection)
+            result = copy.deepcopy(result)
+            if status == 200:
+                if field == "product_refs":
+                    for context in result["contexts"]:
+                        context[field][0]["record_id"] = "another-product"
+                else:
+                    result[field] = {"USD": "999999.00"}
+            return status, result
+
+        def wrong_cli(selection, **options):
+            if selection["authorization"] == "Bearer revoked":
+                return cli(selection)
+            return 0, {"status": "ok", "detail": wrong_api(selection)[1]}
+
+        for criterion_id in ("S06-AC-01", "S06-AC-02", "S06-AC-03"):
+            receipt = result_criterion_source.observe_projection(
+                manifest, rows[criterion_id], config, source=source, api=wrong_api, cli=wrong_cli)
+            assert receipt["outcome"] == "not-run", (field, criterion_id)
+            receipt["outcome"] = "pass"
+            raw = json.dumps(receipt).encode()
+            manifest["criteria"] = {criterion_id: {"ref": "wrong-projection",
+                                                   "sha256": hashlib.sha256(raw).hexdigest()}}
+            for phase in ("pilot", "closure"):
+                with pytest.raises(ValueError, match="published API and CLI readback"):
+                    verify_campaign._criterion_document(manifest, {criterion_id: rows[criterion_id]},
+                                                        lambda ref: raw, phase)
+
+    broken = dict(config)
+    broken["historical"] = binding(versions[-1])
+    assert result_criterion_source.observe_projection(manifest, rows["S06-AC-02"], broken,
+                                                      source=source, api=api, cli=cli)["outcome"] == "not-run"
+
+    for foreign in ({**config, "tenant_id": "another-tenant"},
+                    {**config, "selected": {**config["selected"], "project_id": "another-project"}}):
+        with pytest.raises(ValueError, match="selected tenant, project or product"):
+            result_criterion_source.observe_projection(manifest, rows["S06-AC-01"], foreign,
+                                                       source=source, api=api, cli=cli)
+
+    for field, value in (("tenant_id", "another-tenant"), ("project_id", "another-project")):
+        override = copy.deepcopy(source_selection)
+        override["versions"][versions[-1]][field] = value
+        with pytest.raises(ValueError, match="selected publication source and versions"):
+            result_criterion_source.read_publication(
+                override, "publication", {"source_revision": revision, "dataset_version": versions[-1]},
+                read=lambda *arguments: pytest.fail("rejected scope must not read a source"))
+
+    selected_version = versions[-1]
+    snapshot_key = next(key for key in published[selected_version]["storage"].objects
+                        if "/snapshots/" in key)
+    stored_snapshot = published[selected_version]["storage"].objects[snapshot_key]
+    published[selected_version]["storage"].objects[snapshot_key] = b'{}'
+    try:
+        with pytest.raises(ValueError, match="pinned lineage object digest differs"):
+            result_criterion_source.observe_projection(manifest, rows["S06-AC-01"], config,
+                                                       source=source, api=api, cli=cli)
+    finally:
+        published[selected_version]["storage"].objects[snapshot_key] = stored_snapshot
+
+    forged = result_criterion_source.observe_projection(manifest, rows["S06-AC-01"], config,
+                                                        source=source, api=api, cli=cli)
+    forged_contexts = forged["observations"]["result_projection"]["selected"]["api"]["contexts"]
+    forged_contexts[0]["subject_ref"]["tenant_id"] = "another-tenant"
+    raw = json.dumps(forged).encode()
+    manifest["criteria"] = {"S06-AC-01": {"ref": "foreign-result",
+                                            "sha256": hashlib.sha256(raw).hexdigest()}}
+    for phase in ("pilot", "closure"):
+        with pytest.raises(ValueError, match="published API and CLI readback"):
+            verify_campaign._criterion_document(manifest, {"S06-AC-01": rows["S06-AC-01"]},
+                                                lambda ref: raw, phase)
+
+
+def test_protected_projection_transport_uses_pinned_gateway_and_cli_home(monkeypatch, tmp_path):
+    import types
+    import result_criterion_source
+
+    binding = {"url": "https://gateway.invalid/engineering-insights/v1/projects/example-project/results",
+               "authorization": "Bearer example", "allowed_hosts": ["gateway.invalid"],
+               "tenant_id": "example-tenant", "project_id": "example-project",
+               "product_id": "example-product", "as_of": TIME,
+               "cli_home": str(tmp_path)}
+    requests = []
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            return b'{"coverage":"complete"}'
+
+    class Opener:
+        def open(self, request, timeout):
+            requests.append(request)
+            return Response()
+
+    monkeypatch.setattr(result_criterion_source.native_source, "build_opener", lambda *args: Opener())
+    assert result_criterion_source.api_read(binding) == (200, {"coverage": "complete"})
+    assert requests[0].get_header("Authorization") == "Bearer example"
+    assert requests[0].full_url.endswith("?view=business_context&product_id=example-product&as_of=" +
+                                        "2026-10-20T00%3A00%3A00Z&limit=100")
+    calls = []
+
+    def run(command, **options):
+        calls.append((command, options))
+        return types.SimpleNamespace(returncode=0, stdout=b'{"status":"ok","detail":{}}', stderr=b'')
+
+    monkeypatch.setattr(result_criterion_source.subprocess, "run", run)
+    assert result_criterion_source.cli_read(binding) == (0, {"status": "ok", "detail": {}})
+    command, options = calls[0]
+    assert command[1].endswith("/modules/gateway/cli/adp-insights.py")
+    assert options["env"]["ADP_HOME"] == str(tmp_path)
+    assert "ADP_CREW_TOOLS_TOKEN" not in options["env"]
+    with pytest.raises(ValueError, match="selected scope"):
+        result_criterion_source.api_read({**binding, "url": "https://foreign.invalid/results"})
 
 
 def test_private_inputs_cannot_change_published_totals_coverage_or_status():

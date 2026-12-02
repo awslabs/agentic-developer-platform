@@ -170,6 +170,25 @@ def test_native_staging_collision_reads_actual_bytes_and_never_overwrites(tmp_pa
     assert all(body.closed for body in client.bodies)
 
 
+@pytest.mark.parametrize("field,value", [("VersionId", "version-two"), ("ETag", "changed"), ("ContentLength", 1)])
+def test_native_staging_rejects_current_object_replaced_during_hash(tmp_path, field, value):
+    path = tmp_path / "source.zip"
+    path.write_bytes(b"PK" + b"x" * 200000)
+    client = ObjectStore()
+    original_head = client.head_object
+
+    def changed_after_read(**request):
+        head = original_head(**request)
+        if client.bodies:
+            head[field] = value
+        return head
+
+    client.head_object = changed_after_read
+    with pytest.raises(SourceIntegrityError, match="changed during verification"):
+        _stage_archive(client, "bucket", "key", path, reference(path))
+    assert len(client.uploads) == 1 and all(body.closed for body in client.bodies)
+
+
 @pytest.mark.parametrize("fault", [None, "status", "range", "sha", "version", "length", "body", "short"])
 async def test_product_ranges_verify_identity_length_and_final_digest(fault):
     data = b"x" * (1024 * 1024 + 37)

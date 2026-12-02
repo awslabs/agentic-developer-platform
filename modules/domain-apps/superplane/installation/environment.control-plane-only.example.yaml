@@ -44,6 +44,10 @@ network_policy_enforced: false      # Set true after verifying enforcement
 
 # Activate control-plane-only mode.
 control_plane_only: true
+# Optional original issue-agent execution through the trusted API. Requires the
+# existing native profile/operation adapters and reviewed runtime projection.
+# Paid-worker dispatch and KEDA may remain paused; see RUNTIME-MAINTENANCE.md.
+direct_execution: false
 
 # (workspace stage) — supply these separately when activating a workspace:
 # workspace_cluster: <eks-cluster-name>

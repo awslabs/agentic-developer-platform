@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import logging
+from asyncio import sleep
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Literal
 
@@ -10,16 +12,17 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from src.admin.cognito_claims import cognito_user_pool_id
 from src.agentauth.bootstrap import issue_bound_credential
-from src.agentauth.workload import WORKLOAD_HEADER
+from src.agentauth.workload import WORKLOAD_HEADER, WorkloadRefusedError, WorkloadUnavailableError
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.domain_current_identity import current_human_identity
+from src.internal.domain_observation_continuation import ObservationContinuation
 from src.internal.domain_operation_dispatch import dispatch
 from src.internal.domain_operation_runtime import (
     PRODUCER_SCOPE,
@@ -36,12 +39,15 @@ from src.internal.domain_operation_runtime import (
 from src.internal.domain_operation_store import aws_client, binding_for, domain_connect, harness, operation_connect, secret
 from src.shared.database import get_db
 
+logger = logging.getLogger(__name__)
+
 
 class DomainOperationRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
 
         async def guarded(request):
+            from src.agentauth.archived_worker_exit import ExitRecoveryRefusedError
             from src.agentauth.bootstrap import BootstrapRefusedError
             from src.agentauth.execution import ExecutionStateError
             from src.agentauth.run_credential import CredentialError
@@ -52,7 +58,26 @@ class DomainOperationRoute(APIRoute):
                 return await handler(request)
             except (HTTPException, RequestValidationError):
                 raise
-            except (BootstrapRefusedError, ExecutionStateError, CredentialError, TaskDeliveryError, WorkloadRefusedError):
+            except (
+                BootstrapRefusedError,
+                ExecutionStateError,
+                CredentialError,
+                TaskDeliveryError,
+                WorkloadRefusedError,
+                ExitRecoveryRefusedError,
+            ) as exc:
+                # TEMPORARY diagnostic (2026-11-16): the uniform 403 below hides
+                # which of these six exception types actually fired, which blocked
+                # root-causing a fresh, uncontested operation's acquire->bootstrap
+                # 403 (require_assignment's own diagnostic never logged for this
+                # path, so the cause is one of the other five). Remove once
+                # root-caused.
+                logger.warning(
+                    "domain operation authority refused: path=%s exception_type=%s detail=%s",
+                    request.url.path,
+                    type(exc).__name__,
+                    str(exc),
+                )
                 raise HTTPException(403, "domain operation authority refused") from None
             except Exception:
                 raise HTTPException(503, "domain operation dependency unavailable") from None
@@ -79,7 +104,25 @@ class CurrentIdentityRequest(DomainScope):
     principal_type: Literal["human", "service"]
 
 
+class IssueComputeConnection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    provider: Literal["nebius"]
+    credential_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    tenant_id: str = Field(pattern=r"^tenant-[a-zA-Z0-9]{8,64}$")
+    project_id: str = Field(pattern=r"^project-[a-zA-Z0-9]{8,64}$")
+
+
+class IssueAdmissionRequest(DomainScope):
+    workspace_id: str = Field(min_length=1, max_length=255)
+    request_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    run_credential: SecretStr
+    workload_token: SecretStr
+    compute_connection: IssueComputeConnection | None = None
+
+
 class DispatchRequest(DomainScope):
+    observation_continuation: ObservationContinuation | None = None
     expected_version: int | None = Field(default=None, strict=True, ge=1)
     expected_fence: int | None = Field(default=None, strict=True, ge=1)
     operation_id: str = Field(min_length=1, max_length=255)
@@ -158,6 +201,12 @@ class SettlementRequest(Empty):
     accounting: dict
 
 
+class ServingResultRequest(DomainScope):
+    operation_id: str = Field(min_length=1, max_length=255)
+    workspace_id: str = Field(min_length=1, max_length=255)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 def producer(request, body):
     binding = binding_for(body.domain, body.org_id)
     registry_id = current_registry(request, PRODUCER_SCOPE)
@@ -165,6 +214,29 @@ def producer(request, body):
     if registry_id != binding.producer_registry_id or getattr(principal, "org_id", None) != binding.adp_org_id:
         raise HTTPException(403, "paid domain producer refused")
     return binding
+
+
+@router.post("/serving-result")
+async def serving_result(body: ServingResultRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    from src.internal.domain_serving_results import deliver
+
+    binding = producer(request, body)
+    return await deliver(binding, body, db, bootstrap_store(), authorize=lambda: producer(request, body))
+
+
+@router.post("/issue-admission")
+async def issue_admission(body: IssueAdmissionRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    from src.internal.domain_issue_admission import admit
+    from src.products.work_scope import ProjectScopeError
+
+    binding = producer(request, body)
+    try:
+        result = await admit(binding, body, request, db)
+    except ProjectScopeError:
+        await db.rollback()
+        raise HTTPException(403, "original issue Product attribution unavailable") from None
+    producer(request, body)
+    return result
 
 
 @router.post("/current-identity")
@@ -313,7 +385,19 @@ async def acquire_task(body: Empty, request: Request):
     binding = worker_binding(request)
     runtime = runtime_for(binding)
     token = request.headers.get(WORKLOAD_HEADER, "")
-    pod = await run_in_threadpool(runtime.workloads.verify, token)
+    # The process can start before kubelet publishes Running and imageID. Recheck
+    # the same TokenReview and complete pod verification before touching a queue.
+    # Dependency failures and every verification after assignment still fail once.
+    for attempt in range(3):
+        try:
+            pod = await run_in_threadpool(runtime.workloads.verify, token)
+            break
+        except WorkloadUnavailableError:
+            raise
+        except WorkloadRefusedError:
+            if attempt == 2:
+                raise
+            await sleep(0.5)
     delivery = tasks(runtime, binding)
     deadline = monotonic() + 8
     for index in range(10):
@@ -357,6 +441,16 @@ async def bootstrap(body: BootstrapRequest, request: Request):
     )
     resolved, original, _ = await validate_paid_execution(record, grant, store=runtime.store)
     if resolved != binding or await run_in_threadpool(runtime.workloads.verify, token) != pod:
+        # TEMPORARY diagnostic (2026-11-16): paired with the guarded() exception
+        # log above -- this explicit HTTPException bypasses that wrapper entirely,
+        # so without this it would look identical to any of the six caught
+        # exception types. Remove once root-caused.
+        resolved_mismatch = resolved != binding
+        logger.warning(
+            "domain bootstrap binding refused: resolved_mismatch=%s pod_reverify_mismatch=%s",
+            resolved_mismatch,
+            not resolved_mismatch,
+        )
         raise HTTPException(403, "domain bootstrap binding refused")
     # A deterministic paid worker has no model/GitHub/agent-control grant. It uses
     # this explicit authority kind and these bounded domain endpoints only.
@@ -441,8 +535,29 @@ async def acquire_lease(body: OperationRequest, request: Request):
                     raise HTTPException(403, "expired domain lease requires recovery")
                 fence_token = row["fence_token"]
             else:
+                # Issue #10224 follow-up (2026-11-19): this call used to omit
+                # `duration`, which defaults the lease to harness_jobs' generic
+                # 60-second window. That is a renewal interval, not a startup
+                # budget: a freshly scheduled pod still has to clear image pull,
+                # process init, the TokenReview round trip to /bootstrap and this
+                # very /lease call before its own in-pod heartbeat (which renews
+                # every ~5s once running) ever gets to tick once. Under any
+                # contention that whole chain can exceed 60s, and when it does
+                # the recovery sweep reaps and revokes a worker that was never
+                # unhealthy -- confirmed live on operation d0eb88b9-7361-5231-
+                # 828f-265943123cf4, which burned all 5 attempts in ~12 minutes
+                # this way, every attempt dying within ~60-90s of its own grant
+                # being minted. 15 minutes matches the ceiling this codebase
+                # already treats as a sane lease-duration bound elsewhere (see
+                # app/services/leases' own 15-minute contract ceiling), gives a
+                # slow-starting pod real headroom, and still leaves a genuinely
+                # dead worker reaped long before the 1-hour runtime ceiling.
                 lease = await harness("leases").acquire(
-                    connection, operation_id=body.operation_id, holder=caller.principal, attempt_id=caller.principal
+                    connection,
+                    operation_id=body.operation_id,
+                    holder=caller.principal,
+                    attempt_id=caller.principal,
+                    duration=timedelta(seconds=900),
                 )
                 fence_token = lease.fence_token
             # A lost response reuses the exact fence; it never renews or reacquires.
@@ -558,7 +673,7 @@ async def settlement(body: SettlementRequest, request: Request):
 
 
 class ProviderSessionRequest(OperationRequest):
-    region: str = Field(min_length=1, max_length=32)
+    region: str | None = Field(default=None, min_length=1, max_length=32)
     access_entry_arn: str | None = Field(default=None, max_length=2048)
 
 

@@ -633,6 +633,7 @@ async def list_turn_tools(body: ToolsListRequest, token: Capability, services=De
 @contract_errors
 async def call_turn_tool(
     body: ToolsCallRequest,
+    request: Request,
     token: Capability,
     services=Depends(runtime),
     db: AsyncSession = Depends(get_db),
@@ -650,7 +651,15 @@ async def call_turn_tool(
     if body.tool not in tools.offered:
         reason = next((entry["reason"] for entry in tools.withheld if entry["name"] == body.tool), "tool_not_entitled")
         raise HTTPException(403, detail={"error": f"tool_{reason}" if reason == "not_consented" else reason}, headers={"Cache-Control": "no-store"})
-    result = await execute_platform_tool(body.tool, body.arguments, db=db, launch=launch, owner_id=tools.owner_id, activity_service=activity_service)
+    if body.tool == "knowledge___explain":
+        request.state.chat_launch = launch
+    result = await execute_platform_tool(
+        body.tool, body.arguments, db=db, launch=launch, owner_id=tools.owner_id, activity_service=activity_service, request=request
+    )
+    if body.tool == "knowledge___explain":
+        from src.agentauth.chat_product_release import retain_product_answer
+
+        await run_in_threadpool(retain_product_answer, authority, launch, result["result"])
     return JSONResponse({**result, "request_id": body.request_id}, headers={"Cache-Control": "no-store"})
 
 

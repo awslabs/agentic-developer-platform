@@ -151,6 +151,15 @@ to remove it. Missing secrets and already-removed credentials are safe on retry.
 For an older setup without receipts, rerun setup to publish the reviewed target
 configuration and record ownership before using delete.
 
+For an AWS reinstall that preserves GitHub target configuration, add
+`--retain-published-secrets` to both delete preview and apply. This removes the
+same AWS evaluator credentials and observer RBAC while leaving all GitHub secrets
+unchanged, including settings republished since setup. It does not adopt those
+settings or change the historical publication receipt. The private
+`delete-receipt.json` records the retention choice and cleanup status. Keep
+evaluations idle; the retained role ARN cannot work until evaluator access is
+installed again.
+
 Preview with the same private arguments used for setup:
 
 ```bash
@@ -163,8 +172,9 @@ python3 platform/scripts/setup-evaluator-credentials.py \
   --kubeconfig "$OPERATOR_KUBECONFIG" --delete
 ```
 
-Delete preview requires access to the existing Terraform state, GitHub secret
-metadata and the target cluster. It reads live metadata and writes a private
+Delete preview requires access to the existing Terraform state and target cluster,
+plus GitHub secret metadata unless `--retain-published-secrets` is selected.
+It reads live metadata and writes a private
 `delete-plan.txt` and saved plan, without changing remote resources. Review the
 plan, then repeat with `--delete --apply` to execute. Apply regenerates and checks
 the plan, rejects changes outside the owned credential resources, and applies

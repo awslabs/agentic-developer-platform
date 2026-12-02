@@ -4,8 +4,8 @@ locals {
   policy_shard_indexes = {
     network          = concat(range(2, 6), range(37, 45), [47])
     identity         = concat(range(13, 23), [52])
-    lifecycle        = concat(range(6, 13), [23, 24, 25, 45, 46, 53])
-    state-validation = concat([0, 1], range(26, 37), range(48, 52), local.cross_region_management ? [54] : [])
+    lifecycle        = concat(range(6, 13), [23, 24, 25, 45, 46, 53, 55])
+    state-validation = concat([0, 1], range(26, 37), range(48, 52), local.cross_region_management ? [56] : [], [54])
   }
 
   cross_region_management = var.management_region != null && var.management_region != var.aws_region
@@ -46,7 +46,7 @@ locals {
         }
       },
       {
-        Effect   = "Allow", Action = ["eks:DescribeCluster", "eks:DeleteCluster", "eks:UpdateClusterConfig", "eks:UpdateClusterVersion", "eks:CreateNodegroup", "eks:CreateAddon", "eks:ListNodegroups", "eks:ListAddons", "eks:ListAccessEntries", "eks:DescribeUpdate", "eks:ListUpdates", "eks:TagResource", "eks:UntagResource"]
+        Effect   = "Allow", Action = ["eks:DescribeCluster", "eks:DeleteCluster", "eks:UpdateClusterConfig", "eks:UpdateClusterVersion", "eks:CreateNodegroup", "eks:CreateAddon", "eks:ListNodegroups", "eks:ListAddons", "eks:ListAccessEntries", "eks:DescribeUpdate", "eks:ListUpdates", "eks:TagResource", "eks:UntagResource", "eks:ListIdentityProviderConfigs"]
         Resource = local.cluster_arn, Condition = { StringEquals = local.operation }
       },
       {
@@ -120,9 +120,19 @@ locals {
         }, {
         # Cleanup safety inventories every principal, including EKS-managed node
         # entries. Reading an entry must not grant mutation of that principal.
-        Effect    = "Allow", Action = ["eks:DescribeAccessEntry"]
+        Effect    = "Allow", Action = ["eks:DescribeAccessEntry", "eks:ListAssociatedAccessPolicies"]
         Resource  = "${local.eks_prefix}:access-entry/${local.workspace_name}/*"
         Condition = { StringEquals = local.operation }
+        }, {
+        # The installer checks that node credentials cannot write CNI interfaces
+        # or pull arbitrary images. The provider, not the node, runs simulation.
+        Effect   = "Allow", Action = ["iam:SimulatePrincipalPolicy"]
+        Resource = local.child_roles[1]
+        }, {
+        # Tenant census verifies the reserved AWS service identity and sole EKS
+        # trust. This grants no service-role or access-entry mutation.
+        Effect   = "Allow", Action = ["iam:GetRole"]
+        Resource = "arn:aws:iam::${var.account_id}:role/aws-service-role/eks.amazonaws.com/AWSServiceRoleForAmazonEKS"
       }], local.cross_region_management ? [
       { Effect = "Allow", Action = ["ec2:DescribeNatGateways"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.management_region } } }
     ] : [])))

@@ -32,6 +32,14 @@ def _findings_bytes(findings):
 
 
 def normalize_result(run, result_id, version, collected, now):
+    from l5_services.continuum_eligibility import require_result_eligibility
+
+    require_result_eligibility(run, collected, now=now)
+    if (run.service_id == "devops" and run.input.get("capability") == "release_readiness"
+            and isinstance((run.input.get("devops_input") or {}).get("code_review"), dict)):
+        from l5_services.devops.code_review_result import normalize_code_review_result
+
+        return normalize_code_review_result(run, result_id, version, collected, now)
     if run.service_id == "devops" and run.input.get("capability") == "investigation":
         from l5_services.devops.results import normalize_investigation_result
 
@@ -62,6 +70,8 @@ def normalize_result(run, result_id, version, collected, now):
             "evidence": raw.get("evidence", []), "locations": raw.get("locations", []),
             "assumptions": raw.get("assumptions", []), "mitigations": raw.get("mitigations", []),
         }
+        if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+            payload["continuum"] = raw["continuum"]
         key = (kind, native_id)
         if key in seen:
             if seen[key] != payload:
@@ -103,6 +113,11 @@ def normalize_result(run, result_id, version, collected, now):
         projection["admission"] = run.admission
         for key in ("scenarios", "deployment_ref", "source_ref", "independent_observations", "provider_outcome", "cleanup", "deployed_sha", "native_task_id"):
             projection[key] = collected[key]
+    if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+        continuum = collected["continuum"]
+        if continuum.get("fixed") is not False or continuum.get("remediation_state") not in {"unfixed", "review_required"}:
+            raise ValueError("native patch creation cannot establish a fixed vulnerability")
+        projection["continuum"] = continuum
     for key in ("manifest_ref", "evidence_ref"):
         if key in collected:
             projection[key] = collected[key]
@@ -113,7 +128,10 @@ class ResultStore:
     def __init__(self, session, runs, *, actor_id=None, clock=None,
                  transform_artifact_store=None, artifact_authority=None, service_id=None,
                  wa_source_authority=None, wa_context_client=None, wa_insights_client=None,
-                 finops_answer_reader=None, contribution_authority=None, task_authority=None, wa_reuse_authority=None):
+                 finops_answer_reader=None, contribution_authority=None, task_authority=None, wa_reuse_authority=None, security_remediation_task=None,
+                 security_remediation_defaults=None, security_remediation_run=None, security_remediation_recovery=None,
+                 security_remediation_handoff=None, security_remediation_continuation=None, security_remediation_replan_policy=None,
+                 security_remediation_ci=None, security_remediation_ci_repair=None, security_remediation_stop_ci_observer=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
@@ -127,6 +145,16 @@ class ResultStore:
         self.wa_insights_client = wa_insights_client
         self.contribution_authority = contribution_authority
         self.task_authority = task_authority
+        self.security_remediation_task = security_remediation_task
+        self.security_remediation_recovery = security_remediation_recovery
+        self.security_remediation_replan_policy = security_remediation_replan_policy
+        self.security_remediation_defaults = security_remediation_defaults
+        self.security_remediation_run = security_remediation_run
+        self.security_remediation_handoff = security_remediation_handoff
+        self.security_remediation_continuation = security_remediation_continuation
+        self.security_remediation_ci = security_remediation_ci
+        self.security_remediation_ci_repair = security_remediation_ci_repair
+        self.security_remediation_stop_ci_observer = security_remediation_stop_ci_observer
         self.wa_reuse_authority = wa_reuse_authority
 
     async def _authorize_contribution(self, run, publication):

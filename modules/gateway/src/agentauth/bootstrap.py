@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+import logging
+import re
+from datetime import UTC, datetime, timedelta
 
 from botocore.exceptions import BotoCoreError, ClientError
 
 from src.agentauth.execution import ExecutionRecord, ExecutionStatus
-from src.agentauth.grants import DelegatedGrant, GrantRefusedError
+from src.agentauth.grants import AUTHORITY_PAID_DOMAIN_OPERATION, AgentAction, DelegatedGrant, GrantRefusedError, TargetRelationship
 from src.agentauth.run_credential import mint_credential
 from src.agentauth.store import AgentAuthorityStore, AuthorityStoreError, _deserialize_grant
 from src.agentauth.workload import VerifiedPod
+
+logger = logging.getLogger(__name__)
 
 
 def envelope_digest(envelope: dict) -> str:
@@ -85,6 +89,8 @@ class BootstrapStore:
         events_table: str | None = None,
         event_item: dict | None = None,
         retained_chat_input: tuple[str, dict] | None = None,
+        additional_transaction: tuple[dict, ...] = (),
+        authority_item: dict | None = None,
     ) -> None:
         """Called only after the trusted ingress validates the human event.
 
@@ -139,6 +145,10 @@ class BootstrapStore:
         execution_metadata = execution_metadata or {}
         grant_metadata = grant_metadata or {}
         if set(execution_metadata) - {
+            "gitlab_binding",
+            "provider",
+            "provider_instance",
+            "repository_context",
             "chat_user_turn",
             "chat_delivery",
             "issue_number",
@@ -163,6 +173,7 @@ class BootstrapStore:
             "parent_grant_id",
             "parent_grant_epoch",
             "domain_operation",
+            "domain_observation_continuation",
         }:
             raise BootstrapRefusedError("invalid dispatch metadata")
         if set(grant_metadata) - {"dispatch_personas", "max_total_dispatches", "work_item_issue"}:
@@ -178,7 +189,48 @@ class BootstrapStore:
             "execution_metadata_digest": {"S": envelope_digest(execution_metadata)},
         }
         authority_check = self._authority_check(grant)
+        if authority_item is not None:
+            # Only a trusted closed domain observation may issue fresh authority
+            # in the same transaction as its immutable receipt and retirement.
+            # This replaces the check: DynamoDB forbids two actions on one key.
+            receipt = execution_metadata.get("domain_observation_continuation", {}).get("S")
+            try:
+                domain = json.loads(execution_metadata.get("domain_operation", {}).get("S", "null"))
+            except (TypeError, ValueError):
+                domain = None
+            expected_authority = {
+                **_key(pk, "AUTHORITY#" + grant.authority.reference_id),
+                "authority_kind": {"S": AUTHORITY_PAID_DOMAIN_OPERATION},
+                "human_id": {"S": grant.authority.human_id},
+                "actor_kind": {"S": "human"},
+                "status": {"S": "active"},
+                "expires_at": {"S": _iso(grant.expires_at)},
+            }
+            if (
+                grant.authority.kind != AUTHORITY_PAID_DOMAIN_OPERATION
+                or not isinstance(receipt, str)
+                or re.fullmatch(r"[a-f0-9]{64}", receipt) is None
+                or grant.authority.reference_id != "paid-domain-observation:" + receipt
+                or authority_item != expected_authority
+                or not isinstance(domain, dict)
+                or domain.get("mode") != "recovery"
+                or domain != envelope.get("domain_operation")
+                or grant.allowed_actions != frozenset({AgentAction.MONITOR})
+                or grant.target_relationships != frozenset({TargetRelationship.SELF})
+                or grant.repo_scope != frozenset({repo})
+                or grant.delegable_actions
+                or grant.target_run_ids
+                or grant.flow_id
+                or grant.max_dispatch_concurrency != 0
+                or grant.max_chain_depth != 0
+                or grant.expires_at > now + timedelta(seconds=3600)
+            ):
+                raise BootstrapRefusedError("invalid closed observation authority")
+            authority_check = self._put(authority_item)
         transaction = [self._put(execution), self._put(grant_item), self._put(lookup), authority_check]
+        # Trusted native continuation callers bind predecessor retirement and
+        # their immutable receipt to this same pending-execution transaction.
+        transaction.extend(additional_transaction)
         if "chat_delivery" in execution_metadata:
             from src.agentauth.chat_delivery import delivery_lookup_item
 
@@ -203,6 +255,9 @@ class BootstrapStore:
             existing = self._read(f"INVOCATION#{invocation_id}", "DISPATCH")
             if existing != lookup:
                 raise BootstrapRefusedError("dispatch conflict or unavailable") from None
+            execution = self._read(f"TENANT#{tenant_id}", f"EXEC#{invocation_id}") or {}
+            if execution.get("status", {}).get("S") not in {"pending", "active"} or "abort_command_id" in execution:
+                raise BootstrapRefusedError("dispatch cancelled or already terminal") from None
             # A committed retry must still have live authority before publishing.
             self.live_grant(invocation_id=invocation_id, tenant_id=tenant_id, attempt=1, now=now)
 
@@ -274,6 +329,24 @@ class BootstrapStore:
             or grant.principal != f"{invocation_id}#{attempt}"
             or grant.authority.org_id != tenant_id
         ):
+            # TEMPORARY diagnostic (2026-11-16): all four conditions below collapse
+            # to the same "authority refused" message, which blocked root-causing a
+            # fresh, uncontested operation's acquire->bootstrap 403 (widened from
+            # domain_operation_routes.py in a prior pass, which only showed this was
+            # BootstrapRefusedError("authority refused") without saying which check
+            # tripped). Remove once root-caused.
+            logger.warning(
+                "live_grant refused (grant lookup): has_grant=%s expires_at_is_none=%s "
+                "is_live=%s tenant_match=%s principal_match=%s org_match=%s "
+                "looked_up_principal=%s",
+                bool(grant),
+                grant.expires_at is None if grant else None,
+                grant.is_live(now) if grant else None,
+                (grant.tenant_id == tenant_id) if grant else None,
+                (grant.principal == f"{invocation_id}#{attempt}") if grant else None,
+                (grant.authority.org_id == tenant_id) if grant else None,
+                f"{invocation_id}#{attempt}",
+            )
             raise BootstrapRefusedError("authority refused")
         authority = self._read(f"TENANT#{tenant_id}", f"AUTHORITY#{grant.authority.reference_id}")
         if (
@@ -282,19 +355,73 @@ class BootstrapStore:
             or authority.get("human_id") != {"S": grant.authority.human_id}
             or authority.get("authority_kind") != {"S": grant.authority.kind}
         ):
+            logger.warning(
+                "live_grant refused (authority record): has_authority=%s status_active=%s human_match=%s kind_match=%s reference_id=%s",
+                bool(authority),
+                (authority.get("status") == {"S": "active"}) if authority else None,
+                (authority.get("human_id") == {"S": grant.authority.human_id}) if authority else None,
+                (authority.get("authority_kind") == {"S": grant.authority.kind}) if authority else None,
+                grant.authority.reference_id,
+            )
             raise BootstrapRefusedError("authority refused")
         if "expires_at" in authority:
             try:
                 expires = datetime.strptime(authority["expires_at"]["S"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
             except (KeyError, TypeError, ValueError):
+                logger.warning("live_grant refused (unparseable authority expiry): raw=%s", authority.get("expires_at"))
                 raise BootstrapRefusedError("authority refused") from None
             if expires <= now:
+                logger.warning("live_grant refused (authority expired): expires_at=%s now=%s", expires.isoformat(), now.isoformat())
                 raise BootstrapRefusedError("authority refused")
         raw_grant = self._read(f"TENANT#{tenant_id}", f"GRANT#{grant.principal}") or {}
         try:
-            if _deserialize_grant(raw_grant) != grant:
+            reread_grant = _deserialize_grant(raw_grant)
+            if reread_grant != grant:
+                # TEMPORARY diagnostic (2026-11-19): this re-read exists to catch a
+                # grant that was revoked/superseded between the lookup above and
+                # here, but it has no way to say WHAT changed -- "authority changed
+                # during validation" is as uninformative as the "authority refused"
+                # messages this file's other checks already stopped being. Both
+                # reads use ConsistentRead=True (see store.py's _get and this
+                # file's _read), so a genuine data difference between the two --
+                # not eventual-consistency lag -- means something else (a retry's
+                # fresh grant, a revocation) landed in the gap between them. Log
+                # the exact fields that differ so a live occurrence is diagnosable
+                # instead of reproduced by guesswork. Remove once root-caused.
+                logger.warning(
+                    "live_grant refused (authority changed during validation): "
+                    "principal=%s revoked: %s->%s revocation_epoch: %s->%s "
+                    "expires_at: %s->%s allowed_actions: %s->%s "
+                    "delegable_actions: %s->%s target_relationships: %s->%s "
+                    "repo_scope: %s->%s flow_id: %s->%s target_run_ids: %s->%s",
+                    grant.principal,
+                    grant.revoked,
+                    reread_grant.revoked,
+                    grant.revocation_epoch,
+                    reread_grant.revocation_epoch,
+                    grant.expires_at.isoformat() if grant.expires_at else None,
+                    reread_grant.expires_at.isoformat() if reread_grant.expires_at else None,
+                    sorted(grant.allowed_actions),
+                    sorted(reread_grant.allowed_actions),
+                    sorted(grant.delegable_actions),
+                    sorted(reread_grant.delegable_actions),
+                    sorted(grant.target_relationships),
+                    sorted(reread_grant.target_relationships),
+                    sorted(grant.repo_scope),
+                    sorted(reread_grant.repo_scope),
+                    grant.flow_id,
+                    reread_grant.flow_id,
+                    sorted(grant.target_run_ids),
+                    sorted(reread_grant.target_run_ids),
+                )
                 raise BootstrapRefusedError("authority changed during validation")
-        except (GrantRefusedError, KeyError, TypeError, ValueError):
+        except (GrantRefusedError, KeyError, TypeError, ValueError) as exc:
+            logger.warning(
+                "live_grant refused (authority unavailable): principal=%s reread_raw_present=%s reason=%s",
+                grant.principal,
+                bool(raw_grant),
+                repr(exc),
+            )
             raise BootstrapRefusedError("authority unavailable") from None
         if "launch_authority_reference_id" in raw_grant:
             try:
@@ -305,12 +432,29 @@ class BootstrapStore:
                     or launch.get("human_id") != raw_grant["launch_authority_human_id"]
                     or launch.get("authority_kind") != raw_grant["launch_authority_kind"]
                 ):
+                    logger.warning(
+                        "live_grant refused (coordinator launch revoked): principal=%s has_launch=%s status_active=%s",
+                        grant.principal,
+                        bool(launch),
+                        (launch.get("status") == {"S": "active"}) if launch else None,
+                    )
                     raise BootstrapRefusedError("coordinator launch revoked")
                 if "expires_at" in launch:
                     launch_expiry = datetime.strptime(launch["expires_at"]["S"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
                     if launch_expiry <= now:
+                        logger.warning(
+                            "live_grant refused (coordinator launch expired): principal=%s expires_at=%s now=%s",
+                            grant.principal,
+                            launch_expiry.isoformat(),
+                            now.isoformat(),
+                        )
                         raise BootstrapRefusedError("coordinator launch expired")
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError) as exc:
+                logger.warning(
+                    "live_grant refused (coordinator launch unavailable): principal=%s reason=%s",
+                    grant.principal,
+                    repr(exc),
+                )
                 raise BootstrapRefusedError("coordinator launch unavailable") from None
         execution = self._read(f"TENANT#{tenant_id}", f"EXEC#{invocation_id}")
         if execution and "parent_grant_id" in execution:
@@ -318,6 +462,13 @@ class BootstrapStore:
                 parent_id, parent_attempt = execution["parent_principal"]["S"].rsplit("#", 1)
                 parent = self._read(f"TENANT#{tenant_id}", f"EXEC#{parent_id}")
                 if not parent or parent.get("status", {}).get("S") in {"cancelled", "revoked"} or parent.get("campaign_retirement_operation"):
+                    logger.warning(
+                        "live_grant refused (parent delegation refused): principal=%s parent_id=%s has_parent=%s parent_status=%s",
+                        grant.principal,
+                        parent_id,
+                        bool(parent),
+                        parent.get("status", {}).get("S") if parent else None,
+                    )
                     raise BootstrapRefusedError("parent delegation refused")
                 parent_grant = self.live_grant(
                     invocation_id=parent_id,
@@ -332,18 +483,52 @@ class BootstrapStore:
                     or parent_grant.authority != grant.authority
                     or not grant.allowed_actions <= parent_grant.delegable_actions
                 ):
+                    logger.warning(
+                        "live_grant refused (parent delegation changed): principal=%s parent_id=%s "
+                        "grant_id_match=%s epoch_match=%s authority_match=%s actions_subset=%s",
+                        grant.principal,
+                        parent_id,
+                        parent_grant.grant_id == execution["parent_grant_id"]["S"],
+                        parent_grant.revocation_epoch == int(execution["parent_grant_epoch"]["N"]),
+                        parent_grant.authority == grant.authority,
+                        grant.allowed_actions <= parent_grant.delegable_actions,
+                    )
                     raise BootstrapRefusedError("parent delegation changed")
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError) as exc:
+                logger.warning(
+                    "live_grant refused (parent delegation unavailable): principal=%s reason=%s",
+                    grant.principal,
+                    repr(exc),
+                )
                 raise BootstrapRefusedError("parent delegation unavailable") from None
         return grant
 
     def bind(self, *, invocation_id: str, digest: str, pod: VerifiedPod, now: datetime) -> ExecutionRecord:
+        # TEMPORARY diagnostic (2026-11-19): every refusal below used to raise the
+        # same "bootstrap refused" with no context, and the route-level guarded()
+        # wrapper collapses that into one generic 403 -- so a live paid-worker
+        # bootstrap failure was indistinguishable across seven different causes
+        # (missing/mismatched dispatch, missing execution, pod rebinding, wrong
+        # execution state, a cancelled transaction, a failed post-write reread).
+        # Each now logs which check failed and the specific values involved before
+        # raising the unchanged exception. Remove once root-caused.
         lookup = self._read(f"INVOCATION#{invocation_id}", "DISPATCH")
         if lookup is None or lookup.get("envelope_digest") != {"S": digest}:
+            logger.warning(
+                "bind refused (dispatch lookup): invocation_id=%s has_lookup=%s digest_match=%s",
+                invocation_id,
+                lookup is not None,
+                (lookup.get("envelope_digest") == {"S": digest}) if lookup else None,
+            )
             raise BootstrapRefusedError("bootstrap refused")
         tenant_id = lookup["tenant_id"]["S"]
         record = self.authority.load_execution(invocation_id=invocation_id, tenant_id=tenant_id)
         if record is None:
+            logger.warning(
+                "bind refused (no execution record): invocation_id=%s tenant_id=%s",
+                invocation_id,
+                tenant_id,
+            )
             raise BootstrapRefusedError("bootstrap refused")
 
         grant = self.live_grant(invocation_id=invocation_id, tenant_id=tenant_id, attempt=record.current_attempt, now=now)
@@ -356,10 +541,30 @@ class BootstrapStore:
         existing = self._read(f"POD#{pod.uid}", "BINDING")
         if existing is not None:
             if existing != pod_item or record.workload_binding != pod.uid or record.status != ExecutionStatus.ACTIVE:
+                logger.warning(
+                    "bind refused (existing pod binding mismatch): invocation_id=%s pod_uid=%s "
+                    "binding_item_match=%s workload_binding_match=%s status=%s existing_invocation=%s "
+                    "existing_attempt=%s current_attempt=%s",
+                    invocation_id,
+                    pod.uid,
+                    existing == pod_item,
+                    record.workload_binding == pod.uid,
+                    record.status.value,
+                    existing.get("invocation_id", {}).get("S"),
+                    existing.get("attempt", {}).get("N"),
+                    record.current_attempt,
+                )
                 raise BootstrapRefusedError("bootstrap refused")
             return record
 
         if record.status != ExecutionStatus.PENDING or record.workload_binding is not None:
+            logger.warning(
+                "bind refused (execution not pending/unbound): invocation_id=%s status=%s workload_binding=%s pod_uid=%s",
+                invocation_id,
+                record.status.value,
+                record.workload_binding,
+                pod.uid,
+            )
             raise BootstrapRefusedError("bootstrap refused")
         try:
             self.client.transact_write_items(
@@ -391,10 +596,21 @@ class BootstrapStore:
                     self._authority_check(grant),
                 ]
             )
-        except (ClientError, BotoCoreError):
+        except (ClientError, BotoCoreError) as exc:
             # Recover an ambiguous commit only if both sides of the immutable
             # binding match. Never reset a pod binding or supersede an attempt.
-            if self._read(f"POD#{pod.uid}", "BINDING") != pod_item:
+            reread = self._read(f"POD#{pod.uid}", "BINDING")
+            if reread != pod_item:
+                logger.warning(
+                    "bind refused (transact_write_items failed, binding did not "
+                    "recover): invocation_id=%s pod_uid=%s aws_error=%s "
+                    "error_code=%s has_reread_binding=%s",
+                    invocation_id,
+                    pod.uid,
+                    repr(exc),
+                    getattr(exc, "response", {}).get("Error", {}).get("Code") if isinstance(exc, ClientError) else None,
+                    reread is not None,
+                )
                 raise BootstrapRefusedError("bootstrap conflict or unavailable") from None
         expected_attempt = record.current_attempt
         record = self.authority.load_execution(invocation_id=invocation_id, tenant_id=tenant_id)
@@ -404,6 +620,17 @@ class BootstrapStore:
             or record.workload_binding != pod.uid
             or record.current_attempt != expected_attempt
         ):
+            logger.warning(
+                "bind refused (post-write reread mismatch): invocation_id=%s pod_uid=%s "
+                "has_record=%s status=%s workload_binding=%s current_attempt=%s expected_attempt=%s",
+                invocation_id,
+                pod.uid,
+                record is not None,
+                record.status.value if record else None,
+                record.workload_binding if record else None,
+                record.current_attempt if record else None,
+                expected_attempt,
+            )
             raise BootstrapRefusedError("bootstrap refused")
         self.live_grant(invocation_id=invocation_id, tenant_id=tenant_id, attempt=record.current_attempt, now=now)
         return record

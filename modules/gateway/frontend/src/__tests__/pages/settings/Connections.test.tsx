@@ -31,11 +31,11 @@ vi.mock('@/services/connections', () => ({
 vi.mock('@/services/workspaces', () => ({ switchWorkspace: vi.fn() }));
 vi.mock('@/components/aws/BedrockAccountSelector', () => ({ BedrockAccountSelector: () => null }));
 vi.mock('@/services/credentials', async (importOriginal) => ({ ...await importOriginal<typeof import('@/services/credentials')>(), listCredentials: vi.fn(), deleteCredential: vi.fn(), setCredentialAgentConsent: vi.fn() }));
-vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn(), getOAuthProviders: vi.fn(), getOAuthApp: vi.fn(), registerOAuthApp: vi.fn(), automateSlackApp: vi.fn(), getAtlassianConnectionStatus: vi.fn(), prepareAtlassianConnection: vi.fn(), startAtlassianConnection: vi.fn(), completeAtlassianConnection: vi.fn(), resumeAtlassianConnection: vi.fn(), selectAtlassianSite: vi.fn(), disconnectAtlassianConnection: vi.fn() }));
+vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn(), getOAuthProviders: vi.fn(), getOAuthApp: vi.fn(), registerOAuthApp: vi.fn(), automateSlackApp: vi.fn(), getAtlassianConnectionStatus: vi.fn(), refreshAtlassianMetadata: vi.fn(), prepareAtlassianConnection: vi.fn(), startAtlassianConnection: vi.fn(), completeAtlassianConnection: vi.fn(), resumeAtlassianConnection: vi.fn(), selectAtlassianSite: vi.fn(), disconnectAtlassianConnection: vi.fn() }));
 import { switchWorkspace } from '@/services/workspaces';
 import { deleteCredential, listCredentials, setCredentialAgentConsent } from '@/services/credentials';
 import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getOAuthApp, registerOAuthApp, automateSlackApp } from '@/services/oauthConnections';
-import { getAtlassianConnectionStatus, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, resumeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection } from '@/services/oauthConnections';
+import { getAtlassianConnectionStatus, refreshAtlassianMetadata, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, resumeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection } from '@/services/oauthConnections';
 
 // Connections calls useAuth() to read the current user (free-tier banner gating)
 // and hasRole for platform_admin check. Mock both.
@@ -109,6 +109,23 @@ describe('Connections Page', () => {
     });
   });
 
+  it.each(['github', 'atlassian', 'slack'])('opens the %s setup section without starting authorization', async service => {
+    const scroll = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      renderConnections([`/settings/connections#${service}`]);
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+      expect(document.getElementById(service)).not.toBeNull();
+      expect(startGitHubInstall).not.toHaveBeenCalled();
+      expect(startGitHubAppRegistration).not.toHaveBeenCalled();
+      expect(startOAuthConnection).not.toHaveBeenCalled();
+      expect(startAtlassianConnection).not.toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
   describe('Product setup callback return', () => {
     const actor = { id: 'user-test', orgId: 'org-test' };
     function renderReturn(query: string) {
@@ -137,9 +154,9 @@ describe('Connections Page', () => {
 
   describe('Atlassian readiness and roles', () => {
     it.each([
-      ['setup_required', 'platform_admin', 'Ask a platform administrator to complete and verify the deployment setup.', 'Admin setup needed'],
-      ['policy_blocked', 'atlassian_organization_admin', 'Ask the Atlassian organization administrator to allow this deployment client.', 'Policy approval needed'],
-      ['unavailable', 'platform_admin', 'Ask a platform administrator to reconcile the deployment configuration.', 'Unavailable'],
+      ['setup_required', 'platform_admin', 'Ask a platform administrator to complete and verify the deployment setup.', 'Setup needed'],
+      ['policy_blocked', 'atlassian_organization_admin', 'Ask the Atlassian organization administrator to allow this deployment client.', 'Approval needed'],
+      ['unavailable', 'platform_admin', 'Ask a platform administrator to reconcile the deployment configuration.', 'Status unavailable'],
     ] as const)('gives regular users the correct %s action without administrator controls', async (status, owner, action, label) => {
       vi.mocked(getAtlassianConnectionStatus).mockResolvedValue({ status, owner, action });
       renderConnections();
@@ -151,6 +168,16 @@ describe('Connections Page', () => {
       expect(within(card).queryByText(/Entra ID|Forge|PAT/)).not.toBeInTheDocument();
       expect(getOAuthApp).not.toHaveBeenCalled();
       expect(prepareAtlassianConnection).not.toHaveBeenCalled();
+    });
+
+    it('refreshes site names with the latest saved revision without restarting consent', async () => {
+      const connected = { status: 'ready' as const, connection: { id: 'new', revision: 'rev-1', sites: ['site-1'], selected_site_id: 'site-1', jira_write_consent: true } };
+      vi.mocked(getAtlassianConnectionStatus).mockResolvedValueOnce(connected).mockResolvedValue({ ...connected, connection: { ...connected.connection, revision: 'rev-2', site_details: [{ id: 'site-1', name: 'Engineering', url: 'https://engineering.atlassian.net' }] } });
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Refresh status for Atlassian' }));
+      await waitFor(() => expect(refreshAtlassianMetadata).toHaveBeenCalledExactlyOnceWith('rev-2'));
+      expect(await screen.findByText('Engineering')).toBeInTheDocument();
+      expect(startAtlassianConnection).not.toHaveBeenCalled();
     });
 
     it('lets a platform admin prepare setup without asking for client credentials', async () => {
@@ -174,9 +201,9 @@ describe('Connections Page', () => {
       vi.mocked(getAtlassianConnectionStatus).mockResolvedValue({ status, owner, action: 'Check the deployment policy.' });
       renderConnections();
       const card = await screen.findByLabelText('Atlassian — Jira & Confluence');
-      await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent(status === 'policy_blocked' ? 'Policy approval needed' : 'Unavailable'));
+      await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent(status === 'policy_blocked' ? 'Approval needed' : 'Status unavailable'));
       expect(within(card).queryByRole('button', { name: 'Prepare Atlassian connection' })).not.toBeInTheDocument();
-      await userEvent.click(within(card).getByRole('button', { name: 'Refresh Atlassian status' }));
+      await userEvent.click(within(card).getByRole('button', { name: 'Refresh status for Atlassian' }));
       expect(prepareAtlassianConnection).not.toHaveBeenCalled();
     });
 
@@ -185,8 +212,8 @@ describe('Connections Page', () => {
         .mockRejectedValueOnce(new Error('Adapter unavailable'));
       renderConnections();
       const card = await screen.findByLabelText('Atlassian — Jira & Confluence');
-      await userEvent.click(await within(card).findByRole('button', { name: 'Refresh Atlassian status' }));
-      await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent('Unavailable'));
+      await userEvent.click(await within(card).findByRole('button', { name: 'Refresh status for Atlassian' }));
+      await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent('Status unavailable'));
       expect(within(card).queryByRole('button', { name: 'Reconnect Atlassian' })).not.toBeInTheDocument();
       expect(within(card).queryByRole('button', { name: 'Disconnect Atlassian' })).not.toBeInTheDocument();
     });
@@ -225,7 +252,7 @@ describe('Connections Page', () => {
       let connected = false;
       vi.mocked(listCredentials).mockImplementation(async () => records as never);
       vi.mocked(getAtlassianConnectionStatus).mockImplementation(async () => ({ status: 'ready' as const,
-        connection: connected ? { id: 'new-atlassian', revision: 'rev-1', selected_site_id: selectedSite, sites: ['site-one', 'site-two'] } : undefined }));
+        connection: connected ? { id: 'new-atlassian', revision: 'rev-1', selected_site_id: selectedSite, sites: ['site-one', 'site-two'], site_details: [{ id: 'site-one', name: 'Engineering' }, { id: 'site-two', name: 'Support' }] } : undefined }));
       vi.mocked(completeAtlassianConnection).mockImplementation(async () => { connected = true; });
       vi.mocked(selectAtlassianSite).mockImplementation(async (_revision, site) => { selectedSite = site; });
       vi.mocked(disconnectOAuthConnection).mockImplementation(async (provider) => {
@@ -238,6 +265,7 @@ describe('Connections Page', () => {
       expect(screen.getByText(/Your existing Jira connection is unchanged/)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Disconnect old Jira connection' })).not.toBeInTheDocument();
       await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Atlassian site' }), 'site-two');
+      await userEvent.click(await screen.findByText('Previous Jira connection'));
       expect(await screen.findByRole('button', { name: 'Disconnect old Jira connection' })).toBeInTheDocument();
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
       await userEvent.click(screen.getByRole('button', { name: 'Disconnect old Jira connection' }));
@@ -315,7 +343,8 @@ describe('Connections Page', () => {
       renderConnections();
 
       const accounts = await screen.findByRole('region', { name: 'Service connections' });
-      expect(accounts).toHaveTextContent('Atlassian — Jira & ConfluenceNot connected');
+      expect(accounts).toHaveTextContent('Atlassian — Jira & Confluence');
+      expect(accounts).toHaveTextContent('Your Atlassian account');
       expect(accounts).toHaveTextContent('Your existing Jira connection is unchanged');
       expect(screen.queryByRole('checkbox', { name: /Allow agents to use Atlassian/ })).not.toBeInTheDocument();
       expect(accounts).toHaveTextContent('Your accountNot connected');
@@ -352,7 +381,7 @@ describe('Connections Page', () => {
 
     it('does not offer app creation when readiness is unknown', async () => {
       mockUseAuth.mockReturnValue({ user: { orgId: 'org-test' }, hasRole: () => true });
-      vi.mocked(getOAuthProviders).mockRejectedValue(new Error('Unavailable'));
+      vi.mocked(getOAuthProviders).mockRejectedValue(new Error('Status unavailable'));
       renderConnections();
       await screen.findAllByText('Unavailable');
       expect(screen.queryByRole('button', { name: 'Set up Atlassian' })).not.toBeInTheDocument();
@@ -398,13 +427,13 @@ describe('Connections Page', () => {
       vi.mocked(listCredentials).mockResolvedValue([{ id: 'pointer', scope: 'user', service: 'jira', credential_type: 'oauth_token',
         provider: 'agentcore-identity', agent_consent: true, scopes: { oauth_scopes: ['read:jira-work', 'read:me'] } }] as never);
       renderConnections();
-      expect(await screen.findByText('Site selected')).toBeInTheDocument();
-      expect(screen.getByText(/Tool access depends on workspace permissions/)).toBeInTheDocument();
+      expect(await screen.findByText('Account connected')).toBeInTheDocument();
+      expect(screen.getByText(/Available actions depend on workspace tool permissions/)).toBeInTheDocument();
     });
 
     it('saves a site with the current revision and displays the refreshed server choice', async () => {
-      vi.mocked(getAtlassianConnectionStatus).mockResolvedValueOnce({ status: 'ready', connection: { id: 'new', revision: 'rev-1', sites: ['site-1', 'site-2'], selected_site_id: null } })
-        .mockResolvedValue({ status: 'ready', connection: { id: 'new', revision: 'rev-2', sites: ['site-1', 'site-2'], selected_site_id: 'site-2' } });
+      vi.mocked(getAtlassianConnectionStatus).mockResolvedValueOnce({ status: 'ready', connection: { id: 'new', revision: 'rev-1', sites: ['site-1', 'site-2'], site_details: [{ id: 'site-1', name: 'Engineering', url: 'https://engineering.atlassian.net' }, { id: 'site-2', name: 'Support', url: 'https://support.atlassian.net' }], selected_site_id: null } })
+        .mockResolvedValue({ status: 'ready', connection: { id: 'new', revision: 'rev-2', sites: ['site-1', 'site-2'], site_details: [{ id: 'site-1', name: 'Engineering', url: 'https://engineering.atlassian.net' }, { id: 'site-2', name: 'Support', url: 'https://support.atlassian.net' }], selected_site_id: 'site-2' } });
       renderConnections();
       await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Atlassian site' }), 'site-2');
       expect(selectAtlassianSite).toHaveBeenCalledExactlyOnceWith('rev-1', 'site-2');
@@ -414,13 +443,13 @@ describe('Connections Page', () => {
     it('only offers write consent when status explicitly advertises it', async () => {
       vi.mocked(getAtlassianConnectionStatus).mockResolvedValue({ status: 'ready', connection: { id: 'new', revision: 'rev-1', sites: ['site-1'], selected_site_id: 'site-1' } });
       const { unmount } = renderConnections();
-      expect(await screen.findByText('Site selected')).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Request Jira write access' })).not.toBeInTheDocument();
+      expect(await screen.findByText('Account connected')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Allow Jira changes' })).not.toBeInTheDocument();
       unmount();
       vi.mocked(getAtlassianConnectionStatus).mockResolvedValue({ status: 'ready', capabilities: { jira_writes: true }, connection: { id: 'new', revision: 'rev-1', sites: ['site-1'], selected_site_id: 'site-1' } });
       vi.mocked(startAtlassianConnection).mockRejectedValue(new Error('Consent stopped'));
       renderConnections();
-      await userEvent.click(await screen.findByRole('button', { name: 'Request Jira write access' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Allow Jira changes' }));
       expect(startAtlassianConnection).toHaveBeenCalledExactlyOnceWith('jira-writes', 'rev-1');
     });
 
@@ -586,7 +615,7 @@ describe('Connections Page', () => {
       vi.mocked(getAtlassianConnectionStatus).mockResolvedValue({ status: 'consent_required', owner: 'user' });
       renderConnections();
       expect(await screen.findByRole('button', { name: 'Connect Atlassian' })).toBeEnabled();
-      expect(screen.queryByRole('button', { name: 'Request Jira write access' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Allow Jira changes' })).not.toBeInTheDocument();
     });
 
     it('resumes saved consent without starting another sign-in', async () => {

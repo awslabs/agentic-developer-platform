@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild maintenance binaries; requires git and Go 1.26.9 on PATH."""
+"""Rebuild maintenance binaries with the selected tools' pinned Go version on PATH."""
 
 import json
 import hashlib

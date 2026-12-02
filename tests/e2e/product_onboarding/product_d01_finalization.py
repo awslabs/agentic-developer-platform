@@ -79,7 +79,8 @@ def finalize(store, run_id, source_revision):
         and isinstance(report.get("baseline_ref"), str)
         and report["baseline_ref"].startswith("s3://")
         and "versionId=" in report["baseline_ref"]
-        and all(baseline.get(field) == candidate.get(field) for field in ("account_id", "region", "resource_id", "migration_head")),
+        and all(baseline.get(field) == candidate.get(field) for field in ("account_id", "region", "resource_id", "migration_head"))
+        and baseline.get("product_onboarding_enabled", False) is candidate["product_onboarding_enabled"],
         "Recovery changed its signed artifacts, schema or target",
     )
     attempts = report.get("attempts", [])

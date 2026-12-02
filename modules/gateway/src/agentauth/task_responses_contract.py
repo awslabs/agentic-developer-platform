@@ -127,6 +127,41 @@ class TaskResponsesResult(ClosedModel):
     usage: ResponsesUsage
 
 
+class ResponsesTokenLimit(ClosedModel):
+    reason: Literal["max_output_tokens"]
+
+
+class TaskResponsesIncompleteResult(ClosedModel):
+    """A metered provider outcome with no executable or replayable output."""
+
+    id: str = Field(min_length=1, max_length=200)
+    status: Literal["incomplete"]
+    incomplete_details: ResponsesTokenLimit
+    output: list = Field(max_length=0)
+    usage: ResponsesUsage
+
+
+def token_limit_result(document, *, requested_max):
+    """Quarantine all partial output; never parse or repair tool arguments.
+
+    Only an exact provider token-limit outcome with complete usage can follow
+    this path. Malformed/other incomplete responses retain the unknown gate.
+    """
+    if document.get("status") != "incomplete":
+        return None
+    if (
+        document.get("incomplete_details") != {"reason": "max_output_tokens"}
+        or document.get("error") is not None
+        or not isinstance(document.get("output"), list)
+        or (document.get("usage") or {}).get("output_tokens") != requested_max
+    ):
+        raise ValueError("Provider token-limit outcome is unconfirmed")
+    normalized = normalize_provider_result({**document, "output": []})
+    return TaskResponsesIncompleteResult.model_validate(
+        {**normalized, "output": [], "incomplete_details": document["incomplete_details"]}
+    ).model_dump(exclude_none=True)
+
+
 def normalize_provider_result(document):
     """Normalize documented empty provider metadata at the trusted boundary.
 

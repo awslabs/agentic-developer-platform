@@ -28,6 +28,7 @@ class CoordinatorAssignment:
     genesis: EngineGenesis
     repo: str
     intent_issue: int
+    repository_scope: frozenset[str] = frozenset()
 
 
 async def resolve_repository_fan_out(*, session, execution, grant, target_repo: str, target_issue: int) -> bool:
@@ -115,6 +116,32 @@ async def resolve_coordinator_assignment(*, session, execution, grant) -> Coordi
         issue = int(execution["issue_number"]["N"])
     except (KeyError, ValueError, TypeError):
         raise BootstrapRefusedError("coordinator launch is unavailable") from None
+    from src.orchestration.proposal import PlanningIssueReference
+
+    try:
+        observed_id = execution.get("provider_repository_id", {}).get("N")
+        repository_id = int(observed_id) if observed_id is not None else None
+        installation_id = int(execution["installation_id"]["N"])
+    except (KeyError, ValueError, TypeError):
+        return None
+
+    def matches_launch(origin_ref, tracker_refs):
+        references = [origin_ref]
+        references.extend(item.get("issue") for item in tracker_refs or [] if isinstance(item, dict))
+        for raw in references:
+            try:
+                reference = PlanningIssueReference.model_validate(raw)
+            except ValueError:
+                continue
+            if (
+                reference.issue_number == issue
+                and reference.repository.casefold() == repo.casefold()
+                and (repository_id is None or reference.repository_id == repository_id)
+                and reference.installation_id == installation_id
+            ):
+                return True
+        return False
+
     flows = list(
         (
             await session.execute(
@@ -130,46 +157,69 @@ async def resolve_coordinator_assignment(*, session, execution, grant) -> Coordi
         .scalars()
         .all()
     )
+    # A bare issue number is only a candidate lookup. Resolve repository identity
+    # before checking ambiguity/state, otherwise unrelated repositories' #1 flows
+    # prevent a new AI-DLC intent from bootstrapping. Unbound legacy flows cannot
+    # grant coordinator authority; the separate fan-out guard remains fail-closed.
+    flows = [flow for flow in flows if matches_launch(flow.origin_ref, flow.tracker_refs)]
     if not flows:
         return None  # Ordinary issue-scoped Operations keeps its existing grant.
-    if len(flows) != 1 or flows[0].state not in {NodeState.PENDING.value, NodeState.READY.value, NodeState.RUNNING.value}:
+    if len(flows) != 1:
         raise BootstrapRefusedError("coordinator flow is unavailable")
     flow = flows[0]
     decision = await _latest_approval_decision_id(session, org_id=grant.tenant_id, flow_id=flow.id)
     if not decision:
         return None  # No approval means no widening beyond the launch issue.
-    from src.orchestration.proposal import PlanningIssueReference
     from src.orchestration.repository import OrchestrationRepository
 
     plan = await OrchestrationRepository(session).get_accepted_plan(org_id=grant.tenant_id, flow_id=flow.id)
     if plan is None or flow.origin_ref != plan.plan_document.get("origin_ref") or flow.tracker_refs != plan.plan_document.get("tracker_refs"):
         return None
-    references = [plan.plan_document.get("origin_ref")]
-    references.extend(item.get("issue") for item in plan.plan_document.get("tracker_refs") or [])
-    try:
-        observed_id = execution.get("provider_repository_id", {}).get("N")
-        repository_id = int(observed_id) if observed_id is not None else None
-        installation_id = int(execution["installation_id"]["N"])
-    except (KeyError, ValueError, TypeError):
+    if not matches_launch(plan.plan_document.get("origin_ref"), plan.plan_document.get("tracker_refs")):
         return None
-    for raw in references:
+    # Native engine acceptance does not authorize an authoring run to become a
+    # coordinator. Bootstrap also runs during credential refresh: widening here
+    # would strand an in-flight AI-DLC handoff on a gate_decision grant with no
+    # assigned node. Keep its original issue-scoped identity unless the accepted
+    # policy explicitly permits coordination. Policy-less legacy flows retain
+    # their existing handoff; malformed policies never confer wider authority.
+    raw_policy = plan.plan_document.get("execution_policy")
+    if raw_policy is not None:
+        from src.orchestration.execution_policy import Action, ExecutionPolicy
+
         try:
-            reference = PlanningIssueReference.model_validate(raw)
+            policy = ExecutionPolicy.model_validate(raw_policy)
         except ValueError:
-            continue
-        if (
-            reference.issue_number == issue
-            and reference.repository.casefold() == repo.casefold()
-            and (repository_id is None or reference.repository_id == repository_id)
-            and reference.installation_id == installation_id
-        ):
-            break
-    else:
-        return None
+            return None
+        if not policy.permits(Action.COORDINATE) or policy.coordination is None:
+            return None
+    if flow.state not in {NodeState.PENDING.value, NodeState.READY.value, NodeState.RUNNING.value}:
+        raise BootstrapRefusedError("coordinator flow is unavailable")
     genesis = await resolve_engine_genesis(session, org_id=grant.tenant_id, decision_id=decision)
     if genesis.flow_id != flow.id:
         raise BootstrapRefusedError("coordinator approval does not name this flow")
-    return CoordinatorAssignment(genesis=genesis, repo=repo, intent_issue=issue)
+    # GitHub token visibility is not dispatch authority. Derive the latter only
+    # from repository-qualified nodes in this specifically approved plan.
+    from src.orchestration.accepted_node import contract_from_plan
+
+    repositories = {repo}
+    nodes = await session.scalars(select(OrchestrationNode).where(OrchestrationNode.org_id == grant.tenant_id, OrchestrationNode.flow_id == flow.id))
+    for node in nodes:
+        contract = contract_from_plan(flow, node, plan)
+        if contract is None or not contract.node.repository_identity or contract.node.repository_identity == repo:
+            continue
+        accepted = contract.node
+        if (
+            not accepted.provider_repository_id
+            or accepted.repository_connection is None
+            or accepted.repository_identity != node.repository_identity
+            or accepted.provider_repository_id != node.provider_repository_id
+            or accepted.repository_connection.model_dump(mode="json") != node.repository_connection
+            or accepted.issue_ref != node.issue_ref
+        ):
+            raise BootstrapRefusedError("coordinator repository binding differs from the accepted plan")
+        repositories.add(accepted.repository_identity)
+    return CoordinatorAssignment(genesis=genesis, repo=repo, intent_issue=issue, repository_scope=frozenset(repositories))
 
 
 def bind_coordinator(*, store: BootstrapStore, record, grant, assignment: CoordinatorAssignment, now=None) -> None:
@@ -191,6 +241,7 @@ def bind_coordinator(*, store: BootstrapStore, record, grant, assignment: Coordi
         grant,
         authority=AuthorityReference("gate_decision", assignment.genesis.decision_id, assignment.genesis.root_human_id, grant.tenant_id),
         flow_id=assignment.genesis.flow_id,
+        repo_scope=assignment.repository_scope or grant.repo_scope,
         target_relationships=grant.target_relationships | {TargetRelationship.FLOW_NODE},
         expires_at=expiry,
         revocation_epoch=grant.revocation_epoch + 1,

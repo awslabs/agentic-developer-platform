@@ -128,6 +128,88 @@ exported callbacks through normal Product routes and the credential broker with 
 external I/O. None of these checks establishes installation or native live
 acceptance.
 
+## Bounded dispatch before native Product acceptance
+
+An authorized operator can inspect and execute one already admitted setup or
+run while the installed Well-Architected queue mapping and repair schedule stay
+disabled. This supports initial Product-native acceptance without admitting
+unrelated queued work. The Product UI or ADP CLI must first create the original
+binding operation or run under its ordinary owner, configuration, source,
+connection, budget and delegation checks.
+
+Use the reviewed source's `dispatch-well-architected-work.py`. Store its request
+and receipts outside the checkout in an operator-only directory (mode `0700`);
+the input JSON must be mode `0600`. An inspection request selects the actual
+Product and the original operation or run:
+
+```json
+{
+  "l5_well_architected_work_dispatch": {
+    "protocol": "well-architected-work-dispatch/v1",
+    "action": "inspect",
+    "selection": {
+      "tenant_id": "tenant-example",
+      "product_id": "product-example",
+      "project_id": "project-example",
+      "parent_kind": "setup",
+      "parent_id": "original-operation-id"
+    }
+  }
+}
+```
+
+Use `parent_kind: "run"` with the original run ID for run work. The current AWS
+principal must already match the explicitly selected account and exact operator
+or deployment role; this command does not assume another role. Supply the same
+immutable release coordinates to both commands:
+
+```sh
+python3 modules/L5-services/scripts/dispatch-well-architected-work.py \
+  --environment "$ENVIRONMENT" --account "$ACCOUNT" --role-arn "$ROLE_ARN" \
+  --bucket "$RELEASE_BUCKET" --source-sha "$SOURCE_SHA" \
+  --gateway-wheel-sha256 "$WHEEL_SHA256" --manifest-version "$MANIFEST_VERSION" \
+  --request /private/wa-inspect.json --receipt /private/wa-inspection-01.json
+
+python3 modules/L5-services/scripts/dispatch-well-architected-work.py \
+  --environment "$ENVIRONMENT" --account "$ACCOUNT" --role-arn "$ROLE_ARN" \
+  --bucket "$RELEASE_BUCKET" --source-sha "$SOURCE_SHA" \
+  --gateway-wheel-sha256 "$WHEEL_SHA256" --manifest-version "$MANIFEST_VERSION" \
+  --inspection /private/wa-inspection-01.json --receipt /private/wa-dispatch-01.json
+```
+
+Inspection reads SQL without executing work. Only a `ready` inspection can select
+the next command's exact work ID, generation, fence and immutable parent digest.
+Dispatch executes at most one normal worker transition. It preserves `due_at`,
+current authorization, broker/source/budget checks, native attempt reconciliation
+and ordinary SQL fencing. Completed, blocked, leased, future or stale selections
+return an explicit `noop`. A worker returning false is `worker_incomplete`, with
+an unsuccessful command exit; neither a Lambda acknowledgement nor a zero exit
+code proves native completion. Normal execution may create its durable successor,
+which requires a new inspection and receipt after that work becomes due.
+
+Both commands check the matching manifest/archive, installed factory and database
+readiness, stable function revisions, and disabled consumers before and after
+invocation. Both functions must retain their canonical 25-second Terraform
+timeouts; the command allows 55 seconds for the Lambda response. This is the
+installed per-transition cap, not a guarantee that every upstream call completes
+within it. Increasing Lambda alone can outlive the ordinary SQL work lease and
+is not a timeout recovery procedure. They never receive/delete queue messages, resume consumers, install
+policies or create work directly. They invoke Lambda once with SDK retries
+disabled and retain a private request receipt before invocation. After a timeout,
+lost response or process interruption, preserve that receipt and inspect the
+original parent; do not invent a replacement run, replay Start, or alter SQL due
+times. The normal worker's retained attempt determines any reconciliation.
+
+`worker_completed` means the selected transition completed, including an
+intermediate or uncertain provider state. Record actual Product configuration,
+binding, run, result and independent native/source readbacks separately for
+Product-native acceptance. The dispatch receipt evaluates neither native
+acceptance nor full release qualification and does not enable consumers. A later
+canonical worker lifecycle resume remains a separate installed-service decision
+under the [modular deployment contract](../modular-deployment-design.md).
+The two-Product release evidence and broader acceptance procedure below remain
+distinct; an ADP Product run must not be relabeled `non_adp`.
+
 ## Release-driver entry points
 
 The service-specific driver is wired through the shared release selector

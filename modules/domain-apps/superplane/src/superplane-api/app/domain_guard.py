@@ -237,9 +237,16 @@ async def _authorize(
         if scope is Scope.WORKSPACE
         else "current domain membership required"
     )
-    candidate, safe_headers = await domain_auth.require_verified_candidate(
-        request, credentials
-    )
+    if request.headers.get("x-adp-run-credential") or request.headers.get(
+        "x-adp-workload-token"
+    ):
+        from app.services.issue_admission import candidate as issue_candidate
+
+        candidate, safe_headers = await issue_candidate(request, db)
+    else:
+        candidate, safe_headers = await domain_auth.require_verified_candidate(
+            request, credentials
+        )
     if candidate.account_type != "human":
         raise HTTPException(403, "human domain identity required")
     request.state.audit_principal = candidate.subject
@@ -301,6 +308,55 @@ async def _authorize(
 
     if scope is Scope.WORKSPACE:
         workspace_id = _resolve_workspace_id(request, template)
+        from app.models.workspace import Workspace
+
+        workspace = await db.get(Workspace, workspace_id)
+        if workspace is not None and str(workspace.org_id) == caller.principal.org_id:
+            from app.services.management_authorization import (
+                permissions as product_permissions,
+            )
+
+            grant = await product_permissions(request, db, workspace, caller)
+            if grant is not None:
+                required = (
+                    Permission.ADMINISTER
+                    if method == "DELETE" and template == "/workspaces/{workspace_id}"
+                    else permission
+                )
+                if not grant.allows(required):
+                    raise HTTPException(
+                        403,
+                        "Current Product permission does not allow this workspace operation",
+                    )
+                request.state.grant = grant
+
+                async def recheck_product():
+                    from app.database import async_session_factory
+
+                    async with async_session_factory() as current_db:
+                        current_workspace = await current_db.get(
+                            Workspace, workspace_id
+                        )
+                        if (
+                            current_workspace is None
+                            or str(current_workspace.org_id) != caller.principal.org_id
+                        ):
+                            return None
+                        if getattr(request.state, "issue_admission", None) is not None:
+                            from app.services.issue_admission import candidate
+
+                            await candidate(request, current_db)
+                        current_grant = await product_permissions(
+                            request, current_db, current_workspace, caller
+                        )
+                        return (
+                            {value.value for value in current_grant.permissions}
+                            if current_grant
+                            else None
+                        )
+
+                request.state.product_permission_reader = recheck_product
+                return _acting_for(caller, str(workspace_id), request)
         grant = await domain_auth.authorize_workspace_operation(
             db, caller, workspace_id, permission
         )
@@ -308,6 +364,30 @@ async def _authorize(
         return _acting_for(caller, str(workspace_id), request)
 
     if scope is Scope.ORGANIZATION:
+        product = project = None
+        if (
+            method == "GET"
+            and template == "/workspaces"
+            and request.query_params.get("view", "workspaces") == "workspaces"
+        ):
+            product, project = (
+                request.query_params.get("product_id"),
+                request.query_params.get("project_id"),
+            )
+        elif method == "POST" and template == "/workspaces/register-existing-cluster":
+            try:
+                body = await request.json()
+            except ValueError:
+                raise HTTPException(422, "Invalid registration body") from None
+            if isinstance(body, dict) and body.get("placement") == "management":
+                product, project = body.get("product_id"), body.get("project_id")
+        if product is not None:
+            from app.adapters.product_context import product_context
+
+            request.state.product_context = await product_context(
+                request.headers.get("authorization"), product, project
+            )
+            return _acting_for(caller, "", request)
         await domain_auth.authorize_organization_operation(db, caller, permission)
         # No workspace in the path, and none invented. An organization-scoped route
         # is exactly the zero-workspace case: `POST /workspaces` has no workspace
@@ -323,7 +403,9 @@ async def _authorize(
     )
 
 
-def _acting_for(caller: domain_auth.VerifiedCaller, workspace_id: str, request: Request):
+def _acting_for(
+    caller: domain_auth.VerifiedCaller, workspace_id: str, request: Request
+):
     """The acting principal for the harness ports, from verified claims only.
 
     Every field comes off ``caller.principal``, which ``DomainPrincipal`` documents
@@ -341,6 +423,9 @@ def _acting_for(caller: domain_auth.VerifiedCaller, workspace_id: str, request: 
         adp_org_id=caller.source_org_id,
         membership_id=caller.identity_evidence,
         identity_reader=getattr(request.app.state, "current_identity_reader", None),
+        product_permission_reader=getattr(
+            request.state, "product_permission_reader", None
+        ),
     )
 
 

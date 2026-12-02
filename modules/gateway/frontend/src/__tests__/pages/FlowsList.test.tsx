@@ -323,6 +323,22 @@ describe('loading, empty and error states', () => {
 // ---------------------------------------------------------------------------
 
 describe('a flow card', () => {
+  it.each<[FlowSummary['source_control_providers'], boolean, string]>([
+    [['github'], false, 'GitHub'],
+    [['gitlab'], false, 'GitLab'],
+    [['github', 'gitlab'], false, 'GitHub + GitLab'],
+    [['gitlab'], true, 'GitLab'],
+    [[], true, 'Not assigned'],
+    [undefined, false, 'Not recorded'],
+  ])('shows the execution source control for %j', async (providers, unassigned, label) => {
+    mockListFlows.mockResolvedValue(makeList({ flows: [makeFlow({ source_control_providers: providers, has_unassigned_repositories: unassigned })] }));
+    renderFlowsList();
+    const badge = await screen.findByTestId('flow-source-control');
+    expect(within(badge).getByText('Source control')).toBeInTheDocument();
+    expect(within(badge).getByText(label)).toBeInTheDocument();
+    expect(within(badge).queryByText('Some repositories unassigned') !== null).toBe(Boolean(providers?.length && unassigned));
+  });
+
   it('navigates to the flow graph when clicked', async () => {
     renderFlowsList();
     await waitFor(() => expect(screen.getByTestId('flows-list')).toBeInTheDocument());

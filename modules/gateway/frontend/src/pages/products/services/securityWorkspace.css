@@ -1,4 +1,32 @@
 /* Security uses the same ADP tokens in the Product workspace and standalone route. */
+.security-results-toolbar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.security-results-toolbar > label { flex: 1 1 360px; min-width: 0; }
+.security-result-run-status { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 12px 0 20px; }
+.security-findings-layout { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); align-items: start; gap: 24px; }
+.security-findings-sidebar { min-width: 0; position: sticky; top: 128px; }
+.security-findings-sidebar .security-finding-list { max-height: 60vh; overflow-y: auto; margin-top: 16px; }
+.security-selected-finding { min-width: 0; }
+.security-remediation [hidden] { display: none; }
+.security-remediation-link { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0; }
+.security-remediation-link a { color: var(--color-primary-600, #2563eb); font-weight: 600; text-decoration: underline; }
+.security-remediation-link span { font-size: 12px; color: var(--security-muted); }
+.security-remediation-stages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px 0; }
+.security-remediation-stages dt { color: var(--security-muted); font-size: 12px; }
+.security-remediation-stages dd { font-weight: 600; text-transform: capitalize; }
+.security-remediation-activity { border-top: 1px solid var(--security-line); padding-top: 20px; margin-top: 20px; }
+.security-remediation-activity > * + * { margin-top: 12px; }
+.security-activity-timeline { list-style: none; max-height: 400px; overflow-y: auto; padding: 4px 12px; }
+.security-activity-timeline li { position: relative; border-left: 2px solid var(--security-line); padding: 0 0 22px 20px; overflow-wrap: anywhere; }
+.security-activity-timeline li::before { content: ''; position: absolute; left: -5px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-primary-600, #2563eb); }
+.security-activity-timeline time { display: block; font-size: 11px; color: var(--security-muted); }
+.security-activity-timeline strong { display: block; text-transform: capitalize; }
+.security-activity-timeline p { font-size: 13px; margin-top: 4px; }
+.security-workspace .security-remediation-details > * + * { margin-top: 12px; }
+@media (max-width: 900px) {
+  .security-findings-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .security-findings-sidebar { position: static; }
+  .security-findings-sidebar .security-finding-list { max-height: 240px; }
+}
 .security-workspace {
   --security-surface: var(--color-white, #fff);
   --security-subtle: var(--color-gray-50, #f8fafc);
@@ -80,6 +108,16 @@
 .security-workspace .security-list-row small { margin-top: 3px; }
 .security-workspace .security-phases { display: flex; flex-wrap: wrap; gap: 12px; padding: 0; list-style: none; }
 .security-workspace .security-phases li { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.security-workspace .security-run-stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 0; list-style: none; }
+.security-workspace .security-run-stages li { display: flex; align-items: flex-start; gap: 10px; padding: 14px 12px; border: 1px solid var(--security-line); border-radius: 8px; background: var(--security-surface); min-width: 0; }
+.security-workspace .security-stage-number { display: grid; place-items: center; width: 24px; height: 24px; flex: 0 0 24px; border-radius: 50%; font-size: 12px; font-weight: 650; color: var(--security-muted); background: var(--security-subtle); }
+.security-workspace .security-run-stages strong { display: block; font-size: 12px; line-height: 1.5; }
+.security-workspace .security-run-stages li > div > span { display: block; margin-top: 4px; font-size: 12px; color: var(--security-muted); }
+.security-workspace .security-run-stages li[data-state=active] { border-color: #739ce0; background: #eff6ff; }
+.security-workspace .security-run-stages li[data-state=active] .security-stage-number { background: #2563eb; color: #fff; }
+.security-workspace .security-run-stages li[data-state=complete] .security-stage-number { background: #dcfce7; color: #166534; }
+.security-workspace .security-run-stages li[data-state=failed] { border-color: #fca5a5; }
+.security-workspace .security-run-stages li[data-state=failed] .security-stage-number { background: #fee2e2; color: #991b1b; }
 .security-workspace .security-finding-list { max-height: 420px; overflow-y: auto; padding: 3px; }
 .security-workspace .security-claim { font-size: 16px; line-height: 1.6; font-weight: 500; }
 .security-workspace .security-mitigations { padding: 16px 20px; border-left: 3px solid #3b82f6; background: var(--security-subtle); border-radius: 0 8px 8px 0; }
@@ -90,6 +128,7 @@
 .security-workspace .security-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .security-workspace .security-actions button { margin: 0; }
 @media (max-width: 700px) {
+  .security-workspace .security-run-stages { grid-template-columns: minmax(0, 1fr); }
   .security-workspace .l5-setup-overview, .security-workspace .security-form-grid { grid-template-columns: minmax(0, 1fr); }
   .security-workspace .security-panel, .security-workspace .l5-setup-overview > section, .security-workspace .l5-capability { padding: 16px; }
   .security-workspace .l5-disclosure > summary, .security-workspace .l5-disclosure > .l5-disclosure-content { padding: 16px; }
@@ -100,3 +139,32 @@
 
 .security-workspace .security-list[aria-label="Assessment history"] { max-height: 360px; overflow-y: auto; padding: 3px; }
 .security-workspace .security-finding-list strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Results share the Delivery Flow card surface; details use dividers inside it. */
+.security-results-surface { padding: 16px; min-width: 0; }
+.security-results-surface > * + *,
+.security-finding-detail > * + *,
+.security-remediation > * + * { margin-top: 16px; }
+.security-finding-detail { min-width: 0; overflow-wrap: anywhere; }
+.security-selected-finding { border-left: 1px solid var(--security-line); padding-left: 24px; }
+.security-remediation { border: 0; border-top: 1px solid var(--security-line); padding: 20px 0 0; background: transparent; min-width: 0; }
+.security-results-surface .l5-disclosure { border: 0; border-top: 1px solid var(--security-line); border-radius: 0; background: transparent; }
+.security-results-surface .l5-disclosure > summary { padding: 12px 0; }
+.security-results-surface .l5-disclosure > .l5-disclosure-content { padding: 12px 0; }
+.security-results-surface .l5-disclosure[open] > summary { border: 0; }
+.security-results-surface summary, .security-remediation summary { cursor: pointer; font-weight: 600; }
+.security-results-surface details > :not(summary), .security-remediation details > :not(summary) { margin-top: 12px; }
+.security-remediation-controls { padding-bottom: 12px; border-bottom: 1px solid var(--security-line); }
+.security-remediation-controls p { font-size: 13px; }
+.security-repair-settings > * + * { margin-top: 16px; }
+.security-workspace .security-fix-choice strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 500; }
+.security-workspace .security-fix-choice small { display: block; margin-top: 4px; }
+.security-workspace .security-finding-meta { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.security-workspace .security-finding-list { grid-template-columns: minmax(0, 1fr); }
+.security-workspace .security-finding-list .security-list-row > span { width: 100%; }
+.security-workspace .security-finding-meta small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; }
+.security-workspace .security-finding-meta .security-badge { flex-shrink: 0; }
+@media (max-width: 900px) {
+  .security-selected-finding { border: 0; border-top: 1px solid var(--security-line); padding: 20px 0 0; }
+  .security-workspace .security-findings-sidebar .security-finding-list { max-height: 240px; }
+}

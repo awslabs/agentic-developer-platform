@@ -61,11 +61,14 @@ class WorkspaceTools:
             "repository.commit": {"message"},
             "repository.state": set(),
         }
-        if set(payload) != fields[permission]:
+        optional = {"old_text"} if permission == "repository.write" else set()
+        if permission == "repository.read":
+            optional = {"offset", "limit", "expected_sha256"}
+        if not fields[permission] <= set(payload) or set(payload) - fields[permission] - optional:
             raise TaskRunClientError("Workspace tool arguments differ from admitted shape")
         try:
             if permission == "repository.read":
-                result = self.workspace.read_file(payload["path"])
+                result = self.workspace.read_file(**payload)
             elif permission == "repository.list":
                 result = self.workspace.list_files(**payload)
             elif permission == "repository.write":

@@ -1,8 +1,8 @@
 {
   "scenario": "test_restart",
   "scope": "offline-intent-and-artifact-only",
-  "intent_ledger_sha256": "db678b1c0d08881ba66b5ac090f2be68ed85949446a1fac4922769cbe7044b7d",
-  "artifact_finalizer_sha256": "c0f23fa564e6ee331e6456a4b4766ecfedc5b965a849c48bea59c6e834126ced",
+  "intent_ledger_sha256": "e81dde64824371accffa580225509c01f1da8eae041be11a6b1f30201e5778d9",
+  "artifact_finalizer_sha256": "1cab20d96405b1230863053d040df29dc0840c9dbeb8056a2afca77fd2a790a0",
   "checks": [
     "modules.insights.tests.devlake_poc.test_s02_intent.OptionalIntentTest.test_collection_retry_keeps_one_protected_intent_and_retains_dependencies",
     "modules.insights.tests.devlake_poc.test_s02_intent.OptionalIntentTest.test_conflict_and_terminal_request_refuse_registration",

@@ -16,6 +16,33 @@ func observationSources(items []BatchItem) []Source {
 	}
 }
 
+func TestMapPreparedObservationsPreservesFeedBinding(test *testing.T) {
+	for _, mode := range []string{"", "repository.story_history.v1", "pipeline.runs.v1"} {
+		test.Run(mode, func(test *testing.T) {
+			batchID, cellID, items := batchFixture()
+			sources := observationSources(items)
+			sources[0].FeedMode = mode
+			batch, err := PrepareSourceBatch(batchID, cellID, 1, items, sources)
+			if err != nil {
+				test.Fatal(err)
+			}
+			observations, err := MapPreparedObservations(batch, sources)
+			if err != nil || len(observations) != 2 {
+				test.Fatalf("could not map both sources: %v, %+v", err, observations)
+			}
+			for _, observation := range observations {
+				want := ObservationBinding{"github-binding", 3, 2}
+				if observation.SourceNativeKey.Tool == "jira" {
+					want = ObservationBinding{"jira-binding", 4, 5}
+				}
+				if observation.Binding != want {
+					test.Fatalf("binding differs from admitted source: got %+v, want %+v", observation.Binding, want)
+				}
+			}
+		})
+	}
+}
+
 func TestMapPreparedObservationsPinsNativeBytesAndVersions(t *testing.T) {
 	batchID, cellID, items := batchFixture()
 	sources := observationSources(items)
@@ -80,6 +107,35 @@ func TestMapPreparedObservationsRejectsWrongSourceAndModifiedBatch(t *testing.T)
 	batch.ItemPayloads[0][0] = 'X'
 	if _, err := MapPreparedObservations(batch, sources); !errors.Is(err, ErrBatch) {
 		t.Fatalf("tampered item mapped: %v", err)
+	}
+}
+
+func TestMapPreparedObservationsDoesNotInferAmbiguousCrossToolJoin(t *testing.T) {
+	batchID, cellID, items := batchFixture()
+	sources := observationSources(items)
+	items[0].Links = nil
+	batch, err := PrepareSourceBatch(batchID, cellID, 1, items, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observations, err := MapPreparedObservations(batch, sources)
+	if err != nil || len(observations) != 2 || observations[0].SourceRef.RecordID != observations[1].SourceRef.RecordID ||
+		observations[0].SourceNativeKey.Tool == observations[1].SourceNativeKey.Tool ||
+		observations[0].SourceRef == observations[1].SourceRef ||
+		len(observations[0].ResolvedRelationships) != 0 || len(observations[1].ResolvedRelationships) != 0 ||
+		observations[0].ObservationStatus != "observation_only" || observations[1].ObservationStatus != "observation_only" {
+		t.Fatalf("ambiguous local ID invented a relationship: %+v, %v", observations, err)
+	}
+	missing := items[1].Key
+	missing.NativeID = "unobserved"
+	items[0].Links = []EvidenceLink{{From: items[0].Key, To: missing,
+		Relation: "source-reference", NativeEvidenceID: "guessed-local-id"}}
+	batch, err = PrepareSourceBatch(batchID, cellID, 1, items, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MapPreparedObservations(batch, sources); !errors.Is(err, ErrBatch) {
+		t.Fatalf("unobserved cross-tool target joined by guessed local ID: %v", err)
 	}
 }
 

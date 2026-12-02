@@ -97,6 +97,10 @@
   ],
   [
     "POST",
+    "/workspaces/register-existing-cluster"
+  ],
+  [
+    "POST",
     "/workspaces/{workspace_id}/retirement/preview"
   ],
   [
@@ -357,6 +361,10 @@
   ],
   [
     "GET",
+    "/workspaces/{workspace_id}/deployments/{dep_id}/result"
+  ],
+  [
+    "GET",
     "/workspaces/{workspace_id}/batch-jobs/{job_id}/result"
   ],
   [
@@ -498,5 +506,45 @@
   [
     "POST",
     "/workspaces/{workspace_id}/settled-bootstrap-recovery/resume"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/cancel-unstarted-preparation"
+  ],
+  [
+    "GET",
+    "/workspaces/{workspace_id}/deployments/{dep_id}/execution"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/deployments/{dep_id}/execution"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/capacity-requests/preview"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/capacity-requests"
+  ],
+  [
+    "GET",
+    "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/allocations"
+  ],
+  [
+    "GET",
+    "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload-receipt"
   ]
 ]

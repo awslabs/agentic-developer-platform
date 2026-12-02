@@ -429,6 +429,93 @@ def repaired_access_entry_tags_policy(snapshot, previous, schema, version):
     return repaired
 
 
+def repaired_bootstrap_reads_policy(
+    snapshot, previous, schema, versions, *, include_state_history=False
+):
+    """Exact missing bootstrap reads; no renewal, trust or mutation repair."""
+    require(isinstance(snapshot, dict) and set(snapshot) == {"trust", "managed"})
+    require(schema.digest(snapshot) == previous["policy_sha256"])
+    require(set(snapshot["managed"]) == set(previous["managed_policy_arns"]))
+    require(
+        isinstance(versions, dict)
+        and set(versions) == {"lifecycle", "state-validation"}
+    )
+    require(type(include_state_history) is bool)
+    repaired = copy.deepcopy(snapshot)
+    prefix = previous["role_arn"].replace(":role/", ":policy/")
+    if include_state_history:
+        # Compose the existing exact bucket/prefix repair as data only. No
+        # intermediate enrollment or policy version is published or assumed.
+        history = repaired_state_history_read_policy(
+            snapshot, previous, schema, versions["state-validation"]
+        )
+        arn = prefix + "-state-validation"
+        repaired["managed"][arn]["document"] = history["managed"][arn]["document"]
+    for name, version in versions.items():
+        shard = repaired["managed"][prefix + "-" + name]
+        require(isinstance(version, str) and re.fullmatch(r"v[1-9][0-9]*", version))
+        require(re.fullmatch(r"v[1-9][0-9]*", shard["version"]))
+        require(int(version[1:]) > int(shard["version"][1:]))
+        shard["version"] = version
+    cluster = previous["role_arn"].rsplit("/", 1)[1].replace("-spp-", "-spw-", 1)
+    eks_prefix = f"arn:aws:eks:{previous['region']}:{previous['account_id']}"
+    condition = {
+        "StringEquals": {"aws:PrincipalTag/adp:agent_id": "superplane-operation"}
+    }
+    statements = repaired["managed"][prefix + "-lifecycle"]["document"]["Statement"]
+    clusters = [s for s in statements if "eks:DescribeCluster" in s.get("Action", [])]
+    require(len(clusters) == 1)
+    target = clusters[0]
+    require(set(target) == {"Effect", "Action", "Resource", "Condition"})
+    require(
+        target["Effect"] == "Allow"
+        and target["Resource"] == f"{eks_prefix}:cluster/{cluster}"
+    )
+    require(target["Condition"] == condition)
+    require(
+        isinstance(target["Action"], list)
+        and "eks:ListIdentityProviderConfigs" not in target["Action"]
+    )
+    target["Action"].append("eks:ListIdentityProviderConfigs")
+    inventory = {
+        "Effect": "Allow",
+        "Action": ["eks:DescribeAccessEntry"],
+        "Resource": f"{eks_prefix}:access-entry/{cluster}/*",
+        "Condition": condition,
+    }
+    matches = [s for s in statements if s == inventory]
+    require(len(matches) == 1)
+    matches[0]["Action"].append("eks:ListAssociatedAccessPolicies")
+    reads = [
+        {
+            "Effect": "Allow",
+            "Action": ["iam:SimulatePrincipalPolicy"],
+            "Resource": f"arn:aws:iam::{previous['account_id']}:role/{cluster}-node-role",
+        },
+        {
+            "Effect": "Allow",
+            "Action": ["iam:GetRole"],
+            "Resource": f"arn:aws:iam::{previous['account_id']}:role/aws-service-role/eks.amazonaws.com/AWSServiceRoleForAmazonEKS",
+        },
+    ]
+    validation = repaired["managed"][prefix + "-state-validation"]["document"][
+        "Statement"
+    ]
+    require(reads[0] not in validation and reads[1] not in statements)
+    validation.append(reads[0])
+    statements.append(reads[1])
+    # Match the app Terraform ceiling using the complete final documents. Short
+    # synthetic role/bucket names must not conceal a real managed-policy overflow.
+    require(
+        all(
+            len(json.dumps(shard["document"], sort_keys=True, separators=(",", ":")))
+            <= 6144
+            for shard in repaired["managed"].values()
+        )
+    )
+    return repaired
+
+
 def enroll(
     document,
     session,
@@ -446,6 +533,8 @@ def enroll(
     repair_access_inventory_version=None,
     repair_access_entry_tags_version=None,
     repair_state_history_read_version=None,
+    repair_bootstrap_reads_versions=None,
+    repair_bootstrap_state_history=False,
 ):
     require(
         isinstance(document, dict)
@@ -559,6 +648,32 @@ def enroll(
             and repair_access_entry_tags_version is None
         )
     )
+    require(
+        repair_bootstrap_reads_versions is None
+        or (
+            previous_document is not None
+            and previous_tag_policy is not None
+            and not renew
+            and not revoke
+            and not repair_beneficiary_tag
+            and all(
+                v is None
+                for v in (
+                    repair_network_reads_version,
+                    repair_nodegroup_role_read_version,
+                    repair_inventory_read_version,
+                    repair_access_inventory_version,
+                    repair_access_entry_tags_version,
+                    repair_state_history_read_version,
+                )
+            )
+        )
+    )
+    require(type(repair_bootstrap_state_history) is bool)
+    require(
+        not repair_bootstrap_state_history
+        or repair_bootstrap_reads_versions is not None
+    )
     previous = None
     binding_only_rotation = False
     if previous_document is not None:
@@ -596,7 +711,15 @@ def enroll(
                 else repaired_session_tag_policy
             )
             repaired = (
-                repaired_state_history_read_policy(
+                repaired_bootstrap_reads_policy(
+                    previous_tag_policy,
+                    previous,
+                    schema,
+                    repair_bootstrap_reads_versions,
+                    include_state_history=repair_bootstrap_state_history,
+                )
+                if repair_bootstrap_reads_versions is not None
+                else repaired_state_history_read_policy(
                     previous_tag_policy,
                     previous,
                     schema,
@@ -645,9 +768,11 @@ def enroll(
         )
         # Owner binding reconciliation can retain an expired identity baseline.
         # The exact expiry is unchanged above; normal consumption still refuses
-        # expired authority. Renewal and permission repair remain separate modes.
+        # expired authority. The exact bootstrap-read fingerprint repair also
+        # retains this historical baseline; it cannot extend execution authority.
         require(
             binding_only_rotation
+            or repair_bootstrap_reads_versions is not None
             or datetime.fromisoformat(value["expires_at"]) > datetime.now(timezone.utc)
         )
     elif not revoke:
@@ -790,7 +915,11 @@ def enroll(
     )["Parameter"]["Value"]
     require(registry == document["registry_table"])
     for kind, suffix, scopes in (
-        ("producer", "api-producer", ["domain:operation-producer"]),
+        (
+            "producer",
+            "api-producer",
+            ["domain:operation-producer", "credential:assume-role"],
+        ),
         (
             "worker",
             "domain-worker",
@@ -833,6 +962,7 @@ def enroll(
         # rotation and lost replies cannot restore or overwrite another record.
         require(
             binding_only_rotation
+            or repair_bootstrap_reads_versions is not None
             or datetime.fromisoformat(value["expires_at"]) > datetime.now(timezone.utc)
         )
         ddb.put_item(
@@ -933,6 +1063,18 @@ def main():
         help="Add only version listing on the existing workspace state prefix",
     )
     mode.add_argument(
+        "--repair-bootstrap-reads-from",
+        metavar="PREVIOUS_DOCUMENT",
+        help="Reconcile only node simulation and EKS inventory reads, retaining even an expired deadline",
+    )
+    parser.add_argument("--repaired-lifecycle-policy-version")
+    parser.add_argument("--repaired-state-validation-policy-version")
+    parser.add_argument(
+        "--include-state-history-read",
+        action="store_true",
+        help="Also compose the existing exact state-bucket/prefix version-list read in this bootstrap repair",
+    )
+    mode.add_argument(
         "--renew-from",
         metavar="PREVIOUS_DOCUMENT",
         help="Renew the exact active owner authority for at most 24 hours, preserving identity and permissions",
@@ -954,6 +1096,7 @@ def main():
                 or args.repair_access_inventory_from
                 or args.repair_access_entry_tags_from
                 or args.repair_state_history_read_from
+                or args.repair_bootstrap_reads_from
             )
             == bool(args.previous_policy_document)
         )
@@ -968,6 +1111,11 @@ def main():
             )
             == bool(args.repaired_policy_version)
         )
+        require(
+            bool(args.repair_bootstrap_reads_from)
+            == bool(args.repaired_lifecycle_policy_version)
+            == bool(args.repaired_state_validation_policy_version)
+        )
         prior_path = (
             args.rotate_binding_from
             or args.repair_session_tag_trust_from
@@ -978,6 +1126,7 @@ def main():
             or args.repair_access_inventory_from
             or args.repair_access_entry_tags_from
             or args.repair_state_history_read_from
+            or args.repair_bootstrap_reads_from
             or args.renew_from
         )
         result = enroll(
@@ -1004,6 +1153,13 @@ def main():
             else None,
             repair_state_history_read_version=args.repaired_policy_version
             if args.repair_state_history_read_from
+            else None,
+            repair_bootstrap_state_history=args.include_state_history_read,
+            repair_bootstrap_reads_versions={
+                "lifecycle": args.repaired_lifecycle_policy_version,
+                "state-validation": args.repaired_state_validation_policy_version,
+            }
+            if args.repair_bootstrap_reads_from
             else None,
             previous_document=private_document(prior_path) if prior_path else None,
             previous_tag_policy=private_document(args.previous_policy_document)

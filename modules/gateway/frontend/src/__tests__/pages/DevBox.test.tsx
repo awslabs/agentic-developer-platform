@@ -460,6 +460,42 @@ describe('secondary controls', () => {
   });
 });
 
+describe('automatic-stop timing', () => {
+  const now = Date.parse('2026-11-28T10:00:00Z');
+  const lease = '2026-11-28T10:30:00Z';
+  const idleDeadline = '2026-12-01T10:00:00Z';
+
+  beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(now); });
+
+  it.each([undefined, 'fixed'])('preserves the lease countdown for %s mode', async leaseMode => {
+    api.items = [{ ...running, lease_mode: leaseMode, lease_expires_at: lease, inactivity_shutdown_at: idleDeadline }];
+    renderPage();
+    const lifecycle = await screen.findByRole('region', { name: 'Dev Box lifecycle' });
+    expect(await within(lifecycle).findByText('Lease')).toBeInTheDocument();
+    const timing = within(lifecycle).getByText(/Lease ends in 30 min/);
+    expect(timing.querySelector('time')).toHaveAttribute('dateTime', lease);
+    expect(within(lifecycle).queryByText('Automatic stop')).not.toBeInTheDocument();
+  });
+
+  it.each([lease, '2026-11-28T09:59:00Z'])('shows inactivity shutdown instead of the renewable window ending %s', async leaseExpiry => {
+    api.items = [{ ...running, lease_mode: 'inactivity', lease_expires_at: leaseExpiry, inactivity_shutdown_at: idleDeadline }];
+    renderPage();
+    const lifecycle = await screen.findByRole('region', { name: 'Dev Box lifecycle' });
+    expect(await within(lifecycle).findByText('Automatic stop')).toBeInTheDocument();
+    const timing = within(lifecycle).getByText(/In 72 h 0 min without activity/);
+    expect(timing.querySelector('time')).toHaveAttribute('dateTime', idleDeadline);
+    expect(within(lifecycle).queryByText(/Lease/)).not.toBeInTheDocument();
+  });
+
+  it.each([undefined, null, 'invalid'])('does not substitute the paid window when inactivity timing is %s', async deadline => {
+    api.items = [{ ...running, lease_mode: 'inactivity', lease_expires_at: lease, inactivity_shutdown_at: deadline }];
+    renderPage();
+    await screen.findByRole('button', { name: 'Open my Dev Box' });
+    const lifecycle = screen.getByRole('region', { name: 'Dev Box lifecycle' });
+    expect(within(lifecycle).queryByText(/Lease|Automatic stop/)).not.toBeInTheDocument();
+  });
+});
+
 describe('context backups on the Dev Box page', () => {
   it('shows five verified backups below lifecycle controls and badges the selected restore point', async () => {
     api.items = [stopped];

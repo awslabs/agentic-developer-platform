@@ -71,24 +71,42 @@ OWNED_CASE = "evidence"
 
 
 @contextmanager
-def owned_source_run(request, *, builder=build_source_ports, report="sources"):
+def owned_source_run(request, *, builder=build_source_ports, report="sources", case=OWNED_CASE):
     """Open the run-owned deployed Product fixture and wire its published ports."""
     from tests.e2e.new_ui.product_release import check_served_assets, private_capture_directory
     from tests.e2e.new_ui.test_product_resume import checked_fixture
-    from tests.e2e.product_onboarding.product_v02_record import CaseEvidence
+    from tests.e2e.product_onboarding.product_v02_record import CaseEvidence, private_json
+    from tests.e2e.product_onboarding.product_v06_connection import SourceConnection
 
     provider = request.getfixturevalue("product_onboarding_live_provider")
+    connection = SourceConnection(provider)
+    connection.metadata(verified=True)
+    connection.identity()
     page = request.getfixturevalue("product_onboarding_live_page")
     record = CaseEvidence()
     record.cli_events = []
     directory = Path(private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"]))
-    with provider.fixture(OWNED_CASE, record) as fixture:
+    with provider.fixture(case, record) as fixture:
         fixture["evidence_record"] = record
+        fixture["environment_connection_ref"] = {"kind": "credential", "id": connection.config["connection_id"]}
+        fixture["source_identity"] = connection.identity
+        if case == "source_status":
+            connection.prepare()
+            fixture["withdraw_source_authorization"] = connection.restrict
+            fixture["restore_source_authorization"] = connection.restore
         checked_fixture(fixture, os.environ["PRODUCT_EXPECTED_REVISION"])
         check_served_assets(provider.request, provider.base_url, fixture["frontend_release"],
                             fixture["source_revision"])
-        ports = builder(provider, fixture, directory, page=page)
-        yield fixture, ports, directory / (fixture["run_id"] + "-v06-" + report + "-report.json")
+        ports = builder(provider, fixture, directory, page=page, environ=connection.environment(os.environ))
+        try:
+            yield fixture, ports, directory / (fixture["run_id"] + "-v06-" + report + "-report.json")
+        finally:
+            try:
+                connection.restore()
+            finally:
+                journal = connection.journal()
+                if journal is not None:
+                    private_json(directory / (fixture["run_id"] + "-v06-connection.json"), journal)
 
 
 @pytest.mark.live_only
@@ -99,7 +117,7 @@ def live_sources_reuse(request, tmp_path):
     for variable in ("PRODUCT_EXPECTED_REVISION", "E2E_SCREENSHOT_DIR"):
         if not os.environ.get(variable):
             raise ValueError("The deployed source producer needs " + variable + " from the pinned workflow")
-    with owned_source_run(request) as (fixture, ports, report_path):
+    with owned_source_run(request, case="source_reuse") as (fixture, ports, report_path):
         written = run_source_reuse(ports, run_id=fixture["run_id"], tmp_path=tmp_path, report_path=report_path)
         observed = json.loads(Path(written).read_text())
     assert observed["run_id"] == fixture["run_id"] and observed["cleanup"]["remaining_owned_binding_ids"] == []
@@ -114,7 +132,7 @@ def live_source_status(request, tmp_path):
     for variable in ("PRODUCT_EXPECTED_REVISION", "E2E_SCREENSHOT_DIR"):
         if not os.environ.get(variable):
             raise ValueError("The deployed status producer needs " + variable + " from the pinned workflow")
-    with owned_source_run(request, builder=build_status_ports, report="status") as (fixture, ports, report_path):
+    with owned_source_run(request, builder=build_status_ports, report="status", case="source_status") as (fixture, ports, report_path):
         written = run_source_status(ports, run_id=fixture["run_id"], tmp_path=tmp_path, report_path=report_path)
         observed = json.loads(Path(written).read_text())
     assert set(observed["attempts"]) == set(STATUS_PHASES)
@@ -131,7 +149,7 @@ def live_source_recovery(request, tmp_path):
         if not os.environ.get(variable):
             raise ValueError("The deployed recovery producer needs " + variable + " from the pinned workflow")
     with owned_source_run(request, builder=build_recovery_ports,
-                          report="recovery") as (fixture, ports, report_path):
+                          report="recovery", case="source_recovery") as (fixture, ports, report_path):
         written = run_source_recovery(ports, run_id=fixture["run_id"], tmp_path=tmp_path, report_path=report_path)
         observed = json.loads(Path(written).read_text())
     assert set(observed["attempts"]) == set(RECOVERY_PHASES)

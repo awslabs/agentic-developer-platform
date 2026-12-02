@@ -112,6 +112,7 @@ export const ENDPOINTS = {
   getWorkspaceAccess: { method: 'GET', path: '/workspaces/{workspace_id}/access/v1/me', served: true },
   grantWorkspaceAccess: { method: 'POST', path: '/workspaces/{workspace_id}/access/v1/grants', served: true },
   createWorkspace: { method: 'POST', path: '/workspaces', served: true },
+  registerExistingCluster: { method: 'POST', path: '/workspaces/register-existing-cluster', served: true },
   batchResult: { method: 'GET', path: '/workspaces/{workspace_id}/batch-jobs/{job_id}/result', served: true },
   batchAccounting: { method: 'GET', path: '/workspaces/{workspace_id}/batch-jobs/{job_id}/accounting', served: true },
   servingAccounting: { method: 'GET', path: '/workspaces/{workspace_id}/deployments/{dep_id}/accounting', served: true },
@@ -308,13 +309,38 @@ export function resolvePath(
  * at all. `last_heartbeat` is the observation *time*, kept so the UI can say how
  * stale a reading is instead of presenting it as current.
  */
+export type ProvisioningState = 'pending' | 'running' | 'waiting' | 'completed' | 'failed' | 'paused' | 'unknown';
+
+export interface ProvisioningSubstep {
+  id: string;
+  label: string;
+  state: ProvisioningState;
+  detail?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  elapsed_seconds?: number | null;
+  completed_items?: number | null;
+  total_items?: number | null;
+}
+
+export interface ProvisioningStep {
+  id: string;
+  label: string;
+  state: ProvisioningState;
+  substeps?: ProvisioningSubstep[];
+}
+
 export interface ProvisioningProgress {
-  steps: { id: string; label: string; state: 'pending' | 'running' | 'waiting' | 'completed' | 'failed' | 'paused' | 'unknown' }[];
+  steps: ProvisioningStep[];
   completed: number;
   total: number;
   current_step: string | null;
   message: string;
   observed_at: string;
+  current_substep?: string | null;
+  last_progress_at?: string | null;
+  execution_expires_at?: string | null;
+  bootstrap_attempt?: 'current' | 'previous' | 'unrecorded';
 }
 
 export interface WorkspaceSummary {

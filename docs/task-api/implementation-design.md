@@ -4,6 +4,11 @@
 **Source reviewed:** `c4635f45a26598082b20bdb0c492067b8b14c827`.
 **Architecture:** [D01–D18](README.md#2-decisions-of-record).
 
+**Optional board extension:** [Task boards and incremental evidence](task-boards.md)
+defines immutable work-plan inputs, durable item progress and the separately
+qualified v4 logical model-input transport. Unboarded Tasks retain the bounds
+and lifecycle described in this baseline contract.
+
 The project owner has directed that design be completed here before the engine
 starts development. This document supplies the accepted answers to O1–O8. The owner approved the
 design and requested the plan refresh on 2026-09-24. That approves this design

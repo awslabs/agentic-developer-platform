@@ -19,6 +19,8 @@ VALIDATORS = {
 
 def validate(document, kind):
     """Reject malformed evidence without repeating potentially private input values."""
+    if "date-time" not in VALIDATORS[kind].format_checker.checkers:
+        raise ValueError(f"{kind} does not match campaign schema")
     try:
         VALIDATORS[kind].validate(document)
     except ValidationError:

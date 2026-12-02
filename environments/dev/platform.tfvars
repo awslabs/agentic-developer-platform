@@ -1,6 +1,10 @@
 environment = "dev"
 aws_region  = "us-east-1"
 
+# Pinned private artifacts consumed by the source deployment's worker Dockerfile.
+# Other deployments rebuild these artifacts locally and retain the empty default.
+agent_runtime_build_base_repositories = ["adp-arc-runner", "adp-dev-agent-context-deepwiki"]
+
 vpc_cidr           = "10.0.0.0/16"
 az_count           = 2
 single_nat_gateway = true

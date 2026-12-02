@@ -12,8 +12,8 @@ qualification = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qualification)
 
 
-@pytest.fixture
-def release_pair():
+@pytest.fixture(params=[False, True], ids=["profile-only", "onboarding-enabled"])
+def release_pair(request):
     baseline = {
         "component": "gateway-backend",
         "workflow_path": ".github/workflows/gateway-deploy.yml",
@@ -28,7 +28,7 @@ def release_pair():
         "migration_head": "schema-head",
         "cli_manifest_sha256": "d" * 64,
         "product_profile_enabled": True,
-        "product_onboarding_enabled": False,
+        "product_onboarding_enabled": request.param,
     }
     candidate = {
         **baseline,
@@ -95,7 +95,7 @@ def recovery(release_pair):
             **state["current"],
             **(fixture or {}),
             "product_profile_enabled": state["admissions"],
-            "product_onboarding_enabled": False,
+            "product_onboarding_enabled": state["admissions"] and state["current"].get("product_onboarding_enabled", False),
             "supported_routes_ok": True,
             "non_product_available": True,
         }
@@ -168,6 +168,23 @@ def test_changed_idempotency_receipt_fails_and_candidate_is_restored(recovery):
     assert "candidate_verified" in [attempt["stage"] for attempt in failure.value.report["attempts"]]
 
 
+def test_recovery_refuses_wrong_restored_admission_settings(recovery):
+    state, params = recovery
+    original = params["observe"]
+
+    def wrong_settings(owned):
+        observed = original(owned)
+        if state["admissions"]:
+            observed["product_onboarding_enabled"] = not params["candidate"]["product_onboarding_enabled"]
+        return observed
+
+    params["observe"] = wrong_settings
+    with pytest.raises(qualification.QualificationError) as failure:
+        qualification.qualify(**params)
+    assert failure.value.report["status"] == "incomplete"
+    assert "cleanup" not in state["calls"]
+
+
 @pytest.mark.parametrize(
     "failure",
     (
@@ -176,6 +193,7 @@ def test_changed_idempotency_receipt_fails_and_candidate_is_restored(recovery):
         "candidate_image",
         "engine",
         "runtime",
+        "runtime_flags",
         "target",
         "flags",
     ),
@@ -192,10 +210,12 @@ def test_incompatible_or_unpinned_artifact_never_creates_fixture(recovery, failu
         params["is_ancestor"] = lambda *_: False
     elif failure == "runtime":
         params["runtime"]["source_revision"] = "0" * 40
+    elif failure == "runtime_flags":
+        params["runtime"]["product_onboarding_enabled"] = not params["candidate"]["product_onboarding_enabled"]
     elif failure == "target":
         params["baseline"]["resource_id"] = "other-cluster/adp-gateway"
     elif failure == "flags":
-        params["baseline"]["product_onboarding_enabled"] = True
+        params["baseline"]["product_onboarding_enabled"] = not params["candidate"]["product_onboarding_enabled"]
     with pytest.raises(ValueError):
         qualification.qualify(**params)
     assert state["calls"] == []

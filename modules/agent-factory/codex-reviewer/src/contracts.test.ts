@@ -179,3 +179,20 @@ test("evidence gaps remain visible without changing approval", () => {
   assert.equal(verdict.verdict, "approve");
   assert.deepEqual(verdict.validationGaps, ["Run the changed input validation test"]);
 });
+
+
+test("GitLab scheduled review retains the story IID and bound MR under orchestration", () => {
+  const parsed = parseEnvelope(JSON.stringify({
+    version: "1.0", channel: "orchestration", persona: "agent-codex-reviewer", message_id: "review-run",
+    arrived_at: "2026-01-01T00:00:00Z", tenant_id: "tenant", payload: { provider: "gitlab" },
+    source_ref: { provider: "gitlab", repo: "acme/product/service", issue: 7, pr: 9 },
+    intent: { trigger: "engine_review_cycle" },
+    review_cycle_input: { action: "review", repo: "acme/product/service", pr_number: 9, head_sha: "a".repeat(40),
+      findings: [], operation_key: "operation-a", accepted_scope: "accepted-story", remaining_attempts: 3, remaining_spend_usd: 20 },
+  }));
+  assert.equal(parsed.kind, "codex_engine_review");
+  if (parsed.kind !== "codex_engine_review") throw new Error("engine review expected");
+  assert.equal(parsed.issue_number, 7);
+  assert.equal(parsed.cycle.pr_number, 9);
+  assert.equal(parsed.repository, "acme/product/service");
+});

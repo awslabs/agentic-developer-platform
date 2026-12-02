@@ -37,11 +37,12 @@ export function validNativeResponse(response: any, persona: string): boolean {
 }
 
 export async function runNativeProbe(persona: string, gateway: ProbeGateway = new SigV4ProbeGateway(),
-  collect: Capture = capture, invoke: Invoke = invokeTaskResponses) {
+  collect: Capture = capture, invoke: Invoke = invokeTaskResponses, expectedModel = process.env.ADP_NATIVE_PROBE_MODEL) {
   const profiles = { ...manifest.personas, ...reports.personas } as Record<string, Record<string, string>>;
   if (!Object.hasOwn(profiles, persona)) throw new Error('Unknown native probe persona');
-  const claim = await gateway.claim('scheduled', undefined, persona);
+  const claim = await gateway.claim('scheduled', undefined, persona, undefined, expectedModel);
   if (!claim.claimed) return claim;
+  if (expectedModel && claim.model_id !== expectedModel) throw new Error('Native claim is outside the requested one-model scope');
   const digest = profiles[persona][claim.model_id];
   if (!Number.isFinite(Number(claim.max_budget_usd)) || Number(claim.max_budget_usd) <= 0 || !digest || claim.compatibility_class !== 'codex-sdk' || claim.harness_contract_revision !== manifest.sdk ||
       claim.expected_request_shape_sha256 !== digest || !Number.isInteger(claim.timeout_seconds) ||
@@ -56,10 +57,19 @@ export async function runNativeProbe(persona: string, gateway: ProbeGateway = ne
   const start = await gateway.start(claim.slot_id, claim.lease_token, digest);
   const completion: ProbeCompletion = { outcome: 'error', request_shape_sha256: digest,
     provider_request_id: null, error_code: 'no_request_emitted.start_mismatch' };
+  const complete = async () => {
+    const saved = await gateway.complete(claim.slot_id, claim.lease_token, completion);
+    if (saved.slot_id !== claim.slot_id || saved.status !== 'completed') throw new Error('Native completion was not confirmed');
+    return { ...saved,
+    persona, model_id: claim.model_id, outcome: completion.outcome,
+    request_shape_sha256: digest, provider_request_id: completion.provider_request_id,
+    reserved_budget_usd: claim.max_budget_usd,
+    };
+  };
   const expiry = Date.parse(start.credentials_expires_at);
   if (start.slot_id !== claim.slot_id || start.model_id !== claim.model_id || !/^\d{12}$/.test(start.account_id) ||
       !start.access_key_id || !start.secret_access_key || !start.session_token || !Number.isFinite(expiry) || expiry <= Date.now()) {
-    return gateway.complete(claim.slot_id, claim.lease_token, completion);
+    return complete();
   }
   completion.error_code = 'provider_attempt_unconfirmed';
   try {
@@ -71,5 +81,5 @@ export async function runNativeProbe(persona: string, gateway: ProbeGateway = ne
       completion.outcome = 'proven'; completion.error_code = null;
     }
   } catch { /* Uncertainty never permits a retry or an invented provider receipt. */ }
-  return gateway.complete(claim.slot_id, claim.lease_token, completion);
+  return complete();
 }

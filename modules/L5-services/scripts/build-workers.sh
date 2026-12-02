@@ -17,7 +17,11 @@ trap 'rm -rf "$staging"' EXIT
 uv pip install --target "$staging/site" --python-version 3.12 --python-platform x86_64-manylinux_2_28 --only-binary :all: --require-hashes -r "$module_dir/requirements-security.lock"
 uv pip install --target "$staging/site" --no-deps "$wheel"
 for required in \
+    l5_services/_provider_metadata/kubernetes.py \
+    l5_services/_provider_metadata/eks.py \
+    l5_services/_provider_metadata/_source.json \
     l5_services/workers/devops_events.py \
+    l5_services/workers/devops_alarms.py \
     l5_services/workers/devops_readback.py \
     l5_services/adapters/devops/aws_access.py \
     boto3/__init__.py botocore/__init__.py \

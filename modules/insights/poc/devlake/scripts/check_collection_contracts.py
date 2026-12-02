@@ -1,5 +1,6 @@
 """Verify pinned model DDL, worker connection code and real isolated PostgreSQL."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +10,25 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[5]
 POC = ROOT / 'modules/insights/poc/devlake'
+JIRA_CASES = {
+    './cmd/adp-collector-worker/internal/sourceapi': {
+        'TestSelectedJiraIssueScopePreservesSourceDatesAndRejectsForeignProjects',
+    },
+    './cmd/adp-collector-worker/internal/worker': {
+        'TestCollectReadsOnlyCurrentSelectedNativePages',
+        'TestSelectedJiraIssueWindowsResumeAtPageCap',
+        'TestJiraSnapshotUsesSelectedPublisherOnly',
+    },
+}
+
+
+def require_jira_cases(output, expected):
+    actions = [json.loads(line) for line in output.splitlines()]
+    passed = {entry.get('Test') for entry in actions if entry.get('Action') == 'pass'}
+    skipped = {entry.get('Test') for entry in actions if entry.get('Action') == 'skip'}
+    if not expected <= passed or any(name in skipped or any(test.startswith(name + '/') for test in skipped)
+                                       for name in expected):
+        raise ValueError('required Jira Go scenarios missing, skipped or failed')
 
 
 def main():
@@ -36,6 +56,13 @@ def main():
         if actual.strip() != sql[sql.index('-- BEGIN PINNED'):sql.index('-- END PINNED') + len('-- END PINNED DEVLAKE MODELS')].strip():
             raise ValueError('migration columns differ from the pinned upstream models')
         subprocess.run(['go', 'test', '-mod=readonly', './cmd/adp-collector-worker/internal/...', '-count=1'], cwd=backend, env=environment, check=True)
+        for package, expected in JIRA_CASES.items():
+            output = subprocess.check_output(['go', 'test', '-mod=readonly', '-count=1', '-json', package],
+                                             cwd=backend, env=environment, text=True)
+            require_jira_cases(output, expected)
+        subprocess.run(['go', 'test', '-mod=readonly', './cmd/adp-collector-worker', '-count=1',
+                        '-run=^Test(EntryPointDisabledBeforeDependencies|SealedWorkerConfigEntryPoint)$'],
+                       cwd=backend, env=environment, check=True)
         binary = root / 'collection.test'
         subprocess.run(['go', 'test', '-mod=readonly', '-c', '-o', str(binary), './cmd/adp-collector-worker/internal/collection'], cwd=backend, env=environment, check=True)
         environment['DEVLAKE_S03_COLLECTION_TEST_BINARY'] = str(binary)

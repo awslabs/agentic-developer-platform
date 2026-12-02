@@ -191,7 +191,7 @@ async def registrar_snapshot(
             and 1 <= len(history) <= harness("settled_bootstrap_repeat").MAX_PREDECESSORS
             and operation["state"] == "unknown"
         )
-        require(json.loads(previous["proof"])["evidence_kind"] in {COMPONENTS_KIND, repeated_components.KIND})
+        require(json.loads(previous["proof"])["evidence_kind"] in {ACQUISITION_KIND, COMPONENTS_KIND, repeated_components.KIND})
     if components:
         require(complete and not retained_namespace and not acquisition and previous is None and operation["state"] == "unknown")
     baseline, predecessor = [], None
@@ -204,9 +204,13 @@ async def registrar_snapshot(
         if reader_components:
             anchor = (
                 baseline[0]
-                if proof["evidence_kind"] == COMPONENTS_KIND
+                if proof["evidence_kind"] in {ACQUISITION_KIND, COMPONENTS_KIND}
                 else harness("settled_bootstrap_repeat").component_anchor(proof["settled_bootstrap"])
             )
+            if proof["evidence_kind"] == repeated_components.KIND and "retained_progress" not in anchor:
+                roster = [j for j in baseline if j["generation"] == proof["revoked_bootstrap"]["current_generation"]]
+                require(len(roster) == 1 and "inherited_components" not in roster[0])
+                anchor = roster[0]
         predecessor = {"reauthorization_id": previous["reauthorization_id"], "source_fence": previous["source_fence"], "proof_sha256": digest(proof)}
     async with domain_connect(binding) as connection:
         async with connection.transaction(readonly=True):
@@ -248,7 +252,9 @@ async def registrar_snapshot(
                 require(all(row[k] == operation[k] for k in ("operation_id", "org_id", "workspace_id")))
                 if row["generation"] in old:
                     identity = (
-                        components_identity(row)
+                        retained_identity(row)
+                        if reader_components and "components" not in json.loads(row["progress_json"])
+                        else repeated_components.anchor_identity(row)
                         if reader_components and row["generation"] == anchor["generation"]
                         else repeated_components.transition(row, anchor, complete=True)
                         if reader_components

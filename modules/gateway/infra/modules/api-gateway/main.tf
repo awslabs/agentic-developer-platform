@@ -114,16 +114,18 @@ resource "aws_security_group" "vpc_link" {
   })
 }
 
-# Allow ALB to accept inbound traffic from the VPC Link SG
+# Retain separately owned ingress rules. Auto Mode removes custom rules on its
+# frontend SG during reconciliation; the exact redundant case is verified in
+# alb-ingress-ownership.tf. This does not narrow the controller's own ingress.
 resource "aws_security_group_rule" "alb_from_vpc_link" {
-  count = length(var.alb_security_group_ids)
+  for_each = local.alb_owned_ingress_groups
 
   description              = "Allow inbound from API Gateway VPC Link v2 (Issue #42)"
   type                     = "ingress"
   from_port                = 80
   to_port                  = 80
   protocol                 = "tcp"
-  security_group_id        = var.alb_security_group_ids[count.index]
+  security_group_id        = each.value
   source_security_group_id = aws_security_group.vpc_link.id
 }
 
@@ -131,14 +133,14 @@ resource "aws_security_group_rule" "alb_from_vpc_link" {
 # Both directions are required — the spike confirmed that opening only one side
 # leaves the connection silently dropped rather than refused.
 resource "aws_security_group_rule" "internal_plane_alb_from_vpc_link" {
-  count = length(local.internal_plane_only_sg_ids)
+  for_each = local.internal_plane_owned_ingress_groups
 
   description              = "Allow inbound from API Gateway VPC Link v2 to internal plane (Issue #4010)"
   type                     = "ingress"
   from_port                = 80
   to_port                  = 80
   protocol                 = "tcp"
-  security_group_id        = local.internal_plane_only_sg_ids[count.index]
+  security_group_id        = each.value
   source_security_group_id = aws_security_group.vpc_link.id
 }
 
@@ -201,6 +203,49 @@ locals {
     "integration.request.header.X-Adp-Client-Provenance" = "'${var.edge_provenance_secret}'"
     "integration.request.header.X-Caller-Identity"       = "context.identity.userArn"
     "integration.request.header.X-Adp-Edge-Provenance"   = "'${var.edge_provenance_secret}'"
+  }
+}
+
+# Controller execution returns bounded JSON, including credential bootstrap.
+# Keep it buffered instead of using the model-response streaming integration.
+# Explicit parent resources shadow greedy routes; retain their streaming
+# fallbacks so neighboring /internal/v1 endpoints keep the same behavior.
+locals {
+  controller_execution_routes = {
+    for route, buffered in {
+      "/internal/v1"                               = false
+      "/internal/v1/{proxy+}"                      = false
+      "/internal/v1/controller-execution"          = true
+      "/internal/v1/controller-execution/{proxy+}" = true
+      } : route => {
+      x-amazon-apigateway-any-method = {
+        security                   = [{ sigv4 = [] }]
+        "x-amazon-apigateway-auth" = { type = "AWS_IAM" }
+        parameters = endswith(route, "{proxy+}") ? [{
+          name     = "proxy"
+          in       = "path"
+          required = true
+          type     = "string"
+        }] : []
+        x-amazon-apigateway-integration = {
+          type                 = "http_proxy"
+          httpMethod           = "ANY"
+          uri                  = "http://${local.internal_plane_alb_dns}${replace(route, "{proxy+}", "{proxy}")}"
+          timeoutInMillis      = buffered ? min(var.integration_timeout_ms, 29000) : var.integration_timeout_ms
+          responseTransferMode = buffered ? "BUFFERED" : "STREAM"
+          passthroughBehavior  = "when_no_match"
+          connectionType       = "VPC_LINK"
+          connectionId         = aws_apigatewayv2_vpc_link.main.id
+          integrationTarget    = local.internal_plane_alb_arn
+          requestParameters = merge(
+            local.verified_caller_identity,
+            endswith(route, "{proxy+}") ? {
+              "integration.request.path.proxy" = "method.request.path.proxy"
+            } : {},
+          )
+        }
+      }
+    }
   }
 }
 
@@ -426,7 +471,28 @@ resource "aws_api_gateway_rest_api" "main" {
           }
         }
       }
+      "/service/v1/insights/export" = {
+        x-amazon-apigateway-any-method = {
+          security                   = [{ sigv4 = [] }]
+          "x-amazon-apigateway-auth" = { type = "AWS_IAM" }
+          x-amazon-apigateway-integration = {
+            type       = "http_proxy"
+            httpMethod = "ANY"
+            uri        = "http://${local.internal_plane_alb_dns}/service/v1/insights/export"
+            # Export returns bounded JSON pages (snapshot creation is capped at
+            # 25s); buffered integrations cannot use the streaming timeout.
+            timeoutInMillis      = min(var.integration_timeout_ms, 29000)
+            responseTransferMode = "BUFFERED"
+            passthroughBehavior  = "when_no_match"
+            connectionType       = "VPC_LINK"
+            connectionId         = aws_apigatewayv2_vpc_link.main.id
+            integrationTarget    = local.internal_plane_alb_arn
+            requestParameters    = local.verified_caller_identity
+          }
+        }
+      }
       },
+      local.controller_execution_routes,
       # Issue #1011: GitHub Auth Broker route — Lambda proxy integration
       # Only included when broker_lambda_invoke_arn is provided.
       var.broker_lambda_invoke_arn != "" ? {
@@ -505,6 +571,24 @@ resource "aws_api_gateway_rest_api" "main" {
             }
           }
         }
+      } : {},
+      # Keep this route in the canonical body so later gateway deployments
+      # preserve the dedicated validation service instead of erasing it.
+      var.enable_codex_validation_route && var.codex_validation_lambda_invoke_arn != "" ? {
+        "/tools/validation" = {
+          post = {
+            security                   = [{ sigv4 = [] }]
+            "x-amazon-apigateway-auth" = { type = "AWS_IAM" }
+            x-amazon-apigateway-integration = {
+              type                = "aws_proxy"
+              httpMethod          = "POST"
+              uri                 = var.codex_validation_lambda_invoke_arn
+              passthroughBehavior = "when_no_match"
+              timeoutInMillis     = 29000
+              requestParameters   = local.verified_caller_identity
+            }
+          }
+        }
       } : {}
     )
     }) : jsonencode({
@@ -570,6 +654,10 @@ resource "aws_api_gateway_rest_api" "main" {
   # applying to new routes is worse than no check, because the deploy still goes
   # green. Iterating the method map keeps it applying to any route shape.
   lifecycle {
+    precondition {
+      condition     = !var.enable_codex_validation_route || var.codex_validation_lambda_invoke_arn != ""
+      error_message = "Publishing POST /tools/validation requires the dedicated validation Lambda invoke ARN."
+    }
     precondition {
       condition = !var.enable_task_api_route || (
         var.task_api_lambda_invoke_arn != "" &&

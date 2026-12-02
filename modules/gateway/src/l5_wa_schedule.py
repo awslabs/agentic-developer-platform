@@ -24,11 +24,13 @@ from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.l5_delegation import issue_l5_work_delegation
 from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_schedule_scope import schedule_product_scope, schedule_worker_id
+from src.auth.product_aws_authority import credential_owner_access
 from src.l5_backend_well_architected import WellArchitectedService, qualify_source_role
+from src.l5_readiness import profile_input_gaps
 from src.l5_service_identity import worker_id
 from src.l5_wa_provider_selection import verify_provider_references
 from src.products.l5_admission_capture import GatewayAdmissionSourceClient
-from src.products.models import ProductProjectBinding
+from src.products.models import Product, ProductProjectBinding, Project
 from src.products.source_routes import service_visible_bindings, source_ref_authorized
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
@@ -91,8 +93,9 @@ async def current_selection(backend, receipt):
         or reference.get("project_id") != receipt.project_id
         or reference.get("record_type") != "agent_profile"
         or reference.get("source_connection_id") != credential.id
-        or (credential.id, credential.org_id, credential.user_id, credential.service, credential.credential_type, credential.aws_verified_version_id)
-        != (connection.get("source_connection_id"), receipt.tenant_id, configuration.owner_id, "aws", "aws_role", connection.get("record_revision"))
+        or not await credential_owner_access(db, credential, configuration.owner_id, receipt.project_id)
+        or (credential.id, credential.org_id, credential.service, credential.credential_type, credential.aws_verified_version_id)
+        != (connection.get("source_connection_id"), receipt.tenant_id, "aws", "aws_role", connection.get("record_revision"))
     ):
         raise denied
     verified_connection_evidence(credential)
@@ -138,6 +141,17 @@ async def current_selection(backend, receipt):
     )
     if relationship is None or str(relationship.relationship_revision) != configuration.relationship_revision:
         raise denied
+    # Read only after the retained owner grant authorizes this Product scope.
+    # Rechecking current_selection after native reads also fences concurrent edits.
+    product = await db.get(Product, (receipt.tenant_id, receipt.product_id), populate_existing=True)
+    project = await db.get(Project, (receipt.tenant_id, receipt.project_id), populate_existing=True)
+    if product is None or project is None or product.archived_at is not None or project.archived_at is not None:
+        raise denied
+    gaps = await profile_input_gaps(
+        db, configuration, version, "well_architected", {"revision": product.revision, "configuration": project.configuration}
+    )
+    if gaps:
+        raise HTTPException(409, detail={"code": gaps[0], "gaps": gaps})
     visible = await service_visible_bindings(db, parent)
     if any(not any(source_ref_authorized(parent, item, source) for item in visible) for source in settings["source_refs"]):
         raise denied

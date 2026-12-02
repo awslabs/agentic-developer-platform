@@ -36,7 +36,7 @@ resource "kubernetes_ingress_v1" "adapter_private" {
     rule {
       http {
         dynamic "path" {
-          for_each = concat(local.adapter_private_paths, var.observation_runtime == null ? [] : [local.observation_route])
+          for_each = concat(local.adapter_private_paths, var.observation_runtime == null ? [] : [local.observation_route], length(local.reconciliation) == 0 ? [] : [local.reconciliation_route])
           content {
             path      = path.value
             path_type = "Exact"

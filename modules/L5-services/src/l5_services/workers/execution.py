@@ -6,7 +6,7 @@ import io
 import logging
 import zipfile
 from hashlib import sha256
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from l5_services.work_store import claim_work, finish_work
 from l5_services.workers.diagnostics import log_record_failure
@@ -48,25 +48,27 @@ class ExecutionService:
     """One provider action per claimed message, with SQL-owned follow-up work."""
 
     def __init__(self, sessions, source_client, adapter, publish, authorize,
-                 *, archive_store=None, clock=None, binding_authorize=None, knowledge_execute=None, verify_event_target=None,
+                 *, archive_store=None, clock=None, binding_authorize=None, knowledge_execute=None, transform_qualification_execute=None, verify_event_target=None,
                  context_client=None, verify_source_revocation=None, finops_adapter=None,
                  devops_context_client=None, devops_insights_client=None,
                  finops_context_client=None, finops_insights_client=None, budget_guard=None,
                  transform_adapter=None, transform_context_client=None, transform_insights_client=None,
                  well_architected_adapter=None, well_architected_verifier=None,
                  well_architected_context_client=None, well_architected_insights_client=None,
-                 security_threat_adapter=None, well_architected_preflight=None, service_id=None, admit_event=None):
+                 security_threat_adapter=None, security_continuum_adapter=None, well_architected_preflight=None, service_id=None, admit_event=None):
         self.service_id = service_id
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
         self.security_threat_adapter = security_threat_adapter
+        self.security_continuum_adapter = security_continuum_adapter
         self.publish = publish
         self.authorize = authorize
         self.archive_store = archive_store
         self.clock = clock or (lambda: datetime.now(UTC))
         self.binding_authorize = binding_authorize
         self.knowledge_execute = knowledge_execute
+        self.transform_qualification_execute = transform_qualification_execute
         self.verify_event_target = verify_event_target
         self.admit_event = admit_event
         self.context_client = context_client
@@ -89,6 +91,10 @@ class ExecutionService:
         self.well_architected_insights_client = well_architected_insights_client
 
     def _adapter_for(self, run):
+        if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+            if self.security_continuum_adapter is None:
+                raise AuthorityRevoked("installed Continuum adapter unavailable")
+            return self.security_continuum_adapter
         if run.service_id == "security" and run.input.get("capability") == "threat_model":
             if self.security_threat_adapter is None:
                 raise AuthorityRevoked("installed threat model adapter unavailable")
@@ -215,6 +221,7 @@ class ExecutionService:
         from sqlalchemy import select
 
         from l5_services.models.setup import SetupWork
+        from l5_services.models.work import Work
         from l5_services.dispatcher import service_work_condition
         from l5_services.workers.bindings import execute_setup_work
 
@@ -227,7 +234,16 @@ class ExecutionService:
                 if self.binding_authorize is None:
                     raise RuntimeError("setup work requires a scoped provider authority")
                 return await execute_setup_work(self.sessions, envelope, self.binding_authorize,
-                                                now=self.clock(), clock=self.clock, knowledge_execute=self.knowledge_execute)
+                                                now=self.clock(), clock=self.clock, knowledge_execute=self.knowledge_execute,
+                                                transform_qualification_execute=self.transform_qualification_execute)
+            async with self.sessions() as session:
+                review_work = await session.scalar(select(Work.work_id).where(
+                    Work.work_id == envelope["work_id"], Work.kind == "operational_review",
+                    service_work_condition(Work, self.service_id)))
+            if review_work is not None:
+                from l5_services.workers.operational_reviews import execute_operational_review
+
+                return await execute_operational_review(self, envelope)
         now = self.clock()
 
         active_claim = None
@@ -439,14 +455,14 @@ class ExecutionService:
                                             telemetry_refs=options["telemetry_refs"])
                     else:
                         try:
-                            if run.input.get("capability") == "code_review":
+                            if run.input.get("capability") in {"code_review", "vulnerability_remediation"}:
                                 from l5_services.source_archive import verify_review_selection
 
                                 verify_review_selection(run)
                             manifest, source_bytes = await materialize_inputs(run, claim, self.source_client,
                                                                              archive_store=self.archive_store, now=now)
                         except SourceIntegrityError:
-                            if run.input.get("capability") != "code_review":
+                            if run.input.get("capability") not in {"code_review", "vulnerability_remediation"}:
                                 raise
                             return {"state": "blocked", "provider_state": "not_started", "poll_error": {
                                 "code": "repository_snapshot_integrity_failed",
@@ -540,7 +556,7 @@ class ExecutionService:
                         else:
                             outcome = await adapter.reconcile_submit(run, attempt, provider_session)
                     except SourceIntegrityError:
-                        if run.input.get("capability") != "code_review" or not created:
+                        if run.input.get("capability") not in {"code_review", "vulnerability_remediation"} or not created:
                             raise
                         return {"state": "blocked", "provider_state": "not_started",
                                 "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
@@ -587,6 +603,10 @@ class ExecutionService:
                         if (native is None or native.get("tenant_id") != run.tenant_id
                                 or native.get("project_id") != run.project_id):
                             raise ValueError("reconciled job does not match pinned scope")
+                        if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+                            transition = self._continuum_transition(run, native, outcome.observation)
+                            return {**transition, "native_job_ref": native, "attempt_id": attempt.attempt_id,
+                                    "attempt_status": "accepted"}
                         return {"state": run.state if finops_late else "running", "provider_state": "running",
                                 "native_job_ref": native, "attempt_id": attempt.attempt_id,
                                 "attempt_status": "accepted", "next_kind": "poll",
@@ -616,11 +636,15 @@ class ExecutionService:
                     retry_seconds = (run.admission["monitoring_policy"]["poll_interval_seconds"]
                                      if run.service_id == "transform" else 600)
                     due_at = now + timedelta(seconds=retry_seconds)
+                    continuum_error = ((outcome.observation or {}) if outcome is not None
+                                       and run.service_id == "security"
+                                       and run.input.get("capability") == "vulnerability_remediation" else {})
                     return {"state": run.state if finops_late else "outcome_unknown",
                             "provider_state": "unknown",
                             "attempt_id": attempt.attempt_id, "attempt_status": "outcome_unknown",
                             "next_kind": "reconcile" if not finops_late or due_at < recovery_until else None,
-                            "due_at": due_at}
+                            "due_at": due_at,
+                            **({"poll_error": continuum_error} if continuum_error.get("code") else {})}
                 if claim.native_job_ref is None:
                     raise ValueError("missing persisted native job identity")
                 if claim.kind == "poll" or finops_native_reconcile:
@@ -630,6 +654,16 @@ class ExecutionService:
                             tzinfo=run.deadline_at.tzinfo or UTC))
 
                     def retry_poll(code, observation=None):
+                        if (run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
+                                and isinstance(observation, dict) and observation.get("code")):
+                            code = observation["code"]
+                        if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+                            current = self.clock()
+                            deadline = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC)
+                            return {"state": run.state if current < deadline else "expired", "provider_state": "unknown",
+                                    "poll_error": {"code": code}, "observation": observation,
+                                    "next_kind": "poll" if current < deadline else None,
+                                    "due_at": min(current + timedelta(seconds=run.admission["monitoring_policy"]["poll_interval_seconds"]), deadline)}
                         return {"state": run.state, "provider_state": "unknown",
                                 "poll_error": {"code": code}, "observation": observation,
                                 "next_kind": "poll" if not finops_late or due_at > now else None,
@@ -680,6 +714,9 @@ class ExecutionService:
                         raise ValueError("provider status does not match pinned job")
                     if outcome.observation.get("outcome") != outcome.classification:
                         raise ValueError("provider status classification does not match observation")
+                    if (run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
+                            and "result_eligibility" in outcome.observation):
+                        return self._continuum_transition(run, claim.native_job_ref, outcome.observation)
                     if finops_late:
                         if outcome.classification == "completed":
                             return {"state": run.state, "provider_state": "completed",
@@ -757,6 +794,22 @@ class ExecutionService:
                         return {"state": run.state if finops_late else "collecting" if billing_ready else "partial",
                                 "provider_state": "completed", "provider_readback_ref": answer,
                                 **({"next_kind": "billing", "due_at": now} if billing_ready else {})}
+                    if (run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
+                            and outcome.observation is not None and "result_eligibility" in outcome.observation):
+                        return self._continuum_transition(run, claim.native_job_ref, outcome.observation,
+                                                          collecting=True, result=outcome.result)
+                    if (run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
+                            and outcome.classification in {"running", "unknown"}):
+                        if outcome.observation is not None and outcome.observation.get("native_job_ref") != claim.native_job_ref:
+                            raise ValueError("result does not match pinned job")
+                        now = self.clock()
+                        deadline = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC)
+                        return {"state": "collecting" if now < deadline else "expired", "provider_state": outcome.classification,
+                                "next_kind": "poll" if now < deadline else None,
+                                "due_at": min(now + timedelta(seconds=run.admission["monitoring_policy"]["poll_interval_seconds"]), deadline),
+                                "observation": outcome.observation,
+                                **({"poll_error": {"code": (outcome.observation or {}).get("code", "continuum_result_unverified")}}
+                                   if outcome.classification == "unknown" else {})}
                     if outcome.classification != "completed" or outcome.result is None:
                         raise ValueError("incomplete result collection")
                     if (outcome.result.get("native_job_ref") not in (None, claim.native_job_ref)
@@ -775,13 +828,19 @@ class ExecutionService:
                             QUALIFICATION_CODE, QUALIFICATION_MESSAGE,
                         )
 
+                        if run.input["devops_input"].get("code_review") is not None:
+                            return {"state": "partial", "provider_state": "completed", "result": outcome.result,
+                                    "poll_error": {"code": outcome.result["coverage_reason"],
+                                                   "message": "Native report retained; consumed source and executed tests require qualification."}}
                         return {"state": "partial", "provider_state": "completed", "result": outcome.result,
                                 "poll_error": {"code": QUALIFICATION_CODE, "message": QUALIFICATION_MESSAGE}}
                     verification = (run.service_id == "devops"
                                     and run.input.get("capability") == "release_verification")
                     native_failed = verification and run.provider_state == "failed"
                     failed_scenarios = verification and (native_failed or outcome.result.get("provider_outcome") == "failed")
-                    return {"state": "failed" if failed_scenarios else "succeeded",
+                    continuum_partial = (run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
+                                         and outcome.result.get("coverage") != "complete")
+                    return {"state": "failed" if failed_scenarios else "partial" if continuum_partial else "succeeded",
                             "provider_state": "failed" if native_failed else "completed", "observation": outcome.observation,
                             "result": outcome.result}
                 raise ValueError("unsupported work kind")
@@ -794,8 +853,13 @@ class ExecutionService:
             from l5_services.models.run import Run
             from l5_services.work_store import renew_work_lease
 
-            if (self.service_id == "security" and claim.run_input.get("capability") == "code_review"
-                    and claim.kind in {"execute", "submit"}):
+            if (self.service_id == "security" and claim.run_input.get("capability") in {"code_review", "vulnerability_remediation"}
+                    and (claim.kind in {"execute", "submit", "collect"}
+                         or claim.kind == "poll" and claim.run_input.get("capability") == "vulnerability_remediation")):
+                # Continuum polls revalidate the archive and read complete
+                # finding/issue inventories; like collection, they can exceed
+                # the default lease. Retain one fence and keep the operation
+                # bound below the 900-second Lambda.
                 active_claim = claim
                 if not await renew_work_lease(self.sessions, claim, now=self.clock(), lease_seconds=960):
                     raise AuthorityRevoked("Security repository work lease changed")
@@ -901,6 +965,29 @@ class ExecutionService:
             return await finish_work(self.sessions, active_claim, state=state,
                                      provider_state=provider, poll_error=error_detail, now=now) is not None
 
+    def _continuum_transition(self, run, native, observation, *, collecting=False, result=None, until=None):
+        from l5_services.continuum_eligibility import observation_transition
+
+        now = self.clock()  # Provider reads may have consumed time; never use the claim-start clock.
+        until = until or run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC)
+        due = min(now + timedelta(seconds=max(15, run.admission["monitoring_policy"]["poll_interval_seconds"])), until)
+        transition = observation_transition(run, native, observation, now=now, due_at=due,
+                                            collecting=collecting, result=result if now < until else None)
+        if now >= until:
+            transition.pop("next_kind", None)
+            transition.pop("due_at", None)
+            transition["state"] = "expired"
+        elif run.state == "cancel_requested":
+            transition.pop("result", None)
+            if transition["provider_state"] in {"completed", "failed"}:
+                transition.pop("next_kind", None)
+                transition.pop("due_at", None)
+                transition["state"] = "failed" if transition["state"] == "failed" else "cancelled"
+            else:
+                transition["state"] = "cancel_requested"
+                transition["next_kind"] = "poll"
+        return transition
+
     async def _recover_native_job(self, run, claim, now):
         from datetime import timedelta
 
@@ -940,6 +1027,15 @@ class ExecutionService:
         if (observation is not None and (not isinstance(observation, dict) or observation.get("native_job_ref") != claim.native_job_ref
                 or observation.get("outcome") != outcome.classification)):
             raise ValueError("Native recovery observation differs from the pinned job")
+        if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+            now = self.clock()
+            due = min(now + timedelta(seconds=max(15, run.admission["monitoring_policy"]["poll_interval_seconds"])), until)
+            if observation is None or "result_eligibility" not in observation:
+                return {"state": "expired", "provider_state": "unknown", "observation": observation,
+                        "poll_error": {"code": "continuum_native_readback_unverified"},
+                        "next_kind": "poll" if due < until else None, "due_at": due}
+            return self._continuum_transition(run, claim.native_job_ref, observation,
+                                              collecting=claim.kind == "collect", result=outcome.result, until=until)
         if claim.kind == "collect":
             if (outcome.classification != "completed" or not isinstance(outcome.result, dict)
                     or outcome.result.get("native_job_ref") != claim.native_job_ref):
@@ -1108,16 +1204,13 @@ class ExecutionService:
         from l5_services.work_store import (checkpoint_generation_detail, checkpoint_generation_page, current_work_fence,
                                              generation_collection, prepare_submit_attempt, record_poll_attempt,
                                              renew_work_lease)
+        from l5_services.well_architected_recovery import recovery_deadline
 
         policy = run.admission["monitoring_policy"]
-        deadline = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC)
-        recovery_until = deadline + timedelta(seconds=policy["poll_grace_seconds"])
+        recovery_until = recovery_deadline(run, claim.kind, now)
         manual_read = (claim.kind == "reconcile"
                        and (run.monitoring or {}).get("state") == "recovery_blocked")
-        terminal_readback = (claim.kind == "collect" and run.provider_state == "completed"
-                             and ((run.monitoring or {}).get("latest_observation") or {}).get("native_job_ref")
-                             == claim.native_job_ref)
-        if now >= recovery_until and not (manual_read or terminal_readback):
+        if recovery_until is None:
             return {"state": run.state, "provider_state": run.provider_state,
                     "poll_error": {"code": "recovery_window_exhausted"}}
         if manual_read and run.provider_state == "completed":
@@ -1255,6 +1348,54 @@ class ExecutionService:
 
     async def _stop_remote(self, run, claim, now, reason):
         from datetime import timedelta
+
+        if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+            from sqlalchemy import select
+            from l5_services.models.attempt import WorkerAttempt
+            from l5_services.work_store import current_work_fence, prepare_submit_attempt
+
+            deadline = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC)
+            existing = None
+            if claim.native_job_ref is None:
+                async with self.sessions() as session:
+                    existing = await session.scalar(select(WorkerAttempt).where(
+                        WorkerAttempt.tenant_id == claim.tenant_id, WorkerAttempt.run_id == claim.run_id,
+                        WorkerAttempt.operation == "submit"))
+            # There is no provider cancellation API. Deadline expiry does not
+            # authorize extra reads or establish that paid AWS work stopped.
+            if self.clock() >= deadline or reason == "expired":
+                return {"state": "expired", "provider_state": "unknown" if existing is not None
+                        and existing.status != "definitive_failure" else run.provider_state,
+                        "poll_error": {"code": "continuum_native_cancellation_unsupported"}}
+            if claim.native_job_ref is None:
+                if existing is None:
+                    return {"state": reason, "provider_state": "not_started"}
+                attempt, _ = await prepare_submit_attempt(self.sessions, claim, now=self.clock())
+                if not attempt.can_reconcile:
+                    return {"state": "outcome_unknown", "provider_state": "unknown"}
+                authority = await self._authorize(run, claim, "reconcile")
+                if not await current_work_fence(self.sessions, claim, now=self.clock()):
+                    raise AuthorityRevoked("Continuum reconciliation lease changed")
+                outcome = await self._adapter_for(run).reconcile_submit(run, attempt, authority)
+                if outcome.classification == "definitive_failure":
+                    return {"state": reason, "provider_state": "not_started",
+                            "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
+                if outcome.classification != "accepted" or outcome.native_job_ref is None:
+                    return {"state": "outcome_unknown", "provider_state": "unknown"}
+                transition = self._continuum_transition(run, outcome.native_job_ref, outcome.observation)
+                return {**transition, "native_job_ref": outcome.native_job_ref,
+                        "attempt_id": attempt.attempt_id, "attempt_status": "accepted"}
+            authority = await self._authorize(run, claim, "observe")
+            if not await current_work_fence(self.sessions, claim, now=self.clock()):
+                raise AuthorityRevoked("Continuum observation lease changed")
+            outcome = await self._adapter_for(run).observe(run, claim.native_job_ref, claim, authority)
+            if outcome.observation is not None and "result_eligibility" in outcome.observation:
+                return self._continuum_transition(run, claim.native_job_ref, outcome.observation)
+            now = self.clock()
+            return {"state": "cancel_requested" if now < deadline else "expired", "provider_state": "unknown",
+                    "observation": outcome.observation, "poll_error": {"code": "continuum_native_cancellation_unsupported"},
+                    "next_kind": "poll" if now < deadline else None,
+                    "due_at": min(now + timedelta(seconds=run.admission["monitoring_policy"]["poll_interval_seconds"]), deadline)}
 
         if run.service_id == "well_architected":
             deadline = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC)
@@ -1419,4 +1560,12 @@ def lambda_handler(event, context, *, service=None):
         if selected.service_id != "transform" or not callable(probe):
             raise ValueError("Transform connectivity probe is unavailable in the selected worker")
         return {"service_id": selected.service_id, "connectivity": probe()}
+    from l5_services.workers.transform_candidate_dispatch import REQUEST_KEY as CANDIDATE_KEY, dispatch_candidate
+
+    if isinstance(event, dict) and CANDIDATE_KEY in event:
+        return asyncio.run(dispatch_candidate(event, selected, context))
+    from l5_services.workers.well_architected_dispatch import REQUEST_KEY as WA_DISPATCH_KEY, dispatch_selected_work
+
+    if isinstance(event, dict) and WA_DISPATCH_KEY in event:
+        return asyncio.run(dispatch_selected_work(event, selected, context))
     return asyncio.run(process_batch(event, selected, request_id=getattr(context, "aws_request_id", None)))

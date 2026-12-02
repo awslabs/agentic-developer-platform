@@ -76,6 +76,11 @@ WORKFLOW = ROOT / ".github/workflows/superplane-domain-ci.yml"
         ("modules/domain-apps/superplane/ui/index.ts", {"ui"}),
         ("modules/gateway/frontend/package-lock.json", {"ui"}),
         (".github/workflows/superplane-ui-browser-ci.yml", {"ui"}),
+        (".github/workflows/superplane-api-build.yml", {"domain", "api"}),
+        (".github/workflows/superplane-controller-build.yml", {"domain", "controller"}),
+        (".github/workflows/superplane-monitor-build.yml", {"domain", "monitor"}),
+        (".github/workflows/superplane-executor-build.yml", {"domain", "worker"}),
+        (".github/workflows/superplane-paid-worker-build.yml", {"domain", "worker"}),
         (
             "modules/domain-apps/superplane/pyproject.toml",
             {"domain", "api", "controller", "worker"},
@@ -92,6 +97,9 @@ def test_component_consumers(path, expected):
     "path",
     [
         ".github/workflows/superplane-domain-ci.yml",
+        ".github/workflows/superplane-k8s-deploy.yml",
+        ".github/scripts/superplane_release_scope.py",
+        ".github/scripts/tests/test_superplane_release_scope.py",
         ".github/scripts/superplane_ci_scope.py",
         ".github/scripts/superplane_postgres_gate.py",
         ".github/scripts/tests/test_superplane_postgres_gate.py",
@@ -343,3 +351,9 @@ def test_invalid_pr_sha_fails_without_emitting_a_passing_selection(
     with pytest.raises(ValueError, match="full PR commit SHAs"):
         scope.main()
     assert not target.exists()
+
+
+def test_provider_metadata_selects_both_bootstrap_consumers():
+    assert scope.classify(
+        ["libs/python/adp-provider-metadata/adp_provider_metadata/eks.py"]
+    ) == {"domain", "api"}

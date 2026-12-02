@@ -135,13 +135,26 @@ async def test_multiple_connections_require_selection_and_never_fall_back(api, s
 async def test_list_is_metadata_only_and_refresh_rechecks_consent(api, session):  # noqa: F811
     row = await connect(session)
     listing = await post(api, operation="list")
-    assert listing.json() == {"connections": [{"id": row.id, "label": row.label, "account_id": "123456789012"}]}
+    assert listing.json() == {"connections": [{"id": row.id, "label": row.label, "account_id": "123456789012"}], "unavailable": []}
     assert "synthetic" not in listing.text
     assert (await post(api)).status_code == 200
     row.agent_consent = False
     await session.commit()
     assert (await post(api)).status_code == 403
-    assert (await post(api, operation="list")).json() == {"connections": []}
+    # #10061: a refused connection is reported with its reason instead of vanishing. Before,
+    # this read was {"connections": []} -- identical to an owner with no AWS account at all.
+    # `connections` is still empty, so adp-cred never writes a profile it cannot assume.
+    refused = await post(api, operation="list")
+    body = refused.json()
+    assert body["connections"] == []
+    assert len(body["unavailable"]) == 1
+    entry = body["unavailable"][0]
+    assert (entry["id"], entry["label"], entry["account_id"]) == (row.id, row.label, "123456789012")
+    assert entry["reason"] == "product_aws_consent_required"
+    assert entry["next_action"]
+    # Still metadata only: reporting the reason must not leak the secret or external id.
+    assert "synthetic" not in refused.text
+    assert "external_id" not in refused.text
     assert api.issue.call_count == 1
 
 

@@ -313,7 +313,7 @@ terraform_update_apply() { echo "plan $*" >> "$CALLS"; }
 
     def test_fresh_install_builds_real_image_before_gateway_apply(self):
         source = (SCRIPTS / 'deploy-all.sh').read_text()
-        start = source.index('if deploy_phase_begin gateway-infra; then')
+        start = source.index('ADP_GATEWAY_CONTROL_INPUTS=')
         block = source[start:source.index('\nrefresh_credentials', start)]
         shell = '''set -euo pipefail
 deploy_phase_begin() { return 0; }
@@ -323,39 +323,55 @@ ok() { :; }
 fail() { exit 1; }
 aws() { return 0; }
 gateway_alb_vars() { GATEWAY_ALB_ARGS=(-var internal_alb_arn=cached-alb); }
-tf_adopt_existing() { :; }
+tf_adopt_existing() {
+  [[ " $* " == *" -var-file=$ADP_GATEWAY_CONTROL_INPUTS "* ]]
+}
 gateway_role_policy_cutover() { :; }
-python3() { :; }
+python3() {
+  if [ "$1" = "$SCRIPT_DIR/agent_control_inputs.py" ]; then
+    cat > /dev/null
+    echo control-inputs >> "$CALLS"
+    [ "$CONTROL_FAIL" = false ] || return 1
+    echo '{"feature_agent_control_enabled":false}'
+  fi
+}
 prepare_gateway_image() {
   echo build >> "$CALLS"
   [ "$BUILD_FAIL" = false ] || return 1
   GATEWAY_IMAGE="example@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }
 terraform() {
+  if [ "$1" = show ]; then echo '{"format_version":"1.0"}'; fi
   if [ "$1" = apply ]; then
     test -f "$CALLS" && grep -q build "$CALLS"
     [[ " $* " == *" orchestration_tick_image_digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "* ]]
     [[ " $* " == *" internal_alb_arn=cached-alb "* ]]
+    [[ " $* " == *" -var-file=$ADP_GATEWAY_CONTROL_INPUTS "* ]]
     echo apply >> "$CALLS"
   fi
 }
 '''
-        for build_fail in (False, True):
-            with self.subTest(build_fail=build_fail), tempfile.TemporaryDirectory() as tmp:
+        for build_fail, control_fail in ((False, False), (True, False), (False, True)):
+            with self.subTest(build_fail=build_fail, control_fail=control_fail), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / 'calls'
                 env = dict(os.environ, ROOT_DIR=str(ROOT), SCRIPT_DIR=str(SCRIPTS),
                            UPDATE_MODE='false', DEPLOY_GATEWAY='true', ENVIRONMENT='dev',
                            ACCOUNT_ID=ACCOUNT, AWS_REGION='us-east-1', CALLS=str(path),
-                           BUILD_FAIL=str(build_fail).lower())
+                           GATEWAY_UPDATE_VAR_FILE='gateway.json', DEPLOY_CHECKPOINT_FILE=f'{tmp}/deploy-state.json',
+                           BUILD_FAIL=str(build_fail).lower(), CONTROL_FAIL=str(control_fail).lower())
                 result = subprocess.run(['/bin/bash', '-c', shell + block], env=env,
                                         text=True, capture_output=True)
-                self.assertEqual(result.returncode == 0, not build_fail, result.stderr)
+                self.assertEqual(result.returncode == 0, not (build_fail or control_fail), result.stderr)
                 self.assertEqual(path.read_text().splitlines(),
-                                 ['build'] if build_fail else ['build', 'apply'])
+                                 ['build'] if build_fail else ['build', 'control-inputs'] + ([] if control_fail else ['apply']))
+                if not (build_fail or control_fail):
+                    selected = Path(tmp) / 'deploy-state.json.agent-control.tfvars.json'
+                    self.assertEqual(json.loads(selected.read_text()), {'feature_agent_control_enabled': False})
+                    self.assertEqual(selected.stat().st_mode & 0o777, 0o600)
 
     def test_missing_engine_builds_before_plan_and_never_hides_errors(self):
         source = (SCRIPTS / 'deploy-all.sh').read_text()
-        start = source.index('if deploy_phase_begin gateway-infra; then')
+        start = source.index('ADP_GATEWAY_CONTROL_INPUTS=')
         block = source[start:source.index('\nrefresh_credentials', start)]
         shell = '''set -euo pipefail
 deploy_phase_begin() { return 0; }
@@ -367,6 +383,10 @@ python3() {
     echo "$DISCOVERED"
   elif [ "$1" = - ]; then
     command python3 "$@"
+  elif [ "$1" = "$SCRIPT_DIR/agent_control_inputs.py" ]; then
+    cat > /dev/null
+    echo control-inputs >> "$CALLS"
+    echo '{"feature_agent_control_enabled":false}'
   else
     echo quiesce >> "$CALLS"
   fi
@@ -376,7 +396,9 @@ prepare_gateway_image() {
   [ "$BUILD_FAIL" = false ] || return 1
   GATEWAY_IMAGE="example@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }
-terraform() { echo init >> "$CALLS"; }
+terraform() {
+  if [ "$1" = show ]; then echo '{"format_version":"1.0"}'; else echo init >> "$CALLS"; fi
+}
 bash() { :; }
 gateway_alb_vars() { GATEWAY_ALB_ARGS=(); }
 terraform_update_apply() { echo "plan $*" >> "$CALLS"; }
@@ -392,12 +414,16 @@ gateway_role_policy_cutover() { :; }
                 env = dict(os.environ, ROOT_DIR=str(ROOT), SCRIPT_DIR=str(SCRIPTS), UPDATE_MODE='true',
                            DEPLOY_GATEWAY='true', ACCOUNT_ID=ACCOUNT, ENVIRONMENT='dev', AWS_REGION='us-east-1',
                            GATEWAY_UPDATE_VAR_FILE='gateway.json', UPGRADE_RUN_DIR=tmp,
+                           DEPLOY_CHECKPOINT_FILE=f'{tmp}/deploy-state.json',
                            CALLS=str(path / 'calls'), DISCOVERED=discovery, BUILD_FAIL=str(build_fail).lower())
                 result = subprocess.run(['/bin/bash', '-c', shell + block], env=env, text=True, capture_output=True)
                 self.assertEqual(result.returncode == 0, expected, result.stderr)
                 calls = (path / 'calls').read_text() if (path / 'calls').exists() else ''
                 if expected:
                     self.assertIn('orchestration_tick_image_digest=' + DIGEST, calls)
+                    self.assertLess(calls.index('control-inputs'), calls.index('plan'))
+                    self.assertEqual(json.loads((path / 'deploy-state.json.agent-control.tfvars.json').read_text()),
+                                     {'feature_agent_control_enabled': False})
                     self.assertEqual('build' in calls, discovery == 'MISSING')
                     if discovery == 'MISSING':
                         self.assertLess(calls.index('build'), calls.index('plan'))

@@ -1,10 +1,13 @@
 import hashlib
 import importlib.util
+import io
+import json
 import os
 import shutil
 import subprocess
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -302,6 +305,8 @@ class OptionalInstallerTest(unittest.TestCase):
             "migration_username": "migration_owner", "ca_path": str(self.directory / "ca.pem"),
             "ca_configmap_name": "rds-ca", "worker_role_boundary_arn": "arn:aws:iam::000000000000:policy/approved-worker",
             "writer_db_username": "fixture_writer", "reader_db_username": "fixture_reader",
+            "worker_config_secret_name": "approved-cell-config", "allowed_egress_cidrs": ["10.0.0.0/24"],
+            "gateway_api_id": "abc123def4", "gateway_stage": "prod",
             "api_receipt": str(self.directory / "api.json"), "worker_receipt": str(self.directory / "worker.json"),
         }
 
@@ -329,6 +334,69 @@ class OptionalInstallerTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "selected deployment role"):
                 self.deploy.checked_install(self.config)
             receipt.assert_not_called()
+
+        with mock.patch.object(self.deploy.publish, "broker", return_value=expected_role), \
+                mock.patch.object(self.deploy.admission, "load_receipt", return_value={}), \
+                mock.patch.object(self.deploy.admission, "installation_preflight", return_value={"worker": "pinned"}):
+            variables = self.deploy.checked_install(self.config)
+            self.assertEqual(variables["reader_db_username"], "fixture_reader")
+            self.assertEqual(variables["writer_db_username"], "fixture_writer")
+            for field in ("worker_config_secret_name", "allowed_egress_cidrs", "gateway_api_id", "gateway_stage"):
+                self.assertEqual(variables[field], self.config[field])
+
+    def test_protected_runtime_inputs_are_validated(self):
+        path = self.directory / "config.json"
+        path.touch(mode=0o600)
+        path.write_text(json.dumps(self.config))
+        self.assertEqual(self.deploy.selected_config(path), self.config)
+        for field, values in {
+            "worker_config_secret_name": ["", "../config", "Invalid_Name", None],
+            "allowed_egress_cidrs": [[], "10.0.0.0/24", ["not-a-cidr"], ["0.0.0.0/0"], ["::/0"], [None]],
+            "gateway_api_id": ["", "*", "abc123def4/*", None],
+            "gateway_stage": ["", "*", "prod/POST", None],
+        }.items():
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    path.write_text(json.dumps({**self.config, field: value}))
+                    with self.assertRaises(ValueError):
+                        self.deploy.selected_config(path)
+
+    @unittest.skipUnless(shutil.which("terraform"), "Terraform is required for the installer-to-plan regression")
+    def test_installer_inputs_plan_enabled_runtime(self):
+        path = self.directory / "config.json"
+        path.touch(mode=0o600)
+        path.write_text(json.dumps(self.config))
+        selected = self.deploy.selected_config(path)
+        identity = '{"Account":"000000000000","Arn":"arn:aws:sts::000000000000:assumed-role/approved-deployer/fixture"}'
+        with mock.patch.object(self.deploy.publish, "broker", return_value=identity), \
+                mock.patch.object(self.deploy.admission, "load_receipt", return_value={}), \
+                mock.patch.object(self.deploy.admission, "installation_preflight", return_value={
+                    "worker": "registry.example.invalid/worker@sha256:" + "a" * 64}):
+            variables = self.deploy.checked_install(selected)
+        infra = self.directory / "infra"
+        shutil.copytree(self.deploy.INFRA, infra, ignore=shutil.ignore_patterns(".terraform", "*.tfstate*"))
+        shutil.copy(self.deploy.admission.SCHEMA, self.directory / "schema-manifest.json")
+        fixture = infra / "tests/collection-root.tftest.hcl"
+        mocks = fixture.read_text().split('run "', 1)[0]
+        fixture.write_text(mocks + '''run "installer_inputs" {
+  command = plan
+  assert {
+    condition = (length(kubernetes_deployment_v1.worker) == 1 &&
+      length(kubernetes_network_policy_v1.worker_egress[0].spec[0].egress) == 2 &&
+      kubernetes_deployment_v1.worker[0].spec[0].template[0].spec[0].volume[1].secret[0].secret_name == "approved-cell-config" &&
+      length(jsondecode(aws_iam_role_policy.worker_database[0].policy).Statement) == 2)
+    error_message = "Installer inputs must produce the enabled, configured collector."
+  }
+}
+''')
+        var_file = self.directory / "installer.tfvars.json"
+        var_file.write_text(json.dumps(variables))
+        environment = {**os.environ, "AWS_EC2_METADATA_DISABLED": "true"}
+        for arguments in (("init", "-backend=false", "-input=false"),
+                          ("test", "-filter=tests/collection-root.tftest.hcl", "-var-file=" + str(var_file))):
+            result = subprocess.run(["terraform", "-chdir=" + str(infra), *arguments],
+                                    env=environment, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_reviewed_plan_is_bound_to_exact_variables_and_state(self):
         import json
@@ -382,7 +450,8 @@ class InstallerEntrypointTest(unittest.TestCase):
                           existing_db_endpoint="fixture.cluster-abc.us-east-1.rds.amazonaws.com",
                           existing_db_resource_id="cluster-FIXTURE123", cell_id="fixture-cell",
                           migration_username="fixture_migrator", writer_db_username="fixture_writer",
-                          reader_db_username="fixture_reader")
+                          reader_db_username="fixture_reader", worker_config_secret_name="approved-cell-config",
+                          allowed_egress_cidrs=["10.0.0.0/24"], gateway_api_id="abc123def4", gateway_stage="prod")
             config_path.write_text(json.dumps(config))
             config_path.chmod(0o600)
             identity = '{"Account":"000000000000","Arn":"arn:aws:sts::000000000000:assumed-role/approved-deployer/fixture"}'
@@ -674,3 +743,291 @@ class CellRolePolicyTest(unittest.TestCase):
                        {"reader_db_username": None}):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "three distinct roles"):
                 self.grants.checked_roles({**self.config, **change}, self.manifest, "a" * 64)
+
+
+SCENARIO_CASES = {
+    "install": (
+        (ImageAdmissionTest, "test_checked_images_require_ledger_and_independent_readback"),
+        (ImageAdmissionTest, "test_missing_or_changed_receipt_fails_before_registry_access"),
+        (ImageAdmissionTest, "test_finalizer_or_wrong_operator_rejects_install"),
+        (OrderedAdmissionTest, "test_migration_readback_precedes_image_and_finalizer_access"),
+        (SchemaMigrationTest, "test_pinned_schema_migrates_atomically_then_reads_back_receipt"),
+        (InstallerEntrypointTest, "test_ready_schema_gate_precedes_image_and_plan"),
+    ),
+    "isolation": (
+        (MigrationReceiptTest, "test_current_unprovisioned_schema_rejects_before_database_access"),
+        (MigrationReceiptTest, "test_applied_manifest_requires_exact_database_digest"),
+        (MigrationReceiptTest, "test_wrong_target_or_role_fails_before_sql"),
+        (MigrationReceiptTest, "test_verified_tls_rejects_foreign_ca_and_wrong_hostname_without_retry"),
+        (CellRolePolicyTest, "test_only_registered_cell_tables_receive_scoped_dml_and_read_grants"),
+        (CellRolePolicyTest, "test_wrong_target_and_role_aliases_fail_before_sql"),
+    ),
+    "restart": (
+        (SchemaMigrationTest, "test_v1_manifest_refuses_before_any_published_image_or_sql"),
+        (SchemaMigrationTest, "test_incomplete_inventory_cannot_produce_receipt"),
+        (SchemaMigrationTest, "test_changed_sql_or_target_fails_before_database_mutation"),
+        (MigrationFailureTest, "test_wrong_migration_role_refuses_before_transaction"),
+        (MigrationFailureTest, "test_failed_sql_has_no_successful_receipt"),
+    ),
+    "iam_renewal": (
+        (MigrationReceiptTest, "test_fresh_iam_and_full_tls_are_used_for_each_physical_readback"),
+        (MigrationReceiptTest, "test_new_database_connections_renew_tokens_after_fifteen_minutes"),
+        (MigrationReceiptTest, "test_verified_tls_rejects_foreign_ca_and_wrong_hostname_without_retry"),
+        (SchemaMigrationTest, "test_migration_transaction_and_receipt_use_separate_fresh_tokens"),
+    ),
+    "optional_deployment_modes": (
+        (ImageAdmissionTest, "test_connector_only_admission_reads_only_api_artifact"),
+        (OptionalInstallerTest, "test_missing_or_false_selection_skips_before_credentials"),
+        (OptionalInstallerTest, "test_install_checks_role_and_migration_before_resolving_images"),
+        (OptionalInstallerTest, "test_reviewed_plan_is_bound_to_exact_variables_and_state"),
+        (InstallerEntrypointTest, "test_selected_install_rejects_unprovisioned_manifest_before_terraform"),
+    ),
+}
+
+
+def _offline_scenario(name):
+    cases = SCENARIO_CASES[name]
+    suite = unittest.TestSuite(case(method) for case, method in cases)
+    result = unittest.TestResult()
+    suite.run(result)
+    if (result.testsRun != len(cases) or result.failures or result.errors or result.skipped or
+            result.expectedFailures or result.unexpectedSuccesses):
+        raise AssertionError("S02 offline scenario did not pass every required assertion")
+
+
+def test_install():
+    _offline_scenario("install")
+
+
+def test_isolation():
+    _offline_scenario("isolation")
+
+
+def test_restart():
+    _offline_scenario("restart")
+
+
+def test_iam_renewal():
+    _offline_scenario("iam_renewal")
+
+
+def test_optional_deployment_modes():
+    _offline_scenario("optional_deployment_modes")
+
+
+class S02SelectorContractTest(unittest.TestCase):
+    def test_mapped_selectors_execute_distinct_offline_oracles(self):
+        for selector in (test_install, test_isolation, test_restart, test_iam_renewal,
+                         test_optional_deployment_modes):
+            with self.subTest(selector=selector.__name__):
+                selector()
+
+    def test_failed_or_skipped_oracle_refuses_selector(self):
+        for replacement in (lambda self: self.fail("changed oracle"),
+                            lambda self: self.skipTest("not executed")):
+            with (self.subTest(replacement=replacement),
+                  mock.patch.object(MigrationReceiptTest,
+                                    "test_new_database_connections_renew_tokens_after_fifteen_minutes", replacement),
+                  self.assertRaisesRegex(AssertionError, "did not pass every required assertion")):
+                test_iam_renewal()
+
+
+class S02ReceiptConsumerTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(MODULE.parent))
+        self.addCleanup(lambda: sys.path.remove(str(MODULE.parent)))
+        import infrastructure_source
+        import source_reader
+        import verify_campaign
+
+        self.producer = infrastructure_source
+        self.reader = source_reader
+        self.consumer = verify_campaign
+        mapping = ROOT / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"
+        self.plan = json.loads(mapping.read_bytes())
+        self.rows = {row["criterion_id"]: row for row in self.plan["criteria"]
+                     if row["story"] == "S02"}
+        self.manifest = {
+            "source_revision": "a" * 40, "definition_revision": "b" * 40,
+            "run_id": "123", "run_attempt": "1",
+            "component_digests": {name: "c" * 64 for name in self.consumer.COMPONENTS},
+            "acceptance_mapping_sha256": hashlib.sha256(mapping.read_bytes()).hexdigest(),
+        }
+        self.payloads = {}
+        self.bindings = {}
+        self.manifest["s02_sources"] = {}
+        for index, name in enumerate(("before", "after", "off", "connector-only", "collection"), 1):
+            if name in ("before", "after"):
+                observations = {"s02": {"scope": "independent-cell-and-worker-readback",
+                                        "source_revision": self.manifest["source_revision"],
+                                        "cells": [{"cell_id": f"cell-{number}", "tenant_id": "tenant-one",
+                                                   "project_id": f"project-{number}", "consumer": f"worker-{number}"}
+                                                  for number in ("one", "two")],
+                                        "pods": [{"pod_uid": "pod-one"}, {"pod_uid": "pod-two"}],
+                                        "sql": {"scope": "independent-cell-sql-and-acl-readback", "cells": [
+                                            {"cell_id": f"cell-{number}", "database": f"database-{number}",
+                                             "connection": {"verified_tls": True},
+                                             "cross_cell_connect_denied": True,
+                                             "worker_denial": {"scope": "worker-iam-foreign-database-connect-denied",
+                                                               "foreign_database": f"database-{other}",
+                                                               "worker_connection": {"database": f"database-{number}",
+                                                                                     "verified_tls": True}}}
+                                            for number, other in (("one", "two"), ("two", "one"))]}}}
+            else:
+                flags = {"off": (False, False), "connector-only": (True, False),
+                         "collection": (True, True)}[name]
+                observations = {"s02_mode": {
+                    "scope": "selected-gateway-and-optional-mode-readback", "mode": name,
+                    "gateway_flags": {"FEATURE_DEVLAKE_CONNECTORS_ENABLED": flags[0],
+                                      "DEVLAKE_COLLECTION_ENABLED": flags[1]},
+                    "gateway_profile": {
+                        "CONNECTOR_PROFILE_DISCOVERY_URL": (
+                            "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery" if flags[0] else ""),
+                        "CONNECTOR_PROFILE_DISCOVERY_CONSUMER": "registered-connector-api" if flags[0] else ""},
+                    "gateway_readback_sha256": "d" * 64,
+                    "optional_workloads": {
+                        "connector": {"namespace_present": flags[0], "deployment_present": flags[0]},
+                        "collection": {"namespace_present": flags[1], "deployment_present": flags[1]}}}}
+            receipt = {"scope": "live-source-measurement", "source_revision": "a" * 40,
+                       "phase": "active" if name in ("before", "after") else "s02-mode",
+                       "observations": observations}
+            raw = json.dumps(receipt, sort_keys=True).encode()
+            ref = str(200 + index)
+            self.payloads[ref] = raw
+            self.manifest["s02_sources"][name] = {"ref": ref, "sha256": hashlib.sha256(raw).hexdigest()}
+            self.bindings[f"s02-{name}"] = {
+                "workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
+                "job": "observe", "dispatch_revision": "d" * 40,
+                "artifact": "devlake-infrastructure-" + ("active" if name in ("before", "after")
+                                                         else "s02-mode") + "-{run_id}-{run_attempt}"}
+
+    def github(self, path):
+        prefix = "repos/aws-e/adp/actions/"
+        tail = path.removeprefix(prefix)
+        if tail.startswith("artifacts/"):
+            ref = tail.split("/")[1]
+            index = int(ref) - 200
+            name = tuple(self.manifest["s02_sources"])[index - 1]
+            run_id = 300 + index
+            if tail.endswith("/zip"):
+                archive = io.BytesIO()
+                with zipfile.ZipFile(archive, "w") as bundle:
+                    bundle.writestr("observation.json", self.payloads[ref])
+                return archive.getvalue()
+            response = {"expired": False, "workflow_run": {"id": run_id, "head_sha": "d" * 40},
+                        "name": self.bindings["s02-" + name]["artifact"].format(run_id=run_id, run_attempt=1)}
+        elif tail.startswith("runs/"):
+            run_id = int(tail.split("/")[1])
+            if "/jobs?" in tail:
+                response = {"total_count": 1, "jobs": [{"name": "observe", "conclusion": "success",
+                                                         "run_id": run_id, "runner_name": "controlled-runner"}]}
+            else:
+                response = {"id": run_id, "run_attempt": 1, "head_sha": "d" * 40,
+                            "event": "workflow_dispatch", "conclusion": "success",
+                            "path": ".github/workflows/devlake-poc-infrastructure-source.yml"}
+        else:
+            raise AssertionError(path)
+        return json.dumps(response).encode()
+
+    def test_five_produced_receipts_reach_pilot_and_closure_without_inventing_live_proof(self):
+        reader = self.reader.approved_reader(self.manifest, {"criteria": []}, self.bindings,
+                                             request=self.github, phase="s02")
+        receipts = {criterion: self.producer.s02_criterion(self.manifest, criterion, reader)
+                    for criterion in self.rows}
+        for phase in ("pilot", "closure"):
+            for criterion, row in self.rows.items():
+                with self.subTest(phase=phase, criterion=criterion):
+                    raw = json.dumps(receipts[criterion], sort_keys=True).encode()
+                    manifest = {**self.manifest, "criteria": {criterion: {
+                        "ref": criterion, "sha256": hashlib.sha256(raw).hexdigest()}}}
+                    result = self.consumer._criterion_document(
+                        manifest, {criterion: row}, lambda ref: raw if ref == criterion else reader(ref), phase)
+                    expected = "not-run"
+                    self.assertEqual((result["criteria"][criterion]["outcome"], receipts[criterion]["outcome"]),
+                                     (expected, expected))
+                    self.assertEqual(result["criteria"][criterion]["scenario_id"], row["scenario_id"])
+
+    def test_partial_or_forged_sources_and_revisions_never_pass(self):
+        reader = self.reader.approved_reader(self.manifest, {"criteria": []}, self.bindings,
+                                             request=self.github, phase="s02")
+        receipt = self.producer.s02_criterion(self.manifest, "S02-AC-03", reader)
+        for change in (lambda item: item.update(outcome="pass"),
+                       lambda item: item.update(requirement_revision="f" * 64),
+                       lambda item: item.update(definition_revision="e" * 40)):
+            forged = json.loads(json.dumps(receipt))
+            change(forged)
+            raw = json.dumps(forged).encode()
+            manifest = {**self.manifest, "criteria": {"S02-AC-03": {
+                "ref": "S02-AC-03", "sha256": hashlib.sha256(raw).hexdigest()}}}
+            with self.assertRaisesRegex(ValueError, "S02 criterion|provenance"):
+                self.consumer._criterion_document(manifest, {"S02-AC-03": self.rows["S02-AC-03"]},
+                                                  lambda ref: raw if ref == "S02-AC-03" else reader(ref), "closure")
+        forged = {**receipt, "observer": "unrecognized-s02-oracle", "outcome": "pass"}
+        raw = json.dumps(forged).encode()
+        manifest = {**self.manifest, "criteria": {"S02-AC-03": {
+            "ref": "S02-AC-03", "sha256": hashlib.sha256(raw).hexdigest()}}}
+        with self.assertRaisesRegex(ValueError, "no independently checked S02 pass"):
+            self.consumer._criterion_document(manifest, {"S02-AC-03": self.rows["S02-AC-03"]},
+                                              lambda ref: raw if ref == "S02-AC-03" else reader(ref), "pilot")
+        self.bindings["s02-before"]["dispatch_revision"] = "e" * 40
+        with self.assertRaisesRegex(ValueError, "different release"):
+            reader(self.manifest["s02_sources"]["before"]["ref"])
+
+    def test_pilot_document_consumes_all_five_s02_receipts_among_original_rows(self):
+        reader = self.reader.approved_reader(self.manifest, {"criteria": []}, self.bindings,
+                                             request=self.github, phase="s02")
+        payloads = {}
+        references = {}
+        for row in self.plan["criteria"]:
+            if row["story"] == "S08":
+                continue
+            criterion = row["criterion_id"]
+            if criterion in self.rows:
+                document = self.producer.s02_criterion(self.manifest, criterion, reader)
+            else:
+                offline = row["scenario_kind"] != "manual" and criterion == "S09-AC-01"
+                document = {**self.consumer._pilot_pins(self.manifest), "criterion_id": criterion,
+                            "scenario_id": row["scenario_id"], "outcome": "not-run",
+                            "observer": "controlled-scenario-runner" if offline else "controlled-other-row",
+                            "evidence_ref": row["scenario_reference"]}
+                if offline:
+                    document["observations"] = {"scenario_execution": {
+                        "scope": "offline-contract", "selector": row["scenario_reference"], "status": "pass"}}
+            payloads[criterion] = json.dumps(document, sort_keys=True).encode()
+            references[criterion] = {"ref": criterion,
+                                     "sha256": hashlib.sha256(payloads[criterion]).hexdigest()}
+        manifest = {**self.manifest, "criteria": references}
+        consume = lambda ref: payloads[ref] if ref in payloads else reader(ref)
+        summary = self.consumer.pilot_document(manifest, self.plan, consume)
+        self.assertEqual(summary["phase"], "pilot")
+        self.assertEqual(summary["status"], "fail")
+        self.assertEqual({key: value["outcome"] for key, value in summary["criteria"].items()
+                          if key in self.rows}, {key: "not-run" for key in self.rows})
+        self.assertEqual(self.producer.s02_criterion(self.manifest, "S02-AC-02", reader)[
+            "observations"]["partial_checks"], {"cell_and_sql_denials": True, "mode_flags_read_back": True,
+                                                  "gateway_service_identity_read_back": False,
+                                                  "restart_attributed": False,
+                                                  "all_deployed_clients_renewed": False})
+
+    def test_continuity_comparison_is_bound_but_cannot_claim_unobserved_clients(self):
+        self.manifest["s02_restarted_cell_id"] = "cell-one"
+        comparison = {"scope": "s02-source-snapshot-comparison", "state_retained": True,
+                      "replacement_worker_observed": True, "independent_reader_reconnected": True,
+                      "worker_role_reconnected": True}
+        reader = self.reader.approved_reader(self.manifest, {"criteria": []}, self.bindings,
+                                             request=self.github, phase="s02")
+        with mock.patch.object(self.producer, "s02_compare_source_snapshots", return_value=comparison) as compare:
+            receipt = self.producer.s02_criterion(self.manifest, "S02-AC-04", reader)
+            self.assertEqual(receipt["observations"]["continuity"], comparison)
+            self.assertEqual(receipt["outcome"], "not-run")
+            raw = json.dumps(receipt).encode()
+            manifest = {**self.manifest, "criteria": {"S02-AC-04": {
+                "ref": "S02-AC-04", "sha256": hashlib.sha256(raw).hexdigest()}}}
+            readback = lambda ref: raw if ref == "S02-AC-04" else reader(ref)
+            self.assertEqual(self.consumer._criterion_document(
+                manifest, {"S02-AC-04": self.rows["S02-AC-04"]}, readback, "closure")[
+                    "criteria"]["S02-AC-04"]["outcome"], "not-run")
+            compare.return_value = {**comparison, "replacement_worker_observed": False}
+            with self.assertRaisesRegex(ValueError, "S02 criterion differs"):
+                self.consumer._criterion_document(
+                    manifest, {"S02-AC-04": self.rows["S02-AC-04"]}, readback, "pilot")

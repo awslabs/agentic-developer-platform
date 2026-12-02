@@ -7,6 +7,7 @@ calls this helper to:
   normalize-venv  relocate the staged virtual environment to the installed
                   prefix (/opt/adp/crew/current) so the archive is independent
                   of the build directory,
+  stage-cli       copy only the canonical CLI install/update inventory,
   pack            stream crew.tar.gz deterministically (sorted members, fixed
                   mtime, root ownership, gzip without timestamp; never more than
                   one chunk in memory) and the profile.json manifest that
@@ -26,6 +27,7 @@ import json
 import os
 import re
 import resource
+import shutil
 import stat
 import sys
 import tarfile
@@ -33,6 +35,7 @@ from pathlib import Path
 
 IMAGE_DIR = Path(__file__).resolve().parents[1] / "image"
 PINS_FILE = IMAGE_DIR / "crew-bundle.pins"
+CLI_DIR = IMAGE_DIR.parents[3] / "modules/gateway/cli"
 REVISION_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SOURCE_PATTERN = re.compile(r"[0-9a-f]{40}")
 
@@ -63,7 +66,23 @@ def required_members() -> tuple:
     match = re.search(r"required = \((.*?)\)\n", source, re.S)
     if not match:
         raise ValueError("install_crew.py no longer declares its required bundle members")
-    return tuple(re.findall(r'"([^"]+)"', match.group(1)))
+    return tuple(dict.fromkeys((*re.findall(r'"([^"]+)"', match.group(1)),
+                               *("host/adp/" + name for name in load_installer().cli_members((CLI_DIR / "adp").read_text())))))
+
+
+def stage_cli(source: Path, destination: Path) -> dict:
+    """Stage tracked CLI helpers/data only, never a local login, cache or directory copy."""
+    inventory = load_installer().cli_members((source / "adp").read_text())
+    if any((source / name).is_symlink() or not (source / name).is_file() for name in inventory):
+        raise ValueError("CLI source inventory is incomplete or contains links")
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in inventory:
+        target = destination / name
+        if target.is_symlink():
+            raise ValueError("CLI staging path cannot be a link")
+        shutil.copyfile(source / name, target)
+        target.chmod(0o755 if name == "adp" or name.endswith(".sh") else 0o644)
+    return {"cli_files": len(inventory)}
 
 
 def _digest(path: Path) -> str:
@@ -265,6 +284,9 @@ def diff_pins(dockerfile: Path, pins: dict) -> list:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
+    cli = commands.add_parser("stage-cli")
+    cli.add_argument("--source", type=Path, required=True)
+    cli.add_argument("--destination", type=Path, required=True)
     normalize = commands.add_parser("normalize-venv")
     normalize.add_argument("--venv", type=Path, required=True)
     normalize.add_argument("--stage", type=Path, required=True)
@@ -285,7 +307,9 @@ def main(argv=None) -> int:
     arguments = parser.parse_args(argv)
     pins = read_pins()
     try:
-        if arguments.command == "normalize-venv":
+        if arguments.command == "stage-cli":
+            result = stage_cli(arguments.source, arguments.destination)
+        elif arguments.command == "normalize-venv":
             result = normalize_venv(arguments.venv, arguments.stage, arguments.install_prefix or pins["INSTALL_PREFIX"])
         elif arguments.command == "pack":
             result = pack(arguments.stage, arguments.output_dir, revision=arguments.revision,

@@ -49,6 +49,53 @@ def scaledjob():
     return kube('get', 'scaledjob', 'agent-scaledjob', '-n', 'adp-agents')
 
 
+def initial_admission_contract(record):
+    """Explicit reviewed intent to admit one previously unactivated installation."""
+    intent = record.get('initial_admission')
+    if intent is None:
+        return None
+    require(isinstance(intent, dict) and set(intent) == {'mode', 'state_lineage', 'state_serial', 'scaledjob_uid'},
+            'Initial worker admission requires exact original state and ScaledJob bindings')
+    require(intent['mode'] == 'admit-prepared-workers'
+            and isinstance(intent['state_lineage'], str) and bool(intent['state_lineage'].strip())
+            and type(intent['state_serial']) is int and intent['state_serial'] >= 0
+            and isinstance(intent['scaledjob_uid'], str) and bool(intent['scaledjob_uid'].strip()),
+            'Invalid initial worker admission intent')
+    return intent
+
+
+def verify_initial_admission(record, directory, *, live=None):
+    """Qualification is still mandatory; these checks only bind the initial pause.
+
+    Never infer permission to resume from a false authority flag alone. The
+    separately reviewed intent must cover this exact prepared owner snapshot and
+    live object. Already protected or unpaused snapshots cannot use it.
+    """
+    intent = initial_admission_contract(record)
+    require(intent is not None, 'Initial worker admission was not explicitly reviewed')
+    original = json.loads((directory / 'webhook-ingress-preflight.tfstate').read_text())
+    require((original.get('lineage'), original.get('serial')) == (intent['state_lineage'], intent['state_serial']),
+            'Initial worker admission does not match the original webhook state')
+    rollout = original.get('outputs', {}).get('worker_security_rollout', {}).get('value', {})
+    require(all(rollout.get(k) is v for k, v in {
+                'prepared': True, 'active': False, 'admission_paused': True, 'legacy_admin_retired': False}.items())
+            and rollout.get('service_account') == 'agent-scaledjob-sa'
+            and rollout.get('worker_role_arn') == f"arn:aws:iam::{record['account']}:role/adp-{record['environment']}-agent-scaledjob-role",
+            'Initial admission requires the original paused, unactivated worker preparation')
+    resources = [a for r, a in state.resources(original, 'terraform_data') if r['name'] == 'worker_security_rollout']
+    require(len(resources) == 1 and resources[0].get('input', {}).get('value') == {
+        'prepared': True, 'active': False, 'paused': True}, 'Original worker rollout resource does not match its prepared output')
+    if live is not None:
+        metadata = live.get('metadata', {})
+        annotations = metadata.get('annotations', {})
+        require(metadata.get('uid') == intent['scaledjob_uid'] and metadata.get('name') == 'agent-scaledjob'
+                and metadata.get('namespace') == 'adp-agents'
+                and {k: v for k, v in annotations.items() if k.startswith('autoscaling.keda.sh/paused')} == {PAUSE: 'true'}
+                and live.get('spec', {}).get('jobTargetRef', {}).get('template', {}).get('spec', {}).get('serviceAccountName') == 'agent-scaledjob-sa',
+                'Live worker preparation differs from the reviewed initial admission')
+    return intent
+
+
 def qualification(path, account, region, environment):
     path = Path(path).resolve()
     record = json.loads(path.read_text())
@@ -62,6 +109,7 @@ def qualification(path, account, region, environment):
     require(set(record.get('checks', {})) == CHECKS and
             all(value == 'passed' for value in record['checks'].values()),
             'Missing live worker compatibility or isolation qualification')
+    initial_admission_contract(record)
     # Keep the real report next to the record, including fixture identities,
     # timestamps, run IDs and the all-cluster/implicit-creator inventory.
     report = record.get('report', {})
@@ -114,8 +162,18 @@ def validate(directory, evidence, account, region, environment):
     if previous:
         require(all(previous.get(k) == v for k, v in immutable.items()),
                 'Cannot resume a worker migration with different target or images')
+        require(previous.get('initial_admission') == proof.get('initial_admission'),
+                'Cannot add or change initial admission intent during a worker migration')
     else:
         previous = dict(immutable, phase='validated')
+    if proof.get('initial_admission') is not None:
+        # On resume the worker may already be configured; retain its original
+        # reviewed identity and pause rather than demanding a legacy downgrade.
+        live = None if previous.get('pause_started') else scaledjob()
+        intent = verify_initial_admission(proof, directory, live=live)
+        require(not previous.get('scaledjob_uid') or previous['scaledjob_uid'] == intent['scaledjob_uid'],
+                'Initial admission ScaledJob differs from the retained migration')
+        previous['initial_admission'] = intent
     previous['qualification_sha256'] = hashlib.sha256(Path(evidence).read_bytes()).hexdigest()
     previous['clusters'] = proof.get('clusters')
     require(isinstance(previous['clusters'], list) and all(isinstance(c, str) for c in previous['clusters']),
@@ -185,6 +243,8 @@ def pause(directory):
     job = scaledjob()
     annotations = job['metadata'].get('annotations', {})
     if 'original_paused' not in record:
+        if record.get('initial_admission') is not None:
+            verify_initial_admission(record, directory, live=job)
         record['original_paused'] = any(k.startswith('autoscaling.keda.sh/paused') for k in annotations)
         record['scaledjob_uid'] = job['metadata']['uid']
         save(directory, record)  # Persist before mutation so an interrupted call is resumable.
@@ -296,8 +356,12 @@ def verify(directory):
 def admit(directory):
     verify(directory)  # Recheck live state, even when resuming from a checkpoint.
     record = read_record(directory)
-    require(record['original_paused'] is False,
-            'Workers were operator-paused before migration; leave them paused and review admission separately')
+    if record['original_paused'] is not False:
+        require(record.get('initial_admission') is not None,
+                'Workers were operator-paused before migration; leave them paused and review admission separately')
+        intent = verify_initial_admission(record, directory)
+        require(intent['scaledjob_uid'] == record['scaledjob_uid'],
+                'Initial admission cannot reopen a different worker object')
     configure(directory, 'webhook-ingress', {'agent_worker_admission_paused': False})
     record['phase'] = 'admitting'
     save(directory, record)

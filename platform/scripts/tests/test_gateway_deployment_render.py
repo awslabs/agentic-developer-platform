@@ -1,13 +1,40 @@
 """Render the actual deploy script's Deployment block without AWS/Kubernetes."""
+import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
+import tempfile
 import unittest
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def run_deployment_render(script, cwd, env):
+    """Stage maintained workflow helpers as the real deployment job does."""
+    with tempfile.TemporaryDirectory() as directory:
+        control = Path(directory) / "adp-gateway-control"
+        control.mkdir()
+        for name in ("l5-archive-config.py", "l5-transform-config.py", "live-explanation-config.py"):
+            source = ROOT / "modules/gateway/scripts" / name
+            if source.exists():
+                shutil.copyfile(source, control / name)
+        # Exercise the live-read resolver with a local SSM response, without AWS.
+        aws = Path(directory) / "aws"
+        aws.write_text('''#!/usr/bin/env python3
+import json, os, sys
+name = sys.argv[sys.argv.index('--name') + 1]
+assert sys.argv[1:3] == ['ssm', 'get-parameter']
+assert name.endswith('/feature-agent-explanations')
+print(json.dumps({'Parameter': {'Name': name, 'Value': os.environ.get('TEST_FLAG', 'true')}}))
+''')
+        aws.chmod(0o700)
+        return subprocess.run(["/bin/bash", "-c", script], cwd=cwd,
+                              env={**env, "RUNNER_TEMP": directory, "AWS_REGION": "us-east-1",
+                                   "PATH": directory + os.pathsep + env["PATH"]}, text=True, capture_output=True)
 
 
 class DeploymentRenderTests(unittest.TestCase):
@@ -25,15 +52,20 @@ class DeploymentRenderTests(unittest.TestCase):
                            PERSONA_MODEL_MAPPING_ENABLED="false")
                 prefix = '''set -euo pipefail
 UPDATE_MODE=false
-_get_ssm() { if [[ "$1" == */l5-consumer-targets ]]; then echo '{}'; else echo "$TEST_FLAG"; fi; }
+_get_ssm() {
+  case "$1" in
+    */l5-consumer-targets) echo '{}' ;;
+    */connector-profile-discovery-url) echo 'http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery' ;;
+    */connector-profile-discovery-consumer) echo 'registered-connector-api' ;;
+    *) echo "$TEST_FLAG" ;;
+  esac
+}
 fail() { echo "$*" >&2; exit 1; }
 gateway_deployment_replicas() { echo 2; }
 kubectl() { shift; shift; cat "$1"; }
 migrate_gateway_before_rollout() { printf 'MIGRATED manifest=%s image=%s\\n' "$1" "$2"; cat "$1" >&2; }
 '''
-                result = subprocess.run(["/bin/bash", "-c", prefix + block],
-                                        cwd=ROOT / "modules/gateway", env=env,
-                                        text=True, capture_output=True)
+                result = run_deployment_render(prefix + block, cwd=ROOT / "modules/gateway", env=env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotRegex(result.stdout, r'__[A-Z_]+__|REPLACE_WITH_GATEWAY_IMAGE')
                 # The schema migration runs on the rendered manifest with the release image
@@ -43,8 +75,62 @@ migrate_gateway_before_rollout() { printf 'MIGRATED manifest=%s image=%s\\n' "$1
                 self.assertIn("image: example.test/adp-gateway:release-sha", result.stderr)
                 self.assertIn("image: example.test/adp-gateway:release-sha", result.stdout)
                 for flag in ("FEATURE_ORCHESTRATION_ENGINE_ENABLED",
-                             "FEATURE_AGENT_CONTROL_ENABLED", "FEATURE_AGENT_EXPLANATIONS_ENABLED", "FEATURE_NEW_UI_ENABLED"):
+                             "FEATURE_AGENT_CONTROL_ENABLED", "FEATURE_AGENT_EXPLANATIONS_ENABLED", "FEATURE_NEW_UI_ENABLED",
+                             "FEATURE_DEVLAKE_CONNECTORS_ENABLED", "DEVLAKE_COLLECTION_ENABLED"):
                     self.assertRegex(result.stdout, rf'name: {flag}\s+value: "{enabled}"')
+                self.assertIn('name: CONNECTOR_PROFILE_DISCOVERY_URL', result.stdout)
+                self.assertIn('value: "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery"' if enabled == "true" else
+                              'name: CONNECTOR_PROFILE_DISCOVERY_URL\n              value: ""', result.stdout)
+                self.assertIn('value: "registered-connector-api"' if enabled == "true" else
+                              'name: CONNECTOR_PROFILE_DISCOVERY_CONSUMER\n              value: ""', result.stdout)
+
+
+class ConnectorGatewayWiringTests(unittest.TestCase):
+    def test_both_rollout_paths_refuse_incomplete_or_unsafe_connector_bindings(self):
+        paths = (ROOT / "platform/scripts/deploy-all.sh", ROOT / ".github/workflows/gateway-deploy.yml")
+        for path in paths:
+            source = path.read_text()
+            getter = "_get_ssm" if path.name == "deploy-all.sh" else "get_ssm"
+            start = source.index('source ', source.index('# Render deployment settings')) if getter == "_get_ssm" else \
+                source.rindex('source platform/scripts/load-profile-connector-settings.sh')
+            reader_argument = getter if path.name == 'deploy-all.sh' else f'"{getter}"'
+            end = source.index('\n', source.index('load_profile_connector_settings ' + reader_argument, start))
+            block = source[start:end]
+            self.assertIn("__CONNECTOR_PROFILE_DISCOVERY_URL__", source)
+            self.assertIn("__DEVLAKE_COLLECTION_ENABLED__", source)
+            for connector, collection, address, consumer, valid in (
+                ("false", "false", "", "", True),
+                ("true", "false", "", "", True),
+                ("true", "true", "", "", True),
+                ("true", "true", "", "worker-one", False),
+                ("true", "false", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery", "worker-one", True),
+                ("true", "true", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery", "worker-one", True),
+                ("false", "true", "", "", False),
+                ("true", "false", "http://169.254.169.254:8080/v1/profile-discovery", "worker-one", False),
+                ("true", "false", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery", "", False),
+                ("yes", "false", "", "", False),
+            ):
+                with self.subTest(renderer=path.name, connector=connector, collection=collection, address=address):
+                    env = dict(os.environ, ROOT_DIR=str(ROOT), ENVIRONMENT="test", TEST_CONNECTOR=connector,
+                               TEST_COLLECTION=collection, TEST_ADDRESS=address, TEST_CONSUMER=consumer)
+                    script = f'''set -euo pipefail
+{getter}() {{
+  case "$1" in
+    */feature-devlake-connectors) printf '%s' "$TEST_CONNECTOR" ;;
+    */devlake-collection-enabled) printf '%s' "$TEST_COLLECTION" ;;
+    */connector-profile-discovery-url) printf '%s' "$TEST_ADDRESS" ;;
+    */connector-profile-discovery-consumer) printf '%s' "$TEST_CONSUMER" ;;
+  esac
+}}
+fail() {{ echo "$*" >&2; exit 1; }}
+{block}
+printf '%s|%s|%s|%s' "$FEATURE_DEVLAKE_CONNECTORS_ENABLED" "$DEVLAKE_COLLECTION_ENABLED" "$CONNECTOR_PROFILE_DISCOVERY_URL" "$CONNECTOR_PROFILE_DISCOVERY_CONSUMER"
+'''
+                    result = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, text=True, capture_output=True)
+                    self.assertEqual(result.returncode == 0, valid, result.stderr)
+                    if valid:
+                        self.assertEqual(result.stdout, "|".join((connector, collection, address, consumer)) if connector == "true" else
+                                         "false|false||")
 
 
 KEEPALIVE_PARAMETER = "/adp/test/gateway/crew-proxy-keepalive-seconds"
@@ -79,11 +165,12 @@ class CrewKeepaliveDeploymentRenderTests(unittest.TestCase):
         end = run.index("# Nullable schema expansion", start)
         return run[start:end].split('python3 "$RUNNER_TEMP/adp-gateway-control/render-capacity.py"', 1)[0]
 
-    def _render(self, renderer, keepalive):
+    def _render(self, renderer, keepalive, protected_transform=None):
         env = dict(os.environ, ROOT_DIR=str(ROOT), ENVIRONMENT="test", REGISTRY="example.test", IMAGE_TAG="release-sha",
                    KEEPALIVE=keepalive, GATEWAY_IMAGE="example.test/adp-gateway:release-sha",
                    PERSONA_MODEL_MAPPING_ENABLED="false", RELEASE_IMAGE="example.test/adp-gateway@sha256:0",
                    NAMESPACE="adp-gateway", GITHUB_OUTPUT=os.devnull)
+        env.update(protected_transform or {})
         # The stub answers the keepalive parameter from KEEPALIVE and every other
         # parameter with its default, exactly like an environment without overrides.
         stub = f'''[ "$1" != "{KEEPALIVE_PARAMETER}" ] && {{ echo "${{2:-}}"; return; }}; echo "$KEEPALIVE"; }}
@@ -109,12 +196,29 @@ trap 'rm -f "$RENDERED_DEPLOYMENT"' EXIT
 get_ssm() { ''' + stub
             script = prefix + block + '\ncat "$RENDERED_DEPLOYMENT"\n'
             cwd = ROOT
-        result = subprocess.run(["/bin/bash", "-c", script], cwd=cwd, env=env, text=True, capture_output=True)
+        result = run_deployment_render(script, cwd, env)
         self.assertEqual(result.returncode, 0, result.stderr)
         rendered = result.stdout[result.stdout.index("apiVersion:"):]
         self.assertNotRegex(rendered, r"__[A-Z_]+__")
         container = yaml.safe_load(rendered)["spec"]["template"]["spec"]["containers"][0]
         return {e["name"]: e.get("value") for e in container["env"]}
+
+    def test_protected_transform_references_survive_both_actual_renderers(self):
+        selected = {"ADP_L5_TRANSFORM_ARTIFACT_BUCKET": "example-private-transform-artifacts"}
+        for name, key in (
+            ("L5_TRANSFORM_QUALIFICATION_REF", "catalog.json"),
+            ("L5_TRANSFORM_OPERATOR_CANDIDATE_REF", "operator-candidate.json"),
+        ):
+            selected["ADP_" + name] = json.dumps({
+                "bucket": selected["ADP_L5_TRANSFORM_ARTIFACT_BUCKET"],
+                "key": "l5/transform/qualification/" + key, "version": "A.b+c/d==", "sha256": "a" * 64,
+            })
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                observed = self._render(renderer, "0", selected)
+                self.assertEqual(observed["L5_TRANSFORM_ARTIFACT_BUCKET"], selected["ADP_L5_TRANSFORM_ARTIFACT_BUCKET"])
+                for name in ("L5_TRANSFORM_QUALIFICATION_REF", "L5_TRANSFORM_OPERATOR_CANDIDATE_REF"):
+                    self.assertEqual(json.loads(observed[name]), json.loads(selected["ADP_" + name]))
 
     def test_a_positive_keepalive_renders_the_ping_interval_in_both_renderers(self):
         for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
@@ -171,7 +275,7 @@ trap 'rm -f "$RENDERED_DEPLOYMENT"' EXIT
 get_ssm() { """ + stub
             script = prefix + block + '\ncat "$RENDERED_DEPLOYMENT"\n'
             cwd = ROOT
-        return subprocess.run(["/bin/bash", "-c", script], cwd=cwd, env=env, text=True, capture_output=True)
+        return run_deployment_render(script, cwd, env)
 
     def test_absent_and_configured_bucket_render_identically_in_both_paths(self):
         for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
@@ -431,7 +535,7 @@ sed -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \\
     def test_an_absent_parameter_set_renders_the_fail_closed_defaults(self):
         for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
             with self.subTest(renderer=renderer):
-                self.assertEqual(list(self._render(renderer, {}).values()), ["false", "0", "0", "0", "[]", "24"])
+                self.assertEqual(list(self._render(renderer, {}).values()), ["false", "0", "0", "0", "[]", "48"])
 
     def test_well_formed_values_render_verbatim_including_a_json_allowlist(self):
         values = dict(zip(self.PARAMETERS, ("true", "24", "5", "0.50", '["global.anthropic.claude-opus-5", "x|y&z"]', "48")))
@@ -444,7 +548,7 @@ sed -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \\
         values = dict(zip(self.PARAMETERS, ("yes", "-1", "5.1234567", "abc", '{"not": "a list"}', "None")))
         for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
             with self.subTest(renderer=renderer):
-                self.assertEqual(list(self._render(renderer, values).values()), ["false", "0", "0", "0", "[]", "24"])
+                self.assertEqual(list(self._render(renderer, values).values()), ["false", "0", "0", "0", "[]", "48"])
         values["model-probe-model-allowlist"] = '["ok", 1]'
         self.assertEqual(self._render("deploy-all.sh", values)["BG_MODEL_PROBE_MODEL_ALLOWLIST"], "[]")
 

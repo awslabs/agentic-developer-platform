@@ -72,18 +72,16 @@ func WriteFencedWorkspaceSources(ctx context.Context, db *sql.DB, sources []Sour
 	if err := CheckFlags(); err != nil {
 		return err
 	}
-	if db == nil || write == nil || len(sources) == 0 || len(sources) > 9 || sources[0].CellID == "" || generation < 1 {
+	if db == nil || write == nil || !validEvidenceSources(sources) || sources[0].CellID == "" || generation < 1 {
 		return ErrGenerationFenced
 	}
-	tools := make(map[string]bool, len(sources))
 	for _, source := range sources {
 		if source.CellID != sources[0].CellID || source.TenantID != sources[0].TenantID ||
 			source.ProjectID != sources[0].ProjectID || source.Consumer == "" ||
 			source.Consumer != sources[0].Consumer || source.ConnectionID == "" || source.Scope == "" ||
-			!supportedEvidenceTool(source.Tool) || tools[source.Tool] {
+			!supportedEvidenceTool(source.Tool) {
 			return ErrGenerationFenced
 		}
-		tools[source.Tool] = true
 		if err := currentSource(ctx, source, authority); err != nil {
 			return err
 		}

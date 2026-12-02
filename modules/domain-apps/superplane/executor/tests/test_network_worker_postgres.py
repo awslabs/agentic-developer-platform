@@ -1,20 +1,24 @@
 """Actual admission/RPC/provider wiring with PostgreSQL and declared AWS fixtures."""
 # ruff: noqa: F811 - pytest fixture imports are intentionally shadowed by parameters
 
+import asyncio
 import base64
 import hashlib
 import json
 import re
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 import certifi
 import pytest
-from harness_jobs.identity import OperationRefused
+from harness_jobs.identity import OperationRefused, OperationRequest
 from network_support import AWS, HOME, REMOTE, policy, schema
 from superplane_executor.deployment_plan import BATCH_FIELDS, build_deployment_preview
 from superplane_executor.deployment_registry import register_deployment_operation
 from superplane_executor.network_plan import canonical
+from superplane_executor.skypilot import SkyPilot
 from test_lifecycle_postgres import (
     system,  # noqa: F401 - reuse actual registered-worker fixture
 )
@@ -35,10 +39,59 @@ pytestmark = requires_postgres
     ],
 )
 @pytest.mark.parametrize("shared_membership", [False, True])
+@pytest.mark.parametrize("initial_status", ["RUNNING", "WAITING"])
 async def test_registered_worker_networks_selected_region_before_launch_success(
-    system, deny_network, deny_node_role, shared_membership, probe_mode
+    system,
+    deny_network,
+    deny_node_role,
+    shared_membership,
+    probe_mode,
+    initial_status,
+    monkeypatch,
+    *,
+    prepared=True,
+    full_execution=False,
+    serving=False,
+    cleanup=False,
 ):
     pool, admit, server, cloud, _kube, _registry, _ = system
+    # This test's provider transport is explicitly simulated. Registered
+    # inventory now uses the same Product-session selector as its other calls.
+    from superplane_executor import provider_session
+
+    async def selected_session(authority, operation, region, **kwargs):
+        await authority.preflight(operation)
+        identity = cloud.get_caller_identity()
+        cloud._superplane_role_arn = (
+            "arn:aws:iam::"
+            + identity["Account"]
+            + ":role/"
+            + identity["Arn"].split("/")[1]
+        )
+        return cloud
+
+    monkeypatch.setattr(provider_session, "session_for", selected_session)
+    observed_ids = []
+    delayed = False
+    describe_instances = cloud.describe_instances
+    status = SkyPilot.status
+
+    def delayed_instances(**kwargs):
+        nonlocal delayed
+        if cloud.exists and not delayed:
+            delayed = True
+            return {"Reservations": []}
+        return describe_instances(**kwargs)
+
+    async def delayed_status(self, request_id):
+        observed_ids.append(request_id)
+        if len(observed_ids) == 1:
+            assert delayed
+            return initial_status
+        return await status(self, request_id)
+
+    monkeypatch.setattr(cloud, "describe_instances", delayed_instances)
+    monkeypatch.setattr(SkyPilot, "status", delayed_status)
     cloud.instance["Placement"]["AvailabilityZone"] = REMOTE + "a"
     await schema(pool)
     async with pool.acquire() as c:
@@ -249,6 +302,42 @@ async def test_registered_worker_networks_selected_region_before_launch_success(
         },
         "serving_auth_contract": None,
     }
+    hybrid = None
+    model_options = {}
+    if serving:
+        workload.update(
+            kind="serving",
+            command=["/app/serve"],
+            args=["--model", "fixture/pinned-model"],
+            port=8000,
+            auth_secret="model-access",
+        )
+        model_options = {
+            "model_name": "fixture/pinned-model",
+            "precision": "fp16",
+            "serving_framework": "vllm",
+            "replicas": 1,
+            "gpu_per_replica": 1,
+            "tensor_parallel_size": 1,
+            "max_model_len": None,
+        }
+        profile["model_options"] = model_options
+        profile["serving_auth_contract"] = "superplane-token-file-header-v1"
+    if prepared:
+        from hybrid_worker_support import (
+            HybridCloud,
+            descriptor,
+            schema as hybrid_schema,
+        )
+
+        profile["node_bootstrap"] = descriptor(data["provider_account_id"], HOME)
+        await hybrid_schema(pool)
+        cloud.instance["ImageId"] = "ami-22222222"
+        cloud.instance["PrivateIpAddress"] = "10.2.0.10"
+        cloud.instance["IamInstanceProfile"] = {
+            "Arn": "arn:aws:iam::123456789012:instance-profile/approved"
+        }
+        hybrid = HybridCloud(cloud, _kube, profile["node_bootstrap"])
     service_reads = []
     if probe_mode:
         from superplane_executor.network_probe_contract import COMMAND
@@ -304,10 +393,48 @@ async def test_registered_worker_networks_selected_region_before_launch_success(
         profile=profile,
         target=target,
         name=workload_name,
-        model_options={},
-        workload_kind="batch",
-        batch_options={key: workload[key] for key in BATCH_FIELDS},
+        model_options=model_options,
+        workload_kind="serving" if serving else "batch",
+        batch_options=None if serving else {key: workload[key] for key in BATCH_FIELDS},
     )
+    binding = None
+    if serving:
+        from hybrid_worker_support import registered_binding
+        from superplane_executor.deployment_plan import execution_steps
+        from superplane_executor.node_command_plan import digest
+
+        binding = registered_binding(data)
+        preview = replace(
+            preview,
+            request=OperationRequest(
+                preview.request.action,
+                preview.request.idempotency_key,
+                {
+                    **preview.request.parameters,
+                    "registered_spot": "true",
+                    "registered_retention": "cleanup" if cleanup else "retain",
+                    "execution_steps": execution_steps(
+                        ws["org_id"],
+                        ws["id"],
+                        preview.request.parameters["allocation_id"],
+                        "provision",
+                        node_bootstrap=True,
+                        cleanup=cleanup,
+                    ),
+                    "registered_binding_sha256": digest(binding),
+                    "registered_profile_sha256": digest(profile),
+                    "registered_task_sha256": digest(preview.deployment_request),
+                    "registered_profile_id": "network-test",
+                    "registered_deadline_utc": (
+                        datetime.now(UTC) + timedelta(hours=1)
+                    ).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "registered_regions": json.dumps(
+                        [item["region"] for item in bindings], separators=(",", ":")
+                    ),
+                    "product_run_id": "fixture-product-run",
+                },
+            ),
+        )
 
     async def register(c, operation):
         # These fixture tables model the API's already-committed intent and paid
@@ -324,7 +451,8 @@ async def test_registered_worker_networks_selected_region_before_launch_success(
             CREATE TABLE deployments(id uuid,org_id uuid,workspace_id uuid,cluster_id uuid,
                 namespace text,name text,operation_id text,operation_target_json text,operation_request_json text,
                 controller_request_payload text,controller_approval_id text,workload_kind text,desired_replicas int,gpu_per_replica int,
-                model_name text,precision text,serving_framework text,tensor_parallel_size int,max_model_len int);
+                model_name text,precision text,serving_framework text,tensor_parallel_size int,max_model_len int,
+                status text,actual_replicas int);
             CREATE TABLE controller_deployment_operations(operation_id text, deployment_id text,org_id text,workspace_id text,
                 action text,request_id text,allocation_id text,source_operation_id text,plan_digest text,request_sha256 text,target_sha256 text);
         """)
@@ -349,8 +477,17 @@ async def test_registered_worker_networks_selected_region_before_launch_success(
             operation.request_payload,
             approval,
         )
+        if serving:
+            from hybrid_worker_support import register_target
+
+            await register_target(c, operation, binding)
+            await c.execute(
+                "UPDATE deployments SET workload_kind='serving',model_name=$1,precision='fp16',serving_framework='vllm',tensor_parallel_size=1",
+                model_options["model_name"],
+            )
         await register_deployment_operation(
             c,
+            operation_connection=c,
             operation_id=operation.grant.lease.operation_id,
             org_id=ws["org_id"],
             workspace_id=ws["id"],
@@ -426,9 +563,17 @@ async def test_registered_worker_networks_selected_region_before_launch_success(
         )
         assert result[1] == "settle"
         assert cloud.launches == 1 and aws.peerings and aws.routes
+        assert len(observed_ids) >= 2 and len(set(observed_ids)) == 1
         if probe_mode:
             assert service_reads == [0]
         async with pool.acquire() as c:
+            assert (
+                await c.fetchval(
+                    "SELECT request_id FROM controller_provider_requests WHERE operation_id=$1",
+                    operation.grant.lease.operation_id,
+                )
+                == observed_ids[0]
+            )
             assert (
                 await c.fetchval(
                     "SELECT compute_region FROM controller_network_completion WHERE operation_id=$1",
@@ -442,4 +587,104 @@ async def test_registered_worker_networks_selected_region_before_launch_success(
                 )
                 > 0
             )
+    if full_execution:
+        for step_id in ("2", "3", "4", "5", "6"):
+            result = await server.dispatch(
+                {
+                    "token": token,
+                    "method": "execute_step",
+                    "arguments": {"step_id": step_id},
+                }
+            )
+            assert result[1] == "settle"
+        assert hybrid.bootstrap and hybrid.probe
+        assert len(hybrid.sends) == 2
+        assert [region for region, _ in hybrid.sends] == [REMOTE, HOME]
+        async with pool.acquire() as connection:
+            commands = await connection.fetch(
+                "SELECT purpose,state,result FROM controller_node_commands ORDER BY purpose"
+            )
+        assert len(commands) == 2
+        assert all(command["state"] == "succeeded" for command in commands)
+        assert json.loads(commands[0]["result"])["node_uid"] == "original-hybrid-node"
+        async with pool.acquire() as connection:
+            output = await connection.fetchrow(
+                "SELECT * FROM "
+                + (
+                    "controller_serving_results"
+                    if serving
+                    else "controller_batch_results"
+                )
+            )
+            assert output["operation_id"] == operation.grant.lease.operation_id
+            assert output["content"] == (
+                "isolated hybrid inference"
+                if serving
+                else "isolated hybrid workload result"
+            )
+            assert output["pod_uid"] == (
+                "serving-pod-uid" if serving else "completed-pod"
+            )
+            assert await connection.fetchval(
+                "SELECT count(*) FROM controller_workload_submissions"
+            ) == (2 if serving else 1)
+            if serving:
+                assert output["model_name"] == "fixture/pinned-model"
+                assert (
+                    json.loads(output["placement_json"])["node_uid"]
+                    == "original-hybrid-node"
+                )
+                assert len(hybrid.inferences) == 1
+        if cleanup:
+            result = await server.dispatch(
+                {
+                    "token": token,
+                    "method": "execute_step",
+                    "arguments": {"step_id": "7"},
+                }
+            )
+            assert result[1] == "settle"
+            assert not cloud.exists and not _kube.stored
+            assert hybrid.node_deleted and hybrid.deregistered
+            assert hybrid.activation is None and hybrid.parameter is None
+            async with pool.acquire() as connection:
+                assert (
+                    await connection.fetchval(
+                        "SELECT state FROM controller_hybrid_activations"
+                    )
+                    == "cleaned"
+                )
+                assert (
+                    await connection.fetchval(
+                        "SELECT content FROM controller_serving_results"
+                    )
+                    == "isolated hybrid inference"
+                )
     cloud.client = original_client
+
+
+async def test_prepared_cross_region_worker_joins_and_probes_exact_node(
+    system, monkeypatch
+):
+    await test_registered_worker_networks_selected_region_before_launch_success(
+        system, False, False, False, None, "RUNNING", monkeypatch, full_execution=True
+    )
+
+
+@pytest.mark.parametrize("cleanup", [False, True])
+async def test_registered_hybrid_worker_captures_original_serving_inference(
+    system, monkeypatch, cleanup
+):
+    async with asyncio.timeout(45):
+        await test_registered_worker_networks_selected_region_before_launch_success(
+            system,
+            False,
+            False,
+            False,
+            None,
+            "RUNNING",
+            monkeypatch,
+            full_execution=True,
+            serving=True,
+            cleanup=cleanup,
+        )

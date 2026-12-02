@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,4 +157,37 @@ func TestPostgresIncrementalRemoval(t *testing.T) {
 			t.Fatal("checkpoint did not advance atomically")
 		}
 	}
+	// Repeated complete snapshots must not exhaust the current reader's byte
+	// budget, while old evidence and the other source's tombstone remain intact.
+	large := items[0]
+	large.NativeBytes = []byte(`{"body":"` + strings.Repeat("x", 2*1024*1024) + `"}`)
+	for index := int64(4); index <= 23; index++ {
+		large.Revision = fmt.Sprint(index)
+		large.NormalizedBytes, err = json.Marshal(CommonIssue{Key: large.Key, Revision: large.Revision,
+			FieldMap: large.FieldMapVersion, Native: large.NativeBytes, Title: "latest retained snapshot"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch, err := PrepareSourceBatch(fmt.Sprintf("aaaaaaaa-bbbb-cccc-dddd-%012d", index),
+			"fixture-cell", begin(index-1, fmt.Sprint(index)), []BatchItem{large}, job.Sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prior := updates[0].NextCursor
+		for offset := range updates {
+			updates[offset].ExpectedCursor, updates[offset].NextCursor = &prior, fmt.Sprint(index)
+		}
+		if _, err := SealPreparedBatch(ctx, writer, job.Sources, authority, batch, updates); err != nil {
+			t.Fatalf("snapshot seal failed: %v", err)
+		}
+	}
+	var retainedBytes int64
+	if err := reader.QueryRowContext(ctx, "SELECT sum(octet_length(item_payload)) FROM devlake_meta.collection_batch_items").Scan(&retainedBytes); err != nil || retainedBytes <= 104857600 {
+		t.Fatalf("regression fixture must exceed historical read budget: %d %v", retainedBytes, err)
+	}
+	latest := query()
+	if len(latest.Items) != 1 || latest.Items[0].Revision != "23" || ReadSealedBatch(ctx, reader, first) != nil {
+		t.Fatal("current snapshot, prior removal or retained evidence was lost")
+	}
+
 }

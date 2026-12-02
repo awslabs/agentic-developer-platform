@@ -187,7 +187,8 @@ def test_qualification_emits_cleanup_only_after_current_live_final_verdict(tmp_p
 
 
 @pytest.mark.parametrize("name", ["apply", "qualify"])
-def test_workflow_environment_reaches_real_signed_publisher(tmp_path, name):
+@pytest.mark.parametrize("deployment_scope", ["legacy", "account"])
+def test_workflow_environment_reaches_real_signed_publisher(tmp_path, name, deployment_scope):
     env, contract, identity, checkout, fixtures, receipt = qualify_inputs(tmp_path)
     root = MODULE.parents[4]
     document = yaml.load((root / f".github/workflows/gitlab-runners-{name}.yml").read_text(), Loader=yaml.BaseLoader)
@@ -207,6 +208,11 @@ def test_workflow_environment_reaches_real_signed_publisher(tmp_path, name):
         "github.sha": checkout, "github.workflow_sha": env["GITHUB_WORKFLOW_SHA"], "runner.temp": str(tmp_path),
         "vars.GITLAB_RUNNER_CONFIG_JSON": "{}", "inputs.source_revision": "",
         "vars.ADP_DEPLOY_ROLE_ARN": "arn:aws:iam::123456789012:role/example",
+        "needs.target.outputs.deployment_scope": deployment_scope,
+        "needs.target.outputs.environment": "adp-gitlab-deploy-dev" + (f"-{identity['Account']}" if deployment_scope == "account" else ""),
+        "needs.target.outputs.role_arn": f"arn:aws:iam::{identity['Account']}:role/adp-dev-gitlab-trusted-deployment",
+        "needs.target.outputs.region": "us-east-1",
+        "needs.target.outputs.upper_scope_rc_present": "false",
         "vars.GITLAB_RUNNERS_STATE_BUCKET": "private-example", "vars.GITLAB_RUNNERS_RELEASE_LOCK_SHA256": "e" * 64,
         **{f"steps.{check}.outcome": "success" for check in required},
     }

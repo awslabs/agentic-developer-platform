@@ -47,6 +47,8 @@ def make_stage(root: Path) -> Path:
         target.write_bytes(b"#!/bin/sh\necho approved\n" if "/bin/" in member else b"approved-crew-artifact")
         if "/bin/" in member:
             target.chmod(0o755)
+    # The installer validates the published CLI's own inventory, not a second list.
+    shutil.copyfile(REPO_ROOT / "modules/gateway/cli/adp", stage / "host/adp/adp")
     cli = stage / "clients/node_modules/@anthropic-ai/claude-code/cli.js"
     cli.parent.mkdir(parents=True)
     cli.write_bytes(b"#!/usr/bin/env node\n")
@@ -107,7 +109,9 @@ def stage(tmp_path):
 
 def test_required_members_are_read_from_the_installer():
     constant = next(c for c in INSTALLER._unpack.__code__.co_consts if isinstance(c, tuple) and "host/node" in c)
-    assert BUNDLE.required_members() == constant, "crew_bundle.py must track install_crew._unpack's required tuple"
+    inventory = INSTALLER.cli_members((REPO_ROOT / "modules/gateway/cli/adp").read_text())
+    expected = tuple(dict.fromkeys((*constant, *("host/adp/" + name for name in inventory))))
+    assert BUNDLE.required_members() == expected, "bundle must track installer requirements and canonical CLI inventory"
     assert {"venv/bin/kirocrew", "clients/node_modules/.bin/claude", "host/node", "host/crew-host-model.js",
             "models/qwen3-embedding-0.6b-q8_0.gguf"} <= set(BUNDLE.required_members())
 
@@ -213,7 +217,7 @@ def test_pins_are_shared_with_the_sandbox_image_and_the_installer():
     pins = BUNDLE.read_pins()
     assert BUNDLE.diff_pins(DOCKERFILE, pins) == [], "Dockerfile.sandbox and crew-bundle.pins must pin the same artifacts"
     assert pins["CREW_VERSION"] == "0.11.2" and f'manifest["crew_version"] != "{pins["CREW_VERSION"]}"' in (MODULE_ROOT / "image/install_crew.py").read_text()
-    for key in ("KIROCREW_WHEEL_SHA256", "EMBEDDING_MODEL_SHA256", "NODE_TARBALL_SHA256", "PYTHON_TARBALL_SHA256", "GH_TARBALL_SHA256"):
+    for key in ("KIROCREW_WHEEL_SHA256", "EMBEDDING_MODEL_SHA256", "NODE_TARBALL_SHA256", "PYTHON_TARBALL_SHA256", "GH_TARBALL_SHA256", "GLAB_TARBALL_SHA256"):
         assert len(pins[key]) == 64 and int(pins[key], 16) >= 0, key
     assert pins["NODE_TARBALL_URL"] == f"https://nodejs.org/dist/v{pins['NODE_VERSION']}/node-v{pins['NODE_VERSION']}-linux-x64.tar.xz"
     assert pins["NODE_VERSION"].startswith("22."), "host/node tracks the Node 22 LTS line the sandbox image uses"
@@ -296,7 +300,7 @@ def test_codebuild_mode_needs_credentials_before_anything_else(tmp_path):
 
 
 CODEBUILD_AWS_SHIM = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, zipfile
 args = sys.argv[1:]
 with open(os.environ["AWS_SHIM_LOG"], "a") as log:
     log.write(json.dumps(args) + "\n")
@@ -317,6 +321,11 @@ if args[:2] == ["codebuild", "start-build"]:
     print("adp-dev-dev-box-image:build-1"); sys.exit(0)
 if args[:2] == ["codebuild", "batch-get-builds"]:
     print(json.dumps({"s": "SUCCEEDED", "p": "COMPLETED"})); sys.exit(0)
+if args[:2] == ["s3", "cp"] and args[2].endswith(".zip"):
+    with zipfile.ZipFile(args[2]) as archive:
+        assert "private-config.json" not in archive.namelist()
+        assert archive.read("modules/user-services/dev-box/image/restore_crew_host.py") == b"guest runtime fixture\n"
+    sys.exit(0)
 if args[:2] == ["s3", "cp"] and any(a.startswith("s3://") and a.endswith("/profile.json") for a in args):
     manifest = {"schema_version": 1, "revision": revision, "source_revision": source, "crew_version": "0.11.2", "bundle_sha256": digest}
     open(args[-1], "w").write(json.dumps(manifest, sort_keys=True) + "\n"); sys.exit(0)
@@ -326,27 +335,39 @@ sys.exit(0)
 
 def test_codebuild_mode_passes_each_override_as_its_own_argument(tmp_path):
     """The first live run (#8057) failed here: the CLI saw one comma-joined string."""
+    import shutil
+
+    from image_source_fixtures import ROOT, SOURCE as IMAGE_SOURCE, commit, source_repo
+
+    repo = source_repo(tmp_path / "source")
+    runner = repo / "platform/scripts/codebuild-run.sh"
+    runner.parent.mkdir(parents=True)
+    shutil.copy(ROOT / "platform/scripts/codebuild-run.sh", runner)
+    source = commit(repo)
+    guest_digest = IMAGE_SOURCE.archived_fingerprint(repo, source)
+    (repo / "private-config.json").write_text("untracked private overlay")
+    (repo / "modules/user-services/dev-box/image/restore_crew_host.py").write_text("dirty runtime overlay")
     shim = tmp_path / "bin"
     shim.mkdir()
     (shim / "aws").write_text(CODEBUILD_AWS_SHIM)
     (shim / "aws").chmod(0o755)
-    (shim / "zip").write_text('#!/bin/sh\nfor a in "$@"; do case "$a" in *.zip) : > "$a";; esac; done\n')
-    (shim / "zip").chmod(0o755)
     log = tmp_path / "calls.jsonl"
     env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}", "AWS_SHIM_LOG": str(log), "SHIM_REVISION": "crew-r1",
-           "SHIM_DIGEST": "c" * 64, "SHIM_SOURCE": SOURCE, "POLL_INTERVAL": "0"}
-    result = subprocess.run(["bash", str(BUILD_SCRIPT), "--codebuild", "--env", "dev", "--output-dir", str(tmp_path / "out"),
-                             "--revision", "crew-r1", "--source-revision", SOURCE, "--source-date-epoch", "1792258146"],
+           "SHIM_DIGEST": "c" * 64, "SHIM_SOURCE": source, "POLL_INTERVAL": "0"}
+    result = subprocess.run(["bash", str(repo / "modules/user-services/dev-box/scripts/build-crew-bundle.sh"),
+                             "--codebuild", "--env", "dev", "--output-dir", str(tmp_path / "out"),
+                             "--revision", "crew-r1", "--source-revision", source, "--source-date-epoch", "1792258146"],
                             capture_output=True, text=True, check=False, env=env)
     assert result.returncode == 0, result.stderr + result.stdout
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     start = next(call for call in calls if call[:2] == ["codebuild", "start-build"])
     index = start.index("--environment-variables-override")
-    assert start[index + 1:index + 4] == [f"name=ADP_SOURCE_SHA,value={SOURCE},type=PLAINTEXT",
+    assert start[index + 1:index + 5] == [f"name=ADP_SOURCE_SHA,value={source},type=PLAINTEXT",
                                           "name=BUNDLE_REVISION,value=crew-r1,type=PLAINTEXT",
-                                          "name=SOURCE_DATE_EPOCH,value=1792258146,type=PLAINTEXT"]
-    assert start[index + 4:index + 6] == ["--buildspec-override", "modules/user-services/dev-box/image/bundle-buildspec.yml"]
-    assert start[index + 6:index + 8] == ["--compute-type-override", "BUILD_GENERAL1_MEDIUM"], "the bundle build alone gets 7 GB"
+                                          "name=SOURCE_DATE_EPOCH,value=1792258146,type=PLAINTEXT",
+                                          f"name=ADP_DEV_BOX_GUEST_SOURCE_SHA256,value={guest_digest},type=PLAINTEXT"]
+    assert start[index + 5:index + 7] == ["--buildspec-override", "modules/user-services/dev-box/image/bundle-buildspec.yml"]
+    assert start[index + 7:index + 9] == ["--compute-type-override", "BUILD_GENERAL1_MEDIUM"], "the bundle build alone gets 7 GB"
     assert "--project-name" in start and start[start.index("--project-name") + 1] == "adp-dev-dev-box-image"
     env_file = dict(line.split("=", 1) for line in (tmp_path / "out/bundle.env").read_text().splitlines())
     assert env_file["CREW_BUNDLE"] == f"s3://adp-terraform-state-000000000000/dev-box/image-inputs/{'c' * 64}/crew.tar.gz"
@@ -427,6 +448,7 @@ def test_packed_host_cli_and_skills_match_owner_shell_seeding(stage, tmp_path, c
     assert staging
     subprocess.run(['bash', '-euc', staging.group(1)], check=True, env={
         'PATH': os.environ['PATH'], 'REPO_ROOT': str(fixture_repo),
+        'HELPER': str(SCRIPTS / 'crew_bundle.py'),
         'WORK_DIR': str(tmp_path / 'work'), 'STAGE': str(stage),
     })
     installed = stage / 'host/adp'
@@ -470,11 +492,19 @@ def test_bundle_installs_executable_aws_provider_from_canonical_source():
     assert 'install -m 0755 "$REPO_ROOT/modules/agent-factory/agent-worker-image/adp_cred/devbox.py" "$STAGE/host/adp-cred"' in script
 
 
+def test_bundle_fetches_the_pinned_glab_release_with_checksum_verification():
+    script = BUILD_SCRIPT.read_text()
+    pins = BUNDLE.read_pins()
+    assert pins["GLAB_VERSION"] == "1.125.0", "adp_gitlab_auth.MIN_GLAB requires glab >= 1.125.0"
+    assert len(pins["GLAB_TARBALL_SHA256"]) == 64 and int(pins["GLAB_TARBALL_SHA256"], 16) >= 0
+    assert 'fetch "$GLAB_TARBALL_URL" "$GLAB_TARBALL_SHA256"' in script
+    assert '"$STAGE/host" --strip-components=1 bin/glab' in script
+    assert 'host/glab' in set(BUNDLE.required_members())
+
+
 def test_bundle_build_stages_the_host_cli_and_reproducible_shared_skills(tmp_path):
     script = BUILD_SCRIPT.read_text()
-    for name in ('adp-flow.py', 'adp-product.py', 'adp-github.py', 'adp_skills.py', 'adp_deployments.py'):
-        assert name in script
-    assert 'install -m 0755 "$REPO_ROOT/modules/gateway/cli/adp" "$STAGE/host/adp/adp"' in script
+    assert '"$HELPER" stage-cli --source "$REPO_ROOT/modules/gateway/cli" --destination "$STAGE/host/adp"' in script
     assert '"$STAGE/host/adp/adp-skills.tar.gz"' in script
     assert '"$STAGE/host/adp/skills"' in script
     assert {'host/adp/adp', 'host/adp/adp-skills.tar.gz', 'host/adp/skills/MANIFEST.json'} <= set(BUNDLE.required_members())

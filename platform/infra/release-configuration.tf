@@ -17,8 +17,9 @@ output "release_configuration" {
     eks_node_max_size                      = var.eks_node_max_size
     eks_node_min_size                      = var.eks_node_min_size
     enable_container_insights              = var.enable_container_insights
-    enable_network_policy_controller       = var.enable_network_policy_controller
+    enable_network_policy_controller       = module.eks.network_policy_controller_enabled
     single_nat_gateway                     = var.single_nat_gateway
+    superplane_workspace_state_grants      = var.superplane_workspace_state_grants
     vpc_cidr                               = var.vpc_cidr
   }
 }

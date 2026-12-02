@@ -60,6 +60,8 @@ export function WaveCard({ epicRef, wave, graph, expanded, onToggle, renderExecu
       controls={interactive ? <GateControls node={node} flowId={graph.flow_id} /> : undefined}
       execution={renderExecution?.(node)}
       activityStatus={renderActivityStatus?.(node)}
+      productScope={graph.product_status === 'accessible' && graph.product_id && graph.project_id
+        ? { productId: graph.product_id, projectId: graph.project_id } : undefined}
     />
   );
 

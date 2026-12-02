@@ -135,7 +135,7 @@ export interface ControlEnvelope {
   bodyDigest: string;
   grantId?: string;
   revocationEpoch?: number;
-  authorityKind?: 'delegated_grant' | 'human_session';
+  authorityKind?: 'delegated_grant' | 'human_session' | 'flow_supervisor';
   keyId: string;
   issuedAt: number;
   notBefore: number;
@@ -323,6 +323,12 @@ export function verifyEnvelope(
     if (['grant_id', 'revocation_epoch', 'authority_reference_id'].some((claim) => claim in payload)) {
       return { ok: false, reason: 'malformed' };
     }
+  } else if (authorityKind === 'flow_supervisor') {
+    if (payload.action !== 'steer' || typeof payload.flow_id !== 'string' || !payload.flow_id ||
+        typeof payload.authority_reference_id !== 'string' || !payload.authority_reference_id ||
+        ['grant_id', 'revocation_epoch'].some((claim) => claim in payload)) {
+      return { ok: false, reason: 'malformed' };
+    }
   } else if (authorityKind === 'delegated_grant') {
     if (typeof payload.grant_id !== 'string' || !payload.grant_id ||
         !isPlainInteger(payload.revocation_epoch) || payload.revocation_epoch < 1) {
@@ -333,7 +339,7 @@ export function verifyEnvelope(
   }
 
   const queuedGrantRef = payload.queued_grant_ref;
-  if (queuedGrantRef !== undefined && (authorityKind !== 'human_session' || payload.action !== 'steer' ||
+  if (queuedGrantRef !== undefined && (!['human_session', 'flow_supervisor'].includes(authorityKind as string) || payload.action !== 'steer' ||
       typeof queuedGrantRef !== 'string' || !/^[0-9a-f]{64}$/.test(queuedGrantRef))) {
     return { ok: false, reason: 'malformed' };
   }

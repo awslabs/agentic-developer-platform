@@ -41,6 +41,9 @@ func TestSelectCellChecksEveryClaimedSourceBeforeOpeningPool(t *testing.T) {
 			current.CellID = "foreign"
 			contexts[job.Sources[8]] = current
 		}, false},
+		{"foreign registered cell", func(_ *collection.Job, _ map[collection.Source]SourceContext, cells *[]Cell) {
+			(*cells)[0].ID = "foreign"
+		}, false},
 		{"foreign tenant", func(job *collection.Job, contexts map[collection.Source]SourceContext, _ *[]Cell) {
 			current := contexts[job.Sources[8]]
 			current.TenantID = "foreign"

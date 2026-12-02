@@ -73,10 +73,23 @@ REVIEWED_WRAPPERS: frozenset[object] = frozenset(
 # prefix is /internal/v1 and sub-routers add further prefixes.
 REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
     {
+        (frozenset({"POST"}), "/internal/v1/collection-jobs/{tenant}/{job_id}/publication-authority"),
+        # Sealed-batch publication uses the same tenant/job-bound bearer
+        # capability and fresh native authority before accepting upload bytes.
+        # Missing, revoked and wrong-kind requests cannot reach the worker;
+        # rejection tests live in tests/insights/test_publication_route.py.
+        (frozenset({"POST"}), "/internal/v1/stories/publish"),
+        (frozenset({"POST"}), "/internal/v1/pipelines/publish"),
+        (frozenset({"POST"}), "/internal/v1/deployments/publish"),
+        (frozenset({"POST"}), "/internal/v1/jira-snapshots/publish"),
         # Ed25519 audience/expiry/semantic-key proof plus fresh Product, grant,
         # publication and task authority. Returns only a non-cacheable boolean.
         # Mounted crypto rejection tests: test_l5_contribution_callback.py.
         (frozenset({"POST"}), "/internal/v1/l5/contribution-authority"),
+        # Metadata-only disabled connector: exact Gateway role and both private
+        # edge proofs are verified before reading the body. All data operations
+        # are refused; tests/internal/test_tools_disabled.py pins these denials.
+        (frozenset({"POST"}), "/internal/v1/tools/disabled/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/knowledge/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/github/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/slack/mcp"),
@@ -95,6 +108,11 @@ REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
         # --- Agent routes: STS GetCallerIdentity SigV4 proof (/agent/ subrouter) ---
         # work_routes.py: STS SigV4 proof + signed invocation header + role allowlist
         (frozenset({"POST"}), "/internal/v1/agent/work/admit"),
+        # repository_context_routes.py: the same producer role allowlist and STS
+        # proof, bound to SHA256 of the complete source/tenant/human request.
+        # test_repository_context_routes.py rejects shared keys, worker roles
+        # and changed identities before any lookup; execution authority is separate.
+        (frozenset({"POST"}), "/internal/v1/agent/work/repository-context"),
         (frozenset({"POST"}), "/internal/v1/agent/roots/admit"),
         (frozenset({"POST"}), "/internal/v1/agent/chat/data/admit"),
         (frozenset({"POST"}), "/internal/v1/agent/chat/data/exit"),
@@ -292,11 +310,34 @@ class TestReviewedExceptionsAreStable:
         verifies the signed facade assertion, current ADP consent, independently
         observed Atlassian account and protected site before reading an issue.
         Mounted rejection tests cover missing and forged transport proof.
+        Disabled connector metadata uses the same exact Gateway role and both
+        private edge proofs before reading the body, with no callable tools.
+        Pipeline publication authority compares a bearer capability's SHA-256
+        to the tenant/job-bound stored digest in constant time, then rechecks job
+        expiry, export leases, grants, delegation and source ownership. Mounted
+        token and revocation rejection tests live in test_collection_jobs.py.
+        The story and pipeline sealed-batch proxies use that same verifier
+        before accepting bytes, and the worker rechecks authority on admission.
+        These two routes bring the reviewed exception count to 44. Jira snapshot
+        and deployment publication use the same scoped verifier and each add a reviewed route.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 39, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 39. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 46, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 46. If a new exception was reviewed and added, update this count."
         )
+
+    @pytest.mark.parametrize("kind", ["stories", "pipelines", "deployments", "jira-snapshots"])
+    def test_publication_exception_keeps_reviewed_native_authority_verifier(self, internal_routes, kind):
+        routes = [route for route in internal_routes if route.path == f"/internal/v1/{kind}/publish" and route.methods == {"POST"}]
+        assert len(routes) == 1
+        assert _classify_route(routes[0]) == "exception"
+        assert classify_internal_route(routes[0]).verifier == "verify_publication_authority"
+
+    def test_disabled_metadata_keeps_reviewed_private_transport_verifier(self, internal_routes):
+        routes = [route for route in internal_routes if route.path == "/internal/v1/tools/disabled/mcp" and route.methods == {"POST"}]
+        assert len(routes) == 1
+        assert _classify_route(routes[0]) == "exception"
+        assert classify_internal_route(routes[0]).verifier == "require_private_transport"
 
     @pytest.mark.parametrize("namespace", ["slack", "jira"])
     def test_oauth_exception_keeps_reviewed_transport_verifier(self, internal_routes, namespace):

@@ -36,7 +36,7 @@ from lib.task_run_client import TaskRunClient
 from src.agentauth import task_model
 from src.agentauth.bootstrap import envelope_digest
 from src.agentauth.task_admission import TaskAdmission
-from src.agentauth.task_responses_contract import TaskResponsesResult
+from src.agentauth.task_responses_contract import TASK_RESPONSES_REQUEST_SHAPE, TaskResponsesResult
 from src.agentauth.task_runtime import TaskRuntime
 from src.agentauth.task_runtime_routes import ModelBody
 from src.agentauth.task_turns import TaskTurnStore
@@ -45,8 +45,10 @@ from src.tasks.dynamo_read_store import DynamoTaskReadStore
 from src.tasks.task_commands import TaskCommands
 
 from tests.agentauth.test_task_model import Price
+from tests.agentauth.test_task_runtime import runtime as credential_runtime  # noqa: F401
 from tests.tasks import test_store as storage
-from tests.tasks.test_store import client, store  # noqa: F401
+from tests.tasks.test_store import client  # noqa: F401
+from tests.tasks.test_store import concurrent_store as store  # noqa: F401
 
 spec = importlib.util.spec_from_file_location(
     "worker_fixture", ROOT / "modules/agent-factory/agent-worker-image/tests/test_task_host.py"
@@ -131,17 +133,27 @@ def sdk_otel_collector(request, monkeypatch):
         "tools_developer_moved",
         "tools_developer_otel",
         "tools_developer_many_turns",
+        "tools_developer_board",
+        "tools_developer_board_milestones",
+        "tools_developer_board_legacy",
+        "tools_developer_docker_missing",
         "tools_developer_live",
         "tools_developer_live_retry",
         "tools_developer_live_github",
         "tools_developer_live_github_repair",
     ],
 )
-def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch, scenario, caplog):
+def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch, request, scenario, caplog):
+    clock_offset = timedelta()
+
     def now():
-        return datetime.now(UTC)
+        return datetime.now(UTC) + clock_offset
 
     store._clock = now
+    missing_milestones = scenario == "tools_developer_board_milestones"
+    board_mode = scenario in {"tools_developer_board", "tools_developer_board_legacy"} or missing_milestones
+    missing_docker = scenario == "tools_developer_docker_missing"
+    http_mode = board_mode or missing_docker
     many_turns = scenario == "tools_developer_many_turns"
     live_repair = scenario == "tools_developer_live_github_repair"
     live_github = scenario == "tools_developer_live_github" or live_repair
@@ -172,14 +184,32 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             ROOT / "docs/task-api/contracts/v1/fixtures/valid/bootstrap-codex-response.json"
         ).read_text()
     )
+    # The schema-only golden uses an illustrative revision; runtime admission
+    # must carry the actual inline profile, just like tool/board profiles below.
+    golden["model_binding"]["request_shape_version"] = TASK_RESPONSES_REQUEST_SHAPE
     tool_mode = scenario.startswith("tools")
     actual_validation = scenario == "tools_docker"
     actual_publication = scenario == "tools_edit_validate_publish" or actual_developer
     actual_workflow = scenario in {"tools_edit_validate", "tools_edit_validate_publish"} or actual_developer
     actual_workspace = scenario == "tools_workspace" or actual_workflow
-    workflow_calls = 12 if many_turns else 5 if actual_publication else 4
+    workflow_calls = 39 if missing_milestones else 37 if board_mode else 12 if many_turns else 5 if actual_publication else 4
     workflow = {}
     image = os.environ.get("ADP_CODEX_RETRY_IMAGE" if retry_story else "ADP_CODEX_DETACHED_IMAGE" if actual_developer else "ADP_CODEX_VALIDATION_IMAGE")
+    docker_failures = []
+    if missing_docker:
+        from lib.codex_validation import DockerValidationExecutor
+
+        # This negative case fails before image lookup or container creation.
+        image = image or "sha256:" + "0" * 64
+        execute_validation = DockerValidationExecutor.run
+        def missing_executable(self, **kwargs):
+            self.docker = str(tmp_path / "missing-docker")
+            try:
+                return execute_validation(self, **kwargs)
+            except FileNotFoundError as error:
+                docker_failures.append(error.filename)
+                raise
+        monkeypatch.setattr(DockerValidationExecutor, "run", missing_executable)
     if (actual_validation or actual_workflow) and not image:
         pytest.skip("requires an explicitly provisioned immutable Docker image")
     tool_arguments = {}
@@ -305,7 +335,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         golden["harness"]["snapshot"].update(
             definition=raw, digest=hashlib.sha256(raw.encode()).hexdigest()
         )
-        golden["model_binding"]["request_shape_version"] = TASK_RESPONSES_TOOLS_REQUEST_SHAPE
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE
+        golden["model_binding"]["request_shape_version"] = TASK_MODEL_INPUT_REQUEST_SHAPE if board_mode else TASK_RESPONSES_TOOLS_REQUEST_SHAPE
         monkeypatch.setenv(
             "ADP_TASK_PERSONA_TOOLS",
             json.dumps({persona: [entry["permission"] for entry in tools]}),
@@ -320,6 +351,9 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             }
         )
     )
+    if board_mode:
+        from src.tasks.board_tools import runtime_tools
+        tools.extend(runtime_tools())
     monkeypatch.setenv("ADP_CODEX_PERSONA_CATALOG_FILE", str(catalogue))
     monkeypatch.setenv("ADP_CODEX_TASK_PERSONAS", persona)
     client.update_item(
@@ -346,6 +380,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
     }
     if many_turns or actual_live:
         policy["limits"]["codex_max_turns"] = 20
+    if board_mode:
+        policy["limits"].update(max_turns=100, codex_max_turns=100)
     if actual_workspace:
         policy["repositories"] = {
             "application": {
@@ -390,11 +426,46 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         ),
         settle_admission=AsyncMock(),
     )
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.create_bucket(Bucket="codex-fixture-artifacts")
+    reads = DynamoTaskReadStore(store, s3_client=s3, artifact_bucket="codex-fixture-artifacts")
+    task_inputs = {"repository_binding": "application"} if actual_workspace else {}
+    task_artifacts = []
+    board_evidence = []
+    if board_mode:
+        from src.tasks.events import format_timestamp
+        from src.tasks.read_store import ArtifactRecord
+        # Seven independently addressable finding records, 139 KiB in total.
+        # The fixture rereads each selection during compatibility review so the
+        # genuine SDK history also crosses its former 256 KiB envelope ceiling.
+        board_evidence = [(f"finding-{index}:" + "e" * 19850) for index in range(7)]
+        bundle = rfc8785.dumps({"patches": board_evidence})
+        bundle_id = "art_" + str(uuid.uuid4())
+        bundle_digest = hashlib.sha256(bundle).hexdigest()
+        board_definition = {
+            "schema_version": "1.0", "kind": "task_board", "title": "Seven finding fixture",
+            "acceptance_criteria": [criterion],
+            "items": [{"id": f"finding-{index}", "title": f"Finding {index}", "description": "Review supplied evidence and repair the shared source.",
+                "dependencies": [], "input_refs": [{"artifact_id": bundle_id, "content_sha256": bundle_digest, "pointer": f"/patches/{index}"}],
+                "acceptance_criteria": [criterion]} for index in range(7)],
+        }
+        board_bytes = rfc8785.dumps(board_definition)
+        board_id = "art_" + str(uuid.uuid4())
+        for identifier, content in [(bundle_id, bundle), (board_id, board_bytes)]:
+            reads.put_artifact(record=ArtifactRecord(artifact_id=identifier, version=1, tenant_id="tenant-a", owner_principal_id="svc-principal-1",
+                content_type="application/json", content_sha256=hashlib.sha256(content).hexdigest(), content_length=len(content),
+                created_at=format_timestamp(now()), expires_at=format_timestamp(now() + timedelta(hours=24))), content=content)
+            task_artifacts.append(identifier)
+        task_inputs["task_board"] = {"artifact_id": board_id, "version": 1, "content_sha256": hashlib.sha256(board_bytes).hexdigest()}
+    # This isolated lifecycle fixture represents a ready runtime. Open its new
+    # Task intake explicitly; production admission remains closed by default.
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "true")
     admission = TaskAdmission(
         store,
         policies=SimpleNamespace(get=lambda **kw: policy),
         budget=admission_budget,
         model_resolver=AsyncMock(return_value=binding),
+        artifacts=reads,
         clock=now,
     )
     receipt = asyncio.run(
@@ -411,7 +482,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                     "Do not alter other files."
                 ) if actual_developer else "Inspect the supplied task; report missing implementation evidence.",
                 "acceptance_criteria": [criterion] if actual_developer else ["State evidence limitations."],
-                **({"inputs": {"repository_binding": "application"}} if actual_workspace else {}),
+                **({"inputs": task_inputs} if task_inputs else {}),
+                **({"artifact_ids": task_artifacts} if task_artifacts else {}),
             },
             idempotency_key="sdk-gateway-fixture",
             db=None,
@@ -429,6 +501,10 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
     delivery = SimpleNamespace(
         require_assignment=lambda *args: None, read=lambda uid: {"body": json.dumps(envelope)}
     )
+    from src.tasks.store import _serialize
+    client.put_item(TableName=store.authority_table_name, Item=_serialize({
+        "pk": f"PODTASK#{pod.uid}", "sk": "DELIVERY", **delivery.read(pod.uid),
+    }))
     events = []
     validated_receipts = []
     budget = SimpleNamespace(
@@ -444,6 +520,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         verify_settlement=AsyncMock(),
     )
     enforcement = SimpleNamespace(
+        prepare_enforcement_context=AsyncMock(return_value=None),
         check_budget_hierarchy=AsyncMock(return_value=SimpleNamespace(allowed=True)),
         reconcile_reservation=AsyncMock(),
     )
@@ -460,6 +537,49 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         "recommendations": ["Provide implementation evidence."],
         "evidence_refs": [{"ref": "instructions", "source": "instructions"}],
     }
+
+    def board_operation(index):
+        if missing_milestones:
+            if index == 2:
+                assert events.count("tool-effect") == 1
+                return "repository.write", {"path": "source.txt", "content": "expected\n",
+                    "expected_sha256": hashlib.sha256(b"Task SDK workspace fixture source").hexdigest()}
+            if index == 35:
+                assert not validated_receipts
+                return "validation.run", {"check": "acceptance", "commit": workflow["commit"]}
+            # A new model turn observes the actual corrective tool result before
+            # reporting the missing milestone through the real board route.
+            if index in {3, 36}:
+                output = next(item for item in reversed(model_requests[-1]["input"]) if item.get("type") == "function_call_output")
+                correction = json.loads(output["output"][-1]["text"])["result"]
+                assert correction["code"] == "task_board_update_required" and correction["operation_started"] is False
+                assert correction["required_status"] == ("in_progress" if index == 3 else "validating")
+            index -= (2 if index > 35 else 1 if index > 2 else 0)
+        def updates(revision, status, evidence=None):
+            return {"expected_revision": revision, "updates": [{"item_id": f"finding-{item}", "status": status,
+                "activity": "Reviewing finding evidence" if status == "in_progress" else "Running independent acceptance" if status == "validating" else "Validated final commit",
+                "evidence_refs": evidence or []} for item in range(7)]}
+        if index == 1:
+            return "task_board.read", {"offset": 0, "limit": 32}
+        if index == 2:
+            return "task_board.update", updates(1, "in_progress")
+        if index <= 30:
+            selection = (index - 3) % 14
+            return "task_artifacts.read", {"artifact_id": bundle_id, "content_sha256": bundle_digest,
+                "pointer": f"/patches/{selection // 2}", "offset": 0 if selection % 2 == 0 else 12288, "limit": 12288}
+        if index == 31:
+            return "repository.read", {"path": "source.txt"}
+        if index == 32:
+            return "repository.write", {"path": "source.txt", "content": "expected\n", "expected_sha256": hashlib.sha256(b"Task SDK workspace fixture source").hexdigest()}
+        if index == 33:
+            return "repository.commit", {"message": "Repair findings"}
+        if index == 34:
+            return "task_board.update", updates(2, "validating")
+        if index == 35:
+            return "validation.run", {"check": "acceptance", "commit": workflow["commit"]}
+        if index == 36:
+            return "task_board.update", updates(3, "done", [workflow["validation_artifact"]])
+        return "change.create", {"commit": workflow["commit"], "title": "Repair findings", "body": "All seven findings were reviewed and independent acceptance passed."}
 
     async def provider(_db, **kwargs):
         model_requests.append(kwargs["request"])
@@ -550,6 +670,9 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             ][min(len(model_requests), 5) - 1]
             if many_turns and len(model_requests) > 5:
                 selected_tool, selected_args = tools[0], {"path": "source.txt"}
+        if board_mode and len(model_requests) <= workflow_calls:
+            selected_permission, selected_args = board_operation(len(model_requests))
+            selected_tool = next(entry for entry in tools if entry["permission"] == selected_permission)
         if tool_mode and (
             len(model_requests) == 1 or (actual_workflow and len(model_requests) <= workflow_calls)
         ):
@@ -579,6 +702,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("0.01"), maximum_cost_usd=Decimal("0.01"))),
     )
     monkeypatch.setattr(task_model, "confirm_quote_spendable", AsyncMock(return_value=None))
+    if board_mode:
+        monkeypatch.setattr("src.agentauth.task_model_input.require_context_capacity", lambda *_: None)
     model = task_model.TaskModel(
         store,
         db=object(),
@@ -588,7 +713,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         readiness=AsyncMock(
             return_value=(
                 binding,
-                SimpleNamespace(context=SimpleNamespace()),
+                SimpleNamespace(context=SimpleNamespace(_budget_enforcement_enabled=True)),
                 SimpleNamespace(region="us-east-1", account_id="123456789012"),
             )
         ),
@@ -596,12 +721,9 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         event_writer=AsyncMock(),
         clock=now,
     )
-    s3 = boto3.client("s3", region_name="us-east-1")
-    s3.create_bucket(Bucket="codex-fixture-artifacts")
-    reads = DynamoTaskReadStore(store, s3_client=s3, artifact_bucket="codex-fixture-artifacts")
     commands = TaskCommands(store)
 
-    monkeypatch.setenv(CONTROL_ENDPOINT_ENV, "https://fixture.invalid/internal/v1/agent")
+    monkeypatch.setenv(CONTROL_ENDPOINT_ENV, "https://fixture.execute-api.us-east-1.amazonaws.com/internal/v1/agent")
     monkeypatch.setattr(
         "lib.task_run_client.read_workload_token", lambda: "fixture-projected-workload"
     )
@@ -612,8 +734,13 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
 
     class Gateway(TaskRunClient):
         finalize_body = None
+        settlement_bodies = []
 
         def _post(self, action, body, *, run_bound, **kwargs):
+            if http_mode:
+                # Exercise the real signing, status/body checks and renewal in
+                # the long SDK workflow, not only individual client unit tests.
+                return super()._post(action, body, run_bound=run_bound, **kwargs)
             if run_bound:
                 self._renew_for(action, body)
             # Substitute HTTP/IAM delivery only. Actual client bootstrap/renewal,
@@ -695,6 +822,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                     request_digest=parsed.request_digest,
                     request=parsed.invocation(),
                     responses_request=True,
+                    input_transport=parsed.model_input_transport.model_dump() if parsed.model_input_transport else None,
                 )
             )
 
@@ -796,7 +924,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             workflow["publication"] = service.read(self.identity())
             return result
 
-        def gateway_repository_completion(self, body):
+        def gateway_repository_completion(self, body, *, operation="repository-completion", request_digest=None):
             from src.agentauth.task_completion_service import TaskCompletionService
             from src.agentauth.task_publication_service import TaskPublicationService
             from src.agentauth.task_source_staging import TaskSourceStaging
@@ -818,7 +946,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                 validations=TaskValidationEvidence(store, artifacts=reads, authorize=authorize), authorize=authorize, publisher=None)
             from src.tasks.store import TaskStoreError
             try:
-                return asyncio.run(TaskCompletionService(publication, observe=observe).execute(self.identity()))
+                return asyncio.run(TaskCompletionService(publication, observe=observe).execute(
+                    self.identity(), operation=operation, request_digest=request_digest))
             except TaskStoreError:
                 return {"schema_version": "1.0", "task_id": self.identity().task_id, "status": "unverified"}
 
@@ -837,10 +966,18 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             assert name in {entry["permission"] for entry in tools}
             events.append("tool-effect")
             if actual_validation or actual_workspace:
-                result = super().tool(name, body)
+                try:
+                    result = super().tool(name, body)
+                except Exception as error:
+                    events.append(f"fixture-tool-error:{name}:{type(error).__name__}:{error}")
+                    raise
                 if actual_live:
                     workflow.setdefault("tool_results", []).append({"tool": name, "status": result.get("result", {}).get("status"),
                         **({"execution": result["result"]} if name == "validation.run" else {})})
+                if board_mode and name == "validation.run":
+                    workflow["validation_artifact"] = {key: result["artifact"][key] for key in ("artifact_id", "content_sha256")} | {"pointer": ""}
+                if board_mode and name == "task_artifacts.read":
+                    workflow.setdefault("artifact_reads", []).append(result["result"])
                 if actual_workflow and name == "repository.commit":
                     workflow["commit"] = result["result"]["localHead"]
                 return result
@@ -885,7 +1022,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             }
 
         def gateway_artifact(self, body):
-            if body.get("operation") == "read":
+            if body.get("operation") in {"read", "list", "read_range", "board_read", "board_update"}:
                 from fastapi import FastAPI
                 from httpx import ASGITransport, AsyncClient
                 from src.tasks import http, internal_artifacts
@@ -918,10 +1055,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                 "expires_at": None,
             }
 
-        def gateway_finalize(self, body):
+        def inspect_finalization_evidence(self, body):
             self.finalize_body = body
-            from src.agentauth.task_budget_settlement import settle_task_admission
-
             identity = self.identity()
             if actual_validation or (actual_workflow and "commit" in workflow):
                 final_head = workflow["commit"] if actual_workflow else validation_head
@@ -945,14 +1080,68 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                     )
                     with pytest.raises(TaskStoreError, match="artifact"):
                         reader.read(identity=identity, commit=final_head)
+            return identity
+
+        def gateway_finalize(self, body):
+            from src.agentauth.task_budget_settlement import settle_task_admission
+            from src.tasks.records import payload_digest
+
+            identity = self.inspect_finalization_evidence(body)
             if actual_developer and body["outcome"] == "completed":
-                self.gateway_repository_completion({"schema_version": "1.0", "attempt": body["attempt"]})
+                self.gateway_repository_completion({"schema_version": "1.0", "attempt": body["attempt"]},
+                    operation="finalize", request_digest=payload_digest(body))
             result = commands.finalize(identity, body)
             settled = asyncio.run(settle_task_admission(store, identity, budget=admission_budget))
             assert actual_live or settled is (scenario != "unknown")
             return result
 
+        def gateway_settlement(self, body):
+            from src.agentauth.task_budget_settlement import settle_task_admission
+            from src.tasks.command_routes import Settlement
+            from src.tasks.records import task_authority_partition, task_run_grant_sort_key
+
+            parsed = Settlement.model_validate(body)
+            identity = runtime.authenticate_settlement(pod=pod)
+            assert parsed.workload.pod_uid == identity.pod_uid
+            assert parsed.assignment.model_dump() == {
+                "grant_pk": task_authority_partition(identity.tenant),
+                "grant_sk": task_run_grant_sort_key(invocation_id=identity.invocation_id, generation=identity.generation),
+                "generation": identity.generation,
+            }
+            self.settlement_bodies.append(body)
+            result = commands.settlement(identity, parsed.model_dump(exclude_unset=True))
+            asyncio.run(settle_task_admission(store, identity, budget=admission_budget))
+            return result
+
     gateway = Gateway()
+    if http_mode:
+        from board_http_fixture import install_board_http_transport
+
+        http_exchanges = install_board_http_transport(
+            gateway, monkeypatch=monkeypatch, request=request, runtime=runtime, pod=pod,
+            reads=reads, policy=policy, events=events, workflow=workflow, admission_budget=admission_budget,
+            asynchronous=scenario != "tools_developer_board_legacy",
+        )
+    renewed_control_headers = []
+    if scenario == "tools_developer_board":
+        import botocore.auth
+
+        sign = botocore.auth.SigV4Auth.add_auth
+
+        def renew_after_header_capture(signer, outgoing):
+            nonlocal clock_offset
+            if outgoing.url.endswith("/task/control") and not renewed_control_headers:
+                # Force the production ordering: control already captured its
+                # header while a provider request renews the same run's token.
+                renewed_control_headers.append(False)
+                captured = outgoing.headers["X-Adp-Run-Credential"]
+                clock_offset += timedelta(seconds=2)
+                gateway.bootstrap(gateway._bootstrap_body)
+                assert captured != gateway._run_credential
+                renewed_control_headers[0] = True
+            return sign(signer, outgoing)
+
+        monkeypatch.setattr(botocore.auth.SigV4Auth, "add_auth", renew_after_header_capture)
     monkeypatch.setattr(
         "lib.task_host.workload_identity", lambda: {"pod_uid": pod.uid, "namespace": pod.namespace}
     )
@@ -969,13 +1158,50 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         work_root=tmp_path / "work",
         command_resolver=packaged_command,
     )
-    result = host.run(
-        assignment,
-        envelope,
-        heartbeat=worker.FakeHeartbeat(events),
-        acknowledge=lambda: events.append("ack"),
-    )
+    try:
+        result = host.run(
+            assignment,
+            envelope,
+            heartbeat=worker.FakeHeartbeat(events),
+            acknowledge=lambda: events.append("ack"),
+        )
+        if scenario == "tools_developer_board":
+            assert renewed_control_headers == [True]
+    except Exception:
+        if board_mode:
+            print(json.dumps({"events": events, "model_requests": len(model_requests), "tool_results": len(workflow.get("artifact_reads", []))}))
+        raise
     task = store.read_task(assignment.task_id)
+    if missing_docker:
+        from src.agentauth.task_tool_receipts import TaskToolReceipts
+        from src.tasks.records import task_ops_partition
+        from lib.task_host import TASK_EXIT_RETRYABLE
+
+        assert docker_failures == [str(tmp_path / "missing-docker")]
+        assert result == TASK_EXIT_RETRYABLE and len(model_requests) == 4
+        assert events.count("tool-effect") == 4 and "ack" not in events
+        assert "publication-effect" not in events and "completion-observed" not in events
+        assert task["state"] == "running" and task.get("result") is None
+        assert task.get("terminal_event_id") is None and gateway.finalize_body is None
+        receipt = store._get(task_ops_partition(assignment.task_id), TaskToolReceipts._key("fixture_call_4"))
+        assert receipt["operation_status"] == "unknown" and receipt["automatic_replay_permitted"] is False
+        assert len(gateway.settlement_bodies) == 1
+        assert [exchange for exchange in http_exchanges if exchange[0] == "settlement"] == [
+            ("settlement", None, 200)
+        ]
+        assert not any(exchange[0] == "finalize" for exchange in http_exchanges)
+        stop = gateway.settlement_bodies[0]
+        assert stop["stop_evidence"]["child_exit_confirmed"] is False
+        assert stop["stop_evidence"]["workload_terminated"] is False
+        assert gateway.gateway_settlement(stop)["operation_status"] == "unknown"
+        assert store.read_task(assignment.task_id).get("terminal_event_id") is None
+        grant = store._get_authority(assignment.grant_pk, assignment.grant_sk)
+        assert grant.get("execution_capacity_released") is not True
+        assert len(grant["execution_capacity_keys"]) == 3
+        assert all(store._get_authority(key, "ACTIVE")["active_count"] == 1 for key in grant["execution_capacity_keys"])
+        admission_budget.settle_admission.assert_not_awaited()
+        assert not list((tmp_path / "work").iterdir())
+        return
     if actual_live:
         destination = os.environ.get("ADP_CODEX_LIVE_EVIDENCE")
         if destination:
@@ -985,8 +1211,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                 "publication": workflow.get("publication", {}).get("result"), "manifest": workflow.get("manifest"), "tool_results": workflow.get("tool_results"),
                 "limitations": ["Task admission identity and ledger use Moto fixtures", "GitHub source/publication/observation are live; Task and installation authorization use fixtures with an operator credential" if github else "provider source and PR publication use fixtures", "gateway inference is live and charged to the authenticated user"]}, indent=2))
     expected_state = {"cancel": "cancelled", "unknown": "failed", "tools_developer_moved": "failed"}.get(scenario, "completed")
-    if actual_live and task["state"] != expected_state:
-        print(json.dumps({"events": events, "model_requests": len(model_requests), "responses": len(live_metrics)}))
+    if (actual_live or board_mode) and task["state"] != expected_state:
+        print(json.dumps({"events": events, "error": task.get("error"), "model_requests": len(model_requests), "responses": len(live_metrics)}))
     assert task["state"] == expected_state, (
         result,
         task.get("error"),
@@ -1026,7 +1252,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
 
         row = store._get(
             task_ops_partition(assignment.task_id),
-            TaskToolReceipts._key("fixture_call_1" if actual_workflow else "fixture_call"),
+            TaskToolReceipts._key("fixture_call_32" if missing_milestones else "fixture_call_31" if board_mode else "fixture_call_1" if actual_workflow else "fixture_call"),
         )
         assert row["operation_status"] == "confirmed"
         execution = json.loads(row["content"])["result"]
@@ -1055,11 +1281,54 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         assert workflow["publication"]["result"]["local_head"] == workflow["commit"]
         assert gateway._publication_tool is None
     if tool_mode and not actual_live:
-        assert events.count("tool-effect") == (workflow_calls if actual_workflow else 1)
+        assert events.count("tool-effect") == (workflow_calls - (2 if missing_milestones else 0) if actual_workflow else 1)
         for index, invocation in enumerate(model_requests[1:], 1):
             assert len(
                 [item for item in invocation["input"] if item.get("type") == "function_call_output"]
             ) == (min(index, workflow_calls) if actual_workflow else 1)
+    if board_mode:
+        first_receipt = store._get(task_ops_partition(assignment.task_id), TaskToolReceipts._key("fixture_call_1"))
+        first_output = next(item for item in model_requests[1]["input"] if item.get("type") == "function_call_output")
+        assert first_receipt["tool"] == "task_board.read" and first_receipt["operation_status"] == "confirmed"
+        assert first_output["call_id"] == first_receipt["call_id"]
+        assert first_output["output"][-1]["text"] == first_receipt["content"]
+        artifact_exchanges = [exchange for exchange in http_exchanges if exchange[0] == "artifact"]
+        assert {operation for _, operation, _ in artifact_exchanges} == {None, "read", "board_read", "board_update", "read_range"}
+        assert all(status == (201 if operation is None else 200) for _, operation, status in artifact_exchanges)
+        assert {action for action, _, status in http_exchanges if status == 200} >= {
+            "tool-operation", "tool-authorize", "repository-source", "repository-publication", "repository-completion",
+        }
+        for action in ("repository-source", "repository-publication", "repository-completion", "finalize"):
+            statuses = [status for operation, _, status in http_exchanges if operation == action]
+            if scenario == "tools_developer_board_legacy":
+                assert statuses and set(statuses) == {200}
+            else:
+                assert statuses[0] == 202 and statuses[-1] == 200 and set(statuses) == {200, 202}
+        assert task["task_board"]["revision"] == 4
+        assert len(task["task_board"]["items"]) == 7
+        assert all(item["status"] == "done" and item["evidence_refs"] == [workflow["validation_artifact"]] for item in task["task_board"]["items"])
+        assert len(model_requests) > 20
+        assert max(len(rfc8785.dumps(request)) for request in model_requests) > 262144
+        assert len(rfc8785.dumps(model_requests[0])) < 65536
+        assert board_evidence[0] not in json.dumps(model_requests[0])
+        assert len(bundle) > 139000
+        for phase in range(2):
+            windows = workflow["artifact_reads"][phase * 14:(phase + 1) * 14]
+            for index, expected in enumerate(board_evidence):
+                first, last = windows[index * 2:index * 2 + 2]
+                assert first["content"] + last["content"] == expected
+                assert first["next_offset"] == 12288 and last["next_offset"] is None
+                assert last["selected_sha256"] == hashlib.sha256(expected.encode()).hexdigest()
+        updates = [event for event in store.read_events(task_id=assignment.task_id, limit=1000) if event["type"] == "board.item.updated"]
+        assert [event["data"]["board_revision"] for event in updates] == [2, 3, 4]
+        if missing_milestones:
+            for call in (2, 35):
+                refused = store._get(task_ops_partition(assignment.task_id), TaskToolReceipts._key(f"fixture_call_{call}"))
+                assert refused["operation_status"] == "confirmed" and refused["is_error"] is True
+                assert json.loads(refused["content"])["result"]["operation_started"] is False
+            stages = {event["data"].get("stage") for event in store.read_events(task_id=assignment.task_id, limit=1000)
+                      if event["type"] == "progress.updated"}
+            assert {"implementation", "validation", "publication"} <= stages
     if scenario == "unknown":
         enforcement.reconcile_reservation.assert_not_awaited()
         admission_budget.settle_admission.assert_not_awaited()
@@ -1090,3 +1359,90 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         assert "Also inspect the retry configuration." in json.dumps(model_requests[1])
     assert "ack" in events
     assert not list((tmp_path / "work").iterdir())
+
+
+@pytest.fixture
+def credential_delivery(credential_runtime):
+    from board_http_fixture import RequestCredentialIdentity
+
+    runtime, pod, body, delivery = credential_runtime
+    initial = runtime.bootstrap(body=body, pod=pod, delivery=delivery)
+    captured = initial["run_credential"]
+    identity = runtime.authenticate(credential=captured, pod=pod, require_attempt=False)
+    runtime.register_attempt(identity=identity, body={
+        "task_id": identity.task_id, "invocation_id": identity.invocation_id,
+        "generation": identity.generation, "runtime_attempt_id": str(uuid.uuid4()),
+    })
+    captured_at = runtime.clock()
+    runtime.clock = lambda: captured_at + timedelta(seconds=2)
+    renewed = runtime.bootstrap(body=body, pod=pod, delivery=delivery)["run_credential"]
+    assert captured != renewed
+    gateway = SimpleNamespace(_run_credential=renewed)
+    gateway.identity = lambda require_attempt=True: runtime.authenticate(
+        credential=gateway._run_credential, pod=pod, require_attempt=require_attempt
+    )
+    request_identity = RequestCredentialIdentity(gateway, runtime, pod)
+    gateway.identity = request_identity
+    return runtime, pod, gateway, request_identity, captured
+
+
+def test_http_fixture_authenticates_header_captured_before_renewal(credential_delivery):
+    runtime, pod, gateway, request_identity, captured = credential_delivery
+    expected = runtime.authenticate(credential=captured, pod=pod)
+    with request_identity.bind(captured):
+        assert gateway.identity() == expected
+    assert gateway.identity() == expected
+
+
+@pytest.mark.parametrize("wire_case", ["tampered", "wrong_invocation", "expired", "missing", "empty"])
+def test_http_fixture_rejects_invalid_wire_token_despite_valid_cache(credential_delivery, wire_case):
+    from src.agentauth.bootstrap import BootstrapRefusedError
+    from src.agentauth.run_credential import CredentialError, mint_credential, verify_credential
+
+    runtime, pod, gateway, request_identity, captured = credential_delivery
+    expected = gateway.identity()
+    if wire_case == "tampered":
+        prefix, mac = captured.rsplit(".", 1)
+        supplied = prefix + "." + ("A" if mac[0] != "A" else "B") + mac[1:]
+    elif wire_case in {"wrong_invocation", "expired"}:
+        claims = verify_credential(captured, now=runtime.clock(), env=runtime.env)
+        supplied = mint_credential(
+            invocation_id=str(uuid.uuid4()) if wire_case == "wrong_invocation" else claims.invocation_id,
+            attempt=claims.attempt, tenant_id=claims.tenant_id, credential_epoch=claims.credential_epoch,
+            now=runtime.clock() - timedelta(seconds=5) if wire_case == "expired" else runtime.clock(),
+            ttl_seconds=1 if wire_case == "expired" else 60, env=runtime.env,
+        )
+    else:
+        supplied = None if wire_case == "missing" else ""
+    with pytest.raises((CredentialError, BootstrapRefusedError)):
+        with request_identity.bind(supplied):
+            gateway.identity()
+    assert gateway.identity() == expected
+
+
+def test_http_fixture_request_identities_are_thread_local(credential_delivery):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from src.agentauth.run_credential import CredentialError
+
+    _, _, gateway, request_identity, captured = credential_delivery
+    expected = gateway.identity()
+    ready = Barrier(2)
+
+    def valid_request():
+        with request_identity.bind(captured):
+            ready.wait(timeout=5)
+            assert gateway.identity() == expected
+
+    def invalid_request():
+        with request_identity.bind(None):
+            ready.wait(timeout=5)
+            with pytest.raises(CredentialError):
+                gateway.identity()
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        valid = threads.submit(valid_request)
+        invalid = threads.submit(invalid_request)
+        valid.result(timeout=10)
+        invalid.result(timeout=10)
+    assert gateway.identity() == expected

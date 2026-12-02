@@ -41,6 +41,7 @@ class DevBoxPolicy(Base):
     snapshot_gb_hour_rate_usd: Mapped[Decimal | None] = mapped_column(Numeric(15, 6))
     max_lease_minutes: Mapped[int | None] = mapped_column(Integer)
     idle_stop_minutes: Mapped[int | None] = mapped_column(Integer)
+    lease_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="fixed", server_default="fixed")
     budget_usd: Mapped[Decimal | None] = mapped_column(Numeric(15, 6))
 
 
@@ -93,6 +94,8 @@ class DevBox(Base):
     assistant_consolidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     assistant_busy_until_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A committed allowance remains reserved while the same host's external lease is propagated.
+    lease_renewal: Mapped[dict | None] = mapped_column(JSON)
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
@@ -224,6 +227,9 @@ class DevBoxEvent(ScopedBoxRecord, Base):
     box_id: Mapped[str] = mapped_column(String(36), nullable=False)
     operation_id: Mapped[str] = mapped_column(String(36), nullable=False)
     event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Short, secret-free "why" for the outcome in ``event_type`` (a refusal class and its message for a
+    # failed Crew checkpoint). Optional: most events are self-describing and leave it NULL.
+    detail: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -460,7 +461,8 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
                     "enabled": True,
                     "visibility": "only_me",
                     "classification": "internal",
-                    "profile_ref": {**source, "record_type": "product"},
+                    "capabilities": ["investigation"],
+                    "profile_ref": {**source, "record_type": "product", "record_revision": "1"},
                     "limits": limits,
                     "devops": {"hosting_connection_ref": connection, "region": "us-east-1", "trigger_policies": [trigger]},
                 },
@@ -552,6 +554,12 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
             return configuration, version
 
         backend.current = current
+        backend.profile = AsyncMock(
+            return_value={
+                "revision": 1,
+                "configuration": {"selected_capabilities": [{"capability": "devops", "ownership_mode": "managed"}]},
+            }
+        )
         app = FastAPI()
         app.include_router(router)
         from src.l5_integration import backend as backend_dependency
@@ -647,6 +655,7 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
                 return configuration, version
 
             service.current = current
+            service.profile = backend.profile
             try:
                 result = await service.submit("product-manual", "project-manual", "devops", request, key)
                 return result.run_id

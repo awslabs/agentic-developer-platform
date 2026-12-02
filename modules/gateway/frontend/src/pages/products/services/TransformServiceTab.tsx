@@ -1,7 +1,8 @@
 import L5OwnerConsent from './L5OwnerConsent';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import TransformRunsResults from './TransformRunsResults';
-import { CapabilitySummary, ProfileSetupSummary, ScheduleAvailability, ServiceJourney, ServiceSection, ServiceDisclosure } from './L5ServiceJourney';
+import TransformBindingSetup from './TransformBindingSetup';
+import { CapabilitySummary, ProfileSetupSummary, ServiceJourney, ServiceSection, ServiceDisclosure } from './L5ServiceJourney';
 import {
   getTransformConfiguration, getTransformConfigurationVersion, getTransformOptions, saveTransformConfiguration,
   type TransformConfiguration, type TransformOptions, type TransformSettings, type Versioned,
@@ -189,7 +190,7 @@ export default function TransformServiceTab({ productId, projectId, tenantId }: 
     <form onSubmit={event => void save(event)} className="space-y-4">
     <ServiceSection service="transform" step="setup" description="Review the Product profile and choose authorized source and connection revisions.">
       <ProfileSetupSummary configuration={configuration?.value} productId={productId} projectId={projectId} />
-      <p>New Transform binding setup: Not available yet. Manual runs require an existing linked binding with a qualified executor and test policy. Saving references does not create or qualify a binding.</p>
+      <p>Save a definition, executor and test policy, then link the independently qualified definition and review execution consent.</p>
       {options && !revoked ? <>
       {options.unavailable_reasons.length > 0 && <p>Unavailable inputs: {options.unavailable_reasons.join(', ')}</p>}
       {configuration && <ServiceDisclosure title="Configuration history and status"><p>Revision {configuration.value.revision}: {configuration.value.state}; gaps: {configuration.value.gaps.join(', ') || 'none'}; handoff: {configuration.value.handoff_state}</p>
@@ -221,6 +222,8 @@ export default function TransformServiceTab({ productId, projectId, tenantId }: 
       </ServiceDisclosure>
       </> : <p>{revoked ? 'Setup details are unavailable for this workspace.' : busy ? 'Loading authorized setup choices.' : 'Setup choices are unavailable. Refresh access and configuration to try again.'}</p>}
       <L5OwnerConsent service="transform" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={busy || conflicted || revoked} />
+      {configuration && options && !revoked && <TransformBindingSetup productId={productId} projectId={projectId}
+        tenantId={tenantId} configuration={configuration} onSaved={() => void load()} onAccessDenied={onRunAccessDenied} />}
     </ServiceSection>
     <ServiceSection service="transform" step="capabilities" description="Choose a supported transformation and its goal, then save the configuration in Setup.">
       {options && !revoked ? <>
@@ -261,7 +264,7 @@ export default function TransformServiceTab({ productId, projectId, tenantId }: 
     {configuration && options && !revoked
       ? <TransformRunsResults productId={productId} projectId={projectId} tenantId={tenantId} configuration={configuration} onAccessDenied={onRunAccessDenied} />
       : <>
-        <ServiceSection service="transform" step="runs"><ScheduleAvailability service="transform" /><p>Save an authorized configuration to check readiness and view runs. Execution also requires an existing linked, qualified binding; new binding setup is not available yet.</p></ServiceSection>
+        <ServiceSection service="transform" step="runs"><p>Save an authorized configuration, link its qualified definition and review owner consent to start work.</p></ServiceSection>
         <ServiceSection service="transform" step="results"><p>Retained results appear after an authorized configuration is loaded.</p></ServiceSection>
       </>}
   </ServiceJourney>;

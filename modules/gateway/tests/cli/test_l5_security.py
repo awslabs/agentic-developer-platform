@@ -47,6 +47,12 @@ def run(client, *arguments):
     return service.execute(args, client)["detail"]
 
 
+def test_automatic_remediation_status_is_a_read_only_result_request():
+    client = FakeClient()
+    run(client, "result", "automatic-remediation", "--result-id", "result-one")
+    assert client.calls == [("GET", BASE + "/results/result-one/automatic-remediation", None, {})]
+
+
 def test_configuration_transport_parity(tmp_path):
     client = FakeClient()
     assert run(client, "options")["capabilities"] == ["threat_model", "code_review"]
@@ -915,6 +921,8 @@ class LostReplyClient:
 
     def request(self, method, path, body=None, **kwargs):
         self.calls.append((method, path))
+        if method == "GET" and path == BASE + "/configuration":
+            return {"revision": 1, "settings": {}}
         if method == "POST" and path == BASE + "/runs":
             self.attempts += 1
             key = kwargs["extra_headers"]["Idempotency-Key"]
@@ -941,7 +949,13 @@ def test_dropped_response_replay_uses_one_server_run_and_same_key(tmp_path):
     assert service.execute(args, client)["detail"]["run_id"] == "example-run"
     assert client.attempts == 2
     assert client.provider_runs == len(client.runs) == 1
-    assert client.calls == [("POST", BASE + "/runs"), ("GET", BASE + "/runs/example-run"), ("POST", BASE + "/runs")]
+    assert client.calls == [
+        ("GET", BASE + "/configuration"),
+        ("POST", BASE + "/runs"),
+        ("GET", BASE + "/runs/example-run"),
+        ("GET", BASE + "/configuration"),
+        ("POST", BASE + "/runs"),
+    ]
 
 
 class ArtifactGateway(MockGatewayHandler):
@@ -1096,7 +1110,12 @@ def test_wait_timeout_keeps_durable_receipt_and_same_key_replay(tmp_path, monkey
     assert output["detail"] == client.runs["example-run-key-0001"]
     assert "do not submit again" in output["next_action"]
     assert sleeps == [pytest.approx(0.9)]
-    assert client.calls == [("POST", BASE + "/runs"), ("GET", BASE + "/runs/example-run"), ("GET", BASE + "/runs/example-run")]
+    assert client.calls == [
+        ("GET", BASE + "/configuration"),
+        ("POST", BASE + "/runs"),
+        ("GET", BASE + "/runs/example-run"),
+        ("GET", BASE + "/runs/example-run"),
+    ]
     assert service.execute(submit, client)["detail"] == output["detail"]
     assert client.provider_runs == len(client.runs) == 1
     assert client.attempts == 2

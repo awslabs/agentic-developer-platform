@@ -8,6 +8,7 @@ from src.chat_logging.comprehend_client import (
     PII_DETECTION_FAILED_PLACEHOLDER,
     ComprehendPiiDetector,
     PiiDetectionResult,
+    scan_org_id,
 )
 
 
@@ -346,3 +347,124 @@ class TestComprehendPiiDetector:
             call_args = mock_client.detect_pii_entities.call_args
             text_sent = call_args[1]["Text"]
             assert len(text_sent) <= detector.MAX_TEXT_SIZE
+
+
+class TestComprehendCostControls:
+    """Cost controls: structural-key skip, result cache, per-org daily budget."""
+
+    @staticmethod
+    def _client(detector, entities=None):
+        client = MagicMock()
+        client.detect_pii_entities.return_value = {"Entities": entities or []}
+        detector._client = client
+        return client
+
+    @pytest.mark.asyncio
+    async def test_structural_keys_are_not_sent_to_comprehend(self):
+        detector = ComprehendPiiDetector(region_name="us-east-1")
+        client = self._client(detector)
+        data = {"model": "claude", "stop_reason": "end_turn", "messages": [{"role": "user", "content": [{"type": "text", "text": "hello there"}]}]}
+
+        out, result = await detector.detect_and_redact_dict(data)
+
+        assert client.detect_pii_entities.call_count == 1
+        assert client.detect_pii_entities.call_args.kwargs["Text"] == "hello there"
+        assert out == data
+        # 11 chars is billed at the 300 char Comprehend minimum
+        assert result.billed_chars == 300
+
+    @pytest.mark.asyncio
+    async def test_repeated_text_is_served_from_cache_with_redactions_intact(self):
+        detector = ComprehendPiiDetector(region_name="us-east-1")
+        client = self._client(detector, [{"Type": "EMAIL", "Score": 0.99, "BeginOffset": 6, "EndOffset": 22}])
+        text = "Email: a@example.com ok"
+
+        first = await detector.detect_and_redact(text)
+        second = await detector.detect_and_redact(text)
+
+        assert client.detect_pii_entities.call_count == 1
+        assert second.content == first.content
+        assert "[PII:EMAIL]" in second.content
+        assert second.redactions_count == first.redactions_count == 1
+        assert first.billed_chars == 300
+        assert second.billed_chars == 0
+
+    @pytest.mark.asyncio
+    async def test_failures_are_not_cached(self):
+        detector = ComprehendPiiDetector(region_name="us-east-1")
+        client = MagicMock()
+        client.detect_pii_entities.side_effect = [RuntimeError("boom"), {"Entities": []}]
+        detector._client = client
+
+        failed = await detector.detect_and_redact("some text to scan")
+        retried = await detector.detect_and_redact("some text to scan")
+
+        assert failed.content == PII_DETECTION_FAILED_PLACEHOLDER
+        assert retried.content == "some text to scan"
+        assert client.detect_pii_entities.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_cache_respects_char_bound(self):
+        detector = ComprehendPiiDetector(region_name="us-east-1", cache_max_chars=50)
+        client = self._client(detector)
+
+        await detector.detect_and_redact("a" * 40)
+        await detector.detect_and_redact("b" * 40)  # evicts the first
+        await detector.detect_and_redact("a" * 40)
+
+        assert client.detect_pii_entities.call_count == 3
+
+    @pytest.mark.asyncio
+    async def test_daily_budget_fails_closed_per_org(self):
+        detector = ComprehendPiiDetector(region_name="us-east-1", daily_char_budget_per_org=700)
+        client = self._client(detector)
+
+        token = scan_org_id.set("org-a")
+        try:
+            ok = await detector.detect_and_redact("x" * 400)
+            over = await detector.detect_and_redact("y" * 400)  # 400 + 400 > 700
+        finally:
+            scan_org_id.reset(token)
+        token = scan_org_id.set("org-b")
+        try:
+            other_org = await detector.detect_and_redact("z" * 400)
+        finally:
+            scan_org_id.reset(token)
+
+        assert ok.error is None
+        assert over.content == PII_DETECTION_FAILED_PLACEHOLDER
+        assert over.error == "Comprehend daily budget exceeded"
+        assert over.billed_chars == 0
+        assert other_org.error is None
+        assert client.detect_pii_entities.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_budget_resets_on_new_utc_day(self):
+        detector = ComprehendPiiDetector(region_name="us-east-1", daily_char_budget_per_org=500)
+        self._client(detector)
+        token = scan_org_id.set("org-a")
+        try:
+            with patch.object(detector, "_today", return_value="2026-11-09"):
+                assert (await detector.detect_and_redact("a" * 400)).error is None
+                assert (await detector.detect_and_redact("b" * 400)).error is not None
+            with patch.object(detector, "_today", return_value="2026-11-10"):
+                assert (await detector.detect_and_redact("c" * 400)).error is None
+        finally:
+            scan_org_id.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_zero_budget_means_unlimited(self):
+        detector = ComprehendPiiDetector(region_name="us-east-1", daily_char_budget_per_org=0)
+        self._client(detector)
+        for i in range(5):
+            assert (await detector.detect_and_redact(f"{i}" * 5000)).error is None
+
+    @pytest.mark.asyncio
+    async def test_billed_chars_aggregate_through_nested_data(self):
+        detector = ComprehendPiiDetector(region_name="us-east-1")
+        self._client(detector)
+        data = {"a": "first text", "b": {"c": ["second text", "q" * 1000]}}
+
+        _, result = await detector.detect_and_redact_dict(data)
+
+        assert result.billed_chars == 300 + 300 + 1000

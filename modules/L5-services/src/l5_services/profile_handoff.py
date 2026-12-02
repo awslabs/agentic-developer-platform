@@ -8,6 +8,16 @@ from fastapi import HTTPException
 from .configuration_population import REFERENCE_FIELDS
 
 
+def product_capabilities(service_id: str, capabilities: list[str]) -> list[str]:
+    """Project service operations onto their distinct Product selections."""
+    if service_id in {"devops", "finops", "well_architected"}:
+        return [service_id]
+    return list(dict.fromkeys(
+        "code_review" if service_id == "security" and capability == "vulnerability_remediation" else capability
+        for capability in capabilities
+    ))
+
+
 def configuration_patch(profile: dict, configuration_ref: dict, capabilities: list[str], expected_revision: int) -> dict | None:
     """Return the Product API patch, or None if this reference is already linked."""
     if profile.get("revision") != expected_revision:

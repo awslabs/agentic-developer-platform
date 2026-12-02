@@ -49,7 +49,6 @@ jobs:
     timeout-minutes: 60
     env:
       NS: agent-context
-      INGESTION_IMAGE: 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-ingestion:latest
       NEPTUNE_ENDPOINT: adp-dev-eks-cluster-graphrag.cluster-civhekhiupfe.us-east-1.neptune.amazonaws.com
       S3_FILES_BUCKET: agent-context-platform-data-879318057152
     steps:
@@ -80,6 +79,22 @@ jobs:
           aws eks update-kubeconfig --name adp-dev-eks-cluster --region us-east-1
           # Remove leftover pod from the interrupted 2026-07-04 manual backfill
           kubectl delete pod backfill-2493 -n "$NS" --ignore-not-found
+
+      - name: Resolve deployed ingestion image
+        if: ${{ inputs.backfill != 'skip' || inputs.cleanup != 'skip' || inputs.eval }}
+        run: |
+          set -euo pipefail
+          LIVE_IMAGE=$(kubectl get cronjob ingestion-refresh -n agent-context -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[?(@.name=="refresh")].image}')
+          IMAGE=$(python3 platform/scripts/resolve-ecr-image.py "$LIVE_IMAGE")
+          echo "INGESTION_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Resolve deployed Door image
+        if: ${{ inputs.door_verify }}
+        run: |
+          set -euo pipefail
+          LIVE_IMAGE=$(kubectl get deployment context-mcp -n agent-context -o jsonpath='{.spec.template.spec.containers[?(@.name=="context-mcp")].image}')
+          IMAGE=$(python3 platform/scripts/resolve-ecr-image.py "$LIVE_IMAGE")
+          echo "CTX_IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
       # -----------------------------------------------------------------
       # Door verb verification (handover Outstanding #2)
@@ -193,7 +208,6 @@ jobs:
               traceback.print_exc()
           PYEOF
           # Run on the CONTEXT-MCP image (has neo4j + door/) using the Door's SA.
-          CTX_IMAGE="879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-context-mcp:latest"
           kubectl run neptune-probe-$(date +%s) \
             --image="$CTX_IMAGE" --restart=Never --rm -i \
             --overrides='{"spec":{"serviceAccountName":"agent-context-sa"}}' \

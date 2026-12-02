@@ -21,7 +21,7 @@ def scope(monkeypatch):
     return SimpleNamespace(owner=owner, token=token, authorize=AsyncMock(), requests=[])
 
 
-async def fetch(scope, *, repository_id=456, head="a" * 40):
+async def fetch(scope, *, repository_id=456, head="a" * 40, source_options=None):
     def handle(request):
         scope.requests.append(request.url.path)
         if request.url.path == "/repos/org/repo":
@@ -41,6 +41,7 @@ async def fetch(scope, *, repository_id=456, head="a" * 40):
             frozen={"alias": "application", "binding": BINDING},
             reauthorize=scope.authorize,
             provider_client=client,
+            **(source_options or {}),
         )
 
 
@@ -81,6 +82,31 @@ async def test_revocation_after_transfer_does_not_return_archive(scope):
     scope.authorize.side_effect = authorize
     with pytest.raises(OperationRefusedError, match="revoked"):
         await fetch(scope)
+
+
+@pytest.mark.asyncio
+async def test_selected_commit_is_durable_before_archive_reads(scope):
+    async def selected(commit):
+        scope.requests.append("persisted:" + commit)
+
+    await fetch(scope, source_options={"on_selected": selected})
+    assert scope.requests.index("persisted:" + "a" * 40) < scope.requests.index("/repos/org/repo/tarball/" + "a" * 40)
+
+
+@pytest.mark.asyncio
+async def test_takeover_checks_live_branch_without_repinning_selected_commit(scope):
+    selected = AsyncMock()
+    with pytest.raises(OperationRefusedError, match="selected commit"):
+        await fetch(scope, head="b" * 40, source_options={"selected_commit": "a" * 40, "on_selected": selected})
+    selected.assert_not_awaited()
+    assert scope.requests == ["/repos/org/repo", "/repos/org/repo/git/ref/heads/main"]
+
+
+@pytest.mark.asyncio
+async def test_failed_durable_commit_selection_prevents_archive_download(scope):
+    with pytest.raises(OperationRefusedError, match="selected owner lost"):
+        await fetch(scope, source_options={"on_selected": AsyncMock(side_effect=OperationRefusedError("selected owner lost"))})
+    assert scope.requests == ["/repos/org/repo", "/repos/org/repo/git/ref/heads/main"]
 
 
 @pytest.mark.asyncio

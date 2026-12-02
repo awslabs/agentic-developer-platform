@@ -21,9 +21,14 @@ variable "operation_id" { type = string }
 variable "job_image" { type = string }
 variable "helper_image" { type = string }
 variable "bootstrap_sha256" { type = string }
+variable "buildkit_sha256" { type = string }
 variable "images_sha256" { type = string }
 variable "image_verifier_sha256" { type = string }
 variable "output_directory" { type = string }
+variable "ssm_bootstrap_file" {
+  type    = string
+  default = ""
+}
 
 locals {
   ownership = {
@@ -47,6 +52,7 @@ source "amazon-ebs" "job_host" {
   ssh_username                = "ec2-user"
   ssh_interface               = "session_manager"
   ssh_timeout                 = "15m"
+  user_data_file              = var.ssm_bootstrap_file
   temporary_key_pair_name     = "adp-gitlab-image-${var.operation_id}"
   ami_name                    = "adp-gitlab-job-${var.source_revision}-${var.operation_id}"
   ami_description             = "Reviewed ADP GitLab job host; live qualification is recorded separately"
@@ -58,6 +64,7 @@ source "amazon-ebs" "job_host" {
   snapshot_tags               = local.ownership
   tags = merge(local.ownership, {
     "adp:gitlab-runner:bootstrap-sha256"      = var.bootstrap_sha256
+    "adp:gitlab-runner:buildkit-sha256"       = var.buildkit_sha256
     "adp:gitlab-runner:images-sha256"         = var.images_sha256
     "adp:gitlab-runner:image-verifier-sha256" = var.image_verifier_sha256
   })
@@ -77,6 +84,17 @@ source "amazon-ebs" "job_host" {
 
 build {
   sources = ["source.amazon-ebs.job_host"]
+  provisioner "file" {
+    source      = "${path.root}/buildkit.py"
+    destination = "/tmp/adp-buildkit-install.py"
+  }
+  provisioner "shell" {
+    inline = ["mkdir -m 0700 /tmp/adp-buildkit-archives"]
+  }
+  provisioner "file" {
+    source      = "${var.output_directory}/buildkit-archives/"
+    destination = "/tmp/adp-buildkit-archives/"
+  }
   provisioner "file" {
     source      = "${path.root}/../templates/job-user-data.sh.tftpl"
     destination = "/tmp/adp-job-host-source"
@@ -114,6 +132,7 @@ build {
       "ADP_BUILD_ACCOUNT=${var.account_id}",
       "ADP_BUILD_REGION=${var.region}",
       "ADP_BOOTSTRAP_SHA256=${var.bootstrap_sha256}",
+      "ADP_BUILDKIT_SHA256=${var.buildkit_sha256}",
       "ADP_IMAGE_VERIFIER_SHA256=${var.image_verifier_sha256}",
     ]
   }

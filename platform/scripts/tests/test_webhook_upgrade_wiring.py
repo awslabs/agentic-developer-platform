@@ -11,6 +11,29 @@ SCRIPT = ROOT / "modules/agent-factory/webhook-ingress/scripts/deploy-webhook-in
 
 
 class WebhookUpgradeWiringTests(unittest.TestCase):
+    def test_source_packaging_publishes_both_provider_packages(self):
+        source = SCRIPT.read_text()
+        start = source.index('elif [ "$DRY_RUN" = true ]; then', source.index('step "[2/3]'))
+        end = source.index('\n# ---------------------------------------------------------------------------', start)
+        block = 'if false; then :\n' + source[start:end]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            (root / "dist").mkdir()
+            (root / "scripts/package-lambdas.sh").write_text('touch dist/github.zip dist/gitlab.zip\n')
+            env = dict(os.environ, MODULE_ROOT=directory, DRY_RUN="false", STATE_BUCKET="fixture-state", AWS_REGION="us-east-1")
+            result = subprocess.run(["bash", "-c", 'set -euo pipefail\naws() { printf "%s\\n" "$*" >> "$MODULE_ROOT/uploads"; }\n'
+                                     'ok() { :; }\nfail() { exit 1; }\n' + block], env=env, text=True, capture_output=True, check=True)
+            uploads = (root / "uploads").read_text().splitlines()
+            self.assertEqual(len(uploads), 2)
+            self.assertTrue(any("webhook-ingress/github.zip" in row for row in uploads))
+            self.assertTrue(any("webhook-ingress/gitlab.zip" in row for row in uploads))
+
+    def test_selected_release_ingress_cannot_be_disabled_by_mutable_artifact_probe(self):
+        source = SCRIPT.read_text()
+        self.assertNotIn("GITLAB_OVERRIDE", source)
+        self.assertNotIn("-var=gitlab_webhook_enabled=false", source)
+
     def resolve(self, url, arn, operator=None, live=None):
         source = SCRIPT.read_text()
         start = source.index('      OVERLAY_ARGS=()')

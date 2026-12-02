@@ -22,7 +22,7 @@ Phase 6 additions (issue #1461):
 - `InvocationChainResponse` — tree/flat chain for the chain view.
 """
 
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -30,6 +30,10 @@ from src.activity.liveness import LivenessVerdict
 
 # Trigger kind: human (user-initiated), agent (spawned by another run), bot (cron/automated, not human-rooted)
 TriggerKind = Literal["human", "agent", "bot"]
+
+# Verified caller type at authorization time; never inferred from a device name or run ID.
+ToolOrigin = Literal["user_client", "dev_box", "adp_agent"]
+TOOL_ORIGINS = get_args(ToolOrigin)
 
 # Issue #4176: shared description for the derived liveness verdict. Defined once
 # so the two serializers that expose the field cannot describe it differently —
@@ -48,7 +52,10 @@ _LIVENESS_DESCRIPTION = (
 class InvocationItem(BaseModel):
     """A single agent invocation record."""
 
-    viewer_is_run_owner: bool = False
+    viewer_is_run_owner: bool = Field(
+        default=False,
+        description="Whether this row's recorded root human matches the authenticated viewer; read access alone does not imply run ownership.",
+    )
     invocation_id: str
     source_type: Literal["activity", "task"] = "activity"
     task_id: str | None = None
@@ -74,6 +81,8 @@ class InvocationItem(BaseModel):
     persona: str | None = None
     summary: str | None = None
     source_url: str | None = None
+    product_id: str | None = None
+    project_id: str | None = None
     repo: str | None = None
     issue_number: int | None = None
     correlation_id: str | None = None

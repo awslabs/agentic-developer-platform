@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sys
+from collections.abc import Callable
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
@@ -209,6 +210,7 @@ def submit_review(
     body: str,
     commit_id: str | None = None,
     token: str | None = None,
+    self_review_fallback: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Submit a formal review, falling back honestly when GitHub refuses it.
 
@@ -232,6 +234,10 @@ def submit_review(
         ReviewError: if the verdict could not be published at all. A refused
             verdict that still reached the PR is NOT an error — losing the review
             entirely is worse than recording it without a verdict.
+
+    A protected durable assignment may supply ``self_review_fallback`` to publish
+    independently verifiable engine evidence after an explicit self-review 422.
+    Its receipt must still report that no formal provider verdict was recorded.
     """
     if event not in VALID_EVENTS:
         raise ReviewError(f"event must be one of {', '.join(VALID_EVENTS)}, got {event!r}")
@@ -344,6 +350,11 @@ def submit_review(
         }
 
     if _self_review_refusal(status, raw):
+        if self_review_fallback is not None:
+            # Only a protected durable review assignment supplies this publisher.
+            # It records an independently verifiable engine verdict, never a
+            # formal APPROVED state. Other refusal causes must not enter it.
+            return self_review_fallback()
         # The defect, finally visible. Log it loudly: for the whole life of the
         # engine this refusal was silent, which is why reviewers "went quiet"
         # instead of reporting that they could not deliver a verdict.

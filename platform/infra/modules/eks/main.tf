@@ -56,6 +56,17 @@ locals {
   # Order matters for plan stability, not for behaviour: existing subnets first
   # (so a diff reads as "+ added"), then additions in a deterministic AZ order.
   cluster_subnet_ids = concat(var.private_subnet_ids, local.additional_private_subnet_ids)
+
+  # The AWS provider treats an omitted remote_network_config as removal after
+  # refresh. Reuse the existing exact-cluster read so routine updates retain
+  # networks installed by an application. Explicit input remains authoritative.
+  existing_remote_networks = var.capacity_existing_cluster == "" ? [] : data.aws_eks_cluster.capacity_existing[0].remote_network_config
+  remote_node_cidrs = var.remote_network_config != null ? var.remote_network_config.remote_node_cidrs : toset(flatten([
+    for config in local.existing_remote_networks : [for network in config.remote_node_networks : network.cidrs]
+  ]))
+  remote_pod_cidrs = var.remote_network_config != null ? var.remote_network_config.remote_pod_cidrs : toset(flatten([
+    for config in local.existing_remote_networks : [for network in config.remote_pod_networks : network.cidrs]
+  ]))
 }
 
 # Read each supplied subnet and REFUSE the plan unless it is genuinely safe to
@@ -192,6 +203,20 @@ resource "aws_eks_cluster" "main" {
     endpoint_public_access  = var.endpoint_public_access
     public_access_cidrs     = var.eks_public_access_cidrs
     security_group_ids      = [var.eks_security_group_id]
+  }
+
+  dynamic "remote_network_config" {
+    for_each = length(local.remote_node_cidrs) + length(local.remote_pod_cidrs) > 0 ? [true] : []
+    content {
+      dynamic "remote_node_networks" {
+        for_each = length(local.remote_node_cidrs) > 0 ? [local.remote_node_cidrs] : []
+        content { cidrs = remote_node_networks.value }
+      }
+      dynamic "remote_pod_networks" {
+        for_each = length(local.remote_pod_cidrs) > 0 ? [local.remote_pod_cidrs] : []
+        content { cidrs = remote_pod_networks.value }
+      }
+    }
   }
 
   # Enable EKS secrets encryption with KMS

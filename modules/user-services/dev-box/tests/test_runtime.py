@@ -178,6 +178,17 @@ class IamFixture:
                     for sid, actions, resource, condition in specs
                 ]
             },
+            "checkpoint-health-metrics": {
+                "Statement": [
+                    {
+                        "Sid": "PublishCheckpointHealth",
+                        "Effect": "Allow",
+                        "Action": ["cloudwatch:PutMetricData"],
+                        "Resource": "*",
+                        "Condition": {"StringEquals": {"cloudwatch:namespace": "ADP/DevBox", "aws:RequestedRegion": "us-east-1"}},
+                    }
+                ]
+            },
             "selected-ebs-key-only": {
                 "Statement": [
                     {
@@ -539,6 +550,7 @@ def enable_host_policies(provider, *, gateway=True, run_table_key=False):
                         f"{provider.manifest['gateway_execute_arn']}/GET/agent/crew/orchestration/*",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/orchestration/flows/drafts",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/orchestration/flows/drafts/preview",
+                        f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/orchestration/owner-session",
                     ],
                 }
             ]

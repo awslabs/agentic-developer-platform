@@ -5,7 +5,7 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +15,7 @@ from src.admin.installations.resolver import InstallationOwnershipError, assert_
 from src.auth.dependencies import get_current_user
 from src.auth.vault_service import _visible_credential_filter
 from src.product_onboarding.callback_auth import PRODUCER
-from src.product_onboarding.routes import fingerprint, headers, preconditions, scoped_session
+from src.product_onboarding.routes import fingerprint, headers, preconditions, require_onboarding_admission, scoped_session
 from src.products.models import ProductOperation
 from src.products.routes import require_profile_admission
 from src.shared.database import get_db
@@ -238,7 +238,7 @@ async def get_repository_options(
     "/onboarding-sessions/{session_id}/repository-plans",
     status_code=201,
     operation_id="previewRepository",
-    dependencies=[Depends(require_profile_admission)],
+    dependencies=[Depends(require_onboarding_admission)],
 )
 async def preview_repository(
     product_id: str,
@@ -325,6 +325,27 @@ def handoff_view(operation: ProductOperation, revision: int) -> dict:
     }
     if operation.request.get("request", {}).get("target") == "repository_create" and operation.receipt is not None:
         view["repository"] = operation.receipt
+    elif isinstance(operation.receipt, dict):
+        # Expose only a committed, scoped callback. A successful reconciliation
+        # without a callback receipt must never acquire one through readback.
+        from src.product_onboarding.callbacks import PeerReceipt
+
+        sequence = operation.receipt.get("sequence")
+        if type(sequence) is not int or sequence < 1 or sequence != operation.callback_sequence:
+            return view
+        try:
+            peer = PeerReceipt.model_validate(operation.receipt.get("peer_receipt"), strict=True)
+        except ValidationError:
+            return view
+        if (
+            peer.tenant_id == operation.tenant_id
+            and peer.product_id == operation.product_id
+            and peer.project_id == operation.project_id
+            and peer.profile_revision == operation.expected_revision
+            and peer.provider_operation_id == operation.provider_operation_id
+        ):
+            view["peer_receipt"] = peer.model_dump()
+            view["callback_sequence"] = sequence
     return view
 
 
@@ -332,7 +353,7 @@ def handoff_view(operation: ProductOperation, revision: int) -> dict:
     "/onboarding-sessions/{session_id}/handoffs",
     status_code=202,
     operation_id="startHandoff",
-    dependencies=[Depends(require_profile_admission)],
+    dependencies=[Depends(require_onboarding_admission)],
 )
 async def start_handoff(
     product_id: str,
@@ -561,6 +582,41 @@ async def handoff_readback(db: AsyncSession, actor: TokenContext, operation: Pro
     if await observed_handoff_effect(db, actor, operation) is not None:
         view["coverage"] = "complete"
         view["next_action"] = "Connection or administrator change observed; awaiting scoped completion callback."
+    return view
+
+
+async def repository_preview_readback(db: AsyncSession, operation: ProductOperation, revision: int) -> dict:
+    """Read the committed confirmation link without retrying repository creation."""
+    view = {
+        "id": operation.id,
+        "tenant_id": operation.tenant_id,
+        "product_id": operation.product_id,
+        "project_id": operation.project_id,
+        "revision": revision,
+        "state": operation.state,
+        "kind": operation.operation,
+        "repository_plan": operation.request["plan"],
+        "handoff_operation_id": None,
+    }
+    if operation.provider_operation_id is None:
+        return view
+    handoff = await db.get(ProductOperation, (operation.tenant_id, operation.provider_operation_id))
+    # The preview stores a local operation identity, never a provider receipt.
+    # Expose it only when both persisted records agree about the exact scope
+    # and plan. No provider call or callback authority is needed for this read.
+    if (
+        operation.state != "succeeded"
+        or handoff is None
+        or handoff.operation != "startHandoff"
+        or any(
+            getattr(handoff, key) != getattr(operation, key) for key in ("product_id", "project_id", "session_id", "actor_id", "expected_revision")
+        )
+        or handoff.request.get("request", {}).get("target") != "repository_create"
+        or handoff.request["request"].get("preview_id") != operation.id
+        or handoff.request["request"].get("repository_plan") != {**operation.request["plan"], "confirmed": True}
+    ):
+        raise HTTPException(409, detail={"code": "effect_identity_conflict"})
+    view["handoff_operation_id"] = handoff.id
     return view
 
 

@@ -45,7 +45,8 @@ from image.write_enrollment import generate_key  # noqa: E402
 
 
 @pytest.fixture
-async def pending_host(approved, run_store):
+async def pending_host(approved, run_store, monkeypatch):
+    monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", "true")
     factory, approval, _ = approved
     async with factory.kw["bind"].begin() as connection:
         await connection.run_sync(CrewCheckpoint.__table__.create, checkfirst=True)
@@ -173,6 +174,39 @@ async def test_current_instance_discovers_only_its_provisioning_run_without_ssm(
 
 
 @pytest.mark.asyncio
+async def test_host_context_drops_an_owner_shell_only_checkpoint_from_the_scope(pending_host, monkeypatch):
+    """The gateway's scope must agree with the controller's: both drop the pin by shape.
+
+    The checkpoint still fences this host (it remains the executor's latest verified capture), but
+    the scope the box publishes is the fresh shape, so it never asks for a restore grant.
+    """
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_store import CrewCheckpointStore
+
+    factory, run_store, _run_id = pending_host
+    async with factory.begin() as db:
+        checkpoint = await db.get(CrewCheckpoint, "verified-one")
+        checkpoint.file_count = 1
+        checkpoint.user_state_files = 0
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    monkeypatch.setattr(routes, "gateway_client_identity", lambda: SimpleNamespace(certificate="public-cert", fingerprint="f" * 64))
+
+    async def public_keys():
+        return JSONResponse({"keys": {"test": "public-key"}})
+
+    monkeypatch.setattr(routes, "model_policy_keys", public_keys)
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0")
+    request = Request({"type": "http", "method": "POST", "path": "/crew/host-restore/context", "headers": []})
+    identity = worker_context()
+    identity.requires_host_identity = True
+    result = json.loads((await routes.host_restore_context(request, identity, CrewCheckpointStore(factory))).body)
+    assert result["checkpoint_id"] is None and result["manifest_sha256"] is None and result["restore_manifest_version"] == 0
+
+
+@pytest.mark.asyncio
 async def test_mounted_host_context_requires_verified_iam_caller(pending_host, monkeypatch):
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
@@ -265,7 +299,7 @@ async def test_controller_promotes_only_verified_current_host_readback(pending_h
             shell = kwargs["Parameters"]["commands"][0]
             assert subprocess.run(["bash", "-n", "-c", shell], capture_output=True).returncode == 0
             assert run_id not in shell and "--gateway-arn" in shell and "--model-id" in shell
-            assert "crew-host-bootstrap.js" in shell and "test -e /run/adp/crew-ready ||" in shell
+            assert "crew-host-bootstrap.js" in shell and "test -e /run/adp/crew-ready ||" not in shell
             assert "mkfs" not in shell and "/mnt/crew" not in shell, "no recorded workspace disk: no mount step"
             command = shlex.split(shell)
             scope = json.loads(command[-1])
@@ -317,6 +351,82 @@ async def test_controller_promotes_only_verified_current_host_readback(pending_h
     async with factory() as db:
         box = await db.get(DevBox, "host-box")
         assert (box.auth_readiness == "ready") is is_ready
+
+
+@pytest.mark.asyncio
+async def test_an_owner_shell_only_checkpoint_is_dropped_from_the_restore_scope(pending_host):
+    """A verified capture with no entry outside the owner-shell prefixes is never a restore source.
+
+    The owner's last start pinned exactly that (one file, .codex/owner-shell/config.toml). Readiness
+    must still complete — the home is empty either way — so the scope degrades to the fresh shape a
+    first host gets, and the drop is named on the box's operation as an event rather than silently.
+    """
+    from controller.launch import LaunchTemplate
+
+    from src.shared.models.dev_box import DevBoxEvent, DevBoxOperation
+
+    factory, run_store, _run_id = pending_host
+    async with factory.begin() as db:
+        checkpoint = await db.get(CrewCheckpoint, "verified-one")
+        checkpoint.file_count = 1
+        checkpoint.user_state_files = 0
+        db.add(
+            DevBoxOperation(
+                id="operation-shape",
+                box_id="host-box",
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                machine_generation=1,
+                action="start",
+                status="succeeded",
+                idempotency_key="shape",
+                request_digest="d" * 64,
+                actor_user_id="alice",
+                provider_token="token-shape",
+            )
+        )
+
+    class Owned(Instance):
+        def describe_instances(self, **kwargs):
+            data = super().describe_instances(**kwargs)
+            data["Reservations"][0]["Instances"][0]["PrivateIpAddress"] = "10.4.0.3"
+            return data
+
+    class Proof:
+        def send_command(self, **kwargs):
+            scope = json.loads(shlex.split(kwargs["Parameters"]["commands"][0])[-1])
+            assert scope["checkpoint_id"] is None and scope["manifest_sha256"] is None
+            assert scope["restore_manifest_version"] == 0
+            return {"Command": {"CommandId": "ready-readback"}}
+
+        def get_command_invocation(self, **kwargs):
+            return {"Status": "Success", "StandardOutputContent": "crew-profile-ok\ncrew-ready-ok\n"}
+
+    template = LaunchTemplate(
+        "lt-example",
+        "4",
+        "us-east-1",
+        image_id="ami-approved",
+        revision="r1",
+        profile_revision="crew-r1",
+        source_revision="a" * 40,
+        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev",
+        crew_model_id="us.anthropic.example-v1:0",
+    )
+    assert (
+        await reconcile_host_readiness(
+            factory, Owned(image_id="ami-approved"), Proof(), run_store, (await _host_instance_id(factory)), launch_template=template
+        )
+        is True
+    )
+    async with factory() as db:
+        assert (await db.get(DevBox, "host-box")).auth_readiness == "ready"
+        events = [row.event_type for row in await db.scalars(select(DevBoxEvent))]
+        assert "crew_checkpoint_no_user_state" in events
+        # The capture pointer is untouched: only the restore scope dropped the checkpoint.
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        assert executor.latest_verified_checkpoint_id == "verified-one"
 
 
 @pytest.mark.asyncio
@@ -1540,6 +1650,7 @@ async def test_offboarding_scrubs_only_the_revoked_host_ingress(active_host, rev
 
     def execute_guest(authority_run, generation):
         guest_authority.write_text(json.dumps({"run_id": authority_run, "lease_generation": generation}))
+        guest_authority.chmod(0o600)
         receipt.write_text("ready")
         stop_log.unlink(missing_ok=True)
         return subprocess.run(["bash", "-c", guest_command], env=environment, capture_output=True).returncode
@@ -1773,7 +1884,7 @@ async def test_lifecycle_fence_clears_the_owner_lease_mirror(active_host, monkey
                     machine_generation=box.machine_generation,
                     resource_kind="workspace_disk",
                     provider_resource_id="vol-09b67859b1a446c98",
-                    size_gb=100,
+                    size_gb=30,  # Match the approved template and its storage policy.
                     encrypted=True,
                     retention_state="retained",
                     deletion_state="present",
@@ -3518,8 +3629,8 @@ async def test_first_host_without_checkpoint_is_verified_with_a_fresh_scope(pend
             assert shell.startswith("WS=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol09b67859b1a446c98;")
             # the profile readback names crew-host-bootstrap.js among its required files, so order
             # against the bootstrap *invocation* guard rather than the file name
-            assert shell.index("mount -t xfs") < shell.index("crew-profile-ok") < shell.index("test -e /run/adp/crew-ready ||")
-            assert "crew-host-bootstrap.js" in shell and "test -e /run/adp/crew-ready ||" in shell
+            assert shell.index("mount -t xfs") < shell.index("crew-profile-ok") < shell.index("/opt/adp/crew/current/host/node")
+            assert "crew-host-bootstrap.js" in shell and "test -e /run/adp/crew-ready ||" not in shell
             scope = json.loads(shlex.split(shell)[-1])
             assert scope["run_id_sha256"] == hashlib.sha256(run_id.encode()).hexdigest()
             assert scope["restore_manifest_version"] == 0
@@ -3603,6 +3714,122 @@ async def test_first_host_context_is_fresh_and_cannot_take_a_restore_grant(pendi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("checkpoints_enabled", [None, "false", "true"])
+@pytest.mark.parametrize("checkpoint_kind", [None, "user-state", "owner-shell-only"])
+async def test_mounted_first_host_without_checkpoint_storage(pending_host, monkeypatch, checkpoints_enabled, checkpoint_kind):
+    """Optional persistence must not block first-use trust, or discard a retained checkpoint."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from starlette.responses import JSONResponse
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_store import CrewCheckpointStore
+
+    factory, run_store, run_id = pending_host
+    if checkpoints_enabled is None:
+        monkeypatch.delenv("ADP_CREW_CHECKPOINTS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", checkpoints_enabled)
+    monkeypatch.delenv("ADP_CREW_CHECKPOINT_BUCKET", raising=False)
+    async with factory.begin() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        if checkpoint_kind is None:
+            executor.latest_verified_checkpoint_id = None
+        elif checkpoint_kind == "owner-shell-only":
+            checkpoint = await db.get(CrewCheckpoint, "verified-one")
+            checkpoint.file_count = 1
+            checkpoint.user_state_files = 0
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    monkeypatch.setattr(routes, "gateway_client_identity", lambda: SimpleNamespace(certificate="public-cert", fingerprint="f" * 64))
+
+    async def public_keys():
+        return JSONResponse({"keys": {"test": "public-key"}})
+
+    monkeypatch.setattr(routes, "model_policy_keys", public_keys)
+    caller = {"arn": "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"}
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: caller["arn"])
+    identity = worker_context()
+    identity.requires_host_identity = True
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.get_store] = lambda: CrewCheckpointStore(factory)
+    app.dependency_overrides[routes.get_token_context] = lambda: identity
+    # Exercise the real feature switch; never override enabled() as the earlier fresh-host test did.
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/crew/host-restore/context")
+        if checkpoint_kind is not None and checkpoints_enabled != "true":
+            assert response.status_code == 503
+            assert response.json()["detail"]["error"] == "crew_checkpoints_disabled"
+        else:
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert response.headers["x-adp-crew-checkpoints-enabled"] == str(checkpoints_enabled == "true").lower()
+            assert "checkpoints_enabled" not in body  # Older guests retain their strict JSON contract.
+            assert body["run_id"] == run_id
+            assert body["instance_ref"] == "i-0123456789abcdef0"
+            assert body["lease_generation"] == 1
+            assert body["checkpoint_id"] == ("verified-one" if checkpoint_kind == "user-state" else None)
+            if checkpoint_kind is None:
+                assert body["manifest_sha256"] is None and body["restore_manifest_version"] == 0
+            assert "restore_token" not in body and "private_key" not in body
+            caller["arn"] = None
+            denied = await client.post("/crew/host-restore/context")
+            assert denied.status_code == 403
+
+        if checkpoints_enabled != "true":
+            for action in ("grant", "release"):
+                denied = await client.post("/crew/host-restore/" + action, json={"checkpoint_id": "verified-one"})
+                assert denied.status_code == 503
+                assert denied.json()["detail"]["error"] == "crew_checkpoints_disabled"
+    async with factory() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        assert executor.latest_verified_checkpoint_id == (None if checkpoint_kind is None else "verified-one")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refusal", ["caller", "role", "instance", "generation", "access", "executor"])
+async def test_fresh_host_without_checkpoints_keeps_identity_fences(pending_host, monkeypatch, refusal):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_store import CrewCheckpointStore
+
+    factory, run_store, _run_id = pending_host
+    monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", "false")
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    caller = "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"
+    if refusal == "caller":
+        caller = None
+    elif refusal == "role":
+        caller = "arn:aws:sts::000000000000:assumed-role/other/i-0123456789abcdef0"
+    elif refusal == "instance":
+        caller = "arn:aws:sts::000000000000:assumed-role/guest/i-aaaaaaaaaaaaaaaaa"
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: caller)
+    async with factory.begin() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        executor.latest_verified_checkpoint_id = None
+        if refusal == "generation":
+            box = await db.get(DevBox, "host-box")
+            box.machine_generation = 2
+        elif refusal == "access":
+            access = await db.scalar(select(DevBoxAccessSession))
+            access.terminated_at = datetime.now(UTC)
+        elif refusal == "executor":
+            executor.generation = 2
+    identity = worker_context()
+    identity.requires_host_identity = True
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.get_store] = lambda: CrewCheckpointStore(factory)
+    app.dependency_overrides[routes.get_token_context] = lambda: identity
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        denied = await client.post("/crew/host-restore/context")
+        assert denied.status_code in (403, 409), denied.text
+        assert denied.json()["detail"]["error"] in ("host_restore_denied", "host_restore_fenced")
+
+
+@pytest.mark.asyncio
 async def test_fence_host_fences_a_pending_box_with_no_live_session(database):
     """A stalled enrollment leaves the box ``pending`` after its lease expires; fencing must retract it."""
     from src.cloud_desktop.host_fencing import fence_host
@@ -3663,3 +3890,101 @@ async def test_controller_stop_fence_unblocks_a_pending_box(pending_host):
         assert await require_access_fenced(box, "stop", None, db=db) == "identity_fence_required"
         # A fence without the caller's session is refused too: it could only re-lock the row.
         assert await require_access_fenced(box, "stop", fence) == "identity_fence_required"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["before_write", "lost_response"])
+async def test_controller_tick_recovers_run_activation_without_owner_or_rebootstrap(pending_host, monkeypatch, failure):
+    from botocore.exceptions import ClientError
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once
+
+    factory, store, run_id = pending_host
+    async with factory.begin() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        executor.latest_verified_checkpoint_id = None
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.enrollment_public_key = b"already-attested-enrollment-key"
+    monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", "false")
+    template = LaunchTemplate(
+        "lt",
+        "4",
+        "us-east-1",
+        image_id="ami-approved",
+        revision="r1",
+        profile_revision="crew-r1",
+        source_revision="a" * 40,
+        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:api/dev",
+        crew_model_id="example-model",
+    )
+
+    class Owned(Instance):
+        def describe_instances(self, **kwargs):
+            data = super().describe_instances(**kwargs)
+            data["Reservations"][0]["Instances"][0]["PrivateIpAddress"] = "10.4.0.3"
+            return data
+
+    class Proof:
+        commands = 0
+
+        def send_command(self, **kwargs):
+            self.commands += 1
+            return {"Command": {"CommandId": "ready"}}
+
+        def get_command_invocation(self, **kwargs):
+            return {"Status": "Success", "StandardOutputContent": "crew-profile-ok\ncrew-bootstrap-ok\ncrew-ready-ok\n"}
+
+    activate = store.activate_for_host
+    calls = []
+
+    def interrupted_activation(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            if failure == "lost_response":
+                activate(**kwargs)
+            raise ClientError({"Error": {"Code": "ServiceUnavailable", "Message": "transient test fault"}}, "TransactWriteItems")
+        return activate(**kwargs)
+
+    monkeypatch.setattr(store, "activate_for_host", interrupted_activation)
+    proof = Proof()
+    identifier = await _host_instance_id(factory)
+    assert not await reconcile_host_readiness(factory, Owned(image_id="ami-approved"), proof, store, identifier, launch_template=template)
+    async with factory() as db:
+        assert (await db.get(DevBoxInstance, identifier)).error_class == "host_run_activation_pending"
+    # A subsequent real controller scan selects the durable remainder. It does not need
+    # an owner request, a new run, a second attestation or another host/model command.
+    await scan_once(factory, Owned(image_id="ami-approved"), proof, "test-deployment", template, "retry-worker", run_store=store)
+    assert store.read_run(run_id)["status"] == "active"
+    assert len(calls) == 2 and proof.commands == 1
+    async with factory() as db:
+        assert (await db.get(DevBoxInstance, identifier)).error_class is None
+        assert (await db.get(DevBox, "host-box")).auth_readiness == "ready"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fence", ["stop", "generation", "revoked_device", "expired", "policy"])
+async def test_pending_activation_never_reactivates_a_fenced_owner(pending_host, monkeypatch, fence):
+    from controller.identity import reconcile_host_activation
+
+    factory, store, _run_id = pending_host
+    identifier = await _host_instance_id(factory)
+    async with factory.begin() as db:
+        box = await db.get(DevBox, "host-box")
+        box.auth_readiness = "ready"
+        instance = await db.get(DevBoxInstance, identifier)
+        instance.readiness_class = "crew_ready"
+        instance.error_class = "host_run_activation_pending"
+        if fence == "stop":
+            box.desired_state = "stopped"
+        elif fence == "generation":
+            box.machine_generation += 1
+        elif fence == "revoked_device":
+            device = await db.scalar(select(DevBoxDevice))
+            device.revoked_at = datetime.now(UTC)
+        elif fence == "expired":
+            box.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        else:
+            org = await db.get(Organization, "one")
+            org.settings = {"crew": {"allowed_targets": ["eks-pod"]}}
+    monkeypatch.setattr(store, "activate_for_host", lambda **kwargs: pytest.fail("fenced host cannot activate"))
+    assert not await reconcile_host_activation(factory, store, identifier)

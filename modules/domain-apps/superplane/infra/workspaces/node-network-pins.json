@@ -8,7 +8,8 @@
     "us-west-2": "602401143452",
     "eu-west-1": "602401143452",
     "eu-central-1": "602401143452",
-    "ap-southeast-2": "602401143452"
+    "ap-southeast-2": "602401143452",
+    "us-east-2": "602401143452"
   },
   "system_image_repositories": [
     "amazon-k8s-cni",
@@ -17,5 +18,8 @@
     "eks/coredns",
     "eks/kube-proxy",
     "eks/eks-pod-identity-agent"
-  ]
+  ],
+  "additional_region_reviews": {
+    "us-east-2": "2026-11-11"
+  }
 }

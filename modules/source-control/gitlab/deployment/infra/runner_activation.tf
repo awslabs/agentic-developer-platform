@@ -83,6 +83,10 @@ resource "aws_iam_policy" "runner_activation" {
         Resource = [for name in ["manager-alive", "registration-receipt"] : "arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter/adp/${var.environment}/gitlab-runners/${var.runner_activation.group_id}/${name}"]
       },
       {
+        Sid      = "ReadRunnerCiGateway", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"]
+        Resource = "arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter/adp/${var.environment}/gateway/apigw-invoke-url"
+      },
+      {
         Sid      = "ReadRunnerCacheControls", Effect = "Allow"
         Action   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketPolicy", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketWebsite", "s3:GetBucketVersioning", "s3:GetAccelerateConfiguration", "s3:GetBucketRequestPayment", "s3:GetBucketLogging", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:GetEncryptionConfiguration", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketTagging", "s3:GetBucketPublicAccessBlock"]
         Resource = local.runner_activation_cache_bucket
@@ -136,6 +140,18 @@ resource "aws_iam_policy" "runner_evidence" {
       {
         Sid       = "WriteImmutableRunnerEvidence", Effect = "Allow", Action = "s3:PutObject", Resource = local.runner_activation_evidence_arns
         Condition = { StringEquals = { "s3:if-none-match" = "*", "s3:x-amz-server-side-encryption" = "AES256" } }
+      },
+      {
+        Sid      = "ReadAuthenticatedRunnerContext", Effect = "Allow", Action = "s3:GetObject"
+        Resource = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${var.account_id}/deployment-evidence/v1/${var.runner_evidence.repository_id}/*/*/context/gitlab-runners-apply.yml.json"
+      },
+      {
+        Sid      = "FindAuthenticatedRunnerContext", Effect = "Allow", Action = "s3:ListBucket"
+        Resource = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${var.account_id}"
+        Condition = {
+          StringLike            = { "s3:prefix" = "deployment-evidence/v1/${var.runner_evidence.repository_id}/*/*/context/gitlab-runners-apply.yml.json" }
+          NumericLessThanEquals = { "s3:max-keys" = 1 }
+        }
       },
       {
         Sid       = "PublishImmutableRunnerContext", Effect = "Allow", Action = "s3:PutObject"

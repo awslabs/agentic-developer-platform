@@ -268,7 +268,8 @@ def test_write_transport_never_retries_provider_rate_limit(monkeypatch):
     assert calls == ["tools/call"]
 
 
-def test_approved_jira_writes_private_route_bind_dispatch_and_receipt(release, monkeypatch):
+@pytest.mark.parametrize("description", ["Plain text", "hook → coach", "Café 中文 😀"])
+def test_approved_jira_writes_private_route_bind_dispatch_and_receipt(release, monkeypatch, description):
     import base64
     import json
     from unittest.mock import AsyncMock
@@ -310,8 +311,11 @@ def test_approved_jira_writes_private_route_bind_dispatch_and_receipt(release, m
     now = int(time.time() * 1000)
     receipt_id = "receipt-one"
     connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
-    arguments = {"cloudId": "site-one"}
-    payload_digest = hashlib.sha256(canonical(arguments)).hexdigest()
+    arguments = {"cloudId": "site-one", "description": description}
+    # The façade signs UTF-8 argument JSON, independently of provider schema pins.
+    payload_digest = hashlib.sha256(
+        json.dumps(arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
     binding = {
         "operation_id": "relay-one",
         "receipt_id": receipt_id,
@@ -937,7 +941,7 @@ def test_rate_limit_retry_succeeds_once_inside_deadline(monkeypatch):
     assert transport.deadline == 220
 
 
-@pytest.mark.parametrize("fault", ["missing_final", "rpc_error", "provider_unauthorized", "rate_limited", "timeout"])
+@pytest.mark.parametrize("fault", ["missing_selected", "rpc_error", "provider_unauthorized", "rate_limited", "timeout"])
 def test_partial_provider_catalogue_never_becomes_an_empty_read(fault):
     from tool_adapters.atlassian_observe import ProviderResponseError
 
@@ -954,7 +958,7 @@ def test_partial_provider_catalogue_never_becomes_an_empty_read(fault):
                             "nextCursor": "last-page",
                         }
                     }
-                if fault == "missing_final":
+                if fault == "missing_selected":
                     return {"result": {"tools": []}}
                 if fault == "rpc_error":
                     return {"error": {"code": -32603}}
@@ -965,7 +969,7 @@ def test_partial_provider_catalogue_never_becomes_an_empty_read(fault):
 
     failure = (
         ValueError
-        if fault in {"missing_final", "rpc_error"}
+        if fault in {"missing_selected", "rpc_error"}
         else TimeoutError
         if fault == "timeout"
         else ProviderResponseError
@@ -973,7 +977,7 @@ def test_partial_provider_catalogue_never_becomes_an_empty_read(fault):
     with pytest.raises(failure):
         read_tool(
             "fixture-transient-token",
-            "search_jira",
+            "get_jira_issue",
             {"id": "fixture-id"},
             PINS,
             deadline=time.monotonic() + 20,

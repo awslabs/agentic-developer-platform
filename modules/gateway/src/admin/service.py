@@ -32,6 +32,8 @@ from src.admin.schemas import (
     BudgetListItem,
     BudgetListResponse,
     BudgetStatusResponse,
+    DevBoxPolicyResponse,
+    DevBoxPolicyUpdateRequest,
     OrganizationCreateRequest,
     OrganizationResponse,
     OrganizationUpdateRequest,
@@ -44,11 +46,13 @@ from src.admin.schemas import (
     RateLimitListItem,
     RateLimitListResponse,
 )
+from src.cloud_desktop.routes import deployment_id as dev_box_deployment_id
 from src.shared.exceptions import ConflictError
 from src.shared.identity import resolve_root_user_entity_id, resolve_user_entity_id
 from src.shared.interfaces.budget import IBudgetService
 from src.shared.interfaces.ratelimit import IRateLimitService
 from src.shared.models.budget import BudgetConfig, BudgetUsage
+from src.shared.models.dev_box import DevBoxPolicy
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import (
     CREATED_VIA_OPERATOR,
@@ -941,6 +945,65 @@ class AdminService:
             concurrent_requests=config.concurrent_requests,
             updated_at=config.updated_at,
         )
+
+    # Dev Box Policy Operations (Issue #10301)
+
+    @staticmethod
+    def _dev_box_policy_response(policy: DevBoxPolicy) -> DevBoxPolicyResponse:
+        return DevBoxPolicyResponse(
+            org_id=policy.org_id,
+            deployment_id=policy.deployment_id,
+            enabled=policy.enabled,
+            max_live_boxes=policy.max_live_boxes,
+            max_running_boxes=policy.max_running_boxes,
+            allowed_sizes=policy.allowed_sizes,
+            max_disk_gb=policy.max_disk_gb,
+            max_storage_gb=policy.max_storage_gb,
+            max_running_hours=policy.max_running_hours,
+            instance_hour_rate_usd=policy.instance_hour_rate_usd,
+            disk_gb_hour_rate_usd=policy.disk_gb_hour_rate_usd,
+            snapshot_gb_hour_rate_usd=policy.snapshot_gb_hour_rate_usd,
+            max_lease_minutes=policy.max_lease_minutes,
+            idle_stop_minutes=policy.idle_stop_minutes,
+            lease_mode=policy.lease_mode,
+            budget_usd=policy.budget_usd,
+        )
+
+    async def get_dev_box_policy(self, org_id: str) -> DevBoxPolicyResponse | None:
+        """Get the Dev Box capacity/budget policy for an organization, in this gateway's deployment."""
+        result = await self.db.execute(
+            select(DevBoxPolicy).where(DevBoxPolicy.org_id == org_id, DevBoxPolicy.deployment_id == dev_box_deployment_id())
+        )
+        policy = result.scalar_one_or_none()
+        return self._dev_box_policy_response(policy) if policy else None
+
+    async def update_dev_box_policy(self, org_id: str, request: DevBoxPolicyUpdateRequest) -> DevBoxPolicyResponse:
+        """Raise an organization's Dev Box caps (storage, running hours, budget).
+
+        Issue #10301: these three fields were seed-only (`cloud_desktop/seed.py`), so an org that
+        simply used its box past the $250 seed default had no way to raise it short of a direct
+        database edit. Only the caps themselves are writable here — rates and the per-box/lease
+        shape are deployment pricing, not something an org admin raising its own ceiling should
+        be able to touch.
+        """
+        await self.db.execute(select(Organization.id).where(Organization.id == org_id).with_for_update())
+        result = await self.db.execute(
+            select(DevBoxPolicy).where(DevBoxPolicy.org_id == org_id, DevBoxPolicy.deployment_id == dev_box_deployment_id()).with_for_update()
+        )
+        policy = result.scalar_one_or_none()
+        if not policy:
+            raise ResourceNotFoundError("Dev Box policy", org_id)
+
+        if request.max_storage_gb is not None:
+            policy.max_storage_gb = request.max_storage_gb
+        if request.max_running_hours is not None:
+            policy.max_running_hours = request.max_running_hours
+        if request.budget_usd is not None:
+            policy.budget_usd = request.budget_usd
+
+        await self.db.commit()
+        await self.db.refresh(policy)
+        return self._dev_box_policy_response(policy)
 
     # Department CRUD Operations
 
@@ -2272,6 +2335,7 @@ class AdminService:
         query = select(BudgetConfig).where(
             BudgetConfig.org_id == org_id,
             BudgetConfig.period_type.in_(CALENDAR_PERIOD_TYPES),
+            BudgetConfig.entity_type != "native_service",
         )
         count_query = (
             select(func.count())
@@ -2279,6 +2343,7 @@ class AdminService:
             .where(
                 BudgetConfig.org_id == org_id,
                 BudgetConfig.period_type.in_(CALENDAR_PERIOD_TYPES),
+                BudgetConfig.entity_type != "native_service",
             )
         )
 

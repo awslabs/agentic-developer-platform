@@ -15,6 +15,7 @@ def test_model_readiness_is_required_before_build_authority():
     # manifest drift check (#7993). Readiness remains a hard prerequisite.
     assert set(jobs['build']['needs']) == {
         'model-readiness', 'installation-boundary-tests', 'invocability-manifest-drift', 'codex-tests', 'task-investigator-tests',
+        'flow-authoring-tests',
     }
     assert jobs['deploy']['needs'] == 'build'
     check = jobs['model-readiness']

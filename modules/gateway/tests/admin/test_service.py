@@ -1,5 +1,6 @@
 """Unit tests for AdminService."""
 
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.admin.exceptions import PoolConfigurationError, ResourceConflictError, ResourceNotFoundError
 from src.admin.schemas import (
+    DevBoxPolicyUpdateRequest,
     OrganizationCreateRequest,
     OrganizationUpdateRequest,
     PoolAccountCreateRequest,
@@ -14,6 +16,7 @@ from src.admin.schemas import (
 )
 from src.admin.service import AdminService
 from src.shared.identity import UnresolvableUserEntityError
+from src.shared.models.dev_box import DevBoxPolicy
 from src.shared.models.organization import Organization, User
 from src.shared.models.usage import BedrockPoolAccount
 
@@ -295,6 +298,91 @@ class TestAdminServiceRateLimitConfig:
 
         assert result is not None
         assert result.rpm == 50
+
+
+# Issue #10301: Dev Box policy caps (storage/hours/budget) were seed-only; an admin had no way
+# to raise them short of a direct database edit.
+
+
+class TestAdminServiceDevBoxPolicy:
+    """Tests for the Dev Box policy get/update operations."""
+
+    @pytest.fixture
+    async def dev_box_policy(self, db_session: AsyncSession, sample_organizations: list[Organization], monkeypatch) -> DevBoxPolicy:
+        """A policy row seeded with the real cloud_desktop/seed.py defaults an org starts with."""
+        monkeypatch.setenv("BG_DEV_BOX_DEPLOYMENT_ID", "test-deployment")
+        policy = DevBoxPolicy(
+            id="policy-001",
+            org_id="org-001",
+            deployment_id="test-deployment",
+            enabled=True,
+            max_live_boxes=3,
+            max_running_boxes=2,
+            allowed_sizes=["m6a.xlarge"],
+            max_disk_gb=1000,
+            max_storage_gb=6000,
+            max_running_hours=400,
+            instance_hour_rate_usd=Decimal("0.1728"),
+            disk_gb_hour_rate_usd=Decimal("0.00011"),
+            snapshot_gb_hour_rate_usd=Decimal("0.00007"),
+            max_lease_minutes=600,
+            idle_stop_minutes=60,
+            budget_usd=Decimal("250"),
+        )
+        db_session.add(policy)
+        await db_session.commit()
+        return policy
+
+    @pytest.mark.asyncio
+    async def test_get_dev_box_policy_not_found(self, admin_service: AdminService, sample_organizations: list[Organization], monkeypatch):
+        """No policy row for this org/deployment yields None, not an error."""
+        monkeypatch.setenv("BG_DEV_BOX_DEPLOYMENT_ID", "test-deployment")
+
+        result = await admin_service.get_dev_box_policy("org-001")
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_get_dev_box_policy(self, admin_service: AdminService, dev_box_policy: DevBoxPolicy):
+        """An existing policy reads back with the seed defaults an admin needs to see before raising them."""
+        result = await admin_service.get_dev_box_policy("org-001")
+
+        assert result is not None
+        assert result.budget_usd == Decimal("250")
+        assert result.max_storage_gb == 6000
+        assert result.max_running_hours == 400
+
+    @pytest.mark.asyncio
+    async def test_update_dev_box_policy_raises_budget(self, admin_service: AdminService, dev_box_policy: DevBoxPolicy):
+        """Raising the seed-default $250 budget is the whole point of #10301."""
+        request = DevBoxPolicyUpdateRequest(budget_usd=Decimal("1000"))
+
+        result = await admin_service.update_dev_box_policy("org-001", request)
+
+        assert result.budget_usd == Decimal("1000")
+        # Fields not supplied are left exactly as they were.
+        assert result.max_storage_gb == 6000
+        assert result.max_running_hours == 400
+
+    @pytest.mark.asyncio
+    async def test_update_dev_box_policy_raises_storage_and_hours(self, admin_service: AdminService, dev_box_policy: DevBoxPolicy):
+        """The other two caps are independently raisable."""
+        request = DevBoxPolicyUpdateRequest(max_storage_gb=12000, max_running_hours=800)
+
+        result = await admin_service.update_dev_box_policy("org-001", request)
+
+        assert result.max_storage_gb == 12000
+        assert result.max_running_hours == 800
+        assert result.budget_usd == Decimal("250")  # Unchanged
+
+    @pytest.mark.asyncio
+    async def test_update_dev_box_policy_not_found(self, admin_service: AdminService, sample_organizations: list[Organization], monkeypatch):
+        """An org with no Dev Box policy row cannot have one raised into existence here."""
+        monkeypatch.setenv("BG_DEV_BOX_DEPLOYMENT_ID", "test-deployment")
+        request = DevBoxPolicyUpdateRequest(budget_usd=Decimal("1000"))
+
+        with pytest.raises(ResourceNotFoundError):
+            await admin_service.update_dev_box_policy("org-001", request)
 
 
 # Issue #185: Budget List/Create/Delete Tests

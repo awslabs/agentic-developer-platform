@@ -1126,6 +1126,7 @@ async def settle_released_merge(
         (row.phase, row.status)
         not in {
             (ExecutionPhase.MERGE_READY.value, ExecutionStatus.RUNNABLE.value),
+            (ExecutionPhase.MERGE_READY.value, ExecutionStatus.AWAITING_EXTERNAL.value),
             (ExecutionPhase.AWAITING_REVIEW.value, ExecutionStatus.RUNNABLE.value),
             (ExecutionPhase.AWAITING_REVIEW.value, ExecutionStatus.AWAITING_EXTERNAL.value),
         }

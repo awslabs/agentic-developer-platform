@@ -1,11 +1,11 @@
 import RunAccess from './RunAccess';
 import { DevOpsBadge, devOpsDate, devOpsCapability } from './DevOpsPresentation';
-import { ServiceDisclosure } from './L5ServiceJourney';
+import { useServiceNavigation, ServiceDisclosure } from './L5ServiceJourney';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { devOpsSetupDraft, devOpsSetupTarget, sameConsentScope } from '@/services/l5OwnerConsent';
 import { devOpsSetupStorageKey, readDevOpsSetupReceipt, retainDevOpsSetupReceipt, setupOperationMatches, type DevOpsSetupReceipt } from '@/services/devOpsSetupReceipt';
 import { securityReadinessSummary } from '@/services/l5Services';
-import { configureDevOpsPrevention, getDevOpsBinding, getDevOpsBindingOperation, getDevOpsPrevention, getDevOpsPublication, getDevOpsRun, launchDevOpsBrowser, listDevOpsBindings, listDevOpsEvents, listDevOpsFindings, listDevOpsResults, listDevOpsRuns, retryDevOpsPublication, startDevOpsBindingOperation, submitDevOpsRun, matchesSecurityScope, type BindingRequest, type DevOpsBinding, type DevOpsConfiguration, type DevOpsEvent, type DevOpsPrevention, type DevOpsResult, type DevOpsRun, type DevOpsRunInput, type SecurityBindingOperation, type SecurityFinding, type SecurityPublication, type Versioned } from '@/services/l5Services';
+import { configureDevOpsPrevention, getDevOpsBinding, getDevOpsBindingOperation, getDevOpsPrevention, getDevOpsPublication, getDevOpsRun, launchDevOpsBrowser, listDevOpsBindings, listDevOpsEvents, listDevOpsFindings, listDevOpsResults, listDevOpsRuns, retryDevOpsPublication, startDevOpsBindingOperation, submitDevOpsRun, matchesSecurityScope, type BindingRequest, type DevOpsBinding, type DevOpsConfiguration, type DevOpsEvent, type DevOpsPrevention, type DevOpsResult, type DevOpsRun, type DevOpsRunInput, type SecurityBindingOperation, type DevOpsFinding, type SecurityPublication, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
 import DevOpsReleaseEvidence, { type DevOpsObservation } from './DevOpsReleaseEvidence';
 import DevOpsKnowledgeEvidence from './DevOpsKnowledgeEvidence';
@@ -16,6 +16,8 @@ import { checkNativeEligibility, nativeEligibilityMatches, nativeAccessError, ty
 import { checkInvestigationReadiness, investigationGapAction, investigationReadbackMatches, type InvestigationReadiness } from '@/services/devOpsReadiness';
 import { appendReadbackPage } from '@/services/l5ReadbackPages';
 import DevOpsInvestigationReport from './DevOpsInvestigationReport';
+import DevOpsFindings from './DevOpsFindings';
+import DevOpsRemediation from './DevOpsRemediation';
 import { reconcileDevOpsRun } from '@/services/l5Services';
 
 export interface DevOpsOperationSections {
@@ -25,8 +27,9 @@ export interface DevOpsOperationSections {
   nativeConsent?: ReactNode;
   nativeAccess?: ReactNode;
   workspace?: { saved: DevOpsBinding | null; nativeReady: boolean; busy: boolean; open: () => void; notice: string };
-  runs: ReactNode;
+  runs: ReactNode; runHistory: ReactNode; viewLive?: ReactNode;
   results: ReactNode;
+  openRun?: (runId: string) => void;
 }
 interface Props {
   productId: string;
@@ -38,8 +41,16 @@ interface Props {
 }
 const denied = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && (error.status === 403 || error.status === 404);
 const stale = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && error.status === 412;
+const runTitle = (run: DevOpsRun) => {
+  const question = run.input?.devops_input?.question;
+  if (typeof question !== 'string' || !question.trim()) return devOpsCapability(run.input?.capability);
+  const title = question.replace(/\s+/g, ' ').trim();
+  return title.length > 120 ? `${title.slice(0, 117)}…` : title;
+};
 
 export default function DevOpsOperations({ productId, projectId, configuration, onAccessDenied, onConfigurationChanged, children }: Props) {
+  const navigate = useServiceNavigation();
+  const [selectedRunId, setSelectedRunId] = useState(() => new URLSearchParams(window.location.search).get('run_id') ?? '');
   const [bindings, setBindings] = useState<DevOpsBinding[]>([]);
   const [bindingId, setBindingId] = useState('');
   const [detail, setDetail] = useState<Versioned<DevOpsBinding> | null>(null);
@@ -64,14 +75,21 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     return () => window.clearTimeout(timer);
   }, [nativeCheck]);
   const checkGeneration = useRef(0);
-  const [findings, setFindings] = useState<SecurityFinding[]>([]);
+  const [findings, setFindings] = useState<DevOpsFinding[]>([]);
   const [publication, setPublication] = useState<SecurityPublication | null>(null);
   const [selectedResult, setSelectedResult] = useState('');
+  const requestedRun = selectedRunId;
+  const currentResultRun = useRef(requestedRun); currentResultRun.current = requestedRun;
+  const linkedResult = useRef('');
   const [runCursor, setRunCursor] = useState<string>();
   const [resultCursor, setResultCursor] = useState<string>();
   const [findingCursor, setFindingCursor] = useState<string>();
   const [paging, setPaging] = useState({ runs: false, results: false, findings: false });
   const pageRequests = useRef<Partial<Record<keyof typeof paging, symbol>>>({});
+  useEffect(() => {
+    linkedResult.current = ''; setSelectedResult(''); setFindings([]); setPublication(null); setFindingCursor(undefined);
+    delete pageRequests.current.findings; setPaging(current => ({ ...current, findings: false }));
+  }, [requestedRun]);
   const invalidatePages = useCallback(() => {
     pageRequests.current = {};
     setPaging({ runs: false, results: false, findings: false });
@@ -168,7 +186,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   const refresh = useCallback(async () => {
     const request = ++generation.current;
     invalidatePages(); setRunCursor(undefined); setResultCursor(undefined); setFindingCursor(undefined);
-    setLoading(true); setError('');
+    setLoading(true); setError(''); linkedResult.current = '';
     invalidateInvestigation(); invalidateNative(); setPreventionError('');
     setReadbackFailed(true);
     setBindings([]); setRuns([]); setResults([]); setDetail(null); setPrevention(null); setEvents([]);
@@ -186,10 +204,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       setBindingId(''); selection.current = '';
       const choices = bindingPage.items.filter(item => item.configuration_id === configuration.value.configuration_id
         && !['cleaned', 'cleanup_pending', 'unlinked'].includes(item.state));
-      const triggerIds = new Set((settings.devops.trigger_policies as Record<string, unknown>[]).filter(item => item.kind === 'manual' && item.enabled
-        && item.capability === 'investigation').map(item => item.binding_id));
-      const preferred = choices.filter(item => triggerIds.has(item.binding_id));
-      const chosen = preferred.length === 1 ? preferred[0] : choices.length === 1 ? choices[0] : null;
+      const chosen = choices.length === 1 ? choices[0] : null;
       if (chosen) {
         const current = await getDevOpsBinding(productId, projectId, chosen.binding_id);
         if (request !== generation.current) return;
@@ -396,7 +411,9 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       if (!matches(accepted.value)) throw { status: 403 };
       if (observed) setEvidenceRun(accepted.value.run_id);
       setUncertain(null); setMessage(`Run ${accepted.value.run_id}: ${accepted.value.state}. Refresh for provider readback.`);
-      setRuns(current => [accepted.value, ...current]);
+      setRuns(current => [accepted.value, ...current.filter(run => run.run_id !== accepted.value.run_id)]);
+      setSelectedRunId(accepted.value.run_id);
+      if (children) navigate('results');
     } catch (requestError) {
       if (generationAtStart !== generation.current) return;
       const code = (requestError as { detail?: { code?: string } })?.detail?.code;
@@ -546,28 +563,38 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     setSelectedResult(result.result_id); setFindings([]); setPublication(null); setError('');
     try {
       const found = await listDevOpsFindings(productId, projectId, result.result_id);
-      if (request !== generation.current) return;
+      if (request !== generation.current || children && result.run_id !== currentResultRun.current) return;
       if (found.items.some(item => item.source_refs.some(ref => ref.tenant_id !== scope.tenant_id || ref.project_id !== projectId))) throw { status: 403 };
       setFindings(found.items); setFindingCursor(found.next_cursor);
       if (result.publication_id) {
         try {
           const published = await getDevOpsPublication(productId, projectId, result.publication_id);
-          if (request !== generation.current) return;
+          if (request !== generation.current || children && result.run_id !== currentResultRun.current) return;
           if (published.publication_id !== result.publication_id || published.result_id !== result.result_id) throw { status: 403 };
           setPublication(published);
         } catch (readError) {
-          if (request !== generation.current) return;
+          if (request !== generation.current || children && result.run_id !== currentResultRun.current) return;
           if (denied(readError)) { fail(readError); return; }
           setError('Publication status is unavailable. Retained findings and report access remain below. Reopen this result to retry publication readback; publication success is unconfirmed.');
         }
       }
-    } catch (readError) { if (request === generation.current) fail(readError); }
+    } catch (readError) { if (request === generation.current && (!children || result.run_id === currentResultRun.current)) fail(readError); }
   }
+
+  const inspectLinkedResult = useRef(inspectResult); inspectLinkedResult.current = inspectResult;
+  useEffect(() => {
+    if (loading || readbackFailed || !requestedRun) return;
+    const result = results.find(item => item.run_id === requestedRun);
+    if (!result || linkedResult.current === `${result.result_id}:${result.revision}`) return;
+    linkedResult.current = `${result.result_id}:${result.revision}`;
+    void inspectLinkedResult.current(result);
+  }, [requestedRun, results, loading, readbackFailed]);
 
   async function loadMore(kind: keyof typeof paging) {
     const cursor = kind === 'runs' ? runCursor : kind === 'results' ? resultCursor : findingCursor;
     if (!cursor || loading || pageRequests.current[kind] || (kind === 'findings' && !selectedResult)) return;
     const request = generation.current;
+    const pageRun = requestedRun;
     const token = Symbol(kind);
     pageRequests.current[kind] = token;
     setPaging(current => ({ ...current, [kind]: true })); setError('');
@@ -584,11 +611,12 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
         setResults(current => appendReadbackPage(current, page.items, item => item.result_id)); setResultCursor(page.next_cursor);
       } else {
         const page = await listDevOpsFindings(productId, projectId, selectedResult, cursor);
-        if (request !== generation.current || pageRequests.current[kind] !== token) return;
+        if (request !== generation.current || pageRequests.current[kind] !== token || pageRun !== currentResultRun.current) return;
         if (page.items.some(item => item.source_refs.some(ref => ref.tenant_id !== scope.tenant_id || ref.project_id !== projectId))) throw { status: 403 };
         setFindings(current => appendReadbackPage(current, page.items, item => item.finding_id)); setFindingCursor(page.next_cursor);
       }
-    } catch (readError) { if (request === generation.current && pageRequests.current[kind] === token) fail(readError); }
+    } catch (readError) { if (request === generation.current && pageRequests.current[kind] === token
+      && (kind !== 'findings' || pageRun === currentResultRun.current)) fail(readError); }
     finally {
       if (pageRequests.current[kind] === token) {
         delete pageRequests.current[kind]; setPaging(current => ({ ...current, [kind]: false }));
@@ -682,13 +710,14 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     <section className="devops-panel" aria-label="New investigation">
     <div className="devops-panel-heading"><div><h3>Start an investigation</h3><p>Ask a question about your saved workload. ADP collects the findings here.</p></div><button type="button" disabled={loading || busy || Boolean(uncertain)} onClick={() => void refresh()}>Refresh status</button></div>
     {!settings.enabled && <p className="devops-next-step">Finish workload setup and execution consent in <a href="#l5-devops-setup">Setup</a> to enable investigations.</p>}
-    {(!detail || bindings.length > 1) && <label>Investigation connection <select value={bindingId} disabled={loading || busy || Boolean(uncertain)} onChange={event => void inspectBinding(event.target.value)}>
-      <option value="">Choose a saved DevOps connection</option>{bindings.map((item, index) => <option key={item.binding_id} value={item.binding_id}>
-        Connection {index + 1} · {item.provider_identity?.region ?? 'saved environment'} · {item.state}
+    {(!detail || workspaces.length > 1) && <label>AWS account and environment <select value={bindingId} disabled={loading || busy || Boolean(uncertain)} onChange={event => void inspectBinding(event.target.value)}>
+      <option value="">Choose the AWS target for this investigation</option>{workspaces.map((item, index) => <option key={item.binding_id} value={item.binding_id}>
+        {item.provider_identity?.account_id ?? 'Account unavailable'} · {item.provider_identity?.region ?? 'Region unavailable'} · Workspace {index + 1} · {item.state}
       </option>)}</select></label>}
     {retryReceipt('run')}
     {detail ? <div className="space-y-4">
-
+      <div aria-label="AWS target for this investigation"><strong>{detail.value.provider_identity?.account_id ?? 'Account unavailable'} · {detail.value.provider_identity?.region ?? 'Region unavailable'}</strong>
+        <p className="product-muted">From saved DevOps setup. Scope: selected AWS workload and CloudWatch logs.</p></div>
       <DevOpsInvestigationInput configuration={configuration.value} bindingId={detail.value.binding_id}
         value={runInput} onChange={setRunInput} disabled={busy || checkingInvestigation || readbackFailed || Boolean(uncertain)} />
       <details>
@@ -699,21 +728,28 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       </details>
       <div className="devops-actions">
 
-        <button className="product-primary" type="button" disabled={!settings.enabled || !settings.capabilities.includes(capability) || readbackFailed || busy || checkingInvestigation || Boolean(error) || Boolean(currentInvestigation && !ready(capability) && !currentInvestigation.gaps.includes('readiness_expired')) || Boolean(uncertain)} aria-label="Start investigation" onClick={() => void submitRun()}>{checkingInvestigation ? 'Checking access…' : busy ? 'Starting investigation…' : 'Start investigation'}</button>
-        <RunAccess service="devops" configuration={configuration} bindingId={bindingId} disabled={busy || checkingInvestigation || Boolean(uncertain) || following} onReady={value => { onConfigurationChanged?.(value as Versioned<DevOpsConfiguration>); void refresh(); }} />
+        <button className="product-primary" type="button" disabled={!settings.enabled || !settings.capabilities.includes(capability) || readbackFailed || busy || checkingInvestigation || Boolean(error) || Boolean(currentInvestigation && !ready(capability) && !currentInvestigation.gaps.includes('readiness_expired')) || Boolean(children && configuration.value.gaps?.includes('execution_delegation')) || Boolean(uncertain)} aria-label="Start investigation" onClick={() => void submitRun()}>{checkingInvestigation ? 'Checking access…' : busy ? 'Starting investigation…' : 'Start investigation'}</button>
+        <RunAccess service="devops" configuration={configuration} bindingId={bindingId} label={configuration.value.gaps?.includes('execution_delegation') ? 'Approve access' : 'Refresh run access'} disabled={busy || checkingInvestigation || Boolean(uncertain) || following} onReady={value => { onConfigurationChanged?.(value as Versioned<DevOpsConfiguration>); void refresh(); }} />
       </div>
-      {following && <p role="status">An investigation is already active. Follow its progress below before starting another.</p>}
+      {following && <p role="status">An investigation is active. Follow its progress in Results.</p>}
       {currentInvestigation ? <div role="status" className="devops-readiness"><p>{ready('investigation') ? 'Ready to start. Access is checked again when you submit.' : 'Not ready to start. Resolve the issues below, then check again.'}</p>
         {currentInvestigation.gaps.map(code => <p key={code}>{investigationGapAction(code)} <small>({code})</small></p>)}
         {!currentInvestigation.gaps.length && !ready('investigation') && <p>This readiness check has expired. Check Investigation readiness again.</p>}
-      </div> : <p className="product-muted">Starting checks access first. Progress and results appear below.</p>}
+      </div> : <p className="product-muted">Starting checks access first. Progress and findings appear in Results.</p>}
     </div> : <p>Choose a saved workspace above, or <a href="#l5-devops-setup">complete Setup</a> to connect one.</p>}
     </section>
+  </>;
+  const runHistory = <>
     <div className="devops-panel-heading"><h3>Run history</h3>{following && <span className="devops-badge devops-badge--active">Updating automatically</span>}</div>
     {progressError && <p role="status">{progressError}</p>}
     {!runs.length && <p>No DevOps runs are available in the current readback.</p>}
-    <ul className="devops-history">{runs.map(item => <li key={item.run_id} aria-label={`Run ${item.run_id}: ${item.state}; origin ${item.origin ?? 'ADP submitted'}`}>
-      <div className="devops-panel-heading"><strong>{typeof item.input?.devops_input?.question === 'string' ? item.input.devops_input.question : devOpsCapability(item.input?.capability)}</strong><DevOpsBadge value={item.state} /></div>
+    {children && !selectedRunId && runs.length > 0 && <p>Select a run to see its progress and findings.</p>}
+    {children && <label>Run<select value={selectedRunId} onChange={event => setSelectedRunId(event.target.value)}>
+      <option value="">Select a run</option>{runs.map(run => <option key={run.run_id} value={run.run_id}>
+        {runTitle(run)} · {devOpsDate(run.admission?.admitted_at)} · {run.state.replace(/_/g, ' ')} · {run.run_id.slice(0, 8)}
+      </option>)}</select></label>}
+    <ul className="devops-history">{runs.filter(item => !children || item.run_id === selectedRunId).map(item => <li key={item.run_id} aria-label={`Run ${item.run_id}: ${item.state}; origin ${item.origin ?? 'ADP submitted'}`}>
+      <div className="devops-panel-heading"><strong>{runTitle(item)}</strong><DevOpsBadge value={item.state} /></div>
       <p className="product-muted">{devOpsDate(item.admission?.admitted_at)} · {item.origin === 'native' ? 'Started in AWS' : 'Started in ADP'}</p>
       {['outcome_unknown', 'expired', 'blocked', 'failed'].includes(item.state) && item.monitoring?.last_poll_error && <p role="status" className="devops-next-step">
         {item.monitoring.last_poll_error.message ?? 'ADP could not finish reading this investigation.'}{' '}
@@ -726,12 +762,14 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
             disabled={busy || readbackFailed || item.monitoring?.state === 'recovery_pending'} onClick={() => void recoverRun(item)}>Collect existing report</button>}
       {item.state === 'expired' && item.origin === 'adp_submitted' && item.native_job_ref
         && item.input?.capability === 'investigation' && <p className="devops-muted">Collecting grants up to 15 minutes of read-only access to this existing report.</p>}
-        {results.some(result => result.run_id === item.run_id) && <a href="#l5-devops-results">Review results</a>}</div>
-      <details><summary>Run details</summary><p className="devops-technical">{item.run_id}</p></details>
+        {!children && results.some(result => result.run_id === item.run_id) && <a href="#l5-devops-results">Review results</a>}</div>
+      <details><summary>Run details</summary><p className="devops-technical">{item.run_id}</p>
+        {typeof item.input?.devops_input?.question === 'string' && <p>{item.input.devops_input.question}</p>}
+      </details>
     </li>)}</ul>
     {runCursor && <button type="button" disabled={paging.runs || loading} onClick={() => void loadMore('runs')}>Load more DevOps runs</button>}
     <div className="devops-secondary-actions">
-      <aside className="devops-panel" aria-label="Scheduling availability"><h3>Schedules</h3><p>Scheduled investigations are not available yet. Start an investigation manually using the saved setup.</p></aside>
+      {!children && <aside className="devops-panel" aria-label="Scheduling availability"><h3>Schedules</h3><p>Scheduled investigations are not available yet. Start an investigation manually using the saved setup.</p></aside>}
       {detail && preventionConfigured && <>
       <ServiceDisclosure title="Prevention schedule" hint="New schedules are not available yet">
       <p>New prevention schedules: Not available yet. Native goal controls exist, but activation of a prevention configuration is not supported yet. Existing schedule status remains visible; an authorized owner can request a pause.</p>
@@ -743,8 +781,15 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
 </>}
     </div>
   </>;
+  const selectedReport = results.find(item => item.run_id === selectedRunId && item.result_id === selectedResult);
   const resultReadback = <>
+    {requestedRun && !results.some(item => item.run_id === requestedRun) && <p role="status">The linked investigation has no report in this page yet. Reports appear when collection finishes; older reports are available with Load more DevOps results.</p>}
     {!results.length && <p>No DevOps results are available in the current readback.</p>}
+    {children && selectedReport && <div className="devops-actions">
+      <span className="product-muted">Report · {selectedReport.coverage} coverage · {devOpsDate(selectedReport.observed_at)}</span>
+      <button type="button" disabled={busy || loading} onClick={() => void inspectResult(selectedReport)}>Refresh report</button>
+    </div>}
+    {!children && <>
     <div className="devops-panel-heading"><h3>Investigation results</h3><span className="product-muted">{results.length} report{results.length === 1 ? '' : 's'}</span></div>
     <ul className="devops-history">{results.map(item => <li key={item.result_id} aria-label={`Result ${item.result_id}: ${item.coverage} coverage; origin ${item.origin ?? 'ADP submitted'}`}>
       <div className="devops-panel-heading"><strong>{(() => { const question = runs.find(run => run.run_id === item.run_id)?.input?.devops_input?.question; return typeof question === 'string' ? question : 'Investigation report'; })()}</strong><DevOpsBadge value={item.provider_outcome ?? 'unknown'} /></div>
@@ -752,13 +797,16 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       <div className="devops-actions"><button type="button" className="product-primary" aria-pressed={selectedResult === item.result_id} onClick={() => void inspectResult(item)}>View result</button></div>
       <details><summary>Result details</summary><p className="devops-technical">{item.result_id}</p></details>
     </li>)}</ul>
+    </>}
     {resultCursor && <button type="button" disabled={paging.results || loading} onClick={() => void loadMore('results')}>Load more DevOps results</button>}
-    {selectedResult && <section className="devops-panel" aria-label={`Result ${selectedResult}${findings.length ? `: ${findings.length} findings` : ''}`}><h3>Investigation output</h3>
+    {selectedResult && (!children || results.some(item => item.result_id === selectedResult && item.run_id === selectedRunId)) && <section className="devops-panel" aria-label={`Result ${selectedResult}${findings.length ? `: ${findings.length} findings` : ''}`}><h3>Run output</h3>
       {findings.length > 0 && <p className="product-muted">{findings.length} findings in the selected report.</p>}
       {results.filter(item => item.result_id === selectedResult && item.evidence_ref).map(item =>
         <DevOpsInvestigationReport key={`${scope.tenant_id}:${productId}:${projectId}:${item.result_id}:${item.revision}`}
           productId={productId} projectId={projectId} scope={scope} result={item} onAccessDenied={reportAccessDenied} />)}
-      <ul>{findings.map(item => <li key={item.finding_id}>{item.claim}: {item.validation}</li>)}</ul>
+      <DevOpsFindings findings={findings} />
+      {results.some(result => result.result_id === selectedResult && runs.some(run => run.run_id === result.run_id && run.admission?.event_kind === 'native_event'))
+        && <DevOpsRemediation productId={productId} projectId={projectId} resultId={selectedResult} />}
       {findingCursor && <button type="button" disabled={paging.findings || loading} onClick={() => void loadMore('findings')}>Load more DevOps findings</button>}
       {publication && <p>Context publication {publication.publication_id}: {publication.state}.{' '}
         {['retry_wait', 'unavailable'].includes(publication.state) && <button type="button" disabled={busy} onClick={() => void retryPublication()}>Retry publication</button>}
@@ -777,14 +825,17 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     workspace: { saved: savedWorkspace, nativeReady: ready('native_ui'), busy: loading || busy,
       open: () => { void launch(); }, notice: nativeError || nativeConsentNotice || (uncertain?.kind === 'binding' || setupReceipt?.state === 'pending'
         ? 'Workspace setup has an unfinished request. Review it before starting another setup.' : '') },
-    runs: runControls, results: resultReadback };
+    runs: runControls, runHistory,
+    viewLive: following ? <button type="button" onClick={() => { const run = runs.find(item => ['admitted', 'queued', 'submitting', 'running', 'collecting', 'outcome_unknown'].includes(item.state) || item.monitoring?.state === 'recovery_pending'); if (run) setSelectedRunId(run.run_id); navigate('results'); }}>View live run</button> : null,
+    results: resultReadback,
+    openRun: (runId: string) => { setSelectedRunId(runId); navigate('results'); void refresh(); } };
   if (children) return children(sections);
   return <section aria-label="DevOps operations" className="devops-workspace devops-panel space-y-4">
     <h2>DevOps operations</h2>
     {status}
     <section aria-label="DevOps setup">{setup}{nativeConsent}</section>
     <section aria-label="DevOps capabilities">{capabilities}</section>
-    <section aria-label="DevOps runs and schedules">{runControls}</section>
+    <section aria-label="DevOps runs and schedules">{runControls}{runHistory}</section>
     <section aria-label="DevOps results">{resultReadback}</section>
   </section>;
 }

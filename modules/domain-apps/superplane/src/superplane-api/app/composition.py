@@ -257,8 +257,15 @@ class Composition:
         self.dispatcher = None
 
     def start_dispatcher(self) -> None:
+        from app.adapters.operation_dispatch import OperationDispatcher
         from app.operation_activation import dispatch_enabled
 
+        if (
+            isinstance(self.dispatcher, OperationDispatcher)
+            and self._connections is not None
+            and self._connections.opened
+        ):
+            self.dispatcher.start_settlement_delivery()
         if (
             self.dispatch_enabled
             and dispatch_enabled()
@@ -428,6 +435,7 @@ def _compose_harness_ports(settings: Any, result: Composition) -> None:
         )
 
         from app.adapters.recovery_settlement_delivery import RecoverySettlementDelivery
+        from app.adapters.serving_result_delivery import ServingResultDelivery
 
         result.dispatcher = OperationDispatcher(
             connect,
@@ -441,6 +449,9 @@ def _compose_harness_ports(settings: Any, result: Composition) -> None:
             ),
         )
         result._closeables.append(result.dispatcher)
+        result.dispatcher.result_delivery = ServingResultDelivery(
+            domain_connect, result.dispatcher.transport, operation_connect=connect
+        )
         execution._verify_run = result.dispatcher.verify_run
 
     async def activation_ready():

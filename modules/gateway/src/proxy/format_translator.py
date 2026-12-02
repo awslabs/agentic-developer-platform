@@ -31,6 +31,12 @@ from src.proxy.schemas import (
 
 logger = logging.getLogger(__name__)
 
+# Claude Code emits these only for Anthropic's first-party API. Its Bedrock
+# transport omits them, and Bedrock rejects them when a gateway relays the
+# Messages protocol. Keep every other beta, including provider-supported tools
+# and thinking features, rather than maintaining a restrictive allowlist.
+ANTHROPIC_ONLY_BETAS = frozenset({"prompt-caching-scope-2026-01-05", "redact-thinking-2026-02-12"})
+
 
 class FormatTranslationError(Exception):
     """Error during format translation."""
@@ -244,7 +250,7 @@ class FormatTranslator:
             # (date, token budget) ahead of the history, so every turn re-billed the conversation
             # uncached. Only system-role messages that precede the first user/assistant turn fold.
             pending_system: list[dict[str, Any]] = []
-            thinking_enabled = isinstance(request.thinking, dict) and request.thinking.get("type") == "enabled"
+            thinking_enabled = isinstance(request.thinking, dict) and request.thinking.get("type") in {"enabled", "adaptive"}
             for msg in request.messages:
                 if msg.role is AnthropicRole.SYSTEM:
                     blocks = self._system_blocks_from_message(msg.content)
@@ -306,9 +312,10 @@ class FormatTranslator:
                 if value is not None:
                     setattr(bedrock_request, field, value)
 
-            beta_values = list(request.anthropic_beta or [])
-            for value in anthropic_beta or []:
-                if value not in beta_values:
+            beta_values = []
+            for value in [*(request.anthropic_beta or []), *(anthropic_beta or [])]:
+                value = value.strip()
+                if value and value not in ANTHROPIC_ONLY_BETAS and value not in beta_values:
                     beta_values.append(value)
             if beta_values:
                 bedrock_request.anthropic_beta = beta_values

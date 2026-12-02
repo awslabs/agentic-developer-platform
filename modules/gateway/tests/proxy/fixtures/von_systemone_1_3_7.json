@@ -1,0 +1,249 @@
+{
+  "package": "von-sdk==1.3.7",
+  "request": {
+    "properties": {
+      "model": {
+        "default": "von-latest",
+        "title": "Model",
+        "type": "string"
+      },
+      "state": {
+        "description": "State object, string, or array to evaluate",
+        "title": "State"
+      },
+      "questions": {
+        "additionalProperties": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "description": "Dict of question definitions",
+        "title": "Questions",
+        "type": "object"
+      }
+    },
+    "required": [
+      "state",
+      "questions"
+    ],
+    "title": "SystemOneRequest",
+    "type": "object"
+  },
+  "choice": {
+    "description": "Pick one option from a fixed list with probability distribution.",
+    "properties": {
+      "type": {
+        "const": "choice",
+        "default": "choice",
+        "title": "Type",
+        "type": "string"
+      },
+      "instructions": {
+        "title": "Instructions",
+        "type": "string"
+      },
+      "criteria": {
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": "Criteria",
+        "type": "object"
+      }
+    },
+    "required": [
+      "instructions",
+      "criteria"
+    ],
+    "title": "Choice",
+    "type": "object"
+  },
+  "response": {
+    "$defs": {
+      "ChoiceAnswer": {
+        "description": "Answer to a Choice question.",
+        "properties": {
+          "type": {
+            "const": "choice",
+            "default": "choice",
+            "title": "Type",
+            "type": "string"
+          },
+          "choice": {
+            "description": "The option key with highest probability",
+            "title": "Choice",
+            "type": "string"
+          },
+          "probabilities": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Probability distribution across all options",
+            "title": "Probabilities",
+            "type": "object"
+          },
+          "confidence": {
+            "description": "Confidence metric (0.0 to 1.0)",
+            "title": "Confidence",
+            "type": "number"
+          }
+        },
+        "required": [
+          "choice",
+          "probabilities",
+          "confidence"
+        ],
+        "title": "ChoiceAnswer",
+        "type": "object"
+      },
+      "NoulAnswer": {
+        "description": "Answer to a Noul question.",
+        "properties": {
+          "type": {
+            "const": "noul",
+            "default": "noul",
+            "title": "Type",
+            "type": "string"
+          },
+          "noul": {
+            "description": "Probability between 0.0 and 1.0 that the condition is true",
+            "title": "Noul",
+            "type": "number"
+          },
+          "noul_raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Calibrated P(true) before the band decision rule. Use this for confidence gating; `noul` is the committed decision and sits in [0.8,0.85] or [0.15,0.2] under the band rule.",
+            "title": "Noul Raw"
+          }
+        },
+        "required": [
+          "noul"
+        ],
+        "title": "NoulAnswer",
+        "type": "object"
+      },
+      "ScoreAnswer": {
+        "description": "Answer to a Score question.",
+        "properties": {
+          "type": {
+            "const": "score",
+            "default": "score",
+            "title": "Type",
+            "type": "string"
+          },
+          "score": {
+            "description": "Probability-weighted expectation across levels",
+            "title": "Score",
+            "type": "number"
+          },
+          "confidence": {
+            "description": "Confidence metric (0.0 to 1.0)",
+            "title": "Confidence",
+            "type": "number"
+          },
+          "legend": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Mapping of level numbers to descriptions",
+            "title": "Legend",
+            "type": "object"
+          },
+          "probabilities": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Probability distribution across levels",
+            "title": "Probabilities",
+            "type": "object"
+          }
+        },
+        "required": [
+          "score",
+          "confidence",
+          "legend",
+          "probabilities"
+        ],
+        "title": "ScoreAnswer",
+        "type": "object"
+      },
+      "Usage": {
+        "description": "Token usage metadata.",
+        "properties": {
+          "input_tokens": {
+            "default": 0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "default": 0,
+            "title": "Output Tokens",
+            "type": "integer"
+          }
+        },
+        "title": "Usage",
+        "type": "object"
+      }
+    },
+    "description": "Response envelope for a System One evaluation.",
+    "properties": {
+      "model": {
+        "title": "Model",
+        "type": "string"
+      },
+      "answers": {
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoulAnswer"
+            },
+            {
+              "$ref": "#/$defs/ChoiceAnswer"
+            },
+            {
+              "$ref": "#/$defs/ScoreAnswer"
+            }
+          ]
+        },
+        "title": "Answers",
+        "type": "object"
+      },
+      "usage": {
+        "$ref": "#/$defs/Usage"
+      },
+      "truncation": {
+        "anyOf": [
+          {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Truncation"
+      }
+    },
+    "required": [
+      "model",
+      "answers",
+      "usage"
+    ],
+    "title": "SystemOneResponse",
+    "type": "object"
+  }
+}

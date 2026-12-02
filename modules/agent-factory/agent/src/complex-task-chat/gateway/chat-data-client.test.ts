@@ -40,6 +40,34 @@ describe('chat data transport', () => {
     })]);
   });
 
+  it.each([new TypeError('response lost'), 503])('never repeats a platform tool after an uncertain response: %s', async failure => {
+    fetchMock.mockResolvedValueOnce(json(binding));
+    if (typeof failure === 'number') fetchMock.mockResolvedValue(json({}, failure));
+    else fetchMock.mockRejectedValue(failure);
+    await expect(client.runRequest('tools/call', { tool: 'knowledge___explain', arguments: { question: 'test' }, request_id: 'stable-id' }))
+      .rejects.toMatchObject({ code: 'unavailable' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for the bounded knowledge search without the ordinary 15s cutoff', async () => {
+    jest.useFakeTimers({ now: NOW });
+    try {
+      fetchMock.mockResolvedValueOnce(json(binding));
+      await client.sessionScope();
+      let signal: AbortSignal | undefined;
+      fetchMock.mockImplementationOnce((_url, options) => {
+        signal = options?.signal ?? undefined;
+        return new Promise(resolve => setTimeout(() => resolve(json({ status: 'confirmed' })), 31_000));
+      });
+      const result = client.runRequest('tools/call', { tool: 'knowledge___explain', arguments: { question: 'test' }, request_id: 'stable-id' });
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(signal?.aborted).toBe(false);
+      await jest.advanceTimersByTimeAsync(1000);
+      await expect(result).resolves.toEqual({ status: 'confirmed' });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally { jest.useRealTimers(); }
+  });
+
   it('refuses tools for an ephemeral sandbox without a Crew run', async () => {
     fetchMock.mockResolvedValueOnce(json(binding));
     await expect(client.requestTools('GET', '/tools')).rejects.toMatchObject({ code: 'scope_mismatch' });
@@ -301,6 +329,7 @@ describe('chat data transport', () => {
       [{ error: 'chat_artifacts_unconfigured' }, 'chat_artifacts_unconfigured'],
       [{ detail: { error: 'Traceback: not a code' } }, undefined],
       [{ detail: 'sensitive outage text' }, undefined],
+      [{ detail: { code: 'unknown_sensitive_code', message: 'sensitive' } }, undefined],
     ])('exposes only a well-formed error code from a 503 body as detail (%j)', async (body, detail) => {
       // A fresh Response per call: the unavailable retry reads the body again.
       fetchMock.mockResolvedValueOnce(json(binding)).mockImplementation(async () => json(body, 503));
@@ -309,6 +338,16 @@ describe('chat data transport', () => {
       await expect(failure).rejects.not.toThrow('sensitive');
       await expect(failure).rejects.not.toThrow('Traceback');
       expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('preserves the known accounting code without retrying or exposing the backend message', async () => {
+      fetchMock.mockResolvedValueOnce(json(binding)).mockImplementation(async () => json({
+        detail: { code: 'context_search_budget_unavailable', message: 'sensitive internal data' },
+      }, 503));
+      const failure = client.sessionRequest('draft/read', 'session-a');
+      await expect(failure).rejects.toMatchObject({ code: 'unavailable', detail: 'context_search_budget_unavailable' });
+      await expect(failure).rejects.not.toThrow('sensitive');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it('classifies 429 with Retry-After seconds as rate_limited and waits that long before one identical retry', async () => {
@@ -320,6 +359,16 @@ describe('chat data transport', () => {
       expect(sleep.mock.calls).toEqual([[2_000]]);
       expect(fetchMock.mock.calls[1][1]?.body).toBe(fetchMock.mock.calls[2][1]?.body);
       expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('preserves the known accounting code without retrying or exposing the backend message', async () => {
+      fetchMock.mockResolvedValueOnce(json(binding)).mockImplementation(async () => json({
+        detail: { code: 'context_search_budget_unavailable', message: 'sensitive internal data' },
+      }, 503));
+      const failure = client.sessionRequest('draft/read', 'session-a');
+      await expect(failure).rejects.toMatchObject({ code: 'unavailable', detail: 'context_search_budget_unavailable' });
+      await expect(failure).rejects.not.toThrow('sensitive');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it('classifies 429 with an HTTP-date Retry-After relative to now and caps the wait', async () => {

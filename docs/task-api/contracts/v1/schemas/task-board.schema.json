@@ -1,0 +1,927 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-board.schema.json",
+  "title": "Immutable Task board and agent-reported progress v1",
+  "description": "Optional board artifact: at most 32 items and 32768 UTF-8 bytes. Header <=8192 bytes, each definition item <=8192 bytes; progress item <=12288 bytes and full snapshot <=65536 bytes. Dependency IDs must form a unique acyclic graph and input references must bind admitted artifacts. Item done requires attached result evidence but never substitutes for persona completion validation.",
+  "$defs": {
+    "BoardReference": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "pattern": "^art_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "title": "Artifact Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        },
+        "content_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Content Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "version",
+        "content_sha256"
+      ],
+      "title": "BoardReference",
+      "type": "object"
+    },
+    "ArtifactPointer": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "pattern": "^art_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "title": "Artifact Id",
+          "type": "string"
+        },
+        "content_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Content Sha256",
+          "type": "string"
+        },
+        "pointer": {
+          "default": "",
+          "maxLength": 1024,
+          "title": "Pointer",
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "content_sha256"
+      ],
+      "title": "ArtifactPointer",
+      "type": "object"
+    },
+    "BoardItem": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 4000,
+          "title": "Description",
+          "type": "string"
+        },
+        "dependencies": {
+          "items": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$",
+            "type": "string"
+          },
+          "maxItems": 31,
+          "title": "Dependencies",
+          "type": "array"
+        },
+        "input_refs": {
+          "items": {
+            "$ref": "#/$defs/ArtifactPointer"
+          },
+          "maxItems": 16,
+          "title": "Input Refs",
+          "type": "array"
+        },
+        "acceptance_criteria": {
+          "items": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "title": "Acceptance Criteria",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "acceptance_criteria"
+      ],
+      "title": "BoardItem",
+      "type": "object"
+    },
+    "BoardDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "kind": {
+          "const": "task_board",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "acceptance_criteria": {
+          "items": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Acceptance Criteria",
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/BoardItem"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "title",
+        "items"
+      ],
+      "title": "BoardDefinition",
+      "type": "object"
+    },
+    "BoardProgressItem": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 4000,
+          "title": "Description",
+          "type": "string"
+        },
+        "dependencies": {
+          "items": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$",
+            "type": "string"
+          },
+          "maxItems": 31,
+          "title": "Dependencies",
+          "type": "array"
+        },
+        "input_refs": {
+          "items": {
+            "$ref": "#/$defs/ArtifactPointer"
+          },
+          "maxItems": 16,
+          "title": "Input Refs",
+          "type": "array"
+        },
+        "acceptance_criteria": {
+          "items": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "title": "Acceptance Criteria",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "in_progress",
+            "validating",
+            "done",
+            "blocked"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "activity": {
+          "maxLength": 1000,
+          "title": "Activity",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "$ref": "#/$defs/ArtifactPointer"
+          },
+          "maxItems": 8,
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "acceptance_criteria",
+        "status",
+        "activity",
+        "evidence_refs",
+        "updated_at"
+      ],
+      "title": "BoardProgressItem",
+      "type": "object"
+    },
+    "BoardSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "artifact_id": {
+          "pattern": "^art_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "title": "Artifact Id",
+          "type": "string"
+        },
+        "content_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Content Sha256",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "acceptance_criteria": {
+          "items": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Acceptance Criteria",
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/BoardProgressItem"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "artifact_id",
+        "content_sha256",
+        "revision",
+        "title",
+        "acceptance_criteria",
+        "items"
+      ],
+      "title": "BoardSnapshot",
+      "type": "object"
+    },
+    "BoardItemUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$",
+          "title": "Item Id",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "in_progress",
+            "validating",
+            "done",
+            "blocked"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "activity": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Activity",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "$ref": "#/$defs/ArtifactPointer"
+          },
+          "maxItems": 8,
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "item_id",
+        "status",
+        "activity"
+      ],
+      "title": "BoardItemUpdate",
+      "type": "object"
+    },
+    "BoardUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "expected_revision": {
+          "minimum": 1,
+          "title": "Expected Revision",
+          "type": "integer"
+        },
+        "updates": {
+          "items": {
+            "$ref": "#/$defs/BoardItemUpdate"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Updates",
+          "type": "array"
+        }
+      },
+      "required": [
+        "expected_revision",
+        "updates"
+      ],
+      "title": "BoardUpdate",
+      "type": "object"
+    },
+    "BoardPage": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "artifact_id": {
+          "pattern": "^art_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "title": "Artifact Id",
+          "type": "string"
+        },
+        "content_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Content Sha256",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "acceptance_criteria": {
+          "items": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Acceptance Criteria",
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/BoardProgressItem"
+          },
+          "maxItems": 32,
+          "minItems": 0,
+          "title": "Items",
+          "type": "array"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "next_offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "schema_version",
+        "artifact_id",
+        "content_sha256",
+        "revision",
+        "title",
+        "acceptance_criteria",
+        "items",
+        "offset",
+        "next_offset"
+      ],
+      "title": "BoardSnapshot",
+      "type": "object"
+    },
+    "artifact_tool_request": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema_version",
+            "run",
+            "operation",
+            "offset",
+            "limit"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": "1.0"
+            },
+            "run": {
+              "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+            },
+            "operation": {
+              "const": "list"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema_version",
+            "run",
+            "operation",
+            "artifact_id",
+            "content_sha256",
+            "pointer",
+            "offset",
+            "limit"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": "1.0"
+            },
+            "run": {
+              "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+            },
+            "operation": {
+              "const": "read_range"
+            },
+            "artifact_id": {
+              "pattern": "^art_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "title": "Artifact Id",
+              "type": "string"
+            },
+            "content_sha256": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Content Sha256",
+              "type": "string"
+            },
+            "pointer": {
+              "default": "",
+              "maxLength": 1024,
+              "title": "Pointer",
+              "type": "string"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12288
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema_version",
+            "run",
+            "operation",
+            "offset",
+            "limit"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": "1.0"
+            },
+            "run": {
+              "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+            },
+            "operation": {
+              "const": "board_read"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema_version",
+            "run",
+            "operation",
+            "report_id",
+            "expected_revision",
+            "updates"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": "1.0"
+            },
+            "run": {
+              "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+            },
+            "operation": {
+              "const": "board_update"
+            },
+            "report_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "expected_revision": {
+              "minimum": 1,
+              "title": "Expected Revision",
+              "type": "integer"
+            },
+            "updates": {
+              "items": {
+                "$ref": "#/$defs/BoardItemUpdate"
+              },
+              "maxItems": 32,
+              "minItems": 1,
+              "title": "Updates",
+              "type": "array"
+            }
+          }
+        }
+      ]
+    },
+    "artifact_tool_response": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema_version",
+            "run",
+            "operation",
+            "artifacts",
+            "offset",
+            "next_offset"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": "1.0"
+            },
+            "run": {
+              "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+            },
+            "operation": {
+              "const": "list"
+            },
+            "artifacts": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "artifact_id",
+                  "version",
+                  "content_sha256",
+                  "content_type",
+                  "byte_length"
+                ],
+                "properties": {
+                  "artifact_id": {
+                    "$ref": "common.schema.json#/$defs/artifact_id"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "content_sha256": {
+                    "$ref": "common.schema.json#/$defs/sha256_digest"
+                  },
+                  "content_type": {
+                    "type": "string"
+                  },
+                  "byte_length": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "next_offset": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema_version",
+            "run",
+            "operation",
+            "artifact_id",
+            "version",
+            "content_sha256",
+            "content_type",
+            "byte_length",
+            "pointer",
+            "selected_sha256",
+            "selected_byte_length",
+            "offset",
+            "next_offset",
+            "content"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": "1.0"
+            },
+            "run": {
+              "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+            },
+            "operation": {
+              "const": "read_range"
+            },
+            "artifact_id": {
+              "$ref": "common.schema.json#/$defs/artifact_id"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "content_sha256": {
+              "$ref": "common.schema.json#/$defs/sha256_digest"
+            },
+            "content_type": {
+              "type": "string"
+            },
+            "byte_length": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "pointer": {
+              "type": "string"
+            },
+            "selected_sha256": {
+              "$ref": "common.schema.json#/$defs/sha256_digest"
+            },
+            "selected_byte_length": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "next_offset": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "content": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema_version",
+            "run",
+            "operation",
+            "task_board"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": "1.0"
+            },
+            "run": {
+              "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+            },
+            "operation": {
+              "const": "board_read"
+            },
+            "task_board": {
+              "$ref": "#/$defs/BoardPage"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema_version",
+            "run",
+            "operation",
+            "board_revision",
+            "item_ids",
+            "event_cursor"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": "1.0"
+            },
+            "run": {
+              "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+            },
+            "operation": {
+              "const": "board_update"
+            },
+            "board_revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "item_ids": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "event_cursor": {
+              "$ref": "common.schema.json#/$defs/event_cursor"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/BoardUpdateRejection"
+        },
+        {
+          "$ref": "#/$defs/ArtifactReadRejection"
+        }
+      ]
+    },
+    "BoardUpdateRejection": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Confirmed pre-transaction board validation rejection. No board report was committed; the worker stores this result as an immutable artifact and a confirmed error tool receipt. Transport and storage failures never use this response.",
+      "required": [
+        "schema_version",
+        "run",
+        "operation",
+        "status",
+        "code",
+        "operation_started",
+        "report_id",
+        "request_digest",
+        "board_revision",
+        "message"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "run": {
+          "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+        },
+        "operation": {
+          "const": "board_update"
+        },
+        "status": {
+          "const": "rejected"
+        },
+        "code": {
+          "const": "task_board_update_rejected"
+        },
+        "operation_started": {
+          "const": false
+        },
+        "report_id": {
+          "$ref": "common.schema.json#/$defs/uuid4"
+        },
+        "request_digest": {
+          "$ref": "common.schema.json#/$defs/sha256_digest"
+        },
+        "board_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      }
+    },
+    "ArtifactReadRejection": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Confirmed invalid selector on an authorized immutable artifact read. No content is returned. Ownership, storage integrity and transport failures never use this response.",
+      "required": [
+        "schema_version",
+        "run",
+        "operation",
+        "status",
+        "code",
+        "operation_started",
+        "artifact_id",
+        "request_digest",
+        "message"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "run": {
+          "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+        },
+        "operation": {
+          "const": "read_range"
+        },
+        "status": {
+          "const": "rejected"
+        },
+        "code": {
+          "const": "task_artifact_read_rejected"
+        },
+        "operation_started": {
+          "const": false
+        },
+        "artifact_id": {
+          "$ref": "common.schema.json#/$defs/artifact_id"
+        },
+        "request_digest": {
+          "$ref": "common.schema.json#/$defs/sha256_digest"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      }
+    }
+  }
+}

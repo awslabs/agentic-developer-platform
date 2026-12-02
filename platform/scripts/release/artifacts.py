@@ -177,6 +177,15 @@ def frontend(directory):
         invalidation = aws('cloudfront', 'create-invalidation', '--distribution-id', distribution, '--paths', '/*')
         aws('cloudfront', 'wait', 'invalidation-completed', '--distribution-id', distribution,
             '--id', invalidation['Invalidation']['Id'])
+        # Keep the exact deployed bytes, including generated runtime settings,
+        # for the canonical Product compatibility checkpoint and its resume.
+        # The checkout is disposable; dist is generated build output only.
+        dist = ROOT / 'modules/gateway/frontend/dist'
+        if dist.is_symlink():
+            raise ValueError('Frontend evidence directory must not be a symlink')
+        if dist.exists():
+            shutil.rmtree(dist)
+        shutil.copytree(path, dist)
 
 
 def runtime_config(settings):

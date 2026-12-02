@@ -80,6 +80,39 @@ def prepare(gateway, **overrides):
     return recovery.prepare(**kwargs)
 
 
+@pytest.mark.parametrize("replicas", [1, 3])
+def test_protected_quiesce_follows_autoscaler_after_write(gateway, replicas):
+    original = gateway["run"]
+
+    def run(args, payload=None):
+        result = original(args, payload)
+        if "rollout" in args:
+            gateway["current"]["spec"]["replicas"] = replicas
+            gateway["current"]["metadata"]["generation"] += 1
+            gateway["current"]["status"].update(readyReplicas=replicas, observedGeneration=gateway["current"]["metadata"]["generation"])
+        return result
+
+    receipt = recovery.switch_compatible("dev", IMAGE, IMAGE, restore=False, quiesce=True, run=run)
+    assert receipt["admissions_disabled"] is True and receipt["ready_replicas"] == replicas
+
+
+@pytest.mark.parametrize("fault", ["not_ready", "other_configuration", "zero", "boolean"])
+def test_autoscaling_cannot_hide_unready_or_changed_rollback(gateway, fault):
+    original = gateway["run"]
+
+    def run(args, payload=None):
+        result = original(args, payload)
+        if "rollout" in args:
+            gateway["current"]["spec"]["replicas"] = {"zero": 0, "boolean": True}.get(fault, 3)
+            gateway["current"]["status"]["readyReplicas"] = 2 if fault == "not_ready" else gateway["current"]["spec"]["replicas"]
+            if fault == "other_configuration":
+                gateway["current"]["spec"]["template"]["spec"]["serviceAccountName"] = "changed"
+        return result
+
+    with pytest.raises(ValueError, match="not ready after protected switch"):
+        recovery.switch_compatible("dev", IMAGE, IMAGE, restore=False, quiesce=True, run=run)
+
+
 def test_quiesce_current_image_before_candidate_and_keep_data(gateway):
     original = copy.deepcopy(gateway["data"])
     receipt = prepare(gateway)
@@ -145,6 +178,16 @@ def test_existing_gateway_workflow_uses_recovery_before_candidate_without_schema
 
 
 CANDIDATE_IMAGE = "example.invalid/adp-gateway@sha256:" + "d" * 64
+
+
+@pytest.mark.parametrize("flags", [("true", "false"), ("false", "true")])
+def test_enabled_onboarding_quiescence_refuses_partial_admission_settings(gateway, flags):
+    current = gateway["current"]["spec"]["template"]["spec"]["containers"][0]
+    for item, value in zip(current["env"], flags):
+        item["value"] = value
+    with pytest.raises(ValueError, match="qualified recovery stage"):
+        recovery.switch_compatible("dev", IMAGE, IMAGE, restore=False, quiesce=True, onboarding_enabled=True, run=gateway["run"])
+    assert not any("replace" in call for call in gateway["calls"])
 
 
 def test_protected_candidate_quiesce_is_bounded_and_retryable(gateway):

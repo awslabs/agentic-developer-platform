@@ -32,7 +32,7 @@ def discover(tmp_path, documents):
         assert args[args.index('--expected-bucket-owner') + 1] == ACCOUNT
         assert args[args.index('--bucket') + 1] == BUCKET
         if args[1] == 'list-objects-v2':
-            assert args[args.index('--prefix') + 1] == 'dev/modules/superplane-'
+            assert args[args.index('--prefix') + 1] == 'dev/modules/superplane'
             return {'Contents': [{'Key': key} for key in documents]}
         key = args[args.index('--key') + 1]
         if documents[key] is None:
@@ -83,6 +83,18 @@ def test_empty_retired_state_and_data_sources_do_not_block(tmp_path):
     assert states == {}
 
 
+def test_nested_paid_builder_is_discovered_but_core_and_similar_names_are_not(tmp_path):
+    key = 'dev/modules/superplane/paid-worker-build/terraform.tfstate'
+    states, _ = discover(tmp_path, {
+        key: managed(),
+        'dev/modules/superplane/terraform.tfstate': managed(),
+        'dev/modules/superplanes/terraform.tfstate': managed(),
+        key + '.backup': managed(),
+    })
+    assert list(states) == [key]
+    assert inventory.blockers(states, ['superplane', 'platform']) == [key]
+
+
 @pytest.mark.parametrize('document', [None, {}, [], {'resources': 'invalid'}])
 def test_missing_or_malformed_state_is_not_mistaken_for_absence(tmp_path, document):
     with pytest.raises((ValueError, TypeError)):
@@ -112,3 +124,66 @@ def test_inventory_permission_error_is_not_mistaken_for_absence(tmp_path):
     with pytest.raises(teardown.TeardownError, match='AccessDenied'):
         inventory.discover(call=denied, account=ACCOUNT, bucket=BUCKET,
                            environment='dev', directory=tmp_path)
+
+
+def test_smart_endpoint_original_state_blocks_only_its_dependencies(tmp_path, monkeypatch):
+    run = teardown.Run(tmp_path, ACCOUNT, 'us-east-1', 'dev')
+    run.states = {phase: {} for phase in teardown.ORDER}
+    key = 'dev/modules/smart-gateway-endpoint/terraform.tfstate'
+    calls = []
+
+    def read(*args, **kwargs):
+        calls.append(args)
+        assert args[:2] == ('s3api', 'get-object')
+        assert args[args.index('--key') + 1] == key
+        assert args[args.index('--expected-bucket-owner') + 1] == ACCOUNT
+        Path(args[-1]).write_text(json.dumps(managed()))
+        return {}
+
+    monkeypatch.setattr(teardown, 'aws', read)
+    run.load_independent_states()
+    assert len(calls) == 1
+    assert Path(run.independent_states[key]['state_file']).stat().st_mode & 0o777 == 0o600
+    for phase in ('gateway', 'platform'):
+        with pytest.raises(teardown.TeardownError, match='original Terraform owners'):
+            run.check_selection([phase])
+    run.check_selection(['insights', 'agent_factory'])
+
+
+@pytest.mark.parametrize('document', [{}, [], {'resources': 'invalid'}])
+def test_smart_endpoint_malformed_state_is_not_absence(tmp_path, monkeypatch, document):
+    run = teardown.Run(tmp_path, ACCOUNT, 'us-east-1', 'dev')
+
+    def read(*args, **kwargs):
+        Path(args[-1]).write_text(json.dumps(document))
+        return {}
+
+    monkeypatch.setattr(teardown, 'aws', read)
+    with pytest.raises(teardown.TeardownError, match='Invalid independent'):
+        run.load_independent_states()
+
+
+def test_smart_endpoint_absent_and_empty_states_do_not_block(tmp_path, monkeypatch):
+    run = teardown.Run(tmp_path, ACCOUNT, 'us-east-1', 'dev')
+    monkeypatch.setattr(teardown, 'aws', lambda *a, **k: None)
+    run.load_independent_states()
+    assert not run.independent_states
+
+    def read(*args, **kwargs):
+        Path(args[-1]).write_text(json.dumps({'resources': []}))
+        return {}
+
+    monkeypatch.setattr(teardown, 'aws', read)
+    run.load_independent_states()
+    assert not run.independent_states
+
+
+def test_smart_endpoint_read_denial_is_fatal(tmp_path, monkeypatch):
+    run = teardown.Run(tmp_path, ACCOUNT, 'us-east-1', 'dev')
+
+    def denied(*args, **kwargs):
+        raise teardown.TeardownError('AccessDenied')
+
+    monkeypatch.setattr(teardown, 'aws', denied)
+    with pytest.raises(teardown.TeardownError, match='AccessDenied'):
+        run.load_independent_states()

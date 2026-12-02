@@ -30,6 +30,12 @@ available when writes are disabled. Do not enable writes before the approved
 target's schema, resolver, source mapping, and client artifacts are confirmed
 compatible. This flag is not a substitute for request-time authorization.
 
+The CLI and Gateway deployment workflow read the explicit SSM setting
+`/adp/<environment>/gateway/catalog-enabled` and render `BG_CATALOG_ENABLED`.
+Only the literal `true` enables writes; absent or malformed settings remain
+off. Change the setting for the authorized target, run its normal Gateway
+deployment, and verify the serving configuration before live acceptance.
+
 ## Initiative contributions
 
 Gateway-origin `/v1/catalog/initiatives` supports authorized list, get, create,
@@ -46,14 +52,13 @@ Project and configured tracker-source references are returned, and removing a
 tracker source hides its links and invalidates list cursors.
 
 Configured tracker-source records are Project scope evidence, **not native work
-record verification**. The gateway currently has no provider-native work-item
-resolver that proves an arbitrary Epic, Story or Release ID exists or is visible
-within that tracker. Without an authorized provider resolver, work-link writes
-fail with `503 dependency_unavailable` and reads omit previously linked work;
-passing a source check does not establish native-record access. An in-process
-test double exercises the proposed verification boundary with synthetic IDs,
-not a live provider. Do not enable catalog writes on a protected target on the
-strength of these local tests alone.
+record verification**. The GitHub resolver verifies native identity and revision
+through the configured installation after checking current Product and source
+authority. Unsupported providers or unavailable native verification fail closed:
+work-link writes return `503 dependency_unavailable` and reads omit unverified
+links. Passing a source check alone does not establish native-record access.
+In-process test doubles remain local evidence; protected-target acceptance must
+exercise the real provider and authorized source binding.
 
 ## Storage and recovery
 

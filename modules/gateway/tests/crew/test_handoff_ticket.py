@@ -103,8 +103,12 @@ def test_ticket_is_owner_and_lease_bound_short_lived_and_tamper_evident():
     with pytest.raises(ValueError):
         verify_handoff_ticket(ticket, now=NOW - 10)  # issued in the future
     payload, signature = ticket.split(".")
+    # Replacing a suffix with fixed text can leave a random signature unchanged.
+    # Flip a decoded byte so this always tests an invalid MAC, not base64 padding.
+    tampered_signature = bytearray(handoff_tickets._decode(signature))
+    tampered_signature[0] ^= 1
     with pytest.raises(ValueError):
-        verify_handoff_ticket(f"{payload}.{signature[:-2]}AA", now=NOW)
+        verify_handoff_ticket(f"{payload}.{handoff_tickets._encode(bytes(tampered_signature))}", now=NOW)
     forged = handoff_tickets._encode(json.dumps({**claims, "user": "user-b"}, sort_keys=True, separators=(",", ":")).encode())
     with pytest.raises(ValueError):
         verify_handoff_ticket(f"{forged}.{signature}", now=NOW)
@@ -390,7 +394,8 @@ async def test_bearer_handoff_keeps_working_for_same_site_edges(dashboard, regis
         assert anonymous.status_code == 401
 
 
-async def test_ticket_never_reaches_request_logs(dashboard, registry, link_mint, monkeypatch):
+@pytest.mark.parametrize("initial_log_level", [logging.INFO, logging.WARNING], ids=["info-enabled", "info-disabled"])
+async def test_ticket_never_reaches_request_logs(dashboard, registry, link_mint, monkeypatch, caplog, initial_log_level):
     from src.admin.middleware import RequestLoggingMiddleware
     from src.auth.middleware import TokenContextMiddleware
     from src.shared.logging import StructuredJsonFormatter
@@ -406,7 +411,9 @@ async def test_ticket_never_reaches_request_logs(dashboard, registry, link_mint,
     handler = logging.StreamHandler(output)
     handler.setFormatter(StructuredJsonFormatter())
     logger = logging.getLogger("src.shared.middleware.logging_middleware")
-    monkeypatch.setattr(logger, "level", logging.INFO)
+    caplog.set_level(initial_log_level, logger=logger.name)
+    assert logger.isEnabledFor(logging.INFO) is (initial_log_level == logging.INFO)
+    caplog.set_level(logging.INFO, logger=logger.name)
     logger.addHandler(handler)
     monkeypatch.setattr(
         dashboard_module,

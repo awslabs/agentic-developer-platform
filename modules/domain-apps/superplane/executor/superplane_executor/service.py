@@ -172,6 +172,7 @@ async def serve(stop):
         workspace = Workspace(
             required("SUPERPLANE_WORKSPACE_CREDENTIALS_DIR"),
             required("SUPERPLANE_MANAGEMENT_API_SERVER"),
+            authority=authority,
         )
         provider = Provider(
             sky=sky,

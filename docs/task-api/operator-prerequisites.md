@@ -1,5 +1,12 @@
 # Task API additive deployment prerequisites
 
+**For standard internal human Tasks and flow supervision, use the full
+[canonical installer](../adp-platform-deployment/deploy-with-agent.md).** It
+prepares the original Terraform owners and verifies readiness before admission.
+The manual Cognito V3, M2M client, public-ingress and additive IAM procedure below
+is the external-producer path; internal supervision does not require those
+steps. Do not repeat them after a successful full installation.
+
 Use the existing account, gateway, Cognito pool, request table, authority table,
 SQS queue, and private artifact bucket. This prepares Task API access; it does not
 enable a pilot or resume an AI-DLC flow. Follow the canonical

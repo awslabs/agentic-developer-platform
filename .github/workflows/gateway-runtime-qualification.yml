@@ -1,0 +1,139 @@
+name: Qualify installed gateway runtime
+run-name: Gateway runtime observation ${{ inputs.runtime_revision }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      runtime_revision:
+        description: Immutable source revision already deployed to the gateway
+        type: string
+        required: true
+      runtime_image_digest:
+        description: Independently selected deployed gateway sha256 digest
+        type: string
+        required: true
+      observer_revision:
+        description: Reviewed main-history commit containing this observation workflow
+        type: string
+        required: true
+      account_id:
+        description: Target AWS account matching the protected deployment role
+        type: string
+        required: true
+      eks_cluster:
+        description: Existing target cluster
+        type: string
+        default: adp-dev-eks-cluster
+        required: true
+      environment:
+        description: Authorized development environment
+        type: choice
+        options: [dev]
+        default: dev
+        required: true
+      product_profile_enabled:
+        description: Expected Product profile admission setting
+        type: boolean
+        default: true
+      product_onboarding_enabled:
+        description: Expected Product onboarding admission setting
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gateway-runtime-observation-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  observe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    environment: adp-gateway-deploy-${{ inputs.environment }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      ACCOUNT_ID: ${{ inputs.account_id }}
+      EKS_CLUSTER: ${{ inputs.eks_cluster }}
+      NAMESPACE: adp-gateway
+      ENVIRONMENT: ${{ inputs.environment }}
+      RUNTIME_REVISION: ${{ inputs.runtime_revision }}
+      RUNTIME_DIGEST: ${{ inputs.runtime_image_digest }}
+      ADP_OBSERVER_REVISION: ${{ inputs.observer_revision }}
+      ADP_GATEWAY_WRITER_INVENTORY: ${{ vars.ADP_GATEWAY_WRITER_INVENTORY || '[]' }}
+      PROFILE_ENABLED: ${{ inputs.product_profile_enabled }}
+      ONBOARDING_ENABLED: ${{ inputs.product_onboarding_enabled }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.observer_revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the reviewed observer and deployed source history
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNTIME_REVISION" =~ ^[0-9a-f]{40}$ && "$ADP_OBSERVER_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$RUNTIME_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
+          [[ "$EKS_CLUSTER" =~ ^[a-z0-9-]+$ && "$ENVIRONMENT" == dev ]]
+          test "$(git rev-parse HEAD)" = "$ADP_OBSERVER_REVISION"
+          git merge-base --is-ancestor "$RUNTIME_REVISION" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$ADP_OBSERVER_REVISION" "$GITHUB_SHA"
+          git show "$GITHUB_SHA:.github/workflows/gateway-runtime-qualification.yml" | cmp -s - .github/workflows/gateway-runtime-qualification.yml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check out only the selected runtime source for comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/gateway-observed-source" "$RUNTIME_REVISION"
+      - name: Establish protected observation identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ env.AWS_REGION }}
+      - name: Verify identity and select the existing cluster
+        shell: bash
+        env:
+          EXPECTED_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_ROLE" =~ ^arn:aws:iam::${ACCOUNT_ID}:role/adp-[a-z0-9-]+-trusted-deployment$ ]]
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
+          test "$(aws sts get-caller-identity --query Arn --output text)" = "arn:aws:sts::${ACCOUNT_ID}:assumed-role/${EXPECTED_ROLE##*/}/deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION" --kubeconfig "$RUNNER_TEMP/gateway-observation-kubeconfig" >/dev/null
+      - name: Independently observe the serving gateway, schema, CLI and engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          export KUBECONFIG="$RUNNER_TEMP/gateway-observation-kubeconfig"
+          python3 tests/e2e/tools/gateway_runtime_observation.py \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+            --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \
+            --runtime-revision "$RUNTIME_REVISION" --image-digest "$RUNTIME_DIGEST" \
+            --gateway-root "$RUNNER_TEMP/gateway-observed-source/modules/gateway" \
+            --profile-enabled "$PROFILE_ENABLED" --onboarding-enabled "$ONBOARDING_ENABLED" \
+            --output "$RUNNER_TEMP/gateway-runtime-observation/observation.json"
+      - name: Publish independently collected runtime evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-runtime-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gateway-runtime-observation/observation.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove local observation files
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d "$RUNNER_TEMP/gateway-observed-source" ]]; then
+            git worktree remove --force "$RUNNER_TEMP/gateway-observed-source"
+          fi
+          rm -f "$RUNNER_TEMP/gateway-observation-kubeconfig"
+          rm -rf "$RUNNER_TEMP/gateway-runtime-observation"

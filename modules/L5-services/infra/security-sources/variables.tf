@@ -44,6 +44,12 @@ variable "source_retention_days" {
   }
 }
 
+variable "install_connection_policy" {
+  description = "Install this Product's exact source-byte and PassRole grants as a separate managed policy; preserves existing installations by default."
+  type        = bool
+  default     = false
+}
+
 variable "log_retention_days" {
   description = "Operator follow-up policy for service-created log groups; this template does not automate it."
   type        = number

@@ -18,6 +18,8 @@ import { useSearchParams } from 'react-router-dom';
 import { assignChatProject } from '@/services/products';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useFeatures } from '@/hooks/useFeatures';
+import { useAuth } from '@/hooks/useAuth';
+import { ProductChatContext } from '@/components/chat/ProductChatContext';
 import CrewRuntimeAction from '@/components/chat/CrewRuntimeAction';
 import { EXECUTOR_LABELS, runtimeChoiceFor, sessionSelectionFor, useCrewRuntime, type CrewRuntimeChoice } from '@/hooks/useCrewRuntime';
 import { useAgUiEvents } from '@/hooks/useAgUiEvents';
@@ -53,6 +55,12 @@ const TURN_PHASE_LABELS: Record<ChatTurnPhase, string> = {
   cancelled: 'Cancelled',
   interrupted: 'Interrupted',
 };
+
+const PRODUCT_SUGGESTIONS = [
+  'What does this Product do? Cite the sources.',
+  'Explain the architecture using indexed sources.',
+  'What knowledge is missing or out of date?',
+];
 
 const SUGGESTION_CHIPS = [
   'Explain this codebase',
@@ -94,15 +102,28 @@ function createConversation(sessionId: string, title?: string): Conversation {
 
 export default function AgentChat({ activityId, installationId }: { activityId?: string; installationId?: string }) {
   const [searchParams] = useSearchParams();
+  const { user } = useAuth();
   const productId = !activityId && !installationId ? searchParams.get('product') : null;
   const projectId = productId ? searchParams.get('project') : null;
+  const scope = productId ? JSON.stringify([user?.orgId, user?.id, productId, projectId]) : 'personal';
+  return <AgentChatContent key={scope} activityId={activityId} installationId={installationId} productId={productId} projectId={projectId} scope={scope} />;
+}
+
+function AgentChatContent({ activityId, installationId, productId, projectId, scope }: {
+  activityId?: string; installationId?: string; productId: string | null; projectId: string | null; scope: string;
+}) {
   const selectedProjectScope = productId ? `${productId}:${projectId ?? ''}` : null;
   const currentProjectScope = useRef(selectedProjectScope);
   currentProjectScope.current = selectedProjectScope;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const features = useFeatures();
   const contextPrefix = activityId ? `Regarding my activity ${activityId}: ` : installationId ? `Regarding installation ${installationId}: ` : '';
   // Persisted conversations
-  const [conversations, setConversations] = useLocalStorage<Conversation[]>(STORAGE_KEY, []);
+  const [conversations, setConversations] = useLocalStorage<Conversation[]>(productId ? `${STORAGE_KEY}:product:${scope}` : STORAGE_KEY, []);
   const [activeConvId, setActiveConvId] = useState<string | null>(() => {
     return conversations.length > 0 ? conversations[0].id : null;
   });
@@ -144,6 +165,7 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
 
   const handleMessagesChange = useCallback(
     (sessionId: string, messages: ChatMessage[], cursor?: string) => {
+      if (!mounted.current) return;
       setConversations((prev) =>
         prev.map((c) => {
           if (c.id !== sessionId) return c;
@@ -188,14 +210,15 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
     setStartError(null);
     try {
       const sessionId = await requestServerSessionId();
+      if (!mounted.current) return null;
       if (productId) await assignChatProject(sessionId, productId, projectId ?? undefined);
-      if (currentProjectScope.current !== (productId ? `${productId}:${projectId ?? ''}` : null)) return null;
+      if (!mounted.current || currentProjectScope.current !== (productId ? `${productId}:${projectId ?? ''}` : null)) return null;
       const conv = createConversation(sessionId);
       setConversations((prev) => [conv, ...prev]);
       setActiveConvId(conv.id);
       return conv.id;
     } catch (err) {
-      setStartError(
+      if (mounted.current) setStartError(
         err instanceof Error ? err.message : 'Could not start a conversation. Please try again.',
       );
       return null;
@@ -508,6 +531,8 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
           <ConnectionBadge status={connectionStatus} reconnectAttempt={reconnectAttempt} />
         </div>
 
+        {productId && <ProductChatContext productId={productId} projectId={projectId} />}
+
         {!sessionExpired && (replayWarning || (activeConvId && connectionStatus === 'disconnected') || turnPhase === 'failed' || turnPhase === 'interrupted') && (
           <div role="alert" data-testid="chat-recovery" className="px-4 py-2 text-sm text-amber-900 bg-amber-100 dark:text-amber-100 dark:bg-amber-900">
             {(replayWarning || turnPhase === 'failed' || turnPhase === 'interrupted') && (
@@ -545,7 +570,7 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
           aria-label="Chat messages"
         >
           {messages.length === 0 && !isAwaitingReply && activeToolCalls.length === 0 ? (
-            <EmptyState onChipClick={handleSuggestionClick} />
+            <EmptyState onChipClick={handleSuggestionClick} productScoped={!!productId} />
           ) : (
             <>
               {messages.map((msg) => (
@@ -755,7 +780,7 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
 // Sub-components
 // ---------------------------------------------------------------------------
 
-function EmptyState({ onChipClick }: { onChipClick: (chip: string) => void }) {
+function EmptyState({ onChipClick, productScoped }: { onChipClick: (chip: string) => void; productScoped: boolean }) {
   return (
     <div className="flex flex-col items-center justify-center h-full text-center px-4">
       <div className="w-16 h-16 rounded-full bg-primary-100 dark:bg-primary-900/30 flex items-center justify-center mb-4">
@@ -764,15 +789,15 @@ function EmptyState({ onChipClick }: { onChipClick: (chip: string) => void }) {
         </svg>
       </div>
       <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
-        Start a conversation
+        {productScoped ? 'Ask about this Product' : 'Ask about ADP or your Product'}
       </h2>
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-6 max-w-sm">
-        Chat with the agent to get help with your codebase, debug issues, write tests, and more.
+        {productScoped ? 'Ask questions about your Product and its indexed knowledge. Review the cited sources and their dates to judge freshness.' : 'Ask about your repositories, architecture, Product knowledge and delivery, or plan something new.'}
       </p>
 
       {/* Suggestion chips */}
       <div className="flex flex-wrap gap-2 justify-center max-w-lg" role="list" aria-label="Suggested prompts">
-        {SUGGESTION_CHIPS.map((chip) => (
+        {(productScoped ? PRODUCT_SUGGESTIONS : SUGGESTION_CHIPS).map((chip) => (
           <button
             key={chip}
             onClick={() => onChipClick(chip)}

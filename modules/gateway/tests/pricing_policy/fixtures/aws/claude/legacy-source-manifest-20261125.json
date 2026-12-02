@@ -1,0 +1,19 @@
+{
+  "retrieved_at": "2026-11-25T23:25:26Z",
+  "sources": {
+    "pricing_page": {
+      "url": "https://aws.amazon.com/bedrock/pricing/",
+      "sha256": "f69bc40a4e8d6767f875a50160b35f55f0261389184f09724e1577037a3cbdec"
+    },
+    "token_map": {
+      "url": "https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps/bedrockfoundationmodels/USD/current/bedrockfoundationmodels.json",
+      "sha256": "927c8fc2b9d012b89cfb0be6184b73245d99d1ec548258b43d5d961755373c26",
+      "published_at": "2026-11-23T09:58:41Z"
+    }
+  },
+  "fixtures": {
+    "legacy-removed-widgets-20261125.html": "1c1a8a2f2c525c7f155b4e47e67785663163319fc82697aedf2ef74ae007e3a2",
+    "legacy-current-token-map-20261125.json": "b4a87fff16ef0662ff1f799083322d5fc78919c94815f5a1ffdb599a8ce89935"
+  },
+  "reduction": "The two exact ordinary Claude widget markups are retained. The current USD map retains its manifest and the 184 exact referenced region/token entries, including unmodified prices and SKU identities."
+}

@@ -82,7 +82,9 @@ def begin_membership_fixture(state, plan, product, names=("Commerce", "Shared se
         raise ValueError("Catalog intent requires the two selected collections")
     intent = {"plan": plan, "product": dict(product), "cleanup_pending": True, "portfolios": []}
     for name in names:
-        seed = f"{plan['run_id']}:{name}:SCN-01"
+        # Passes share a workflow run but own different Products. Existing
+        # journals below retain their original keys for recovery.
+        seed = json.dumps([plan['run_id'], product['product_id'], product['project_id'], name, 'SCN-01'])
         intent["portfolios"].append({"name": name, "keys": {
             operation: hashlib.sha256(f"{seed}:{operation}".encode()).hexdigest()
             for operation in ("create", "membership", "close", "retire")

@@ -89,6 +89,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.orchestration.models import OrchestrationNode
+from src.orchestration.repository_connection import provider_options
 from src.orchestration.review_evidence import (
     ReviewEvidence,
     ReviewEvidenceError,
@@ -123,7 +124,7 @@ __all__ = [
 #:
 #: Nothing is verified by "the reviewer said so".
 ARTIFACT_REF_KINDS = frozenset({"artifact"})
-CHECK_REF_KINDS = frozenset({"test-run", "check-run"})
+CHECK_REF_KINDS = frozenset({"test-run", "check-run", "gitlab-job", "gitlab-pipeline"})
 VERIFIABLE_REF_KINDS = ARTIFACT_REF_KINDS | CHECK_REF_KINDS
 
 
@@ -180,7 +181,7 @@ async def resolve_review_context(
     node_id: str,
     attempt: int,
     reviewer_run_id: str,
-    installation_id: int,
+    installation_id: int | None,
 ) -> ResolvedReviewContext:
     """Resolve the protected values a review submission will be compared against.
 
@@ -266,7 +267,9 @@ async def resolve_review_context(
         )
 
     try:
-        pr = await resolve_pr_identity(org_id=org_id, installation_id=installation_id, repo=binding.repo, pr_number=binding.pr_number)
+        pr = await resolve_pr_identity(
+            org_id=org_id, installation_id=installation_id, repo=binding.repo, pr_number=binding.pr_number, **provider_options(binding)
+        )
     except PrIdentityError:
         # Deliberately a refusal and not a fall back to `binding.head_sha`. The
         # cached head cannot show that a later push invalidated the review, and
@@ -291,7 +294,9 @@ async def resolve_review_context(
         # reviewed head. If those differ the result is stale anyway and the validator
         # refuses it; asking about the document's head instead would let a reviewer
         # choose which commit its evidence is verified against.
-        check_refs = await resolve_head_check_runs(org_id=org_id, installation_id=installation_id, repo=binding.repo, head_sha=pr.head_sha)
+        check_refs = await resolve_head_check_runs(
+            org_id=org_id, installation_id=installation_id, repo=binding.repo, head_sha=pr.head_sha, **provider_options(binding)
+        )
     except PrIdentityError:
         # ARTIFACTS_UNVERIFIED, not an empty set. An empty set would tell the
         # validator "asked, nothing there", and every head-bound check reference
@@ -413,7 +418,7 @@ async def ingest_review_result(
     node_id: str,
     attempt: int,
     reviewer_run_id: str,
-    installation_id: int,
+    installation_id: int | None,
     own_artifact_prefix: str,
     stored_artifact_ref: str | None = None,
     resolve_artifact_ref: Callable[[str], Awaitable[bool]] | None = None,
@@ -470,6 +475,10 @@ async def ingest_review_result(
         from src.orchestration.review_evidence import parse_review_result
 
         parsed = parse_review_result(document)
+        if getattr(context.binding, "provider", "github") == "gitlab":
+            from .gitlab_provider import verify_review_publication
+
+            await verify_review_publication(context.binding, parsed)
         trusted = await verified_artifact_refs(
             parsed, own_prefix=own_artifact_prefix, provider_check_refs=context.provider_check_refs, resolve_artifact_ref=resolve_artifact_ref
         )
@@ -489,6 +498,10 @@ async def ingest_review_result(
         # edit drops one of those arguments, this refuses the write instead of
         # recording a row whose `unverified` gap no later reader can see.
         require_verified_state(evidence)
+        if getattr(context.binding, "provider", "github") == "github":
+            from .github_review_publication import verify_review_publication
+
+            await verify_review_publication(context.binding, parsed)
     except ReviewEvidenceError as error:
         logger.info(
             "review evidence refused node=%s attempt=%s reviewer=%s reason=%s",

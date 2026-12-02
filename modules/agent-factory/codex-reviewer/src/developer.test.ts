@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { continuationPrompt, publicationPrompt, publishedPullRequest, developerOutcomeSchema, developerPrompt, interpretDeveloperOutcome, parseDeveloperOutcome, resumeNote, runDeveloperTurns, validateTask,
+import { continuationPrompt, publicationPrompt, publicationTarget, publishedPullRequest, developerOutcomeSchema, developerPrompt, interpretDeveloperOutcome, parseDeveloperOutcome, resumeNote, runDeveloperTurns, validateTask,
   type DeveloperOutcome, type DeveloperTask } from "./developer.js";
 import { ModelExecutionBudget } from "./model-budget.js";
 import { readTaskBoardFile, writeTaskBoardFile, type Task } from "./task-board.js";
@@ -31,6 +31,23 @@ test("developer receives issue amendments, the task-board contract and must exec
   assert.match(prompt, /task board of code, test and infra tasks/);
   assert.match(prompt, /never stop early or narrow the story at a checkpoint/);
   assert.match(prompt, /commits with the task id/);
+});
+
+test("GitLab repository default is a fallback; explicit caller target remains binding", () => {
+  for (const persona of ["developer", "architect"] as const) {
+    const gitlab: DeveloperTask = { ...task, provider: "gitlab", persona, defaultBranch: "main" };
+    const issue = { body: "Only target qualification/delivery; never target main." };
+    const prompt = developerPrompt(gitlab, issue, "agent/codex-issue-42-test", "");
+    assert.match(prompt, /target branch explicitly requested by the issue/);
+    assert.match(prompt, /or main when no target is requested/);
+    assert.match(prompt, /--target-branch TARGET_BRANCH/);
+    assert.doesNotMatch(prompt, /--target-branch main/);
+    assert.match(publicationPrompt(parseDeveloperOutcome(outcome({ outcome: "complete" })), undefined, publicationTarget(gitlab)),
+      /target branch explicitly requested by the issue/);
+    const bound = developerPrompt({ ...gitlab, baseBranch: "release/approved" }, issue, "agent/codex-issue-42-test", "");
+    assert.match(bound, /--target-branch release\/approved/);
+    assert.doesNotMatch(bound, /target branch explicitly requested by the issue/);
+  }
 });
 
 test("architect retains its role and publishes design artifacts using native workspace tools", () => {
@@ -238,6 +255,63 @@ test("blocked ends the run immediately and exhausted allowance stops continuatio
   result = await runDeveloperTurns("start", runs.runTurn, { budget: new ModelExecutionBudget(3_600_000), maxTurns: 2 });
   assert.equal(result.turns, 2);
   assert.equal(result.exhausted, true);
+});
+
+test("a recovered developer reconsiders ownership in the same session and can finish the repair", async () => {
+  const blocked = outcome({ outcome: "blocked", summary: "Gateway owner must add the publication handoff", remainingWork: ["AC1-c1"],
+    tasks: [t("AC1-c1", "code", "blocked", [], "Missing handoff"), t("AC1-t1", "test", "open", ["AC1-c1"])] });
+  const runs = fakeRuns([blocked, outcome({ outcome: "complete", summary: "Implemented and tested the related Gateway change" })]);
+  const result = await runDeveloperTurns("retained recovery context", runs.runTurn, {
+    budget: new ModelExecutionBudget(3_600_000), maxTurns: 3, reconsiderBlocked: true,
+  });
+  assert.equal(result.outcome.outcome, "complete");
+  assert.equal(result.turns, 2);
+  assert.match(runs.prompts[1]!, /Gateway owner must add the publication handoff/);
+  assert.match(runs.prompts[1]!, /Missing handoff/);
+  assert.match(runs.prompts[1]!, /If the repair is within scope, implement it/);
+  assert.match(runs.prompts[1]!, /does not permit changing scope or bypassing approval/);
+});
+
+test("the blocker scope check is bounded once even if a later checkpoint makes progress", async () => {
+  const blocked = outcome({ outcome: "blocked", summary: "Missing externally owned credential", remainingWork: ["AC1-t1"],
+    tasks: [t("AC1-c1", "code", "done"), t("AC1-t1", "test", "blocked", ["AC1-c1"], "Owner must supply credential")] });
+  const checkpoint = outcome({ outcome: "checkpoint", remainingWork: ["AC1-t1"],
+    tasks: [t("AC1-c1", "code", "done"), t("AC1-t1", "test", "open", ["AC1-c1"])] });
+  for (const responses of [[blocked, blocked], [blocked, checkpoint, blocked]]) {
+    const expectedTurns = responses.length;
+    const runs = fakeRuns(responses);
+    const result = await runDeveloperTurns("start", runs.runTurn, {
+      budget: new ModelExecutionBudget(3_600_000), maxTurns: 8, reconsiderBlocked: true,
+    });
+    assert.equal(result.outcome.outcome, "blocked");
+    assert.equal(result.turns, expectedTurns);
+    assert.equal(runs.prompts.filter(p => p.includes("This scope check runs once")).length, 1);
+    assert.equal(result.outcome.tasks[1]?.note, "Owner must supply credential");
+    assert.deepEqual(result.outcome.remainingWork, ["AC1-t1"]);
+  }
+});
+
+test("recovery reconsideration never extends a run's turn or time allowance", async () => {
+  const blocked = outcome({ outcome: "blocked", remainingWork: ["AC1-c1"],
+    tasks: [t("AC1-c1", "code", "blocked", [], "Missing external input")] });
+  for (const limits of [{ maxTurns: 1, timeout: 3_600_000 }, { maxTurns: 8, timeout: 1_000 }]) {
+    const runs = fakeRuns([blocked]);
+    const result = await runDeveloperTurns("start", runs.runTurn, {
+      budget: new ModelExecutionBudget(limits.timeout), maxTurns: limits.maxTurns, reconsiderBlocked: true,
+    });
+    assert.equal(result.turns, 1);
+    assert.equal(result.outcome.outcome, "blocked");
+    assert.deepEqual(result.outcome.remainingWork, ["AC1-c1"]);
+  }
+});
+
+test("runtime errors remain errors and are not interpreted as development blockers", async () => {
+  const failure = new Error("provider stream interrupted");
+  let calls = 0;
+  await assert.rejects(runDeveloperTurns("start", async () => { calls++; throw failure; }, {
+    budget: new ModelExecutionBudget(3_600_000), reconsiderBlocked: true,
+  }), error => error === failure);
+  assert.equal(calls, 1);
 });
 
 test("continuation prompt names the next task and asks for its covering test when it is code", () => {

@@ -260,6 +260,9 @@ async function responseErrorCode(response: Response): Promise<Classified> {
     const body = await boundedJsonBody(response);
     const refusal = modelPolicyErrorSchema.safeParse(body);
     if (refusal.success) return { code: fallback, policy: refusal.data.detail };
+    if (z.object({ detail: z.object({ code: z.literal('context_search_budget_unavailable') }) }).safeParse(body).success) {
+      return { code: fallback, detail: 'context_search_budget_unavailable' };
+    }
     const named = namedErrorBodySchema.safeParse(body);
     return named.success ? { code: fallback, detail: 'detail' in named.data ? named.data.detail.error : named.data.error } : { code: fallback };
   }
@@ -386,11 +389,11 @@ export class ChatDataClient {
   }
 
   async #request(path: string, body: string | undefined, headers: Record<string, string>, binary = false, channel: 'data' | 'model' | 'turn' = 'data',
-    modelStream?: { binding: ModelStreamBinding; onText?: ModelTextListener }, operationSignal?: AbortSignal): Promise<unknown> {
+    modelStream?: { binding: ModelStreamBinding; onText?: ModelTextListener }, operationSignal?: AbortSignal, timeoutMs = this.#timeoutMs): Promise<unknown> {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, ...(this.#signal ? [this.#signal] : []), ...(operationSignal ? [operationSignal] : [])]);
     const timer = setTimeout(() => controller.abort(), channel === 'model' && path === 'invoke' ? 150_000 :
-      path === 'session/next' ? Math.max(this.#timeoutMs, 25_000) : this.#timeoutMs);
+      path === 'session/next' ? Math.max(timeoutMs, 25_000) : timeoutMs);
     try {
       signal.throwIfAborted();
       const boundHeaders = channel === 'data' && path !== 'bootstrap'
@@ -507,7 +510,7 @@ export class ChatDataClient {
    * key. Other denied/conflict/expired/invalid_request never retry, and a second
    * failure after a refresh surfaces as plain `denied`.
    */
-  async #withBinding<Result>(action: (binding: Binding) => Promise<Result>): Promise<Result> {
+  async #withBinding<Result>(action: (binding: Binding) => Promise<Result>, retryUnavailable = true): Promise<Result> {
     let refreshed = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -515,6 +518,7 @@ export class ChatDataClient {
         return await action(binding);
       } catch (error) {
         if (!(error instanceof ChatDataError)) throw error;
+        if (error.detail === 'context_search_budget_unavailable') throw error;
         if (attempt === 1) throw refreshed && error.code === 'denied' ? new ChatDataError('denied', error.status) : error;
         if (error.code === 'rate_limited') {
           await this.#sleep(Math.min(error.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS, RATE_LIMIT_WAIT_CAP_MS));
@@ -523,7 +527,7 @@ export class ChatDataClient {
           // only the cached capability is dropped.
           if (this.#binding) this.#binding = { ...this.#binding, expires_at: 0 };
           refreshed = true;
-        } else if (error.code !== 'unavailable') {
+        } else if (error.code !== 'unavailable' || !retryUnavailable) {
           throw error;
         }
       }
@@ -546,7 +550,11 @@ export class ChatDataClient {
     const snapshot = JSON.stringify(payload);
     return this.#withBinding(binding => this.#request(
       operation, JSON.stringify({ ...JSON.parse(snapshot), run_id: binding.run_id }), { Authorization: `Bearer ${binding.capability}` },
-    ));
+      false, 'data', undefined, undefined,
+      // Search has a 30s server bound plus accounting finalization. Wait for its
+      // result; an uncertain tool response must never launch a second paid call.
+      operation === 'tools/call' && payload.tool === 'knowledge___explain' ? Math.max(this.#timeoutMs, 45_000) : this.#timeoutMs,
+    ), operation !== 'tools/call');
   }
 
   async nextTurn(): Promise<z.infer<typeof acceptedTurnSchema>['turn'] & { session_sequence?: number; system_prompt?: string; prompt_revision?: string }> {

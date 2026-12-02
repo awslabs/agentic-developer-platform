@@ -52,20 +52,18 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 	if err := CheckFlags(); err != nil {
 		return CollectedDomain{}, err
 	}
-	if reader == nil || authority == nil || len(sources) < 2 || !validEvidenceSources(sources) || sources[0].CellID == "" ||
+	if reader == nil || authority == nil || !validEvidenceSources(sources) || sources[0].CellID == "" ||
 		!start.Before(end) || start.Location() != time.UTC || end.Location() != time.UTC {
 		return CollectedDomain{}, ErrMapping
 	}
-	tools := make(map[string]bool, len(sources))
 	for _, source := range sources {
-		if tools[source.Tool] || source.CellID != sources[0].CellID ||
+		if source.CellID != sources[0].CellID ||
 			source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID ||
 			source.ConnectionID == "" || source.Scope == "" || source.BindingID == "" ||
 			source.GrantID == "" || source.Consumer == "" || source.BindingGeneration < 1 ||
 			source.BindingRevision < 1 {
 			return CollectedDomain{}, ErrMapping
 		}
-		tools[source.Tool] = true
 		if err := currentSource(ctx, source, authority); err != nil {
 			return CollectedDomain{}, err
 		}
@@ -82,12 +80,34 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 		filters = append(filters, fmt.Sprintf("(item.item_key::jsonb->>'Tool' = $%d AND item.item_key::jsonb->>'ConnectionID' = $%d AND item.item_key::jsonb->>'Scope' = $%d)", first, first+1, first+2))
 		args = append(args, source.Tool, source.ConnectionID, source.Scope)
 	}
-	query := `SELECT manifest.batch_id::text, manifest.generation, manifest.item_count,
-		manifest.manifest_payload, manifest.content_digest, coalesce(item.item_key, ''), item.item_payload,
+	// Read complete batches that contribute a latest item. Superseded snapshots
+	// remain retained, but must not consume the bounded current-domain read.
+	// Group by source keys so another feed cannot supersede this feed's items.
+	// Retain generation ties and full selected batches for integrity validation.
+	query := `WITH scoped_manifests AS MATERIALIZED (
+		SELECT manifest.*, convert_from(manifest.manifest_payload, 'UTF8')::jsonb->'SourceKeys' AS source_keys
+		FROM devlake_meta.collection_batch_manifests AS manifest WHERE manifest.cell_id = $1
+	), scoped_items AS MATERIALIZED (
+		SELECT manifest.batch_id, manifest.generation, manifest.source_keys, item.item_key
+		FROM scoped_manifests AS manifest
+		LEFT JOIN devlake_meta.collection_batch_items AS item ON item.batch_id = manifest.batch_id
+		WHERE item.item_key IS NULL OR (item.item_key::jsonb->>'TenantID' = $2
+		AND item.item_key::jsonb->>'ProjectID' = $3 AND item.item_key::jsonb->>'CellID' = $1
+		AND (` + strings.Join(filters, " OR ") + `))
+	), ranked_items AS (
+		SELECT batch_id, generation, max(generation) OVER (PARTITION BY source_keys, item_key) AS newest
+		FROM scoped_items
+	), selected_batches AS (
+		SELECT DISTINCT batch_id FROM ranked_items WHERE generation = newest
+	)
+	SELECT manifest.batch_id::text, manifest.generation, manifest.item_count,
+		CASE WHEN row_number() OVER (PARTITION BY manifest.batch_id ORDER BY item.item_key) = 1
+		THEN manifest.manifest_payload END, manifest.content_digest, coalesce(item.item_key, ''), item.item_payload,
 		item.native_payload, item.normalized_payload, item.payload_digest
 		FROM devlake_meta.collection_batch_manifests AS manifest
 		LEFT JOIN devlake_meta.collection_batch_items AS item ON item.batch_id = manifest.batch_id
-		WHERE manifest.cell_id = $1 AND (manifest.item_count = 0 OR (item.item_key::jsonb->>'TenantID' = $2
+		WHERE manifest.cell_id = $1 AND manifest.batch_id IN (SELECT batch_id FROM selected_batches)
+		AND (manifest.item_count = 0 OR (item.item_key::jsonb->>'TenantID' = $2
 		AND item.item_key::jsonb->>'ProjectID' = $3 AND item.item_key::jsonb->>'CellID' = $1
 		AND (` + strings.Join(filters, " OR ") + `)))
 		ORDER BY manifest.generation DESC, item.item_key LIMIT 100001`
@@ -97,6 +117,7 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 	}
 	latest := make(map[NativeKey]BatchItem)
 	selections := make(map[string]*sealedSelection)
+	ignored := make(map[string]bool)
 	newest := make(map[NativeKey]int64)
 	covered := make(map[string]bool)
 	count, totalBytes := 0, 0
@@ -110,6 +131,9 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 			rows.Close()
 			return CollectedDomain{}, ErrBatch
 		}
+		if ignored[batchID] {
+			continue
+		}
 		totalBytes += len(itemBytes)
 		if count > 100000 || totalBytes > 104857600 {
 			rows.Close()
@@ -121,6 +145,11 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 			if err != nil {
 				rows.Close()
 				return CollectedDomain{}, err
+			}
+			if sources[0].FeedMode != "" &&
+				!containsSourceKey(selection.sourceKeys, SourceCheckpointKey(sources[0])) {
+				ignored[batchID] = true
+				continue
 			}
 			selections[batchID] = selection
 		} else if selection.generation != generation {

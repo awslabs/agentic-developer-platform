@@ -43,11 +43,27 @@ def verify_live_history(provider, sessions, source_revision, native_reader):
     membership = expected["membership"]
     path = "/api/v1/catalog/portfolios/" + quote(membership["portfolio_id"], safe="") + "/memberships"
     before = read(path, effective_at=timeline["valid_from"], decision_at=timeline["before_correction"])
-    after = read(path, effective_at=timeline["switch"], decision_at=timeline["after_correction"])
+    # The actor has ordinary Product access, not global catalog edit rights.
+    # Read the corrected interval while it is effective, then verify that its
+    # exclusive end boundary hides the now-inaccessible Portfolio.
+    after = read(path, effective_at=timeline["valid_from"], decision_at=timeline["after_correction"])
+    ended = read(path, effective_at=timeline["switch"], decision_at=timeline["after_correction"])
+    absent = read("/api/v1/catalog/portfolios/unknown/memberships",
+                  effective_at=timeline["switch"], decision_at=timeline["after_correction"])
+    # Playwright APIResponse.headers uses lowercase names in a plain dictionary.
     old_rows, new_rows = checked_json(before)["items"], checked_json(after)["items"]
-    if (before.headers.get("X-Catalog-View") != "historical"
-            or after.headers.get("X-Catalog-View") != "historical"
-            or len(old_rows) != 1 or new_rows != []
+    if (before.headers.get("x-catalog-view") != "historical"
+            or after.headers.get("x-catalog-view") != "historical"
+            or len(old_rows) != 1 or len(new_rows) != 1
+            or new_rows[0].get("relationship_id") != membership["relationship_id"]
+            or new_rows[0].get("supersedes_revision") != membership["revision"]
+            or new_rows[0].get("relationship_revision") != str(int(membership["revision"]) + 1)
+            or new_rows[0].get("valid_from") != membership["valid_from"]
+            or new_rows[0].get("valid_to") != timeline["switch"]
+            or new_rows[0].get("product_ref") != old_rows[0].get("product_ref")
+            or ended.status != 404 or absent.status != 404
+            or ended.json() != absent.json()
+            or ended.json() != {"code": "not_found", "message": "not found"}
             or (old_rows[0]["relationship_id"], old_rows[0]["relationship_revision"], old_rows[0]["valid_from"]) != (
                 membership["relationship_id"], membership["revision"], membership["valid_from"]
             ) or (old_rows[0]["product_ref"]["record_id"], old_rows[0]["product_ref"]["project_id"],
@@ -71,7 +87,7 @@ def verify_live_history(provider, sessions, source_revision, native_reader):
         ):
             response = read(path, effective_at=effective_at, decision_at=decision_at)
             rows = checked_json(response)["items"]
-            if response.headers.get("X-Catalog-View") != "historical" or len(rows) != 1:
+            if response.headers.get("x-catalog-view") != "historical" or len(rows) != 1:
                 raise AssertionError("Served dated Contribution has missing or duplicate relationships")
             row = rows[0]
             actual = (row["id"], row["revision"], row["data"]["objective"],
@@ -104,8 +120,9 @@ def verify_live_history(provider, sessions, source_revision, native_reader):
         denied = read("/api/v1/catalog/projects/" + quote(product["project_id"], safe="") + "/contributions",
                       actor, effective_at=timeline["clock"], decision_at=timeline["clock"])
         body = denied.json()
+        code = "permission_denied" if denied.status == 403 else "not_found"
         if (denied.status not in ((404,) if actor == "authorized" else (403, 404))
-                or not isinstance(body, dict) or set(body) != {"detail"}
+                or body != {"code": code, "message": code.replace("_", " ")}
                 or any(item["work_id"] in str(body) for item in plan["products"])):
             raise AssertionError("Cross-product Initiative exposed another or revoked Product scope")
         if actor == "authorized":

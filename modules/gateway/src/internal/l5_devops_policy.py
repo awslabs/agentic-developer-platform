@@ -43,6 +43,56 @@ def space_arn(binding):
 
 
 def run_policy(binding, run, expires_at, *, work_kind=None):
+    if run.service_id == "devops" and run.input.get("capability") == "prevention":
+        # Custom SRE collection never submits another task or repeats a schedule.
+        # AWS scopes triggers to the space; the adapter verifies the exact
+        # admitted action and dated expression before retiring the owned trigger.
+        if (
+            work_kind != "operational_review"
+            or run.admission.get("causal_origin") != "operational_review"
+            or not run.admission.get("review_id")
+            or not run.admission.get("native_asset_ref")
+            or run.admission.get("native_space_ref") != binding.native_resource_ref
+            or run.admission.get("provider_identity") != binding.provider_identity
+            or run.input.get("sources", [])
+            or run.admission.get("source_snapshots")
+        ):
+            raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+        return json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Action": [
+                            "aidevops:" + action
+                            for action in (
+                                "GetAgentSpace",
+                                "GetAsset",
+                                "GetAssetFile",
+                                "ListAssets",
+                                "GetTrigger",
+                                "ListTriggers",
+                                "ListGoals",
+                                "GetBacklogTask",
+                                "ListBacklogTasks",
+                                "ListExecutions",
+                                "ListJournalRecords",
+                                "ListRecommendations",
+                                "GetRecommendation",
+                                "UpdateTrigger",
+                            )
+                        ],
+                        "Resource": space_arn(binding),
+                        "Condition": {
+                            "DateLessThan": {"aws:CurrentTime": expires_at.isoformat()},
+                            "StringEquals": {"aws:RequestedRegion": binding.provider_identity["region"]},
+                        },
+                    }
+                ],
+            },
+            separators=(",", ":"),
+        )
     if (
         run.service_id != "devops"
         or run.input.get("capability") not in {"investigation", "release_readiness", "release_verification"}
@@ -139,9 +189,9 @@ def setup_policy(intent, verified, expires_at, binding=None):
     return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
 
 
-def resource_policy(intent, verified, expires_at, binding):
-    """One association and read-only verification; resource roles use inline policies."""
-    from l5_services.devops.resource_scope import ResourceSelection
+def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
+    """One association and read-only verification; managed readers are bounded."""
+    from l5_services.devops.resource_scope import ResourceSelection, managed_role_spec
 
     selection = ResourceSelection(**verified["resource_selection"])
     selection.fingerprint()
@@ -150,13 +200,66 @@ def resource_policy(intent, verified, expires_at, binding):
         or intent.request.get("action") != "check"
         or intent.authorization.get("purpose") != "devops_resource_verification"
         or intent.request.get("resource_selection") != verified["resource_selection"]
-        or selection.workload_kind != "lambda"
+        or selection.workload_kind not in {"lambda", "ecs"}
         or selection.connection_ref != {**verified["connection_ref"], "record_type": "credential"}
         or (selection.account_id, selection.region, selection.setup_role_arn) != (verified["account_id"], verified["region"], verified["role_arn"])
     ):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
-    # Reuse the established native identity validation and exact space ARN.
+    # Both credential phases retain the established native identity/scope checks.
     policy = json.loads(setup_policy(intent, verified, expires_at, binding))
+    spec = managed_role_spec(selection, space_arn(binding)) if selection.manage_role else None
+    if role_setup:
+        if not selection.manage_role or spec["role_arn"] != selection.role_arn:
+            raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+        condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
+        scope = spec["tags"][0]["Value"]
+        return json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Action": ["iam:GetRole", "iam:ListRolePolicies", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies"],
+                        "Resource": selection.role_arn,
+                        "Condition": condition,
+                    },
+                    {
+                        "Effect": "Allow",
+                        "Action": ["iam:GetPolicy", "iam:GetPolicyVersion"],
+                        "Resource": spec["policy_arn"],
+                        "Condition": condition,
+                    },
+                    {
+                        "Effect": "Allow",
+                        "Action": "iam:CreateRole",
+                        "Resource": selection.role_arn,
+                        "Condition": {
+                            **condition,
+                            "StringEquals": {"aws:RequestTag/adp:scope": scope, "iam:PermissionsBoundary": spec["policy_arn"]},
+                            "ForAllValues:StringEquals": {"aws:TagKeys": ["adp:scope"]},
+                        },
+                    },
+                    {
+                        "Effect": "Allow",
+                        "Action": "iam:TagRole",
+                        "Resource": selection.role_arn,
+                        "Condition": {
+                            **condition,
+                            "StringEquals": {"aws:RequestTag/adp:scope": scope},
+                            "ForAllValues:StringEquals": {"aws:TagKeys": ["adp:scope"]},
+                        },
+                    },
+                    {
+                        "Effect": "Allow",
+                        "Action": "iam:AttachRolePolicy",
+                        "Resource": selection.role_arn,
+                        "Condition": {**condition, "StringEquals": {"aws:ResourceTag/adp:scope": scope, "iam:PolicyARN": spec["policy_arn"]}},
+                    },
+                ],
+            },
+            separators=(",", ":"),
+        )
+    # Reuse the established native identity validation and exact space ARN.
     # These reads share the exact resource and conditions. Keeping them together
     # avoids exceeding STS's 2,048-character inline session-policy limit.
     policy["Statement"][0]["Action"].extend(["aidevops:ListAssociations", "aidevops:GetAssociation"])
@@ -168,8 +271,14 @@ def resource_policy(intent, verified, expires_at, binding):
         [
             {
                 "Effect": "Allow",
-                "Action": "aidevops:AssociateService",
-                "Resource": space_arn(binding),
+                "Action": "aidevops:UpdateAssociation" if selection.replace_association else "aidevops:AssociateService",
+                # UpdateAssociation requires BOTH resource types. Keep the
+                # child ARN pinned to the owner-reviewed prior association.
+                "Resource": (
+                    [space_arn(binding), space_arn(binding) + "/association/" + selection.replace_association["association_id"]]
+                    if selection.replace_association
+                    else space_arn(binding)
+                ),
                 "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region, "aidevops:ServiceType": "aws"}},
             },
             {
@@ -188,10 +297,63 @@ def resource_policy(intent, verified, expires_at, binding):
                 "Effect": "Allow",
                 # These actions each support only their own service's resource
                 # ARN. Shared conditions keep this policy within STS's limit.
-                "Action": ["lambda:GetFunction", "logs:FilterLogEvents"],
-                "Resource": [selection.resource_arn, selection.telemetry_arn],
+                "Action": [action for action, arns in selection.allowed_actions().items() if "*" not in arns],
+                "Resource": sorted({arn for arns in selection.allowed_actions().values() for arn in arns if arn != "*"}),
                 "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
             },
         ]
     )
+    if spec:
+        # IAM role reads and managed-policy reads use disjoint resource types.
+        # Combining their identical conditions preserves each exact target.
+        reads = policy["Statement"][3]
+        reads["Action"].extend(["iam:GetPolicy", "iam:GetPolicyVersion"])
+        reads["Resource"] = [selection.role_arn, spec["policy_arn"]]
+    if selection.diagnostic_access:
+        # Never put Resource:* beside the function/log actions above.
+        policy["Statement"].append(
+            {
+                "Effect": "Allow",
+                "Action": "cloudtrail:LookupEvents",
+                "Resource": "*",
+                "Condition": {**condition, **selection.conditions()["cloudtrail:LookupEvents"]},
+            }
+        )
+    if selection.diagnostic_access or spec:
+        # One common expiry deny is equivalent to repeating the same strict
+        # expiry on every allow and keeps the inline STS policy below 2,048
+        # characters. No allow's action/resource/other conditions are widened.
+        for statement in policy["Statement"]:
+            # Some statements share the input condition object. Copy before
+            # removing expiry so each statement retains the same checked bound.
+            statement["Condition"] = dict(statement["Condition"])
+            statement["Condition"].pop("DateLessThan")
+            if not statement["Condition"]:
+                statement.pop("Condition")
+        # All non-IAM allows already require this region. One equivalent deny
+        # avoids repeating it on native, workload and diagnostic statements.
+        # IAM remains global; NotAction here is a deny, never an IAM grant.
+        for statement in policy["Statement"]:
+            equals = statement.get("Condition", {}).get("StringEquals", {})
+            equals.pop("aws:RequestedRegion", None)
+            if statement.get("Condition", {}).get("StringEquals") == {}:
+                del statement["Condition"]["StringEquals"]
+            if statement.get("Condition") == {}:
+                del statement["Condition"]
+        policy["Statement"].extend(
+            [
+                {
+                    "Effect": "Deny",
+                    "NotAction": "iam:*",
+                    "Resource": "*",
+                    "Condition": {"StringNotEquals": {"aws:RequestedRegion": selection.region}},
+                },
+                {
+                    "Effect": "Deny",
+                    "Action": "*",
+                    "Resource": "*",
+                    "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": expires_at.isoformat()}},
+                },
+            ]
+        )
     return json.dumps(policy, separators=(",", ":"))

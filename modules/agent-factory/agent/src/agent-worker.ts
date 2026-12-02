@@ -1,6 +1,7 @@
 import { archiveGitChanges } from './git-changes-archive';
 import { withIssueAuthoring } from './issue-authoring';
 import { developerRecoveryContext } from './developer-recovery';
+import { repositoryContextPrompt } from './repository-context';
 import { writeFailureReport } from './failure-report';
 import { reviewCyclePrompt } from './review-cycle-input';
 import { protectedArtifactRun, uploadRunArtifact } from './lib/artifactGateway';
@@ -26,6 +27,7 @@ import { loadHumanCommunication } from './human-communication';
 import { loadCodingGuidelines } from './coding-guidelines';
 import { assistantText } from './reporting-text';
 import { captureRuntimeAppAuth, configureRuntimeGitHubAdapters, initializeRuntimeGitHubToken, spawnSdkWithoutAppKey } from './github-runtime-auth';
+import { superplaneForegroundOptions } from './superplane-foreground';
 import { ClaudeProgress, claudeTaskChecklist } from './claude-progress';
 import { resilientQuery } from './utils/resilientQuery';
 import { wrapUntrusted } from './utils/trust-boundary';
@@ -1027,7 +1029,7 @@ Process this GitHub issue and complete the assigned work.${mainIssueInfo}
 
 ### Issue #${issue.number}: ${issue.title}
 
-${wrapUntrusted(issue.body)}
+${wrapUntrusted(issue.body)}${repositoryContextPrompt(process.env.ADP_REPOSITORY_CONTEXT, { provider: 'github', repository: `${REPO_OWNER}/${REPO_NAME}`, issue: issue.number }, AGENT_TYPE)}
 ${reviewCyclePrompt(process.env.ADP_REVIEW_CYCLE_INPUT, process.env.ADP_HANDOFF_REQUIRED === 'true')}
 ${memoryCtx ? `
 ---
@@ -1631,6 +1633,7 @@ Now, complete the assigned task.`;
           prompt,
           options: {
             spawnClaudeCodeProcess: spawnSdkWithoutAppKey,
+            ...superplaneForegroundOptions(AGENT_TYPE),
             includePartialMessages: true,
             model: MODEL,
             cwd: CWD,

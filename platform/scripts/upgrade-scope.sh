@@ -22,9 +22,16 @@ resolve_deploy_scope() {
   if [ "${AGENT_CONTEXT_ONLY:-false}" = true ]; then
     DEPLOY_GATEWAY=false; DEPLOY_WEBHOOK=false; DEPLOY_FACTORY=false
   fi
-  # Dev Box only (#7998): platform plus the optional module, nothing else.
+  # Dashboard-enabled Dev Box also needs the existing gateway Crew edge and
+  # matching gateway runtime. Keep factory, webhook and chat rollout excluded.
   if [ "${DEV_BOX_ONLY:-false}" = true ]; then
     DEPLOY_GATEWAY=false; DEPLOY_WEBHOOK=false; DEPLOY_FACTORY=false; DEPLOY_AGENT_CONTEXT=false
+    if [ "${DEV_BOX_DASHBOARD:-false}" = true ]; then
+      case ",${UPGRADE_MODULES:-}," in
+        *,gateway,*) DEPLOY_GATEWAY=true ;;
+        *) fail "Dashboard-enabled Dev Box requires an existing gateway" ;;
+      esac
+    fi
   fi
   [ "${SKIP_WEBHOOK_INGRESS:-false}" != true ] || DEPLOY_WEBHOOK=false
   [ "${SKIP_AGENT_CONTEXT:-false}" != true ] || DEPLOY_AGENT_CONTEXT=false

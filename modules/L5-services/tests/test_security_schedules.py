@@ -181,7 +181,7 @@ def _verified(**changes):
     verified = {"trigger": {"trigger_id": "nightly-threat-model", "kind": "schedule", "enabled": True,
                             "capability": "threat_model", "binding_id": "binding-threat",
                             "schedule": "30 2 * * *", "source_refs": [DOCUMENT]},
-                "binding_generation": 4, "causal_origin": "schedule", "configuration_enabled": True,
+                "source_refs": [DOCUMENT], "binding_generation": 4, "causal_origin": "schedule", "configuration_enabled": True,
                 "binding_state": "ready", "delegation_active": True, "connection_ref": CONNECTION,
                 "binding_connection_ref": CONNECTION, "source_registration": {"account_id": "111122223333"},
                 "native_model_ref": "model-a", "consent_expires_at": "2026-02-01T12:00:00Z"}
@@ -272,3 +272,41 @@ async def test_only_timely_frozen_repository_preparation_can_finish_after_arriva
             assert preparation.deadline_at == deadline
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_continuum_schedule_freezes_anchor_and_preserves_tick_identity(tmp_path):
+    trigger = {**TRIGGERS[1], "capability": "vulnerability_remediation"}
+    rows = _fixture(triggers=[trigger])
+    rows[1].settings = {**rows[1].settings, "capabilities": ["vulnerability_remediation"]}
+    engine, sessions = await _sessions(tmp_path, "continuum.db", rows)
+    try:
+        async with sessions() as session:
+            receipt = await _tick(session, trigger["trigger_id"])
+            assert receipt.state == "pending"
+            assert receipt.event_id == "schedule:2026-02-01T02:30:00Z"
+            assert receipt.run_input["capability"] == "vulnerability_remediation"
+            assert receipt.run_input["sources"] == [REPOSITORY]
+            assert "continuum_target" not in receipt.run_input
+            assert await session.scalar(select(func.count()).select_from(Run)) == 0
+    finally:
+        await engine.dispose()
+
+
+def test_branch_schedule_requires_exact_committed_target_and_source():
+    target = {"target_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "capability": "code_review",
+              "source_ref": {**REPOSITORY, "record_revision": "b" * 40}, "original_source_ref": REPOSITORY,
+              "idempotency_key": "scheduled-key", "configuration_id": "config-a", "configuration_revision": 1,
+              "configuration_hash": "a" * 64, "binding_id": "binding-code"}
+    selected = {**TRIGGERS[1], "configuration_revision": 1, "binding_generation": 4,
+                "scheduled_at": "2026-02-01T02:30:00Z", "continuum_target": target}
+    proof = {"target_id": target["target_id"], "target_sha256": sha256(json.dumps(target, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+    receipt = _receipt(configuration_id="config-a", idempotency_key="scheduled-key", target=selected,
+        run_input={"configuration_revision": 1, "binding_id": "binding-code", "capability": "code_review",
+                   "sources": [target["source_ref"]], "continuum_target": proof})
+    verified = _verified(trigger=TRIGGERS[1], source_refs=[target["source_ref"]], configuration_hash="a" * 64,
+                         continuum_target=target)
+    _verify_security_schedule(receipt, verified)
+    receipt.run_input = {**receipt.run_input, "sources": [{**target["source_ref"], "record_revision": "c" * 40}]}
+    with pytest.raises(HTTPException):
+        _verify_security_schedule(receipt, verified)

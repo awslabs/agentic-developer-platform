@@ -64,7 +64,7 @@ Think of it as a corporate API gateway purpose-built for LLM traffic: one endpoi
 | `budget/` | Cascading budget enforcement at org/dept/team/user level. Soft (warn) and hard (reject) thresholds. Pricing engine per model. |
 | `ratelimit/` | Token bucket algorithm backed by Redis. Per-entity RPM, TPM, and concurrent request limits. |
 | `pool/` | Cross-account Bedrock pool — round-robin calls across multiple AWS accounts for throughput scaling. Health tracking per account. |
-| `chat_logging/` | Optional conversation logging to S3. PII scrubbing via Comprehend. Configurable scrub levels (off/basic/standard). |
+| `chat_logging/` | Optional conversation logging to S3. PII scrubbing via Comprehend. Configurable scrub levels (off/basic/standard). Comprehend cost controls: structural fields skipped, repeated text cached, optional per-org daily character budget (`BG_CHAT_LOGGING_COMPREHEND_DAILY_CHAR_BUDGET_PER_ORG`), per-org billed characters logged. See `docs/chat-logging-comprehend-cost.md`. |
 | `usage/` | Usage analytics — per-user, per-model, per-org token consumption and cost tracking. |
 | `shared/` | Database, config, logging, metrics, timing, tracing infrastructure. |
 

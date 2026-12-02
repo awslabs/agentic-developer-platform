@@ -182,6 +182,14 @@ and [event parser](../modules/agent-factory/webhook-ingress/lambda/github/intent
 define current trigger names. **Success for admission:** the intended persona's
 run appears in **Agent Activity**; completion requires checking its result.
 
+To include a GitHub task in a Product's budget and Activity, bind and verify the
+repository in that Product's Project before triggering the agent. A normal
+mention uses the single active repository binding in the sender's ADP workspace;
+the sender must have current access to that Product and connection. Ambiguous,
+revoked or unlinked bindings stop the run before a model request. Retries and
+child agents keep the captured Project rather than obtaining a fresh allowance.
+Repositories that have never been bound continue to use workspace/user budgets.
+
 For a hosted planning conversation, use this alternative to a mention:
 
 ```bash

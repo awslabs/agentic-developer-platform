@@ -1,0 +1,371 @@
+#!/usr/bin/python3 -I
+"""Report actual Dev Box command/agent work through its existing loopback identity.
+
+No personal login, token persistence, command text or prompt recording. Client
+hooks delimit turns; the supervisor's existence alone never counts as activity.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+HELPER = '/opt/adp/crew/current/host/adp-work-activity'
+CLIENTS = '/opt/adp/crew/current/clients/node_modules/.bin'
+STATE_ENV = 'ADP_DEV_BOX_WORK_STATE'
+START_EVENTS = {'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PreModelRequest', 'PostModelRequest', 'ElicitationResult', 'SubagentStart'}
+END_EVENTS = {'Stop', 'StopFailure', 'SessionEnd', 'Interrupt', 'PermissionRequest', 'Elicitation', 'SubagentStop'}
+CLAUDE_EVENTS = ('UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'StopFailure', 'SessionEnd', 'PermissionRequest', 'Elicitation', 'ElicitationResult', 'SubagentStart', 'SubagentStop', 'Notification')
+CODEX_EVENTS = ('UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreModelRequest', 'PostModelRequest', 'Stop', 'Interrupt', 'SessionEnd', 'PermissionRequest', 'SubagentStart', 'SubagentStop')
+BEGIN = '# BEGIN ADP Dev Box work activity\n'
+END = '# END ADP Dev Box work activity\n'
+
+
+def private(path: Path, directory=False):
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if not kind(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != (0o700 if directory else 0o600):
+        raise ValueError('unsafe activity state')
+
+
+def atomic_json(path, value):
+    descriptor, name = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(descriptor, 'w') as stream:
+            json.dump(value, stream)
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+@contextlib.contextmanager
+def state_file(path: Path):
+    private(path.parent, True)
+    private(path)
+    descriptor = os.open(path.parent / 'lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        data = json.loads(path.read_text())
+        yield data
+        atomic_json(path, data)
+    finally:
+        os.close(descriptor)
+
+
+def process_identity(pid: int, proc=Path('/proc')):
+    """PID reuse, another owner, zombies and exited processes are never work."""
+    try:
+        directory = proc / str(pid)
+        if directory.stat().st_uid != os.getuid():
+            return None
+        values = (directory / 'stat').read_text().rsplit(')', 1)[1].split()
+        if values[0] in ('Z', 'X'):
+            return None
+        return [pid, values[19]]  # field 22: start ticks, after pid/comm
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def alive(identity):
+    return bool(identity) and process_identity(identity[0]) == identity
+
+
+def managed_process(pid, proc=Path('/proc')):
+    try:
+        environment = (proc / str(pid) / 'environ').read_bytes().split(b'\0')
+        if any(value.startswith(STATE_ENV.encode() + b'=') for value in environment):
+            return True
+        args = (proc / str(pid) / 'cmdline').read_bytes().split(b'\0')
+        names = {Path(os.fsdecode(arg)).name for arg in args[:4] if arg}
+        return bool(names & {'adp-work-activity', 'claude', 'codex', 'claude-agent-acp'})
+    except OSError:
+        return True
+
+
+def child_commands(pid):
+    """Direct shell children only; AI client scopes and this observer are separate."""
+    try:
+        children = Path(f'/proc/{pid}/task/{pid}/children').read_text().split()
+    except OSError:
+        return []
+    result = []
+    for child in children:
+        identity = process_identity(int(child))
+        if not identity:
+            continue
+        if managed_process(int(child)):
+            continue
+        result.append(identity)
+    return result
+
+
+def process_progress(roots, proc=Path('/proc')):
+    """Observe CPU/I/O deltas within owned command trees, never a global process scan.
+
+    Sleeping processes and idle servers do not produce recurring work marks.
+    This measures process progress, not whether a computation is useful or stuck.
+    """
+    pending, observed, inspected = list(roots), {}, set()
+    while pending and len(inspected) < 256:
+        identity = pending.pop()
+        pid, start = identity
+        if (pid, start) in inspected:
+            continue
+        inspected.add((pid, start))
+        if process_identity(pid, proc) != identity or managed_process(pid, proc):
+            continue
+        try:
+            directory = proc / str(pid)
+            values = (directory / 'stat').read_text().rsplit(')', 1)[1].split()
+            counts = {k: int(v) for k, v in (line.split(':', 1) for line in (directory / 'io').read_text().splitlines())}
+            observed[(pid, start)] = (int(values[11]) + int(values[12]), counts['rchar'], counts['wchar'])
+            for child in (directory / 'task' / str(pid) / 'children').read_text().split():
+                next_identity = process_identity(int(child), proc)
+                if next_identity:
+                    pending.append(next_identity)
+        except (OSError, ValueError, KeyError, IndexError):
+            continue
+    return observed
+
+
+class Reporter:
+    def __init__(self, environment=os.environ, send=None, clock=time.monotonic):
+        self.environment, self.clock = environment, clock
+        self.send = send or self._send
+        self.was_active = False
+        self.last_sent = float('-inf')
+
+    def _send(self, busy):
+        base = self.environment.get('ADP_CREW_TOOLS_URL', '')
+        key = self.environment.get('ADP_CREW_TOOLS_TOKEN', '')
+        if not re.fullmatch(r'http://127\.0\.0\.1:[1-9][0-9]{0,4}', base) or not re.fullmatch(r'[0-9a-f]{64}', key):
+            raise ValueError('managed host session unavailable')
+        request = urllib.request.Request(base + '/activity', data=json.dumps({'busy': busy}).encode(),
+                                         headers={'content-type': 'application/json', 'x-api-key': key}, method='POST')
+        # The target is strictly loopback; never proxy the managed key or follow redirects.
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *_args, **_kwargs):
+                return None
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        with opener.open(request, timeout=3) as response:
+            if response.status != 204:
+                raise ValueError('activity refused')
+
+    def tick(self, active, event=False):
+        now = self.clock()
+        if (active and (not self.was_active or now - self.last_sent >= 30)) or (not active and self.was_active) or event:
+            try:
+                self.send(bool(active))
+            except (OSError, ValueError):
+                # Work keeps its normal exit status; missing activity proof never becomes
+                # authorization. The gateway/controller still enforces its own lease.
+                pass
+            self.last_sent = now
+        self.was_active = bool(active)
+
+
+def record_hook(path, event):
+    name = event.get('hook_event_name')
+    if name == 'Notification' and event.get('notification_type') in ('idle_prompt', 'permission_prompt'):
+        name = 'PermissionRequest'
+    if name == 'ElicitationResult' and event.get('action') in ('decline', 'cancel'):
+        name = 'Interrupt'
+    if name not in START_EVENTS | END_EVENTS:
+        return
+    session = event.get('session_id') or event.get('thread_id')
+    if not isinstance(session, str) or not 1 <= len(session) <= 256:
+        return
+    session_key = hashlib.sha256(session.encode()).hexdigest() + ':'
+    agent = event.get('agent_id')
+    if agent is not None and (not isinstance(agent, str) or not 1 <= len(agent) <= 256):
+        return
+    key = session_key + (hashlib.sha256(agent.encode()).hexdigest() if agent else 'main')
+    with state_file(path) as state:
+        if not alive(state.get('supervisor')):
+            return
+        sessions = state.setdefault('sessions', {})
+        previous = dict(sessions)
+        if name in START_EVENTS:
+            if len(sessions) >= 256 and key not in sessions:
+                return
+            sessions[key] = True
+        elif name == 'SessionEnd':
+            for existing in list(sessions):
+                if existing.startswith(session_key):
+                    sessions.pop(existing, None)
+        else:
+            sessions.pop(key, None)
+        # An idle notification or repeated terminal event is not fresh work.
+        if name in START_EVENTS or sessions != previous:
+            state['sequence'] = state.get('sequence', 0) + 1
+
+
+def safe_home_file(path):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.parent.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise ValueError('unsafe client configuration directory')
+    if path.exists() or path.is_symlink():
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise ValueError('unsafe client configuration')
+
+
+def configure(home: Path):
+    """Append only owned hook entries; retain user hooks, settings and auth configuration."""
+    claude = home / '.claude/settings.json'
+    safe_home_file(claude)
+    settings = json.loads(claude.read_text()) if claude.exists() else {}
+    hooks = settings.setdefault('hooks', {})
+    for event in CLAUDE_EVENTS:
+        groups = hooks.setdefault(event, [])
+        if not any(any(h.get('command') == HELPER + ' hook' for h in group.get('hooks', [])) for group in groups):
+            groups.append({'hooks': [{'type': 'command', 'command': HELPER + ' hook', 'timeout': 5}]})
+    atomic_json(claude, settings)
+    codex = home / '.codex/config.toml'
+    safe_home_file(codex)
+    content = codex.read_text() if codex.exists() else ''
+    if BEGIN in content or END in content:
+        if content.count(BEGIN) != 1 or content.count(END) != 1:
+            raise ValueError('ambiguous managed hooks')
+        start, rest = content.split(BEGIN, 1)
+        _, tail = rest.split(END, 1)
+        content = start + tail
+    block = BEGIN + ''.join(f'[[hooks.{event}]]\nhooks = [{{type = "command", command = "{HELPER} hook", timeout = 5}}]\n'
+                            for event in CODEX_EVENTS) + END
+    descriptor, temporary = tempfile.mkstemp(dir=codex.parent)
+    try:
+        with os.fdopen(descriptor, 'w') as stream:
+            stream.write(content.rstrip('\n') + '\n\n' + block)
+        os.replace(temporary, codex)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def supervise(client, args):
+    executable = str(Path(CLIENTS) / client)
+    if args in (['--version'], ['-v'], ['--help'], ['-h']):
+        os.execv(executable, [executable, *args])
+    configure(Path.home())
+    directory = Path(tempfile.mkdtemp(prefix='adp-work-'))
+    path = directory / 'state.json'
+    atomic_json(path, {'supervisor': process_identity(os.getpid()), 'sessions': {}, 'sequence': 0})
+    subprocess.Popen([sys.executable, '-I', __file__, 'client-monitor', str(path)], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    # Keep the native CLI's PID, process group, terminal and signal handling.
+    # The observer cannot orphan a CLI child: this process becomes the CLI.
+    os.execve(executable, [executable, *args], {**os.environ, STATE_ENV: str(path)})
+
+
+def clean_state(path):
+    for name in ('state.json', 'lock'):
+        (path.parent / name).unlink(missing_ok=True)
+    path.parent.rmdir()
+
+
+def client_monitor(path):
+    reporter = Reporter()
+    seen = 0
+    try:
+        while True:
+            with state_file(path) as state:
+                if not alive(state['supervisor']):
+                    break
+                active, sequence = bool(state['sessions']), state['sequence']
+            reporter.tick(active, sequence != seen)
+            seen = sequence
+            time.sleep(1)
+    finally:
+        reporter.tick(False)
+        clean_state(path)
+
+
+def shell_monitor(path):
+    reporter = Reporter()
+    seen = 0
+    previous = {}
+    try:
+        while True:
+            with state_file(path) as state:
+                parent = state['parent']
+                jobs = [identity for identity in state['jobs'] if alive(identity)]
+                state['jobs'] = jobs
+                present = alive(parent)
+                if not present and not jobs:
+                    break
+                foreground = child_commands(parent[0]) if present and state['foreground'] else []
+                sequence = state['sequence']
+            current = process_progress(jobs + foreground)
+            progressed = any(previous.get(key) != value for key, value in current.items())
+            reporter.tick(progressed, sequence != seen)
+            previous = current
+            seen = sequence
+            time.sleep(1)
+    finally:
+        reporter.tick(False)
+        clean_state(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=('supervise', 'hook', 'client-monitor', 'shell-init', 'shell-event', 'shell-monitor'))
+    parser.add_argument('args', nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.action == 'supervise':
+        if not args.args or args.args[0] not in ('claude', 'codex'):
+            parser.error('expected managed client')
+        return supervise(args.args[0], args.args[1:])
+    if args.action == 'hook':
+        raw = sys.stdin.buffer.read(1024 * 1024 + 1)
+        if len(raw) <= 1024 * 1024 and os.environ.get(STATE_ENV):
+            record_hook(Path(os.environ[STATE_ENV]), json.loads(raw))
+    elif args.action == 'shell-init':
+        identity = process_identity(int(args.args[0]))
+        if not identity:
+            raise ValueError('owner shell unavailable')
+        directory = Path(tempfile.mkdtemp(prefix='adp-shell-work-'))
+        path = directory / 'state.json'
+        atomic_json(path, {'parent': identity, 'foreground': False, 'jobs': [], 'sequence': 0})
+        subprocess.Popen([sys.executable, '-I', __file__, 'shell-monitor', str(path)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        print(path)
+    elif args.action == 'shell-event':
+        path, action, *jobs = args.args
+        with state_file(Path(path)) as state:
+            state['foreground'] = action == 'start'
+            if action == 'start':
+                state['sequence'] += 1
+            for pid in jobs:
+                identity = process_identity(int(pid))
+                if identity and identity not in state['jobs']:
+                    state['jobs'].append(identity)
+    elif args.action == 'shell-monitor':
+        shell_monitor(Path(args.args[0]))
+    elif args.action == 'client-monitor':
+        client_monitor(Path(args.args[0]))
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, KeyError, TypeError):
+        # Hooks and shell prompt integration must not change the user's command
+        # status or print the input that could contain a prompt or credentials.
+        if sys.argv[1:2] == ['supervise']:
+            print('Dev Box work tracking could not initialize safely', file=sys.stderr)
+            sys.exit(1)
+        sys.exit(0)

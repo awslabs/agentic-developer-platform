@@ -99,6 +99,7 @@ from .lifecycle_recovery import RecoveryRefusedError, ResumeContinuationRequest,
 from .models import DecisionKind, OrchestrationNode
 from .operations_agent_recovery import OperationsAgentRecoveryRequest
 from .repository import OrchestrationRepository
+from .repository_connection import node_provider_scope
 from .review_recovery import ReviewRecoveryRequest, request_review_recovery
 from .state import ActorKind, NodeState, transition
 
@@ -227,7 +228,13 @@ async def _adopt_lane_for_resume(
             required_input="resolve this story's accepted repository identity before adopting its lane",
             detail=f"repository identity unavailable ({exc.code if isinstance(exc, WorkClaimError) else type(exc).__name__})",
         )
-    claim = await db.scalar(candidates.where(OrchestrationWorkClaim.provider_repository_id == repository_id).with_for_update())
+    claim = await db.scalar(
+        candidates.where(
+            OrchestrationWorkClaim.provider_repository_id == repository_id,
+            OrchestrationWorkClaim.provider == node_provider_scope(node)[0],
+            OrchestrationWorkClaim.provider_instance == node_provider_scope(node)[1],
+        ).with_for_update()
+    )
     if claim is None:
         return None
 

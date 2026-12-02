@@ -1,7 +1,7 @@
 """Refresh virtualenv's locked pip seeds without changing its dependency solve.
 
-Python 3.10+ uses official pip 26.2.2. The Python 3.9 seed keeps pip 26.0.1
-with only its vendored certifi refreshed, identified as 26.0.1+adp1.
+Python 3.10+ uses official pip 26.3. The Python 3.9 seed keeps pip 26.0.1
+with its vendored certifi and msgpack refreshed, identified as 26.0.1+adp2.
 """
 
 import base64
@@ -99,17 +99,34 @@ def main(root=Path("/seed-inputs"), out=Path("/seed-out")):
         vendors,
         flags=re.MULTILINE,
     ).encode()
+    # Use pip's already namespaced pure-Python msgpack copy, retaining the
+    # legacy pip CLI and Python 3.9 support. The exact 3.9 seed is tested separately.
+    current = unpack(inputs["pip"])
+    for path in list(legacy):
+        if path.startswith("pip/_vendor/msgpack/"):
+            del legacy[path]
+    for path, data in current.items():
+        if path.startswith("pip/_vendor/msgpack/"):
+            legacy[path] = data
+        if path.startswith("pip-26.3.dist-info/licenses/src/pip/_vendor/msgpack/"):
+            legacy[path.replace("pip-26.3.dist-info", "pip-26.0.1.dist-info")] = data
+    assert b'__version__ = "1.2.4"' in legacy["pip/_vendor/msgpack/__init__.py"]
+    vendors = legacy["pip/_vendor/vendor.txt"].decode()
+    assert len(re.findall(r"^msgpack==[^\n]+$", vendors, flags=re.MULTILINE)) == 1
+    legacy["pip/_vendor/vendor.txt"] = re.sub(
+        r"^msgpack==[^\n]+$", "msgpack==1.2.4", vendors, flags=re.MULTILINE
+    ).encode()
     assert b'__version__ = "26.0.1"' in legacy["pip/__init__.py"]
     legacy["pip/__init__.py"] = legacy["pip/__init__.py"].replace(
-        b'"26.0.1"', b'"26.0.1+adp1"'
+        b'"26.0.1"', b'"26.0.1+adp2"'
     )
-    patched_legacy = repack(legacy, "pip", "26.0.1", "26.0.1+adp1")
+    patched_legacy = repack(legacy, "pip", "26.0.1", "26.0.1+adp2")
     mapping = virtualenv[prefix + "__init__.py"].decode()
     replacements = [
-        (legacy_name, "pip-26.0.1+adp1-py3-none-any.whl", legacy_bytes, patched_legacy),
+        (legacy_name, "pip-26.0.1+adp2-py3-none-any.whl", legacy_bytes, patched_legacy),
         (
             "pip-26.2.1-py3-none-any.whl",
-            "pip-26.2.2-py3-none-any.whl",
+            "pip-26.3-py3-none-any.whl",
             virtualenv.pop(prefix + "pip-26.2.1-py3-none-any.whl"),
             inputs["pip"],
         ),
@@ -122,18 +139,18 @@ def main(root=Path("/seed-inputs"), out=Path("/seed-out")):
     version = virtualenv["virtualenv/version.py"]
     assert b"'21.7.13'" in version and b"(21, 7, 13)" in version
     virtualenv["virtualenv/version.py"] = version.replace(
-        b"'21.7.13'", b"'21.7.13+adp1'"
-    ).replace(b"(21, 7, 13)", b"(21, 7, 13, 'adp1')")
-    result = repack(virtualenv, "virtualenv", "21.7.13", "21.7.13+adp1")
+        b"'21.7.13'", b"'21.7.13+adp2'"
+    ).replace(b"(21, 7, 13)", b"(21, 7, 13, 'adp2')")
+    result = repack(virtualenv, "virtualenv", "21.7.13", "21.7.13+adp2")
     out.mkdir()
-    filename = "virtualenv-21.7.13+adp1-py3-none-any.whl"
+    filename = "virtualenv-21.7.13+adp2-py3-none-any.whl"
     (out / filename).write_bytes(result)
     (out / "seed-wheel-lock.json").write_text(
         json.dumps(
             [
                 {
                     "name": "virtualenv",
-                    "version": "21.7.13+adp1",
+                    "version": "21.7.13+adp2",
                     "filename": filename,
                     "sha256": sha(result),
                 }
@@ -146,11 +163,12 @@ def main(root=Path("/seed-inputs"), out=Path("/seed-out")):
     (out / "seed-receipt.json").write_text(
         json.dumps(
             {
-                "pip_legacy_version": "26.0.1+adp1",
+                "pip_legacy_version": "26.0.1+adp2",
                 "pip_legacy_wheel_sha256": sha(patched_legacy),
-                "pip_current_version": "26.2.2",
+                "pip_current_version": "26.3",
                 "pip_current_wheel_sha256": sha(inputs["pip"]),
-                "vendored_certifi": "2026.10.19",
+                "legacy_vendored_certifi": "2026.10.19",
+                "vendored_msgpack": "1.2.4",
                 "virtualenv_dependencies_unchanged": True,
             },
             indent=2,

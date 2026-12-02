@@ -545,10 +545,10 @@ async def authorize_organization_operation(
     revision of this docstring said "active" while the query filtered on
     ``org_id`` alone; the filter is now real rather than described.
 
-    NOTE ON COLLECTION LISTINGS. This check is currently the ONLY gate on
-    org-scoped collection reads: no handler narrows its result set per caller,
-    and :func:`authorized_workspace_ids` has no production callers yet. Nor
-    would applying it here change any answer — passing the test below requires
+    NOTE ON COLLECTION LISTINGS. Unfiltered collections use this check. The
+    Product-filtered workspace listing checks current Product scope separately
+    and uses :func:`authorized_workspace_ids` for legacy workspace grants.
+    Applying that filter to the unfiltered organization listing changes no answer — passing the test below requires
     ``every active workspace in the org`` to be covered by this principal's
     grants, so the function would return the whole org and filter nothing. The
     two statements a reader might expect are therefore both false: a
@@ -563,10 +563,12 @@ async def authorize_organization_operation(
     org_id = caller.principal.org_id
     organization = await db.get(Organization, _as_uuid(org_id))
     org_grant = await db.scalar(
-        select(OrganizationGrantRecord).where(
+        select(OrganizationGrantRecord)
+        .where(
             OrganizationGrantRecord.org_id == _as_uuid(org_id),
             OrganizationGrantRecord.principal == caller.principal.subject,
-        ).execution_options(populate_existing=True)
+        )
+        .execution_options(populate_existing=True)
     )
     if org_grant is not None:
         permitted = org_grant.permission_values()
@@ -602,7 +604,8 @@ async def authorize_organization_operation(
                 select(WorkspaceGrantRecord).where(
                     WorkspaceGrantRecord.org_id == _as_uuid(org_id),
                     WorkspaceGrantRecord.principal == caller.principal.subject,
-                    WorkspaceGrantRecord.principal_type == caller.principal.account_type,
+                    WorkspaceGrantRecord.principal_type
+                    == caller.principal.account_type,
                     WorkspaceGrantRecord.revoked_at.is_(None),
                 )
             )
@@ -630,18 +633,8 @@ async def authorized_workspace_ids(
 ) -> list[uuid.UUID]:
     """Workspace ids this caller may exercise ``permission`` on.
 
-    NOT YET WIRED INTO ANY HANDLER. Stated plainly because the previous wording
-    ("the filter applied to every collection response") described an intended
-    end state as though it were current behaviour, which overstates what the
-    service enforces today: every org-scoped collection read returns the
-    organization's rows, gated only by
-    :func:`authorize_organization_operation`.
-
-    It is kept, exported and tested because it is the right primitive for a
-    per-caller narrowing once organization authority stops being conjunctive
-    ("holds the permission on EVERY active workspace"). Under the conjunctive
-    rule it is provably a no-op — a caller who passes the org check holds grants
-    covering the whole org, so this returns the whole org.
+    Used by the Product-filtered workspace listing for legacy workspace grants;
+    canonical management workspaces use their current Product membership.
     """
     records = (
         (

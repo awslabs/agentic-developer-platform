@@ -9,6 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user  # Issue #133: Real Cognito JWT auth
+
+# HTTP router discovery must retain session configuration validation. Headless
+# budget consumers import the service without loading this router.
+from src.auth.middleware import auth_middleware as _auth_middleware  # noqa: F401
 from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 from src.shared.schemas.budget import (

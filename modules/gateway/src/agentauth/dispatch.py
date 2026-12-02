@@ -16,6 +16,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError, BootstrapStore, _iso,
 from src.agentauth.grants import (
     AUTHORITY_GATE_DECISION,
     AUTHORITY_GITHUB_EVENT,
+    AUTHORITY_GITLAB_EVENT,
     AUTHORITY_SERVICE_POLICY,
     AgentAction,
     DelegatedGrant,
@@ -106,12 +107,14 @@ def _root_coordinator_fan_out(*, grant, raw_grant: dict, parent: dict, target_re
 #   `service_policy` — an accepted coordination policy fanning out to its children.
 #
 # `replan_request` is excluded: see the note at the check site.
-_DISPATCH_AUTHORITY_KINDS: frozenset[str] = frozenset({AUTHORITY_GATE_DECISION, AUTHORITY_GITHUB_EVENT, AUTHORITY_SERVICE_POLICY})
+_DISPATCH_AUTHORITY_KINDS: frozenset[str] = frozenset(
+    {AUTHORITY_GATE_DECISION, AUTHORITY_GITHUB_EVENT, AUTHORITY_GITLAB_EVENT, AUTHORITY_SERVICE_POLICY}
+)
 
 
 class DispatchTarget(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    repo: str = Field(min_length=3, max_length=256, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    repo: str = Field(min_length=3, max_length=256, pattern=r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
     issue: int = Field(gt=0, strict=True)
 
 
@@ -158,6 +161,7 @@ class DispatchService:
         workload_binding: str,
         graph: GraphAssignment | None = None,
         fan_out_cleared: bool = False,
+        gitlab: dict | None = None,
     ):
         """Reserve protected intent without publishing before SQL commit."""
         if not self.queue_url.endswith(".fifo") or not self.events_table:
@@ -199,6 +203,19 @@ class DispatchService:
         # could spawn executing work would be an amendment applying itself. Its grant
         # already omits `DISPATCH` (see `EngineAuthorityWriter.provision_authoring`);
         # this is the second, independent fence, so neither one alone is load-bearing.
+        if grant.authority.kind == AUTHORITY_GITLAB_EVENT:
+            if (
+                not gitlab
+                or graph
+                or parent.get("parent_principal")
+                or parent.get("persona") != {"S": "agent-codex-pm"}
+                or body.persona != "agent-codex-developer"
+                or gitlab["repo"] != body.target.repo
+                or gitlab["issue"] != body.target.issue
+            ):
+                raise BootstrapRefusedError("GitLab dispatch requires a verified Product child assignment")
+        elif gitlab is not None:
+            raise BootstrapRefusedError("Unexpected GitLab assignment")
         if grant.authority.kind not in _DISPATCH_AUTHORITY_KINDS:
             raise BootstrapRefusedError("authority kind may not dispatch")
         if grant.authority.kind == AUTHORITY_GATE_DECISION and graph is None:
@@ -209,7 +226,7 @@ class DispatchService:
             raise BootstrapRefusedError("invalid wave coordinator assignment")
         try:
             depth = int(parent.get("chain_depth", {}).get("N", "0")) + 1
-            installation = int(parent["installation_id"]["N"])
+            installation = 0 if gitlab else int(parent["installation_id"]["N"])
             allowed_issue = int(raw_grant["work_item_issue"]["N"])
             total_limit = int(raw_grant["max_total_dispatches"]["N"])
             eligible = body.persona in raw_grant.get("dispatch_personas", {}).get("SS", [])
@@ -228,11 +245,12 @@ class DispatchService:
                 body.target.issue != allowed_issue
                 and not (graph and parent.get("coordinator_flow_id") == {"S": grant.flow_id})
                 and not (grant.authority.kind == AUTHORITY_SERVICE_POLICY and raw_grant.get("dispatch_issue_scope") == {"S": "repository"})
+                and gitlab is None
                 and not _root_coordinator_fan_out(
                     grant=grant, raw_grant=raw_grant, parent=parent, target_repo=body.target.repo, graph_cleared=fan_out_cleared
                 )
             )
-            or installation <= 0
+            or (installation <= 0 and gitlab is None)
             or not 0 < depth <= grant.max_chain_depth
         ):
             raise BootstrapRefusedError("dispatch is outside delegated work")
@@ -250,7 +268,7 @@ class DispatchService:
                 raise BootstrapRefusedError("Codex dispatch requires immutable repository identity")
             if repository_id > 0:
                 envelope["source_ref"]["provider_repository_id"] = repository_id
-            if work_claims_enabled():
+            if work_claims_enabled() and gitlab is None:
                 if repository_id <= 0:
                     raise BootstrapRefusedError("parent dispatch has no immutable repository identity")
                 envelope["source_ref"]["provider_repository_id"] = repository_id
@@ -266,6 +284,18 @@ class DispatchService:
                     if body.persona != "reviewer":
                         raise BootstrapRefusedError("review expectation requires a reviewer assignment")
                     envelope["review_expect"] = graph.review_expect
+            if gitlab:
+                envelope.update(channel="gitlab", product_id=gitlab["product_id"], project_id=gitlab["adp_project_id"])
+                envelope["payload"] = {
+                    "provider": "gitlab",
+                    "content": {"body": body.reason},
+                    "source": {
+                        "instance": gitlab["instance"],
+                        "project_id": gitlab["project_id"],
+                        "project_path": gitlab["repo"],
+                        "issue_iid": gitlab["issue"],
+                    },
+                }
             child_grant = self._child_grant(body, grant, invocation, graph=graph)
             prior = {
                 **_key(pk, command_key),
@@ -277,6 +307,8 @@ class DispatchService:
                 "grant_id": {"S": grant.grant_id},
                 "reservation_id": {"S": request_key},
             }
+            if gitlab:
+                prior["gitlab_binding"] = {"S": json.dumps(gitlab, sort_keys=True, separators=(",", ":"))}
             if graph:
                 prior.update(
                     orchestration_node_id={"S": graph.node_id},
@@ -317,7 +349,7 @@ class DispatchService:
         coordinates = (parent.authority.kind == AUTHORITY_SERVICE_POLICY and body.persona in {"operations", "aidlc", "codex"}) or bool(
             graph and graph.wave_coordinator
         )
-        if body.persona in {"developer", "agent-codex-developer"} or coordinates:
+        if parent.authority.kind != AUTHORITY_GITLAB_EVENT and (body.persona in {"developer", "agent-codex-developer"} or coordinates):
             actions.add(AgentAction.DISPATCH)
         if not actions <= parent.delegable_actions:
             raise BootstrapRefusedError("child privileges exceed delegation")
@@ -329,7 +361,9 @@ class DispatchService:
             allowed_actions=frozenset(actions),
             target_relationships=frozenset({TargetRelationship.SELF, TargetRelationship.DESCENDANT}),
             flow_id=parent.flow_id,
-            repo_scope=frozenset({body.target.repo}),
+            # Wave coordinators dispatch graph-checked stories and successor
+            # waves. Keep the approved flow scope; ordinary workers stay local.
+            repo_scope=parent.repo_scope if graph and graph.wave_coordinator else frozenset({body.target.repo}),
             expires_at=parent.expires_at,
             max_dispatch_concurrency=parent.max_dispatch_concurrency if graph and graph.wave_coordinator else min(parent.max_dispatch_concurrency, 1),
             max_chain_depth=parent.max_chain_depth,
@@ -390,6 +424,13 @@ class DispatchService:
             "parent_grant_epoch": {"N": str(grant.revocation_epoch)},
             "dispatch_reservation_id": {"S": request_key},
         }
+        if "gitlab_binding" in command:
+            execution["gitlab_binding"] = command["gitlab_binding"]
+            gitlab = json.loads(command["gitlab_binding"]["S"])
+            execution.update(
+                provider={"S": "gitlab"}, provider_instance={"S": gitlab["instance"]}, provider_repository_id={"N": str(gitlab["project_id"])}
+            )
+            execution.pop("installation_id", None)
         child_item = self.store._grant_item(child_grant)
         if grant.authority.kind == AUTHORITY_GATE_DECISION:
             try:
@@ -404,7 +445,7 @@ class DispatchService:
                 execution["wave_coordinator"] = {"BOOL": True}
         child_item["work_item_issue"] = execution["issue_number"]
         child_item["max_total_dispatches"] = {"N": "1"}
-        if envelope["persona"] in {"developer", "agent-codex-developer"}:
+        if grant.authority.kind != AUTHORITY_GITLAB_EVENT and envelope["persona"] in {"developer", "agent-codex-developer"}:
             child_item["dispatch_personas"] = {"SS": ["agent-codex-reviewer" if envelope["persona"] == "agent-codex-developer" else "reviewer"]}
         if command.get("wave_coordinator") == {"BOOL": True}:
             ceiling = min(16, int(raw_grant.get("max_child_dispatches", raw_grant["max_total_dispatches"])["N"]))
@@ -450,6 +491,7 @@ class DispatchService:
             "actor_kind": {"S": "service"},
             "actor_user_id": {"S": f"agent:{caller.principal}"},
             "root_human_id": {"S": grant.authority.human_id},
+            "is_human_rooted": {"BOOL": True},
             "parent_invocation_id": {"S": caller.invocation_id},
             "correlation_id": {"S": grant.flow_id},
             # Issue #5365: Activity and live acceptance must observe the same
@@ -459,6 +501,30 @@ class DispatchService:
             "credential_chain_depth": {"N": str(depth)},
         }
         transaction = [self.store._put(item) for item in (command, execution, child_item, lookup, reservation)]
+        if "gitlab_binding" in command:
+            gitlab = json.loads(command["gitlab_binding"]["S"])
+            event.update(
+                {
+                    key: {"S": value}
+                    for key, value in {
+                        "channel": "gitlab",
+                        "product_id": gitlab["product_id"],
+                        "project_id": gitlab["adp_project_id"],
+                        "user_id": grant.authority.human_id,
+                        "topic": f"{gitlab['repo']}#{gitlab['issue']}",
+                        "source_url": f"{gitlab['instance']}/{gitlab['repo']}/-/issues/{gitlab['issue']}",
+                    }.items()
+                }
+            )
+            claim = envelope_digest(
+                {
+                    "instance": gitlab["instance"],
+                    "project": gitlab["project_id"],
+                    "parent": gitlab["delegated_parent_issue"],
+                    "issue": gitlab["issue"],
+                }
+            )
+            transaction.append(self.store._put({**_key(pk, f"GITLAB_ASSIGNMENT#{claim}"), "invocation_id": {"S": invocation}}))
         transaction.extend(
             [
                 {"Put": {"TableName": self.events_table, "Item": event, "ConditionExpression": "attribute_not_exists(event_id)"}},
@@ -527,7 +593,8 @@ class DispatchService:
         from src.orchestration.work_admission import enabled as work_claims_enabled
         from src.orchestration.work_claims import WorkClaimError
 
-        if work_claims_enabled():
+        github_claims = work_claims_enabled()
+        if github_claims:
             from functools import partial
 
             from anyio import from_thread
@@ -540,7 +607,7 @@ class DispatchService:
                 self._refuse_unpublished(command, caller)
                 raise PolicyError(409, f"work ownership refused: {exc.code}") from None
         try:
-            if work_claims_enabled():
+            if github_claims:
                 # Fence a concurrent definitive refusal before contacting SQS.
                 # 'publishing' means the outcome may be unknown: it must never
                 # be compensated as if nothing could have reached the queue.

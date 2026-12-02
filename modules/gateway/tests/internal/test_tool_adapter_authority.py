@@ -985,9 +985,12 @@ async def test_gateway_lists_and_calls_all_pinned_multi_page_reads(authority, re
                 "provider_unavailable": (503, "provider_unavailable"),
                 "timeout": (503, "provider_unavailable"),
             }[fault]
+            # Calls require the selected tool's schema. Confluence is on the
+            # missing final page; Jira remains available on the first page.
+            selected_tool = "get_confluence_page" if fault == "catalogue_missing_final" else "get_jira_issue"
             with pytest.raises(httpx.HTTPStatusError) as error:
                 await facade.AgentCoreClient().invoke(
-                    "atlassian___get_jira_issue",
+                    "atlassian___" + selected_tool,
                     {"cloudId": "site-2", "id": "fixture-id"},
                     attempted,
                 )
@@ -1491,8 +1494,11 @@ async def test_cached_or_forged_atlassian_read_is_denied_before_provider(authori
         ),
     )
     for denied_index, denied in enumerate(denied_decisions, start=1):
+        # Keep input consistent with the forged decision so the request reaches
+        # current core authority instead of the facade's local site-ID check.
+        denied_arguments = {**arguments, "cloudId": denied.atlassian_connection["site_id"]}
         with pytest.raises(httpx.HTTPStatusError) as error:
-            await facade.AgentCoreClient().invoke("atlassian___get_jira_issue", arguments, denied)
+            await facade.AgentCoreClient().invoke("atlassian___get_jira_issue", denied_arguments, denied)
         assert error.value.response.status_code in {403, 503}
         assert core_denials == [403] * denied_index
         assert len(admissions) == 1

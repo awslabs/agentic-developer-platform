@@ -11,10 +11,48 @@ from urllib.parse import quote
 import httpx
 import yaml
 from harness_jobs.identity import OperationRefused
+from superplane_contracts.registered_request import is_registered_aws_request
+
+
+class MemberProjectionPending(OperationRefused):
+    """A different revision of the same member is still mounted locally."""
+
+
+def member_revision_pending(expected, projected):
+    if not isinstance(expected, dict) or not isinstance(projected, dict):
+        return False
+    stable = {
+        "org_id",
+        "workspace_id",
+        "cluster_id",
+        "cluster_arn",
+        "namespace",
+        "namespace_uid",
+        "generation",
+        "scope",
+    }
+    changing = {"revision", "service_account_uid", "expires_at"}
+    if set(expected) != stable | changing or set(projected) != set(expected):
+        return False
+    try:
+        return (
+            all(expected[k] == projected[k] for k in stable)
+            and all(
+                type(v["revision"]) is int and v["revision"] > 0
+                for v in (expected, projected)
+            )
+            and expected["revision"] != projected["revision"]
+            and isinstance(projected["service_account_uid"], str)
+            and bool(projected["service_account_uid"])
+            and datetime.fromisoformat(projected["expires_at"]).tzinfo is not None
+        )
+    except (TypeError, ValueError):
+        return False
 
 
 class Workspace:
-    def __init__(self, directory, management_endpoint):
+    def __init__(self, directory, management_endpoint, *, authority=None):
+        self.authority = authority
         self.directory = Path(directory)
         self.management_endpoint = management_endpoint.rstrip("/")
         if not self.directory.is_absolute() or not self.management_endpoint.startswith(
@@ -41,6 +79,7 @@ class Workspace:
                 data[name][0] for name in ("clusters", "contexts", "users")
             )
             membership = target.get("membership_credential")
+            pending = False
             if membership is not None:
                 if (
                     membership["workspace_id"] != operation.grant.lease.workspace_id
@@ -51,12 +90,27 @@ class Workspace:
                     or membership["scope"] != "mutator"
                     or datetime.fromisoformat(membership["expires_at"])
                     <= datetime.now(UTC)
-                    or data.get("extensions")
-                    != [
-                        {"name": "superplane.aws-e/membership", "extension": membership}
-                    ]
                 ):
                     raise ValueError("shared workspace credential identity mismatch")
+                expected = [
+                    {"name": "superplane.aws-e/membership", "extension": membership}
+                ]
+                if data.get("extensions") != expected:
+                    extensions = data.get("extensions")
+                    pending = (
+                        isinstance(extensions, list)
+                        and len(extensions) == 1
+                        and isinstance(extensions[0], dict)
+                        and set(extensions[0]) == {"name", "extension"}
+                        and extensions[0]["name"] == "superplane.aws-e/membership"
+                        and member_revision_pending(
+                            membership, extensions[0]["extension"]
+                        )
+                    )
+                    if not pending:
+                        raise ValueError(
+                            "shared workspace credential identity mismatch"
+                        )
             elif data.get("extensions"):
                 raise ValueError("shared credential lacks current membership authority")
             if (
@@ -85,7 +139,13 @@ class Workspace:
                 cluster["cluster"]["certificate-authority-data"], validate=True
             ).decode()
             tls = ssl.create_default_context(cadata=ca)
+            if pending:
+                raise MemberProjectionPending(
+                    "namespace credential projection is rotating"
+                )
             return user["user"]["token"], tls
+        except MemberProjectionPending:
+            raise
         except (KeyError, TypeError, ValueError, OSError, yaml.YAMLError):
             raise OperationRefused(
                 "workspace credential unavailable or refused"
@@ -94,7 +154,17 @@ class Workspace:
     async def request(
         self, operation, target, method, path, *, body=None, headers=None
     ):
-        token, tls = self.credentials(operation, target)
+        if (
+            is_registered_aws_request(operation.request.parameters)
+            and target.get("membership_credential") is None
+        ):
+            from .registered_credentials import credentials
+
+            token, tls = await credentials(
+                self.authority, operation, target, self.management_endpoint
+            )
+        else:
+            token, tls = self.credentials(operation, target)
         # Call sites construct paths from the verified namespace and fixed API resources.
         async with httpx.AsyncClient(
             verify=tls, trust_env=False, follow_redirects=False, timeout=15
@@ -110,6 +180,8 @@ class Workspace:
             return response
 
     async def verify(self, operation, target):
+        from .registered_target import is_registered_request
+
         ns = quote(target["namespace"], safe="")
         membership = target.get("membership_credential")
         if membership is not None:
@@ -148,8 +220,23 @@ class Workspace:
             if (
                 response.status_code != 200
                 or response.json().get("status", {}).get("phase") != "Active"
+                or (
+                    is_registered_request(operation.request)
+                    and (
+                        not target.get("namespace_uid")
+                        or response.json().get("metadata", {}).get("uid")
+                        != target["namespace_uid"]
+                        or response.json().get("metadata", {}).get("name")
+                        != target["namespace"]
+                    )
+                )
             ):
                 raise OperationRefused("workspace namespace unavailable")
+        if is_registered_request(operation.request):
+            # Registered execution uses the scoped RPC controller and native
+            # Kubernetes objects. Its target has no resident Superplane manager
+            # and does not need that manager's legacy inventory CRDs.
+            return
         for resource, root in (
             ("nodepools", "/apis/superplane.ai/v1"),
             ("superplanenodes", f"/apis/superplane.ai/v1/namespaces/{ns}"),
@@ -175,6 +262,7 @@ class Workspace:
             "Job": ("/apis/batch/v1", "jobs"),
             "Deployment": ("/apis/apps/v1", "deployments"),
             "Service": ("/api/v1", "services"),
+            "ReplicaSet": ("/apis/apps/v1", "replicasets"),
             "Pod": ("/api/v1", "pods"),
             "Secret": ("/api/v1", "secrets"),
         }
@@ -201,6 +289,16 @@ class Workspace:
                 "seccompProfile": {"type": "RuntimeDefault"},
             },
         }
+        if spec["kind"] == "batch":
+            # CUDA batch images can default to root. Supply a numeric identity so
+            # kubelet can enforce runAsNonRoot without relying on image metadata.
+            container["securityContext"].update(runAsUser=65532, runAsGroup=65532)
+            # Numeric UID 65532 need not have a passwd entry in workload images.
+            # PyTorch cache initialization resolves getpass.getuser() at import.
+            container["env"] = [
+                {"name": "USER", "value": "superplane"},
+                {"name": "LOGNAME", "value": "superplane"},
+            ]
         pod = {
             "automountServiceAccountToken": False,
             "securityContext": {"fsGroup": 65532},
@@ -239,30 +337,73 @@ class Workspace:
                 ],
                 "superplane.io/approved-request": operation.plan_digest,
             }
-        if spec["kind"] == "batch":
-            return [
+        if plan.data.get("version") == 5 or getattr(plan, "hybrid", None) is not None:
+            pod["tolerations"].append(
                 {
-                    "apiVersion": "batch/v1",
-                    "kind": "Job",
-                    "metadata": metadata,
-                    "spec": {
-                        "backoffLimit": 0,
-                        "activeDeadlineSeconds": max(
-                            1,
-                            min(
-                                operation.max_runtime_seconds,
-                                int(
-                                    (
-                                        operation.grant.lease.runtime_deadline
-                                        - datetime.now(UTC)
-                                    ).total_seconds()
-                                ),
+                    "key": "eks.amazonaws.com/compute-type",
+                    "operator": "Equal",
+                    "value": "hybrid",
+                    "effect": "NoSchedule",
+                }
+            )
+        if spec["kind"] == "batch":
+            if (
+                plan.data.get("version") == 5
+                or getattr(plan, "hybrid", None) is not None
+            ) and spec["gpu_count"]:
+                # vLLM and distributed CUDA use shared memory. This is charged
+                # to the Pod's existing memory limit and allocated on demand.
+                pod["volumes"] = [
+                    {
+                        "name": "gpu-shm",
+                        "emptyDir": {"medium": "Memory", "sizeLimit": "16Gi"},
+                    }
+                ]
+                container["volumeMounts"] = [
+                    {"name": "gpu-shm", "mountPath": "/dev/shm"}
+                ]
+            job = {
+                "apiVersion": "batch/v1",
+                "kind": "Job",
+                "metadata": metadata,
+                "spec": {
+                    "backoffLimit": 0,
+                    "activeDeadlineSeconds": max(
+                        1,
+                        min(
+                            operation.max_runtime_seconds,
+                            int(
+                                (
+                                    operation.grant.lease.runtime_deadline
+                                    - datetime.now(UTC)
+                                ).total_seconds()
                             ),
                         ),
-                        "template": template,
-                    },
+                    ),
+                    "template": template,
+                },
+            }
+            if (
+                plan.data.get("version") == 5
+                or getattr(plan, "hybrid", None) is not None
+            ) and plan.data.get("batch_parallelism", 1) > 1:
+                parallelism = plan.data["batch_parallelism"]
+                job["spec"].update(
+                    completionMode="Indexed",
+                    completions=parallelism,
+                    parallelism=parallelism,
+                )
+                pod["affinity"] = {
+                    "podAntiAffinity": {
+                        "requiredDuringSchedulingIgnoredDuringExecution": [
+                            {
+                                "labelSelector": {"matchLabels": labels},
+                                "topologyKey": "kubernetes.io/hostname",
+                            }
+                        ]
+                    }
                 }
-            ]
+            return [job]
         pod["volumes"] = [
             {
                 "name": "auth",
@@ -279,13 +420,44 @@ class Workspace:
             }
         ]
         container["ports"] = [{"containerPort": spec["port"], "name": "http"}]
+        if spec["command"] in (
+            ["python3", "/opt/adp-serving/serve.py"],
+            ["python3", "/opt/adp-serving/strands.py"],
+        ):
+            container["readinessProbe"] = {
+                "exec": {
+                    "command": [
+                        "python3",
+                        "/opt/adp-serving/probe.py",
+                        str(spec["port"]),
+                    ]
+                },
+                "periodSeconds": 10,
+                "timeoutSeconds": 10,
+                "failureThreshold": 3,
+            }
+        if plan.data.get("version") == 5 or "serving_replicas" in plan.data:
+            pod["volumes"].append(
+                {
+                    "name": "gpu-shm",
+                    "emptyDir": {"medium": "Memory", "sizeLimit": "16Gi"},
+                }
+            )
+            container["volumeMounts"].append(
+                {"name": "gpu-shm", "mountPath": "/dev/shm"}
+            )
         return [
             {
                 "apiVersion": "apps/v1",
                 "kind": "Deployment",
                 "metadata": metadata,
                 "spec": {
-                    "replicas": 1,
+                    "replicas": plan.data.get("serving_replicas", 1),
+                    **(
+                        {"strategy": {"type": "Recreate"}}
+                        if "serving_replicas" in plan.data
+                        else {}
+                    ),
                     "selector": {"matchLabels": labels},
                     "template": template,
                 },
@@ -388,6 +560,8 @@ class Workspace:
             workspace_id = operation.grant.lease.workspace_id
             approved_regions = {binding["region"] for binding in plan.region_bindings}
             expected = {}
+            instance_ids = {}
+            hybrid_uids = {}
             for instance in instances:
                 instance_id = instance["InstanceId"]
                 region = instance["SuperplaneRegion"]
@@ -401,9 +575,20 @@ class Workspace:
                 ):
                     return None
                 provider_id = f"aws:///{zone}/{instance_id}"
+                if "SuperplaneHybridNode" in instance:
+                    hybrid = instance["SuperplaneHybridNode"]
+                    if not isinstance(hybrid, dict):
+                        return None
+                    from .node_inventory import hybrid_provider_id
+
+                    provider_id = hybrid_provider_id(
+                        plan.data["cluster_arn"], hybrid["managed_instance_id"]
+                    )
+                    hybrid_uids[provider_id] = hybrid["node_uid"]
                 if provider_id in expected:
                     return None
                 expected[provider_id] = (region, zone)
+                instance_ids[provider_id] = instance_id
             if (
                 len(expected) != plan.data["node_count"]
                 or len({region for region, _ in expected.values()}) != 1
@@ -457,6 +642,7 @@ class Workspace:
                     or name in names
                     or uid in uids
                     or metadata.get("deletionTimestamp") is not None
+                    or (provider_id in hybrid_uids and uid != hybrid_uids[provider_id])
                 ):
                     return None
                 labels = metadata["labels"]
@@ -484,7 +670,7 @@ class Workspace:
                     provider_id,
                     region,
                     zone,
-                    provider_id.rsplit("/", 1)[1],
+                    instance_ids[provider_id],
                 )
             return names if observed == set(expected) else None
         except (KeyError, TypeError, AttributeError, OperationRefused):
@@ -630,11 +816,13 @@ class Workspace:
                 )
             return True
         status = obj.get("status", {})
-        if (
-            status.get("observedGeneration", 0)
-            < obj.get("metadata", {}).get("generation", 1)
-            or status.get("availableReplicas", 0) < 1
+        if governed and obj.get("spec", {}).get("replicas") != plan.data.get(
+            "serving_replicas", 1
         ):
+            raise OperationRefused("approved serving replica count changed")
+        if status.get("observedGeneration", 0) < obj.get("metadata", {}).get(
+            "generation", 1
+        ) or status.get("availableReplicas", 0) < plan.data.get("serving_replicas", 1):
             return False
 
         async def service_identity():
@@ -711,7 +899,15 @@ class Workspace:
         )
         if governed:
             await unchanged()
-        return admitted.status_code == 200
+        if admitted.status_code != 200:
+            return False
+        if governed and is_registered_aws_request(operation.request.parameters):
+            from .workload_observation import serving_pod
+
+            return await serving_pod(
+                self, operation, target, plan, obj, authorize, verify_placement
+            )
+        return True
 
     async def delete(
         self, operation, target, plan, authorize, *, known_references=None

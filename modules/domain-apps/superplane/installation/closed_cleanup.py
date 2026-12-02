@@ -6,6 +6,7 @@ are reconciled by consistent read, never by regenerating a timestamp/permit.
 """
 
 import copy
+import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -43,6 +44,7 @@ def prepare(
     service_source_sha256,
     read_snapshot,
     read_expiry,
+    acquisition=False,
     **source_options,
 ):
     from superplane_bootstrap.closed_cleanup_permit import (
@@ -54,7 +56,27 @@ def prepare(
     )
 
     authority = owner(enrollment, session)
-    qualified = qualify_cleanup(
+    qualifier = qualify_cleanup
+    if acquisition:
+        from .bootstrap_revoked import qualify_cleanup as qualify_acquisition
+
+        def qualifier(*args, **kwargs):
+            before = read_snapshot()
+            value = qualify_acquisition(*args, acquisition=True, **kwargs)
+            require(before == read_snapshot())
+            from superplane_bootstrap.closed_cleanup_acquisition import (
+                validate_qualification,
+            )
+
+            value.update(
+                retained_plan=json.loads(before["journal"]["plan_json"]),
+                retained_progress=json.loads(before["journal"]["progress_json"]),
+                settled_bootstrap=copy.deepcopy(descriptor["settled_bootstrap"]),
+            )
+            validate_qualification(value)
+            return value
+
+    qualified = qualifier(
         enrollment,
         original,
         descriptor,

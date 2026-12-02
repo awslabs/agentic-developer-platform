@@ -10,6 +10,8 @@ the poll progression (pending → approved), with a sandboxed HOME.
 """
 
 import json
+import os
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -95,6 +97,15 @@ class CliLoginHandler(BaseHTTPRequestHandler):
                 self._send(401, {"detail": {"error": "refresh_expired"}})
             else:
                 self._send(self.refresh_status, {"detail": {"error": "refresh_failed"}})
+        elif self.path == "/api/auth/cli/password":
+            self._send(200, TOKENS)
+        else:
+            self._send(404, {"detail": "not_found"})
+
+    def do_GET(self) -> None:
+        self.__class__.requests.append({"path": self.path, "authorization": self.headers.get("Authorization")})
+        if self.path == "/api/auth/cli/admin-session":
+            self._send(200, {"verified": True, "user_id": "fixture-admin", "role": "platform_admin"})
         else:
             self._send(404, {"detail": "not_found"})
 
@@ -302,7 +313,7 @@ class TestRefreshViaGateway:
         assert result.returncode != 0
         assert "login --web" in (result.stderr + result.stdout)
 
-    def test_no_aws_cli_needed_for_gateway_refresh(self, run_web, run_bg_cognito_auth, cognito_home: Path) -> None:
+    def test_no_aws_calls_for_gateway_refresh(self, run_web, run_bg_cognito_auth, cognito_home: Path) -> None:
         """The whole point: refresh must not shell out to `aws` (the user has no
         platform creds). Prove it by making `aws` on PATH fail hard and still
         getting a rotated token out of `token`."""
@@ -325,3 +336,102 @@ class TestRefreshViaGateway:
         )
         assert result.returncode == 0, result.stderr + result.stdout
         assert result.stdout == REFRESH_TOKENS["access_token"]
+
+
+def test_browser_login_cached_token_and_gateway_refresh_without_aws(
+    run_adp,
+    adp_home,
+    mock_cli_gateway,
+    path_without_aws,
+):
+    """The public CLI must work on a fresh host with AWS CLI genuinely absent."""
+    CliLoginHandler.poll_statuses = [200]
+    env = {"PATH": path_without_aws}
+    login = run_adp(["login", "--no-browser", "--gateway-url", mock_cli_gateway], extra_env=env)
+    assert login.returncode == 0, login.stderr + login.stdout
+    assert USER_CODE in login.stdout
+    assert f"{mock_cli_gateway.removesuffix('/api')}/cli-auth?code={USER_CODE}" in login.stdout
+    assert DEVICE_CODE not in login.stdout
+    cached = run_adp(["token"], extra_env=env)
+    assert cached.returncode == 0, cached.stderr
+    assert cached.stdout == TOKENS["access_token"]
+    assert not any(request["path"].endswith("/refresh") for request in CliLoginHandler.requests)
+
+    TestRefreshViaGateway._expire_token_on_disk(adp_home)
+    rotated = run_adp(["token"], extra_env=env)
+    assert rotated.returncode == 0, rotated.stderr
+    assert rotated.stdout == REFRESH_TOKENS["access_token"]
+    assert json.loads((adp_home / ".bedrock-gateway/tokens.json").read_text())["refresh_token"] == REFRESH_TOKENS["refresh_token"]
+    refreshed = run_adp(["refresh"], extra_env=env)
+    assert refreshed.returncode == 0, refreshed.stderr + refreshed.stdout
+
+
+def test_native_administrator_login_without_aws(adp_script, adp_home, mock_cli_gateway, path_without_aws):
+    config = adp_home / ".bedrock-gateway"
+    config.mkdir(mode=0o700)
+    (config / "config.json").write_text(json.dumps({"gateway_url": mock_cli_gateway}))
+    (config / "config.json").chmod(0o600)
+    result = subprocess.run(
+        ["bash", str(adp_script), "admin", "login", "--credentials-stdin", "--json"],
+        input=json.dumps({"username": "fixture-admin", "password": "fixture-password"}),
+        env={**os.environ, "HOME": str(adp_home), "PATH": path_without_aws},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert json.loads(result.stdout)["status"] == "verified"
+    assert json.loads((config / "config.json").read_text())["refresh_via"] == "gateway"
+    assert json.loads((config / "tokens.json").read_text())["access_token"] == TOKENS["access_token"]
+    assert [request["path"] for request in CliLoginHandler.requests] == [
+        "/api/auth/cli/password",
+        "/api/auth/cli/admin-session",
+    ]
+    assert CliLoginHandler.requests[-1]["authorization"] == f"Bearer {TOKENS['access_token']}"
+    assert "fixture-password" not in result.stdout + result.stderr
+    assert TOKENS["refresh_token"] not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("command", ["login", "import", "refresh", "token"])
+def test_direct_cognito_requires_aws_with_actionable_error(
+    command,
+    run_bg_cognito_auth,
+    cognito_home,
+    path_without_aws,
+):
+    config_dir = cognito_home / ".bedrock-gateway"
+    config_dir.mkdir()
+    (config_dir / "config.json").write_text(
+        json.dumps(
+            {
+                "gateway_url": "https://gw.example.com/api",
+                "client_id": "fixture-client",
+                "user_pool_id": "fixture-pool",
+                "region": "us-east-1",
+            }
+        )
+    )
+    token_data = json.dumps({"access_token": "expired", "refresh_token": "fixture-refresh", "expires_at": 0})
+    (config_dir / "tokens.json").write_text(token_data)
+    result = run_bg_cognito_auth([command], extra_env={"PATH": path_without_aws})
+    assert result.returncode != 0
+    assert "AWS CLI is required" in result.stderr
+    assert "adp login --no-browser" in result.stderr
+    assert "Username" not in result.stdout
+    assert (config_dir / "tokens.json").read_text() == token_data
+    assert not (config_dir / "refresh.lock").exists()
+
+
+def test_gateway_status_does_not_probe_aws(run_web, run_bg_cognito_auth, cognito_home):
+    CliLoginHandler.poll_statuses = [200]
+    assert run_web().returncode == 0
+    marker = cognito_home / "aws-invoked"
+    binary_dir = cognito_home / "probe-bin"
+    binary_dir.mkdir()
+    aws = binary_dir / "aws"
+    aws.write_text(f'#!/bin/sh\ntouch "{marker}"\nexit 99\n')
+    aws.chmod(0o755)
+    result = run_bg_cognito_auth(["status"], extra_env={"PATH": f"{binary_dir}:{os.environ['PATH']}"})
+    assert result.returncode == 0
+    assert "Not needed for this gateway session" in result.stdout
+    assert not marker.exists()

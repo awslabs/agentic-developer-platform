@@ -22,7 +22,7 @@ from src.shared.models.oauth_setup import OAuthGrantRevocation
 from src.shared.models.organization import Department, Organization, Team, User
 from src.shared.models.vault import OAuthConnectionAttempt, OAuthConnectionBinding, UserCredential
 from tests.auth.test_connections_routes import caller
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 
 GATEWAY_ROOT = Path(__file__).resolve().parents[2]
 RUN_REVOCATION_WORKER = """
@@ -92,9 +92,8 @@ def run_revocation_worker(*, postgres_url, now, ledger_path, repair=False, fail_
 
 
 @pytest.mark.asyncio
-async def test_revocation_worker_retries_outage_and_unsupported_api_after_restart(pg_url):
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_revocation_worker_retries_outage_and_unsupported_api_after_restart(pg_head_url):
+    engine = create_async_engine(to_async_url(pg_head_url))
     now = datetime(2026, 10, 24, tzinfo=UTC)
     grant = OAuthGrantRevocation(
         id="job-1",
@@ -139,7 +138,7 @@ async def test_revocation_worker_retries_outage_and_unsupported_api_after_restar
     finally:
         await engine.dispose()
 
-    engine = create_async_engine(to_async_url(pg_url))
+    engine = create_async_engine(to_async_url(pg_head_url))
     try:
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         unavailable = await process_revocation_once(sessions, owner="worker-2", now=next_due, clock=lambda: next_due)
@@ -183,9 +182,8 @@ async def test_revocation_worker_retries_outage_and_unsupported_api_after_restar
 
 
 @pytest.mark.asyncio
-async def test_packaged_restart_retries_cancelled_migration_after_failed_retirement(pg_url, tmp_path, record_property):
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_packaged_restart_retries_cancelled_migration_after_failed_retirement(pg_head_url, tmp_path, record_property):
+    engine = create_async_engine(to_async_url(pg_head_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     ledger_path = tmp_path / "exact-grant-ledger.json"
     ledger_path.write_text(json.dumps({"calls": [], "effects": []}))
@@ -262,7 +260,7 @@ async def test_packaged_restart_retries_cancelled_migration_after_failed_retirem
             assert (await db.get(OAuthConnectionBinding, "legacy-jira")).revision == "legacy-revision"
             assert (await db.scalars(select(UserCredential).where(UserCredential.service == "atlassian-mcp"))).all() == []
 
-        unsupported = run_revocation_worker(postgres_url=to_async_url(pg_url), now=first_at, ledger_path=ledger_path)
+        unsupported = run_revocation_worker(postgres_url=to_async_url(pg_head_url), now=first_at, ledger_path=ledger_path)
         assert unsupported.returncode == 0, unsupported.stderr
         assert json.loads(unsupported.stdout) == {"status": "blocked"}
         assert json.loads(ledger_path.read_text()) == {"calls": [], "effects": []}
@@ -272,7 +270,7 @@ async def test_packaged_restart_retries_cancelled_migration_after_failed_retirem
             assert pending.terminal_at is None and pending.attempts == 1
             next_at = pending.due_at + timedelta(seconds=1)
 
-        failed = run_revocation_worker(postgres_url=to_async_url(pg_url), now=next_at, ledger_path=ledger_path, repair=True, fail_retire=True)
+        failed = run_revocation_worker(postgres_url=to_async_url(pg_head_url), now=next_at, ledger_path=ledger_path, repair=True, fail_retire=True)
         assert failed.returncode != 0 and "controlled failed grant retirement" in failed.stderr
         assert "opaque-v2-session" not in failed.stdout + failed.stderr
         async with sessions() as db:
@@ -281,7 +279,7 @@ async def test_packaged_restart_retries_cancelled_migration_after_failed_retirem
             assert pending.lease_expires_at is not None
             retry_at = pending.lease_expires_at + timedelta(seconds=1)
 
-        repaired = run_revocation_worker(postgres_url=to_async_url(pg_url), now=retry_at, ledger_path=ledger_path, repair=True)
+        repaired = run_revocation_worker(postgres_url=to_async_url(pg_head_url), now=retry_at, ledger_path=ledger_path, repair=True)
         assert repaired.returncode == 0, repaired.stderr
         assert json.loads(repaired.stdout) == {"status": "resolved"}
         assert json.loads(ledger_path.read_text()) == {"calls": ["b" * 64, "b" * 64], "effects": ["b" * 64]}
@@ -291,7 +289,9 @@ async def test_packaged_restart_retries_cancelled_migration_after_failed_retirem
             assert (await db.get(UserCredential, "legacy-jira")).agent_consent is True
             assert (await db.get(OAuthConnectionBinding, "legacy-jira")).revision == "legacy-revision"
             assert (await db.scalars(select(UserCredential).where(UserCredential.service == "atlassian-mcp"))).all() == []
-        idle = run_revocation_worker(postgres_url=to_async_url(pg_url), now=retry_at + timedelta(minutes=5), ledger_path=ledger_path, repair=True)
+        idle = run_revocation_worker(
+            postgres_url=to_async_url(pg_head_url), now=retry_at + timedelta(minutes=5), ledger_path=ledger_path, repair=True
+        )
         assert idle.returncode == 0, idle.stderr
         assert json.loads(idle.stdout) == {"status": "idle"}
         assert len(json.loads(ledger_path.read_text())["calls"]) == 2

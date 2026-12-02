@@ -35,7 +35,7 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -45,6 +45,7 @@ from src.agentauth.github_operations import (
     OperationAssignment,
     OperationRefusedError,
 )
+from src.agentauth.github_response_diagnostics import GitHubResponseDiagnostic, response_diagnostic
 
 logger = logging.getLogger("bedrockgateway.agentauth.github_provider")
 
@@ -53,8 +54,37 @@ _API_VERSION = "2022-11-28"
 _TIMEOUT = 30.0
 
 
-class WorkflowPermissionRequiredError(OperationRefusedError):
-    """GitHub refused a merge because its token cannot update workflow files."""
+@dataclass(frozen=True)
+class ProviderFailure:
+    """Fixed classifications and allowlisted hints, never raw responses or proof of no effect."""
+
+    category: Literal[
+        "timeout",
+        "transport_unavailable",
+        "not_found",
+        "conflict",
+        "rate_limited",
+        "provider_unavailable",
+        "branch_rules_unavailable",
+        "workflows_permission_required",
+        "authentication_required",
+        "refused",
+        "unexpected_response",
+    ]
+    http_status: int | None = None
+    response: GitHubResponseDiagnostic | None = None
+
+
+class ProviderRequestError(OperationRefusedError):
+    def __init__(self, *args: object, failure: ProviderFailure | None = None) -> None:
+        super().__init__(*args)
+        self.failure = failure
+        # A Task adapter may label the fixed operation, without copying its URL.
+        self.publication_stage: str | None = None
+
+
+class WorkflowPermissionRequiredError(ProviderRequestError):
+    """GitHub refused an operation because its token cannot update workflow files."""
 
 
 # GitHub's own cap on a blob posted as base64 JSON is well above this; the limit
@@ -132,15 +162,15 @@ def _rate_limited(response: httpx.Response) -> bool:
     return response.headers.get("x-ratelimit-remaining", "").strip() == "0" or (retry_after.isascii() and retry_after.isdecimal())
 
 
-class ProviderBranchRulesUnavailableError(OperationRefusedError):
+class ProviderBranchRulesUnavailableError(ProviderRequestError):
     """GitHub explicitly says branch rules are unavailable on this repository plan."""
 
 
-class ProviderNotFoundError(OperationRefusedError):
+class ProviderNotFoundError(ProviderRequestError):
     """GitHub returned an explicit 404; other failures do not prove absence."""
 
 
-class ProviderConflictError(OperationRefusedError):
+class ProviderConflictError(ProviderRequestError):
     """The branch moved under us, or the PR is not in the state we observed.
 
     Distinct from a refusal so the worker can see a conflict as a conflict and
@@ -149,7 +179,7 @@ class ProviderConflictError(OperationRefusedError):
     """
 
 
-class ProviderUnavailableError(OperationRefusedError):
+class ProviderUnavailableError(ProviderRequestError):
     """The provider did not give us a usable answer. Safe to reconcile and retry.
 
     Raised for timeouts, rate limits and 5xx. A timeout specifically does NOT mean the effect
@@ -164,8 +194,10 @@ class ProviderUnavailableError(OperationRefusedError):
     would be wrong). Both None means the outcome is genuinely unknown.
     """
 
-    def __init__(self, *args: object, prepared_parent: str | None = None, prepared_tree: str | None = None) -> None:
-        super().__init__(*args)
+    def __init__(
+        self, *args: object, prepared_parent: str | None = None, prepared_tree: str | None = None, failure: ProviderFailure | None = None
+    ) -> None:
+        super().__init__(*args, failure=failure)
         self.prepared_parent = prepared_parent
         self.prepared_tree = prepared_tree
 
@@ -310,16 +342,23 @@ class GitHubProvider:
         try:
             response = await self._client.request(method, path, json=json)
         except (httpx.TimeoutException, httpx.TransportError) as exc:
-            raise ProviderUnavailableError(f"provider did not respond to {method} {path}") from exc
+            category = "timeout" if isinstance(exc, httpx.TimeoutException) else "transport_unavailable"
+            raise ProviderUnavailableError(f"provider did not respond to {method} {path}", failure=ProviderFailure(category)) from exc
         if response.status_code in expect:
             return response.json() if response.content else None
+        diagnostic = response_diagnostic(response)
         if response.status_code == 404:
-            raise ProviderNotFoundError("provider resource was not found")
+            raise ProviderNotFoundError("provider resource was not found", failure=ProviderFailure("not_found", 404, diagnostic))
         if response.status_code in (409, 422):
             # 422 on a ref update is how GitHub reports "not a fast-forward".
-            raise ProviderConflictError(f"provider reports a conflict for {method} {path}")
+            raise ProviderConflictError(
+                f"provider reports a conflict for {method} {path}", failure=ProviderFailure("conflict", response.status_code, diagnostic)
+            )
         if response.status_code >= 500 or _rate_limited(response):
-            raise ProviderUnavailableError(f"provider is unavailable for {method} {path}")
+            category = "rate_limited" if _rate_limited(response) else "provider_unavailable"
+            raise ProviderUnavailableError(
+                f"provider is unavailable for {method} {path}", failure=ProviderFailure(category, response.status_code, diagnostic)
+            )
         if response.status_code in (401, 403):
             rules_path = f"/repos/{self.repo}/rules/branches/{quote(self.assignment.default_branch, safe='')}?per_page=100"
             if response.status_code == 403 and method == "GET" and path == rules_path:
@@ -330,8 +369,18 @@ class GitHubProvider:
                 if isinstance(payload, dict) and payload.get("message") == (
                     "Upgrade to GitHub Pro or make this repository public to enable this feature."
                 ):
-                    raise ProviderBranchRulesUnavailableError("branch rules unavailable on repository plan")
-            if response.status_code == 403 and method == "PUT" and path.endswith("/merge"):
+                    raise ProviderBranchRulesUnavailableError(
+                        "branch rules unavailable on repository plan", failure=ProviderFailure("branch_rules_unavailable", 403, diagnostic)
+                    )
+            workflow_operation = (
+                method == "PUT"
+                and re.fullmatch(rf"/repos/{re.escape(self.repo)}/pulls/[1-9][0-9]*/merge", path)
+                or method == "POST"
+                and path == f"/repos/{self.repo}/git/refs"
+                or method == "PATCH"
+                and path == f"/repos/{self.repo}/git/refs/heads/{self.assignment.branch}"
+            )
+            if response.status_code == 403 and workflow_operation:
                 try:
                     payload = response.json()
                     message = payload.get("message") if isinstance(payload, dict) else None
@@ -341,11 +390,21 @@ class GitHubProvider:
                     r"refusing to allow a GitHub App to create or update workflow `[^`]+` without `workflows` permission",
                     message,
                 ):
-                    raise WorkflowPermissionRequiredError("GitHub requires workflow permission for this merge")
+                    raise WorkflowPermissionRequiredError(
+                        "GitHub requires workflow permission for this operation",
+                        failure=ProviderFailure("workflows_permission_required", 403, diagnostic),
+                    )
             # Do not retry: a mediated call is authorized before it is made, so
             # the provider disagreeing means our authority is genuinely absent.
-            raise OperationRefusedError("provider refused the mediated operation")
-        raise OperationRefusedError(f"provider rejected {method} {path}")
+            category = "authentication_required" if response.status_code == 401 else "refused"
+            raise ProviderRequestError("provider refused the mediated operation", failure=ProviderFailure(category, response.status_code, diagnostic))
+        # An out-of-contract response (including202 Accepted) is not evidence
+        # that a mutation was refused or had no effect. Preserve uncertainty.
+        error = ProviderUnavailableError if method in {"POST", "PATCH", "PUT", "DELETE"} else ProviderRequestError
+        raise error(
+            f"provider returned an unexpected response for {method} {path}",
+            failure=ProviderFailure("unexpected_response", response.status_code, diagnostic),
+        )
 
     # --- Read -------------------------------------------------------------
 
@@ -704,11 +763,14 @@ class GitHubProvider:
             await reauthorize()
             await self._update_ref(commit["sha"], expected_old=base_sha, create=head is None)
         except ProviderUnavailableError as exc:
-            raise ProviderUnavailableError(
+            failure = ProviderUnavailableError(
                 str(exc),
                 prepared_parent=base_sha,
                 prepared_tree=tree["sha"],
-            ) from exc
+                failure=exc.failure,
+            )
+            failure.publication_stage = exc.publication_stage
+            raise failure from exc
         return PublishedCommit(sha=commit["sha"], branch=self.assignment.branch, parent_sha=base_sha)
 
     async def _update_ref(self, sha: str, *, expected_old: str, create: bool) -> None:

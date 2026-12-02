@@ -479,3 +479,47 @@ describe('live implementation explanations', () => {
   });
 
 });
+
+describe('optional status publication recovery', () => {
+  beforeEach(() => { jest.useFakeTimers(); mockFetch.mockReset(); });
+  afterEach(() => { jest.clearAllTimers(); jest.useRealTimers(); });
+
+  it('retains current progress after initial throttling and respects provider backoff', async () => {
+    const log = jest.fn();
+    mockFetch.mockResolvedValueOnce({ ...mockFetchResponse(403), headers: new Headers({ 'retry-after': '120' }) })
+      .mockResolvedValue(mockFetchResponse(201, { id: 900 }));
+    const comment = new LiveStatusComment(makeStages(), makeOptions({ bestEffort: true, log }));
+    await expect(comment.post()).resolves.toBeNull();
+    comment.setExplanation('Still working; original model run retained.');
+    await comment.flush();
+    await jest.advanceTimersByTimeAsync(119_999);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(comment.getCommentId()).toBe(900);
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body).body).toContain('original model run retained');
+    await comment.finalizeSuccess({ details: 'Work complete' });
+    expect(log).toHaveBeenCalledWith('WARN', expect.stringContaining('run outcome is unchanged'));
+  });
+
+  it('preserves success and stops timers when the final optional update fails', async () => {
+    mockFetch.mockResolvedValueOnce(mockFetchResponse(201, { id: 901 }))
+      .mockRejectedValue(new Error('private provider response'));
+    const log = jest.fn();
+    const comment = new LiveStatusComment(makeStages(), makeOptions({ bestEffort: true, log }));
+    await comment.post();
+    await expect(comment.finalizeSuccess({ details: 'Verified work complete' })).resolves.toBeUndefined();
+    await jest.advanceTimersByTimeAsync(600_000);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private provider response');
+  });
+
+  it('does not replace the original failure when the optional transport also fails', async () => {
+    const transport = { post: jest.fn().mockRejectedValue(new Error('offline')), update: jest.fn(), url: () => '' };
+    const comment = new LiveStatusComment(makeStages(), makeOptions({ bestEffort: true, transport }));
+    await expect(comment.post()).resolves.toBeNull();
+    await expect(comment.finalizeFailure({ error: 'Original validation failure', durationMs: 100 })).resolves.toBeUndefined();
+    await jest.advanceTimersByTimeAsync(600_000);
+    expect(transport.post).toHaveBeenCalledTimes(1);
+  });
+});

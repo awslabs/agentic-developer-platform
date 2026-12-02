@@ -94,6 +94,7 @@ from .pr_bindings import (
     evidence_for_binding,
     hold_explanation,
 )
+from .repository_connection import node_provider_scope, provider_options
 from .run_reports import run_result_for_assignment, settle_unstarted_assignment
 from .run_store import EngineRunStore
 from .state import ActorKind, NodeState, transition
@@ -174,7 +175,7 @@ async def _story_evidence(
         binding = await active_binding_for_node(session, org_id=node.org_id, node_id=node.id, attempt=node.attempts)
     except BindingError as exc:
         return None, hold_explanation(exc.code)
-    if binding is None and not binding_required(dispatch):
+    if binding is None and not binding_required(dispatch) and node_provider_scope(node)[0] == "github":
         # Legacy dispatch: unchanged issue-closure evidence.
         url = await asyncio.wait_for(
             source.merged_story(
@@ -214,6 +215,7 @@ async def _story_evidence(
                 installation_id=binding.installation_id or installation_id,
                 repo=binding.repo,
                 pr_number=binding.pr_number,
+                **provider_options(binding),
             ),
             timeout=15,
         )
@@ -605,8 +607,9 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                             "Evaluation run finished. Review its test evidence and deferred criteria before accepting.",
                         )
                     else:
-                        installation_id = await resolve_installation_id(session, org_id=node.org_id)
-                        if installation_id is None:
+                        gitlab = node_provider_scope(node)[0] == "gitlab"
+                        installation_id = None if gitlab else await resolve_installation_id(session, org_id=node.org_id)
+                        if installation_id is None and not gitlab:
                             raise ValueError("GitHub installation is unresolved")
                         source = evidence if evidence is not None else GitHubEvidenceSource()
                         if handoff_required(dispatch):

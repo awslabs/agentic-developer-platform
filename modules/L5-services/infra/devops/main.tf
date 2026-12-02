@@ -37,6 +37,16 @@ module "events" {
   functions = {
     readback = { handler = "l5_services.workers.devops_readback.lambda_handler", schedule = "rate(5 minutes)" }
     native   = { handler = "l5_services.workers.devops_events.lambda_handler", event_pattern = var.native_event_pattern }
+    alarms = {
+      handler           = "l5_services.workers.devops_alarms.lambda_handler"
+      registry_id       = "l5-devops-alarms"
+      credential_scopes = ["l5:incident-admission"]
+      timeout           = 150
+      failure_queue     = true
+      gateway_route     = "/*/POST/internal/v1/l5/devops/alarm-admissions"
+      event_pattern = jsonencode({ source = ["aws.cloudwatch"], "detail-type" = ["CloudWatch Alarm State Change"],
+      detail = { state = { value = ["ALARM"] } } })
+    }
   }
   permissions_boundary_arn = var.permissions_boundary_arn
   private_subnet_ids       = var.private_subnet_ids

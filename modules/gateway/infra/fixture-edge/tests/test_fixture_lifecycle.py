@@ -282,6 +282,33 @@ if args[:2] == ["get", "deployment"]:
         die('Error from server (NotFound): deployments.apps "x" not found')
     print(state.read_text()); sys.exit(0)
 
+if args[:2] == ["rollout", "status"]:
+    if "--timeout=180s" not in args:
+        die("rollout must have a bounded timeout")
+    if os.environ.get("FAKE_ROLLOUT_FAIL") == "1":
+        die("error: timed out waiting for the condition; ReplicaFailure FailedCreate PodSecurity restricted")
+    print("deployment successfully rolled out"); sys.exit(0)
+
+if args[:2] in (["get", "replicasets"], ["get", "pods"]):
+    d = json.loads(state.read_text())
+    template = d["spec"]["template"]
+    rs = {"apiVersion": "apps/v1", "kind": "ReplicaSet", "metadata": {
+        "name": "fixture-rs", "uid": "fixture-rs-uid", "namespace": d["metadata"]["namespace"],
+        "annotations": {"deployment.kubernetes.io/revision": "2"},
+        "ownerReferences": [{"kind": "Deployment", "uid": d["metadata"]["uid"], "controller": True}]},
+        "spec": {"replicas": 1, "template": template}}
+    pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {
+        **template["metadata"], "name": "fixture-pod", "uid": "fixture-pod-uid",
+        "namespace": d["metadata"]["namespace"],
+        "ownerReferences": [{"kind": "ReplicaSet", "uid": "fixture-rs-uid", "controller": True}]},
+        "spec": template["spec"], "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}}
+    if os.environ.get("FAKE_OLD_READY_POD") == "1":
+        pod["metadata"]["ownerReferences"][0]["uid"] = "old-rs-uid"
+        for e in pod["spec"]["containers"][0]["env"]:
+            if e["name"] == "BG_APIGW_PROVENANCE_SECRET":
+                e["valueFrom"]["secretKeyRef"]["name"] = "bedrockgateway-secrets"
+    print(json.dumps({"items": [rs] if args[1] == "replicasets" else [pod]})); sys.exit(0)
+
 if args[:2] == ["get", "secret"]:
     if os.environ.get("FAKE_SECRET_EXISTS") != "1":
         die("NotFound")
@@ -418,8 +445,24 @@ if args[:2] == ["patch", "deployment"]:
     # the post-patch recheck compares uids.
     if os.environ.get("FAKE_DEPLOY_REPLACED_DURING_PATCH") == "1":
         doc["metadata"]["uid"] = "dddd-9999-replaced"
+    if os.environ.get("FAKE_ADMISSION_NORMALIZES_OPT_OUT") == "1":
+        # Actual CloudWatch workload admission consumes workload=false and drops
+        # Pod-template language annotations; the Pod inherits their absence.
+        annotations = doc["spec"]["template"]["metadata"].get("annotations", {})
+        for key in list(annotations):
+            if key.startswith(("cloudwatch.aws.amazon.com/auto-annotate-", "instrumentation.opentelemetry.io/inject-")):
+                if doc["metadata"].get("annotations", {}).get(key) == "false":
+                    annotations.pop(key)
+    doc["metadata"]["generation"] += 1
+    doc["metadata"].setdefault("annotations", {})["deployment.kubernetes.io/revision"] = "2"
+    doc["status"] = {"observedGeneration": doc["metadata"]["generation"],
+                     "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1}
+    if os.environ.get("FAKE_ROLLOUT_FAIL") == "1" or os.environ.get("FAKE_STALE_ROLLOUT") == "1":
+        doc["status"].pop("updatedReplicas")
+        doc["status"]["unavailableReplicas"] = 1
+        doc["status"]["conditions"] = [{"type": "ReplicaFailure", "status": "True", "reason": "FailedCreate"}]
     state.write_text(json.dumps(doc))
-    print("deployment.apps/x patched"); sys.exit(0)
+    print(json.dumps(doc) if "-o" in args else "deployment.apps/x patched"); sys.exit(0)
 
 die("fake kubectl: unhandled %r" % (args,))
 '''
@@ -675,7 +718,8 @@ def _deployment_doc(uid=DEPLOY_UID, labels=None):
     # ordinary gateway by the renderer's deep copy, which is exactly why the run
     # labels (not the shape) have to decide ownership.
     md = {"name": DEPLOY, "namespace": NAMESPACE, "uid": uid,
-          "resourceVersion": "1234",
+          "resourceVersion": "1234", "generation": 1,
+          "annotations": {"kept.example/annotation": "unchanged"},
           "labels": {"app": DEPLOY,
                      "app.kubernetes.io/part-of": "bedrock-gateway",
                      W2_FIXTURE_LABEL: RUN_ID,
@@ -683,8 +727,10 @@ def _deployment_doc(uid=DEPLOY_UID, labels=None):
     if labels is not None:
         md["labels"] = labels
     return {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": md,
-            "spec": {"template": {"spec": {"containers": [
-                {"name": "bedrockgateway", "env": env}]}}}}
+            "spec": {"replicas": 1, "template": {
+                "metadata": {"labels": dict(md["labels"]), "annotations": {"kept.example/pod": "unchanged"}},
+                "spec": {"containers": [
+                    {"name": "bedrockgateway", "image": "registry/gateway@sha256:" + "a" * 64, "env": env}]}}}}
 
 
 def _ledger_doc(rows=None, run_id=RUN_ID, nonce=NONCE, account=ACCOUNT,
@@ -3570,3 +3616,57 @@ def test_verify_refuses_an_open_model_route(harness):
     r = harness.run("verify", dict(VERIFY_OK_ENV, FAKE_MODEL_CODE="200"), args=VERIFY_OK_ARGS)
     assert r.returncode != 0
     assert "model route unsigned -> 200" in r.stdout + r.stderr
+
+
+def test_handoff_rejects_old_availability_when_new_rollout_fails(harness):
+    r = harness.run("handoff", {"FAKE_ROLLOUT_FAIL": "1"}, args=["--fixture-deployment", DEPLOY])
+    assert r.returncode != 0 and "rollout failed" in r.stderr
+    assert "PodSecurity" in (harness.artifacts / "handoff-rollout.log").read_text()
+    assert (harness.artifacts / "handoff-deployment.json").is_file()
+    assert (harness.artifacts / "handoff-pods.json").is_file()
+    assert len(recorded_rows(harness)) == 1
+    assert not (harness.artifacts / "handoff-readiness.json").exists()
+
+
+@pytest.mark.parametrize("case", ["FAKE_STALE_ROLLOUT", "FAKE_OLD_READY_POD"])
+def test_handoff_checks_actual_objects_after_rollout_reports_success(harness, case):
+    r = harness.run("handoff", {case: "1"}, args=["--fixture-deployment", DEPLOY])
+    assert r.returncode != 0 and "current Pod trust verification failed" in r.stderr
+    assert not (harness.artifacts / "handoff-readiness.json").exists()
+    assert len(recorded_rows(harness)) == 1
+
+
+def test_handoff_opt_out_and_current_pod_proof(harness):
+    d = deployment(harness)
+    for metadata in (d["metadata"], d["spec"]["template"]["metadata"]):
+        metadata["annotations"].update({
+            prefix + language: "true"
+            for prefix in ("cloudwatch.aws.amazon.com/auto-annotate-", "instrumentation.opentelemetry.io/inject-")
+            for language in ("java", "nodejs", "python", "dotnet")})
+    harness.deploy_state.write_text(json.dumps(d))
+    r = harness.run("handoff", args=["--fixture-deployment", DEPLOY])
+    assert r.returncode == 0, r.stderr
+    ready = json.loads((harness.artifacts / "handoff-readiness.json").read_text())
+    assert ready["status"] == "current_pod_trust_ready"
+    assert ready["deployment_uid"] == DEPLOY_UID and ready["generation"] == 2
+    assert ready["pod_uids"] == ["fixture-pod-uid"]
+    assert ready["provenance_secret_name"] == SECRET
+    d = deployment(harness)
+    assert d["metadata"]["annotations"]["kept.example/annotation"] == "unchanged"
+    assert d["spec"]["template"]["metadata"]["annotations"]["kept.example/pod"] == "unchanged"
+    assert all(v == "false" for k, v in d["spec"]["template"]["metadata"]["annotations"].items()
+               if k.startswith(("cloudwatch.", "instrumentation.")))
+
+
+def test_handoff_accepts_real_admission_normalized_template_and_pod(harness):
+    r = harness.run("handoff", {"FAKE_ADMISSION_NORMALIZES_OPT_OUT": "1"},
+                    args=["--fixture-deployment", DEPLOY])
+    assert r.returncode == 0, r.stderr
+    d = deployment(harness)
+    assert d["metadata"]["annotations"]["instrumentation.opentelemetry.io/inject-java"] == "false"
+    assert "instrumentation.opentelemetry.io/inject-java" not in d["spec"]["template"]["metadata"]["annotations"]
+    ready = json.loads((harness.artifacts / "handoff-readiness.json").read_text())
+    assert ready["status"] == "current_pod_trust_ready"
+    assert ready["deployment_uid"] == DEPLOY_UID
+    assert ready["provenance_secret_name"] == SECRET
+    assert ready["pod_uids"] == ["fixture-pod-uid"]

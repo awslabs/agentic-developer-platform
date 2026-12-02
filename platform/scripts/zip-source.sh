@@ -29,6 +29,8 @@ INCLUDE_DIRS=(platform/ modules/ environments/ libs/)
 # Gateway staging and the worker Dockerfile both consume the shared validators.
 [ -d contracts ] && INCLUDE_DIRS+=(contracts/)
 [ -d docs/l5-services/contracts/v1 ] && INCLUDE_DIRS+=(docs/l5-services/contracts/v1/)
+# Packaged Task runtime acceptance consumes the canonical bootstrap fixtures.
+[ -d docs/task-api/contracts/v1 ] && INCLUDE_DIRS+=(docs/task-api/contracts/v1/)
 
 # Include root-level config files needed by CodeBuild steps (e.g. grype scans).
 ROOT_CONFIGS=()

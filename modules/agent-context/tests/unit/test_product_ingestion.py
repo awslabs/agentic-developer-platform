@@ -36,6 +36,43 @@ def product(name="product-a"):
     return IngestionScope(visibility="product", tenant_id="tenant-a", product_id=name)
 
 
+@pytest.mark.parametrize("entrypoint", ["repository", "document"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_embedding_http_bounds_transport_recovery_with_configured_timeout(
+    monkeypatch, tmp_path, entrypoint, fails
+):
+    import code_embedder
+    from config import settings
+
+    monkeypatch.setattr(settings, "request_timeout", 73)
+    monkeypatch.setattr(settings, "s3_vectors_bucket", "vectors")
+    monkeypatch.setenv("INGESTION_ATTEMPT_ID", "attempt-a")
+    writer = Vectors()
+    monkeypatch.setattr(code_embedder, "S3VectorsCodeWriter", lambda *_, **__: writer)
+    response = Mock()
+    response.json.return_value = {"data": [{"embedding": [0.1] * 1024}]}
+    request = Mock(return_value=response)
+    if fails:
+        request.side_effect = code_embedder.requests.ReadTimeout("provider slow")
+    monkeypatch.setattr(code_embedder.requests, "post", request)
+    if entrypoint == "repository":
+        (tmp_path / "main.py").write_text("answer = 42\n")
+        module = load_script("ingest-repo")
+        result = module._run_embed_vectors(str(tmp_path), "acme/repo", product(), "asset-a")
+    else:
+        result = embed_registered_documents(
+            [{"source": "manual.md", "source_type": "doc", "text": "A source paragraph.", "s3_key": "manual.md"}],
+            product(), "asset-a", ingestion_attempt_id="attempt-a",
+        )
+    assert request.call_count == (3 if fails else 1)
+    assert all(call == request.call_args_list[0] for call in request.call_args_list)
+    assert sum(request.call_args.kwargs["timeout"]) == pytest.approx(73 / 3)
+    assert sum(sum(call.kwargs["timeout"]) for call in request.call_args_list) <= 73
+    failure_status = "embed_failed" if entrypoint == "repository" else "failed"
+    assert result["status"] == (failure_status if fails else "complete")
+    assert bool(writer.rows) is not fails
+
+
 class Vectors:
     def __init__(self):
         self.rows = {}
@@ -314,26 +351,33 @@ async def test_product_document_pipeline_tracks_embedding_and_never_uses_global_
     "scope",
     [product(), IngestionScope(visibility="personal", tenant_id="tenant-a", owner_sub="alice")],
 )
+@pytest.mark.parametrize("pinned", [False, True])
+@pytest.mark.parametrize("wrong_head", [False, True])
 def test_registered_repo_pipeline_skips_global_catalog_and_all_structural_stores(
-    monkeypatch, tmp_path, scope
+    monkeypatch, tmp_path, scope, pinned, wrong_head
 ):
     module = load_script("ingest-repo")
     monkeypatch.setenv("INGESTION_REGISTRY_ASSET_ID", "asset-a")
     monkeypatch.setenv("INGESTION_ATTEMPT_ID", "attempt-a")
     monkeypatch.setattr(module, "parse_scope_from_env", lambda: scope)
     import db
+    import job_client
+
+    monkeypatch.setattr(job_client, "enabled", lambda: pinned)
+    monkeypatch.setattr(job_client, "job", lambda: {"source_revision": "a" * 40})
 
     conn = Mock()
     monkeypatch.setattr(db, "get_connection", lambda: conn)
     catalog = Mock(side_effect=AssertionError("global repo catalog must not be touched"))
     monkeypatch.setattr(db, "ensure_repo_exists", catalog)
 
-    def clone(*_):
+    def clone(*_, **kwargs):
+        assert kwargs == ({"revision": "a" * 40} if pinned and scope.is_product else {})
         (tmp_path / ".git").mkdir(exist_ok=True)
         return True
 
     monkeypatch.setattr(module, "git_clone", clone)
-    monkeypatch.setattr(module, "_get_commit_sha", lambda *_: "new-sha")
+    monkeypatch.setattr(module, "_get_commit_sha", lambda *_: ("b" if wrong_head else "a") * 40)
     monkeypatch.setattr(
         module,
         "_run_embed_vectors",
@@ -360,6 +404,12 @@ def test_registered_repo_pipeline_skips_global_catalog_and_all_structural_stores
             pass
 
     monkeypatch.setattr(module, "StageTracker", Tracker)
+    if pinned and scope.is_product and wrong_head:
+        with pytest.raises(ValueError, match="Source changed"):
+            module._ingest_repo_in_snapshot("acme/repo", clone_path=str(tmp_path))
+        assert [row.stage for row in trackers[0].results] == ["clone"]
+        conn.close.assert_called_once()
+        return
     result = module._ingest_repo_in_snapshot("acme/repo", clone_path=str(tmp_path))
     assert trackers[0].key == "asset-a"
     assert result["worker_result"]["steps"] == {"clone": "verified", "embed_vectors": "verified"}
@@ -559,3 +609,32 @@ def test_personal_markdown_uses_owner_index_and_omits_product_metadata(monkeypat
         assert row["metadata"]["asset_id"] == "asset-a"
         assert row["metadata"]["ingestion_attempt_id"] == "attempt-a"
         assert "product_id" not in row["metadata"]
+
+
+@pytest.mark.parametrize("kind", ["repo", "doc"])
+def test_registered_search_preserves_facts_beyond_first_excerpt(tmp_path, monkeypatch, kind):
+    from config import settings
+
+    monkeypatch.setattr(settings, "s3_vectors_bucket", "vectors")
+    text = ("Background learning material.\n" * 80) + "The demonstration review window is 7 days.\n"
+    writer = Vectors()
+    embedding = Mock(embed=Mock(return_value=[0.1] * 1024))
+    if kind == "repo":
+        (tmp_path / "teaching.md").write_text(text)
+        result = embed_code_repo(
+            str(tmp_path), "fixture/coach", bucket_name="vectors", embedding_client=embedding,
+            vector_writer=writer, visibility="product", tenant_id="tenant-a", product_id="product-a",
+            registry_asset_id="asset-a", ingestion_attempt_id="attempt-a",
+        )
+    else:
+        result = embed_registered_documents(
+            [{"source": "https://example.org/teaching.pdf", "source_type": "doc", "text": text, "s3_key": "owned/teaching.md"}],
+            product(), "asset-a", ingestion_attempt_id="attempt-a", vector_writer=writer, embedding_client=embedding,
+        )
+    assert result["status"] == "complete"
+    embedded = [call.args[0] for call in embedding.embed.call_args_list]
+    excerpts = [row["metadata"]["chunk_text"] for row in writer.rows.values()]
+    assert excerpts == embedded
+    assert "".join(excerpts) == text
+    assert any("review window is 7 days" in excerpt for excerpt in excerpts)
+    assert all(len(excerpt) <= 500 for excerpt in excerpts)

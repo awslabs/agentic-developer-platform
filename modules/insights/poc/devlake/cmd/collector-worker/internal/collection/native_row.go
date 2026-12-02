@@ -18,7 +18,7 @@ func NativeDomainBatchItem(source Source, nativeConnectionID uint64, revision st
 		TableName() string
 	}, native json.RawMessage,
 	policyVersion, fieldMapVersion, schemaVersion string) (BatchItem, error) {
-	if !expandedEvidenceTool(source.Tool) || source.Tool == "slack" ||
+	if (!expandedEvidenceTool(source.Tool) && source.Tool != "github") || source.Tool == "slack" ||
 		source.TenantID == "" || source.ProjectID == "" || source.CellID == "" ||
 		source.ConnectionID == "" || nativeConnectionID == 0 || source.Scope == "" || revision == "" ||
 		row == nil || reflect.ValueOf(row).Kind() == reflect.Ptr && reflect.ValueOf(row).IsNil() ||

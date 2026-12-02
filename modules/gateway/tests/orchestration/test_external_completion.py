@@ -27,12 +27,14 @@ healthy_policy_reservations = fixtures.healthy_policy_reservations
 policy_budget_initializers = fixtures.policy_budget_initializers
 
 
-async def arrange(session, monkeypatch, *, successor=False, criterion_ids=("AC-1", "AC-2")):
+async def arrange(session, monkeypatch, *, successor=False, criterion_ids=("AC-1", "AC-2"), grouped=False):
     children = []
 
     async def criteria(flow, _node, plan, _manifest, _provider):
         document = copy.deepcopy(plan.plan_document)
         document["nodes"][-1]["criteria"] = list(criterion_ids)
+        if grouped:
+            document["nodes"][-1]["required_inputs"].append({"name": "environment", "source": "environment_connection:conn-1"})
         if successor:
             child = await fixtures._make_node(session, flow, node_ref="next-operation", state="pending", issue_ref="4197")
             await fixtures._make_usage(session, child)
@@ -48,6 +50,17 @@ async def arrange(session, monkeypatch, *, successor=False, criterion_ids=("AC-1
             document["edges"].append({"source": parent["address"], "target": child_spec["address"]})
         plan.plan_document = document
         plan.plan_hash = completion.digest(document)
+        if grouped:
+            return replace(
+                _manifest,
+                entries=(
+                    replace(
+                        _manifest.entries[0],
+                        release_group="project-release",
+                        mutation_role_arn="arn:aws:iam::000000000000:role/adp-project-trusted-deployment",
+                    ),
+                ),
+            )
 
     fixture = await fixtures._dispatched_release(session, monkeypatch, prepare_release=criteria)
     fixture.successor = children[0] if children else None

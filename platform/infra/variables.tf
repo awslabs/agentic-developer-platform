@@ -113,6 +113,15 @@ variable "additional_private_subnet_ids_by_az" {
   default     = {}
 }
 
+variable "eks_remote_network_config" {
+  description = "Optional remote node/Pod CIDRs. Null retains the exact existing cluster's networks through capacity_existing_cluster; fresh installs omit them. Explicit empty sets remove remote networks."
+  type = object({
+    remote_node_cidrs = set(string)
+    remote_pod_cidrs  = optional(set(string), [])
+  })
+  default = null
+}
+
 variable "eks_cluster_version" {
   description = "Kubernetes version for the EKS cluster"
   type        = string
@@ -232,6 +241,32 @@ variable "state_bucket" {
   default     = ""
 }
 
+variable "superplane_workspace_state_grants" {
+  description = "Reviewed optional cross-account state grants, each binding an existing role ARN to one organization/workspace. Empty for core installations."
+  type = map(object({
+    role_arn     = string
+    org_id       = string
+    workspace_id = string
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = alltrue([for grant in var.superplane_workspace_state_grants :
+      can(regex("^arn:aws:iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+$", grant.role_arn))
+    ])
+    error_message = "Workspace state grants require exact IAM role ARNs with a fixed account and no wildcards."
+  }
+
+  validation {
+    condition = alltrue([for grant in var.superplane_workspace_state_grants :
+      can(regex("^[A-Za-z0-9_-]{1,128}$", grant.org_id)) &&
+      can(regex("^[A-Za-z0-9_-]{1,128}$", grant.workspace_id))
+    ])
+    error_message = "Workspace state grants require concrete organization and workspace IDs, without slashes or wildcards."
+  }
+}
+
 
 variable "securityagent_log_retention_days" {
   description = "Retention for the nightly Security Agent log group (#4443)."
@@ -271,6 +306,13 @@ variable "gateway_customer_role_arns" {
     condition     = alltrue([for arn in var.gateway_customer_role_arns : can(regex("^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))])
     error_message = "Customer role approvals must be exact IAM role ARNs without wildcards."
   }
+}
+
+variable "agent_runtime_build_base_repositories" {
+  description = "Exact same-account worker build artifact repositories. Default empty; customer builds produce the source-locked artifacts locally."
+  type        = list(string)
+  default     = []
+  nullable    = false
 }
 
 variable "enable_gitlab_runner_build" {

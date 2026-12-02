@@ -17,6 +17,14 @@ def finite_provider_job(intent, manifest, qualification, limits):
             or not isinstance(intent, dict) or not isinstance(manifest, dict)
             or not isinstance(limits, dict)):
         raise PermissionError("Transform provider job is not qualified")
+    return pinned_provider_job(intent, manifest, verdict.model_dump(), limits)
+
+
+def pinned_provider_job(intent, manifest, pins, limits):
+    """Shared sealed identity and finite job checks; callers establish authority."""
+    from types import SimpleNamespace
+
+    verdict = SimpleNamespace(**pins)
     definition = intent.get("definition_ref")
     if (not isinstance(definition, dict) or definition.get("record_type") != "transform_definition"
             or definition.get("tenant_id") != intent.get("tenant_id")

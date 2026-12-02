@@ -206,6 +206,7 @@ jobs:
           python3 -m pytest -q --import-mode=importlib \
             tests/test_fixture_alb_composition.py \
             tests/test_fixture_lifecycle.py \
+            tests/test_fixture_rollout.py \
             tests/test_ci_wiring.py
 
       # A syntax error in these is an operator-time failure halfway through a

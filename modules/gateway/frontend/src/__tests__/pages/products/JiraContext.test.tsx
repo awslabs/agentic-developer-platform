@@ -29,6 +29,59 @@ beforeEach(() => {
 });
 
 describe('Shared Jira', () => {
+  it('retries a saved pending identity without requesting another token', async () => {
+    const connection: jira.JiraSystemConnection = { id: 'pending', revision: 'r1', label: 'Shared Jira', site_id: 'site', account_id: null,
+      product_ids: ['product'], status: 'verification_failed', expires_at: '2099-01-01T00:00:00Z', verified_at: null, capabilities: [] };
+    vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [connection] });
+    const changed = vi.fn();
+    render(<JiraSystemConnection productId="product" onChanged={changed} />);
+    const retry = await screen.findByRole('button', { name: 'Verify again' });
+    expect(screen.getByText(/Needs verification/)).toBeInTheDocument();
+    expect(screen.getByText(/after verification succeeds/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Service account token')).not.toBeInTheDocument();
+    vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [{ ...connection, status: 'ready' }] });
+    fireEvent.click(retry);
+    expect(await screen.findByText('Shared Jira identity and current tools verified.')).toBeInTheDocument();
+    expect(jira.verifyJiraSystemConnection).toHaveBeenCalledWith('pending');
+    expect(jira.saveJiraSystemConnection).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it('lets legacy incomplete setup be completed in place with its existing scope and expiry', async () => {
+    const connection: jira.JiraSystemConnection = { id: 'legacy', revision: 'r1', label: 'Shared Jira', site_id: 'site', account_id: null,
+      product_ids: ['product', 'other'], status: 'unverified', expires_at: '2099-01-01T00:00:00Z', verified_at: null, capabilities: [] };
+    vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [connection] });
+    render(<JiraSystemConnection productId="product" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Complete setup' }));
+    expect(screen.queryByRole('button', { name: 'Verify again' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Jira site ID')).toHaveValue('site');
+    expect(screen.getByLabelText('Token expiry date (UTC)')).toHaveValue('2099-01-01');
+    fireEvent.change(screen.getByLabelText('Service account token'), { target: { value: 'test-only-key' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify and save' }));
+    await waitFor(() => expect(jira.saveJiraSystemConnection).toHaveBeenCalledWith(expect.objectContaining({
+      expected_revision: 'r1', product_ids: ['product', 'other'], expires_at: '2099-01-01T00:00:00.000Z',
+    }), 'legacy'));
+  });
+
+  it('explains retained verification failure without displaying provider details or keeping the entered key', async () => {
+    vi.mocked(jira.saveJiraSystemConnection).mockRejectedValue({ detail: {
+      error: 'jira_system_verification_incomplete', retry_verification: true, message: 'private-provider-detail',
+    } });
+    const storage = vi.spyOn(Storage.prototype, 'setItem');
+    render(<JiraSystemConnection productId="product" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up shared Jira' }));
+    fireEvent.change(screen.getByLabelText('Jira site ID'), { target: { value: '12345678-1234-1234-1234-123456789abc' } });
+    fireEvent.change(screen.getByLabelText('Service account token'), { target: { value: 'test-only-key' } });
+    fireEvent.change(screen.getByLabelText('Token expiry date (UTC)'), { target: { value: '2099-01-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify and save' }));
+    expect(await screen.findByText(/The token is saved securely, but Jira verification did not complete/)).toBeInTheDocument();
+    expect(screen.queryByText('private-provider-detail')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Set up shared Jira' }));
+    expect(screen.getByLabelText('Service account token')).toHaveValue('');
+    expect(storage).not.toHaveBeenCalled();
+    storage.mockRestore();
+  });
+
   it('browses the clicked Jira connection and links a project with explicit sharing', async () => {
     vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [
       { id: 'shared', label: 'Team Jira', site_id: 'site' },
@@ -41,7 +94,7 @@ describe('Shared Jira', () => {
     expect(jira.jiraResources).toHaveBeenCalledWith('product', 'project', 'shared', 'projects', '', 0);
     expect(screen.queryByLabelText('Shared connection')).not.toBeInTheDocument();
     expect(screen.queryByText(/Other source/)).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Jira project'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Jira Space (formerly project)'), { target: { value: '100' } });
     await screen.findByRole('option', { name: 'App board' });
     expect(screen.getByRole('button', { name: 'Connect Jira source' })).toBeDisabled();
     fireEvent.click(screen.getByLabelText(/Share this source/));
@@ -79,7 +132,7 @@ describe('Shared Jira', () => {
     expect(jira.saveJiraSystemConnection).not.toHaveBeenCalled();
     expect(await screen.findByText(/Shared Jira access enabled/)).toBeInTheDocument();
   });
-  it('sets up shared access for the current Product and immediately offers its Jira projects', async () => {
+  it('sets up shared access for the current Product and immediately offers its Jira Spaces', async () => {
     hasRole.mockImplementation(role => role === AdminRole.PLATFORM_ADMIN);
     vi.mocked(jira.jiraConnections).mockResolvedValueOnce({ connections: [] });
     render(<JiraContextSources productId="product" projectId="project" onSaved={vi.fn()} />);
@@ -91,7 +144,7 @@ describe('Shared Jira', () => {
     fireEvent.change(screen.getByLabelText('Service account token'), { target: { value: 'test-service-key' } });
     fireEvent.change(screen.getByLabelText('Token expiry date (UTC)'), { target: { value: '2099-01-01' } });
     fireEvent.click(screen.getByRole('button', { name: 'Verify and save' }));
-    expect(await screen.findByText('Shared Jira connection verified. Choose a Jira project below.')).toBeInTheDocument();
+    expect(await screen.findByText('Shared Jira connection verified. Choose a Jira Space below.')).toBeInTheDocument();
     expect(jira.saveJiraSystemConnection).toHaveBeenCalledWith({ label: 'Shared Jira', site_id: '12345678-1234-1234-1234-123456789abc', api_key: 'test-service-key', expires_at: '2099-01-01T00:00:00.000Z', product_ids: ['product'] }, undefined);
     expect(screen.queryByLabelText('Service account token')).not.toBeInTheDocument();
     fireEvent.change(await screen.findByLabelText('Shared connection'), { target: { value: 'shared' } });
@@ -138,7 +191,7 @@ describe('Shared Jira', () => {
     onChanged.mockClear();
     vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [{ ...connection, status: 'ready' }], forge_available: true });
     await waitFor(() => expect(onChanged).toHaveBeenCalledOnce(), { timeout: 6000 });
-    expect(screen.getByText('ADP app connected. Choose a Jira project below.')).toBeInTheDocument();
+    expect(screen.getByText('ADP app connected. Choose a Jira Space below.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Connection code')).not.toBeInTheDocument();
   }, 8000);
 
@@ -198,7 +251,7 @@ describe('Shared Jira', () => {
     render(<MemoryRouter><JiraContextSources productId="product" projectId="project" onSaved={vi.fn()} /></MemoryRouter>);
     fireEvent.change(await screen.findByLabelText('Shared connection'), { target: { value: 'shared' } });
     await screen.findByRole('option', { name: 'App (APP)' });
-    fireEvent.change(screen.getByLabelText('Jira project'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Jira Space (formerly project)'), { target: { value: '100' } });
     await screen.findByRole('option', { name: 'App board' });
     fireEvent.change(screen.getByLabelText('Board'), { target: { value: '5' } });
     expect(screen.getByRole('button', { name: 'Connect Jira source' })).toBeDisabled();

@@ -68,6 +68,24 @@ The exact outputs are Secrets Manager references under the installation's
   worker role. Both Kubernetes Secrets reconcile only when ownership and every
   data key match; conflicting Secrets are never replaced.
 
+For a rebuilt database with retained Secrets Manager records, select a fresh
+family with `--secret-generation <reviewed-label>` while preparing the plan.
+The label must contain 1–63 lowercase letters, digits or hyphens, starting with a
+letter. All three Secrets Manager names then use
+`adp/<environment>/superplane/<reviewed-label>/`. Review these exact references
+and use the same flag for execution, resume and lock recovery. The saved plan
+binds the names; changing or omitting a selected generation refuses resume.
+Omitting the flag preserves the existing names.
+
+The database role/schema ownership marker also binds the selected family. An
+existing role or schema from another family refuses inside the preparation
+transaction, so selecting fresh names cannot rotate its passwords. This selection
+does not rotate retained secrets or replace Kubernetes projections. Use it for an
+independently verified rebuilt database boundary, then configure the Gateway
+binding with the actual newly prepared references before runtime activation.
+Existing secret conflicts still require reconciliation, and preparation creates
+no authority or permission to resume workers.
+
 Configure Gateway `database_secret_id`/`database_schema` for the shared store,
 and `domain_database_secret_id`/`domain_database_schema` for the domain adapter.
 The paid worker likewise needs distinct domain and operation schemas. The

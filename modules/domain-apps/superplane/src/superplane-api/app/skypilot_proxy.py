@@ -8,6 +8,7 @@ import argparse
 import hmac
 import json
 import os
+import re
 from pathlib import Path
 
 import httpx
@@ -75,6 +76,15 @@ async def forward(path: str, request: Request):
             raise HTTPException(503, "Provider identity unavailable") from None
         return identity
     if (request.method, path) not in {
+        ("POST", "internal/aws-hybrid/identity"),
+        ("POST", "internal/aws-hybrid/placement"),
+        ("POST", "internal/aws-hybrid/inventory"),
+        ("POST", "internal/aws-hybrid/hybrid-action"),
+        ("POST", "internal/aws-hybrid/hybrid-action-status"),
+        ("GET", "internal/nebius/identity"),
+        ("POST", "internal/nebius/inventory"),
+        ("POST", "internal/nebius/hybrid-action"),
+        ("POST", "internal/nebius/hybrid-action-status"),
         ("GET", "api/health"),
         ("GET", "api/status"),
         ("GET", "api/get"),
@@ -85,12 +95,17 @@ async def forward(path: str, request: Request):
         # In particular, never admit per-user credential uploads or server config
         # updates which could invalidate the attested credential source.
         raise HTTPException(404, "Not found")
+    internal_provider_route = path.startswith(
+        ("internal/nebius/", "internal/aws-hybrid/")
+    )
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
         if len(body) > 2 * 1024 * 1024:
             raise HTTPException(413, "Request too large")
-    if request.method == "POST":
+    if internal_provider_route and request.url.query:
+        raise HTTPException(404, "Not found")
+    if request.method == "POST" and not internal_provider_route:
         try:
             data = json.loads(body)
             if not isinstance(data, dict) or set(data.get("env_vars", {})) - {
@@ -99,7 +114,30 @@ async def forward(path: str, request: Request):
             }:
                 raise ValueError("credential environment refused")
             overrides = data.get("override_skypilot_config", {})
-            if set(overrides) - {"aws"} or set(overrides.get("aws", {})) - {
+            if not isinstance(overrides, dict):
+                raise ValueError("server config override refused")
+            if "nebius" in overrides:
+                nebius = overrides["nebius"]
+                if (
+                    path != "launch"
+                    or set(overrides) != {"nebius"}
+                    or not isinstance(nebius, dict)
+                    or set(nebius)
+                    != {"tenant_id", "project_id", "use_static_ip_address"}
+                    or nebius["use_static_ip_address"] is not False
+                    or not all(
+                        isinstance(nebius[key], str)
+                        and re.fullmatch(prefix + r"-[a-zA-Z0-9]{8,64}", nebius[key])
+                        for key, prefix in (
+                            ("tenant_id", "tenant"),
+                            ("project_id", "project"),
+                        )
+                    )
+                ):
+                    raise ValueError("Nebius launch configuration refused")
+                # Installed backend identity and the precreate guard still bind
+                # these public IDs to the approved operation before effects.
+            elif set(overrides) - {"aws"} or set(overrides.get("aws", {})) - {
                 "remote_identity",
                 "vpc_name",
                 "security_group_name",
@@ -108,7 +146,11 @@ async def forward(path: str, request: Request):
                 raise ValueError("server config override refused")
         except (ValueError, TypeError, AttributeError):
             raise HTTPException(403, "Provider request configuration refused") from None
-    client = httpx.AsyncClient(timeout=120, follow_redirects=False, trust_env=False)
+    client = httpx.AsyncClient(
+        timeout=20 if internal_provider_route else 120,
+        follow_redirects=False,
+        trust_env=False,
+    )
     try:
         upstream = await client.send(
             client.build_request(

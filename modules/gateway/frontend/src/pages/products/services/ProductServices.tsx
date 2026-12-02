@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SecurityConfiguration as Configuration, Versioned } from '@/services/l5Services';
 import SecurityConfiguration from './SecurityConfiguration';
 import SecurityBindings from './SecurityBindings';
-import SecurityRuns from './SecurityRuns';
 import SecurityResults from './SecurityResults';
 import { ServiceJourney, type L5Service } from './L5ServiceJourney';
 import { productServices } from './productServiceNavigation';
@@ -41,8 +40,8 @@ export default function ProductServices({ productId, projectId, tenantId, active
       <ServiceJourney service="security">
         <SecurityConfiguration productId={productId} projectId={projectId} tenantId={tenantId} onRead={onRead} onAccessDenied={onAccessDenied}
           bindingsPanel={<SecurityBindings productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />}
-          assessmentsPanel={<SecurityRuns productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />}
-          resultsPanel={<SecurityResults productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />} />
+          resultsPanel={operations => operations.selectedRunId ? <SecurityResults productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied}
+            selectedRunId={operations.selectedRunId} selectedRunRevision={operations.selectedRunRevision} /> : <p>Select a run to see its findings and remediation.</p>} />
       </ServiceJourney>
     </div>}
     </>}

@@ -85,6 +85,20 @@ For **tools only**, without changing existing model settings, run
 Both clients launch the bundled `adp mcp` shim. Neither setup requires a second
 login, a second MCP package or pasted tokens in client configuration.
 
+### Verify live access
+
+Check the selected deployment and organization before using tools:
+
+```sh
+adp tools status --access --json
+```
+
+Review any reported reasons. Unavailable or disabled tools need an administrator
+to check service installation and organization permissions; review your consent
+in Settings → Tools. Then use the client discovery check above and confirm the
+expected tool names appear. A registered MCP server or successful model reply
+does not establish live tool access.
+
 ## Crew session availability
 
 The sandbox image bundles `adp mcp`, and both Crew launch paths register it with a
@@ -103,6 +117,7 @@ target is deployed, enabled or granted to you:
 | Tool name or family | Purpose | Availability |
 |---|---|---|
 | `websearch___search` | Search the web | Core target; gateway and provider charges may apply. |
+| `websearch___answer` | Answer a focused question with source citations | [Web Answer setup and examples](web-answer.md); available with the managed connector in `us-east-1`. |
 | `code_interpreter___*` | Start a session, execute code, read results and close | Core target; session and budget limits apply. |
 | `browser___*` | Start a browser, act on a page, inspect results and close | Core target; actions may cost money. |
 | `adp___operations_list`, `adp___operation_status`, `adp___operation_retry`, `adp___artifact_read`, `adp___execution_close` | Recover a saved operation or close an execution | Local shim helpers; gateway reads require the original owner. |
@@ -187,11 +202,18 @@ saved references. Ask the client for `adp___operation_status` with the saved
 `operation_ref`, then `adp___artifact_read` if a confirmed result is available. If
 no execution ID was saved, an **explicit** `adp___operation_retry` reuses the
 saved `operation_ref` and original arguments; do not automatically submit a fresh paid call.
-A `closing` or `unknown` status does not establish provider termination. These
+A `closing` or `unknown` status does not establish provider termination.
 The bridge still accepts the older local recovery argument name `request_id` for
 compatibility, but does not advertise it to new clients. These recovery steps
 have local fake-gateway tests, not deployed pinned-client acceptance evidence.
 See [execution lifecycle](architecture.md#5-execution-lifecycle-and-recovery-target).
+
+An Atlassian read with a confirmed error can close while retaining its failed
+outcome. For an older stuck read, request its original `adp___operation_status`
+before `adp___execution_close`. A Jira write can close after its confirmed result
+has been acknowledged by ADP and all operations in that execution have settled.
+If the outcome report was interrupted, recover the original operation; an unknown
+write remains unresolved and must not be repeated with a new reference.
 
 The opt-in `SCN-8064-04` runner selector reserves a separate MCP client and at most one
 stateful session for each CLI, Claude Code and Codex cell. It refuses a cell

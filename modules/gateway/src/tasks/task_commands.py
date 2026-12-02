@@ -23,7 +23,7 @@ from src.tasks.records import (
     task_run_grant_sort_key,
     validate_uuid,
 )
-from src.tasks.store import TaskStore, _is_conditional_failure, _iso, _serialize
+from src.tasks.store import TaskStore, TaskStoreError, _is_conditional_failure, _iso, _serialize
 
 TERMINAL = frozenset({"completed", "failed", "cancelled"})
 
@@ -112,11 +112,13 @@ class TaskCommands:
         try:
             self.repo._client.transact_write_items(TransactItems=items)
         except (ClientError, BotoCoreError) as exc:
-            if _is_conditional_failure(exc):
+            if isinstance(exc, ClientError) and _is_conditional_failure(exc):
                 raise _TransactionConflict() from None
             raise errors.prerequisite_unavailable("Task transaction could not be confirmed.") from None
 
-    def admit(self, *, task_id: str, command_id: str, kind: str, payload: dict, principal: str, tenant: str, expires_at: datetime) -> dict:
+    def admit(
+        self, *, task_id: str, command_id: str, kind: str, payload: dict, principal: str, tenant: str, expires_at: datetime, supervisor_binding=None
+    ) -> dict:
         validate_uuid(command_id, "command_id")
         if kind not in {"input", "cancel"}:
             raise errors.invalid_request("Unknown command kind.")
@@ -131,8 +133,30 @@ class TaskCommands:
             return receipt(prior)
         if snapshot["state"] in TERMINAL or snapshot["state"] == "cancel_requested":
             raise errors.state_conflict("Task no longer accepts commands.")
+        if supervisor_binding is not None and (kind != "input" or snapshot.get("persona") != "agent-task-gpt-developer"):
+            raise errors.state_conflict("Supervisor guidance requires an opted-in release developer Task.")
         if kind == "input" and snapshot.get("persona") in {"agent-task-claude-developer", "agent-task-codex-developer"}:
             raise errors.state_conflict("This coding runtime does not support follow-up input or steering. Cancellation remains available.")
+        if kind == "input" and snapshot.get("persona") == "agent-task-gpt-developer":
+            from src.tasks.store import _protected_grant_digest
+
+            grant = self.repo._get_authority("TENANT#" + tenant, f"TASK_RUN#{snapshot['invocation_id']}#GEN#{int(snapshot['generation']):010d}")
+            if (
+                kind != "input"
+                or not isinstance(supervisor_binding, dict)
+                or set(supervisor_binding) != {"flow_id", "node_id", "attempt", "setting_revision", "plan_version", "check_id"}
+                or snapshot.get("input_payload", {}).get("inputs", {}).get("release_supervision")
+                != {key: supervisor_binding[key] for key in ("flow_id", "node_id")}
+                or not grant
+                or _protected_grant_digest(grant) != snapshot.get("grant_digest")
+                or grant.get("input", {}).get("release_supervision") != {key: value for key, value in supervisor_binding.items() if key != "check_id"}
+                or not isinstance(grant.get("input", {}).get("release_settings"), dict)
+                or payload.get("reply_to") is not None
+            ):
+                raise errors.state_conflict(
+                    "This coding runtime does not support follow-up input: amended developer requirements need renewed acceptance checks. "
+                    "Cancellation remains available; submit revised requirements in a new Task."
+                )
         now = self.repo._clock()
         if expires_at.tzinfo is None or expires_at <= now:
             raise errors.disallowed_scope("Command authority is expired.")
@@ -157,7 +181,8 @@ class TaskCommands:
             "kind": kind,
             "payload": payload,
             "command_digest": digest,
-            "author": principal,
+            "author": "system:flow-supervisor:" + supervisor_binding["check_id"] if supervisor_binding else principal,
+            **({"supervisor_binding": supervisor_binding} if supervisor_binding else {}),
             "authority_expires_at": _iso(expires_at),
             "command_sequence": int(snapshot.get("command_sequence", 0)) + 1,
             "status": "accepted",
@@ -203,6 +228,7 @@ class TaskCommands:
         for _ in range(3):
             task = self.snapshot(task_id)
             if task.get("runtime_not_started") and task["state"] == "cancelled":
+                self._reconcile_artifact_retention(task_id)
                 return True
             if task["state"] != "cancel_requested" or task.get("runtime_attempt_id") is not None:
                 return False
@@ -320,7 +346,7 @@ class TaskCommands:
         from datetime import timedelta
 
         from src.tasks.records import task_artifact_partition, task_capacity_partition, task_ops_partition, task_turns_partition
-        from src.tasks.store import _deserialize
+        from src.tasks.store import CONTENT_RETENTION_DAYS, TOMBSTONE_RETENTION_DAYS, _deserialize
 
         if not no_child and isinstance(body.get("error"), dict) and "runtime_not_started" in body["error"]:
             raise errors.invalid_request("Runtime-not-started proof is gateway-owned.")
@@ -331,6 +357,7 @@ class TaskCommands:
         if snapshot["state"] in TERMINAL:
             if snapshot.get("finalize_digest") != final_digest:
                 raise errors.state_conflict("Task already finalized with different evidence.")
+            snapshot = self._reconcile_artifact_retention(identity.task_id)
             return {
                 "schema_version": "1.0",
                 "task_id": identity.task_id,
@@ -352,8 +379,21 @@ class TaskCommands:
         if outcome == "completed" and pending:
             raise errors.state_conflict("Pending input must be consumed before completion.")
         if outcome == "completed":
+            release_document = None
+            if "release" in snapshot.get("input_payload", {}).get("inputs", {}):
+                from src.agentauth.task_release_completion import require_release_completion
+
+                try:
+                    release_document = require_release_completion(self.repo, identity, snapshot)
+                except TaskStoreError:
+                    raise errors.state_conflict("Release provider verification is unavailable.") from None
+            from src.tasks.board import require_board_completion
+
+            try:
+                require_board_completion(snapshot)
+            except ValueError:
+                raise errors.state_conflict("Task board contains unfinished work.") from None
             from src.agentauth.task_completion_service import require_completion_receipt
-            from src.tasks.store import TaskStoreError
 
             try:
                 require_completion_receipt(self.repo, identity, snapshot)
@@ -394,15 +434,51 @@ class TaskCommands:
             if tools.get("LastEvaluatedKey") or len(tool_rows) > 128 or any(row.get("operation_status") != "confirmed" for row in tool_rows):
                 raise errors.state_conflict("Tool operations are not all confirmed.")
         result = body["result"]
+        terminal_error = body["error"]
+        if outcome != "completed" and "release" in snapshot.get("input_payload", {}).get("inputs", {}):
+            from src.agentauth.task_release_dispatch import interrupted_release_work
+
+            interrupted = interrupted_release_work(self.repo, identity, snapshot)
+            if interrupted is not None:
+                provider_outcome, detail = interrupted
+                terminal_error = {
+                    **terminal_error,
+                    "provider_outcome": provider_outcome,
+                    "message": (terminal_error.get("message", "")[: 999 - len(detail)] + " " + detail).strip(),
+                }
+        if outcome == "completed" and release_document is not None:
+            report = result["report"].copy()
+            documents = list(report.get("documents", []))
+            if len(documents) >= 4 or any(document["name"] == release_document["name"] for document in documents):
+                raise errors.state_conflict("Release evidence publication has no available document slot.")
+            report["documents"] = [*documents, release_document]
+            result = {**result, "report": report}
         refs = body["committed_result_refs"]
         if outcome == "completed" and set(refs) != set(result.get("artifact_ids", [])):
             raise errors.state_conflict("Result artifacts differ from committed references.")
         if len(refs) != len(set(refs)):
             raise errors.invalid_request("Duplicate result artifacts.")
-        timestamp = _iso(self.repo._clock())
+        now = self.repo._clock()
+        timestamp = _iso(now)
         sequence = int(snapshot["event_sequence"]) + len(pending) + 1
         if sequence > 10000:
             raise errors.state_conflict("Task event budget is exhausted.")
+        from src.tasks.artifact_retention import artifact_binding
+
+        total_bytes = 0
+        inventory = []
+        retained_artifacts = set(snapshot.get("artifact_ids", [])) | set(refs) | set(snapshot.get("result_artifact_ids", []))
+        for artifact_id in sorted(retained_artifacts):
+            artifact = self.repo._get(task_artifact_partition(artifact_id), META_SORT_KEY)
+            if not artifact or artifact.get("task_id") != identity.task_id or artifact.get("scope") != snapshot["scope"]:
+                raise errors.not_found()
+            if artifact_id in refs:
+                if artifact.get("artifact_kind") != "result":
+                    raise errors.state_conflict("Result reference does not name a result artifact.")
+                total_bytes += int(artifact["size_bytes"])
+            inventory.append(artifact_binding(artifact_id, artifact))
+        if total_bytes > 1048576:
+            raise errors.payload_too_large("Result artifacts exceed one MiB.")
         updates = {
             "state": outcome,
             "version": int(snapshot["version"]) + 1,
@@ -412,18 +488,29 @@ class TaskCommands:
             "completed_at": timestamp,
             "outcome": outcome,
             "result": result,
-            "error": body["error"],
+            "committed_result_refs": list(refs),
+            "error": terminal_error,
             "child_exit": body["child_exit"],
             "finalize_digest": final_digest,
             "terminal_event_id": f"{identity.task_id}:{sequence}",
-            "content_expires_at": int((self.repo._clock() + timedelta(days=30)).timestamp()),
-            "expires_at": int((self.repo._clock() + timedelta(days=90)).timestamp()),
+            "content_expires_at": int((now + timedelta(days=CONTENT_RETENTION_DAYS)).timestamp()),
+            "artifact_retention": {
+                "schema_version": 1,
+                "status": "complete" if not inventory and not snapshot.get("recovery_required") else "pending",
+                "inventory": inventory,
+                "inventory_digest": payload_digest(inventory),
+                "next_index": 0,
+                "terminal_at": timestamp,
+                "content_expires_at": int((now + timedelta(days=CONTENT_RETENTION_DAYS)).timestamp()),
+                "tombstone_expires_at": int((now + timedelta(days=TOMBSTONE_RETENTION_DAYS)).timestamp()),
+            },
         }
+        if updates["artifact_retention"]["status"] == "complete":
+            updates["expires_at"] = updates["artifact_retention"]["tombstone_expires_at"]
         if no_child:
             if snapshot.get("runtime_attempt_id") is not None or outcome != "cancelled":
                 raise errors.state_conflict("Task runtime already started.")
             updates["runtime_not_started"] = True
-            updates["recovery_required"] = False
         transaction = [self._meta(snapshot, updates, attempt=identity.runtime_attempt_id)]
         if no_child:
             grant = self.repo._get_authority(
@@ -500,36 +587,6 @@ class TaskCommands:
             transaction.extend(self.repo._authority_condition_checks(snapshot=snapshot, runtime_attempt_id=identity.runtime_attempt_id))
         if not no_child and body["child_exit"]["confirmed"]:
             self._release_execution_on_finalize(identity, transaction)
-        total_bytes = 0
-        retained_artifacts = set(snapshot.get("artifact_ids", [])) | set(refs) | set(snapshot.get("result_artifact_ids", []))
-        for artifact_id in retained_artifacts:
-            artifact = self.repo._get(task_artifact_partition(artifact_id), META_SORT_KEY)
-            if not artifact or artifact.get("task_id") != identity.task_id or artifact.get("scope") != snapshot["scope"]:
-                raise errors.not_found()
-            if artifact_id in refs:
-                if artifact.get("artifact_kind") != "result":
-                    raise errors.state_conflict("Result reference does not name a result artifact.")
-                total_bytes += int(artifact["size_bytes"])
-            transaction.append(
-                {
-                    "Update": {
-                        "TableName": self.repo.table_name,
-                        "Key": _serialize({"event_id": task_artifact_partition(artifact_id), "arrived_at": META_SORT_KEY}),
-                        "UpdateExpression": "SET terminal_at = :now, expires_at = :expires",
-                        "ConditionExpression": "task_id = :task AND content_sha256 = :hash",
-                        "ExpressionAttributeValues": _serialize(
-                            {
-                                ":task": identity.task_id,
-                                ":hash": artifact["content_sha256"],
-                                ":now": timestamp,
-                                ":expires": updates["content_expires_at"],
-                            }
-                        ),
-                    }
-                }
-            )
-        if total_bytes > 1048576:
-            raise errors.payload_too_large("Result artifacts exceed one MiB.")
         for offset, row in enumerate(pending, 1):
             settled_status = "cancelled" if outcome == "cancelled" else "rejected"
             transaction.append(
@@ -575,10 +632,13 @@ class TaskCommands:
                 "Update": {
                     "TableName": self.repo.table_name,
                     "Key": _serialize({"event_id": snapshot["idempotency_partition"], "arrived_at": META_SORT_KEY}),
-                    "UpdateExpression": "SET terminal_at = :now, expires_at = :expires",
+                    "UpdateExpression": (
+                        "SET terminal_at = :now, expires_at = :expires" if "expires_at" in updates else "SET terminal_at = :now REMOVE expires_at"
+                    ),
                     "ConditionExpression": "task_id = :task AND request_digest = :digest",
                     "ExpressionAttributeValues": _serialize(
-                        {":now": timestamp, ":expires": updates["expires_at"], ":task": identity.task_id, ":digest": snapshot["request_digest"]}
+                        {":now": timestamp, ":task": identity.task_id, ":digest": snapshot["request_digest"]}
+                        | ({":expires": updates["expires_at"]} if "expires_at" in updates else {})
                     ),
                 }
             }
@@ -607,7 +667,17 @@ class TaskCommands:
             data={"status": outcome, "version": updates["version"], "outcome": outcome},
         )
         transaction.append(self._put(event))
+        if outcome == "completed":
+            from src.agentauth.task_completion_service import completion_finalization_fence
+
+            try:
+                completion_fence = completion_finalization_fence(self.repo, identity, snapshot, final_digest, now=self.repo._clock())
+            except TaskStoreError:
+                raise errors.state_conflict("Fresh developer completion evidence is unavailable.") from None
+            if completion_fence is not None:
+                transaction.append(completion_fence)
         self._write(transaction)
+        self._reconcile_artifact_retention(identity.task_id)
         return {
             "schema_version": "1.0",
             "task_id": identity.task_id,
@@ -615,6 +685,15 @@ class TaskCommands:
             "version": updates["version"],
             "terminal_event_id": updates["terminal_event_id"],
         }
+
+    def _reconcile_artifact_retention(self, task_id: str) -> dict:
+        from src.tasks.artifact_retention import ArtifactRetention
+        from src.tasks.store import TaskStoreError
+
+        try:
+            return ArtifactRetention(self.repo).reconcile(task_id)
+        except TaskStoreError:
+            raise errors.prerequisite_unavailable("Task artifact retention remains unconfirmed; retry settlement.") from None
 
     def settlement(self, identity: Any, body: dict, *, verified_workload: bool = False) -> dict:
         """Stop-only receipt; never upgrades process evidence into provider success."""
@@ -719,4 +798,47 @@ class TaskCommands:
                 }
             )
         self._write(transaction)
+        if snapshot["state"] in TERMINAL:
+            self._reconcile_artifact_retention(identity.task_id)
         return {"schema_version": "1.0", "operation_status": "confirmed" if stopped else "unknown", "stop_only": True, "queue_ack_status": ack}
+
+
+def model_handoff_items(repository, operation, updated, task, *, now):
+    if updated.get("handoff") == operation.get("handoff"):
+        return []
+    commands = TaskCommands(repository)
+    linked = [
+        row for row in commands.commands(operation["task_id"]) if row.get("turn_id") == operation["turn_id"] and row.get("status") == "consumed"
+    ]
+    sequence = int(task["event_sequence"])
+    if sequence + len(linked) > 10000:
+        raise TaskStoreError("task event budget exhausted")
+    items = []
+    for offset, row in enumerate(linked, 1):
+        changed = {**row, "handoff": updated["handoff"], "updated_at": now}
+        put = commands._put(changed)
+        put["Put"].update(
+            ConditionExpression="turn_id = :turn AND #status = :consumed AND handoff = :previous",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues=_serialize({":turn": operation["turn_id"], ":consumed": "consumed", ":previous": row["handoff"]}),
+        )
+        items.append(put)
+        event = repository._event_item(
+            task_id=operation["task_id"],
+            scope=task["scope"],
+            sequence=sequence + offset,
+            kind="command.updated",
+            invocation_id=operation["invocation_id"],
+            generation=int(operation["generation"]),
+            runtime_attempt_id=operation["runtime_attempt_id"],
+            timestamp=now,
+            data={
+                "command_id": row["command_id"],
+                "command_status": "consumed",
+                "handoff": updated["handoff"],
+                "turn_id": operation["turn_id"],
+                "turn_number": row["turn_number"],
+            },
+        )
+        items.append(commands._put(event))
+    return items

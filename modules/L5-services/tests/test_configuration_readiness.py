@@ -90,14 +90,14 @@ class ConfigurationReadinessTests(unittest.TestCase):
         settings.pop("limits")
         disabled, gaps, _ = assess_readiness(settings, "configuration-a", [], delegation_active=True, service_id="well_architected")
         self.assertEqual(disabled, "disabled")
-        self.assertEqual(gaps, ["catalog_mapping_unresolved", "provider_unqualified"])
+        self.assertEqual(gaps, ["provider_unqualified"])
         enabled, gaps, _ = assess_readiness({**settings, "enabled": True}, "configuration-a", [],
                                           delegation_active=True, service_id="well_architected")
         self.assertEqual(enabled, "needs_input")
-        self.assertEqual(gaps, ["catalog_mapping_unresolved", "provider_unqualified", "classification", "limits"])
+        self.assertEqual(gaps, ["provider_unqualified", "classification", "limits"])
         _, gaps, _ = assess_readiness({**settings, "enabled": True, "classification": "internal", "limits": self.settings["limits"]},
                                      "configuration-a", [], delegation_active=True, service_id="well_architected")
-        self.assertEqual(gaps, ["catalog_mapping_unresolved", "provider_unqualified"])
+        self.assertEqual(gaps, ["provider_unqualified"])
         self.assertNotIn("classification", settings)
         self.assertNotIn("limits", settings)
 

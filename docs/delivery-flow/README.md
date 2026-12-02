@@ -61,15 +61,17 @@ The engine delivers **issues**. Before any plan:
 - Every story names its completion boundary (reviewed / merged / live-verified) and
   uses `Refs #N`, not closing keywords, when live acceptance belongs to the issue.
 
-**Engineering Insights project binding is a target, not a current plan option.**
-The [project registry (#5411 §11)](https://github.com/aws-e/adp/issues/5411)
-will mint the stable `project_id` and bind each delivery flow to one registered
-project (EI-S03); the current examples use `org_id` and do not establish that
-binding. Planned typed node `lineage` replaces issue-body lineage comments
-(EI-S02), while the emitter reads the resulting project-scoped records (EI-S04).
-Do not add unsupported fields to a current proposal or infer project access
-from an issue comment. The [Insights delivery architecture](../engineering-insights/architecture.md)
-separates those planned steps from today's engine behavior.
+**Engineering Insights project binding requires a registered Project and current
+authorization.** The [project registry (#5411 §11)](https://github.com/aws-e/adp/issues/5411)
+provides the stable `project_id` for bound delivery flows (EI-S03); older
+examples using only `org_id` do not establish that binding. Typed node `lineage`
+replaces issue-body lineage comments (EI-S02). The bounded Gateway source
+export now reads retained flow, node, decision, run/attempt, PR-binding and action
+facts without giving Insights table access. Its [default-off emitter](../../doc/engineering-insights/native-lineage-export.md)
+can admit authorized Project records, manifests and unresolved-identity quarantine
+facts (EI-S04); a PR binding is not a deployment receipt. This does not imply a
+deployed emitter or backdated membership for older flows. Do not infer Project
+access from an issue comment; live evaluation `EI-S04-AC03` remains separate.
 
 ## 2. Author the plan document
 
@@ -316,6 +318,42 @@ adp flow gate approve|reject GATE_ID --expect-plan-hash HASH
   policy does not suppress push-triggered workflows. Protected components remain
   guarded by `scripts/check-assistant-deploy-boundary.sh`; deployment-boundary
   approval and live-acceptance gates remain human decisions.
+
+### Unblock options for stalled or blocked nodes (#9691)
+
+When the engine stops driving a node it records why (a block code such as
+`attempts_exhausted`, `budget_exhausted`, `credential_unavailable`, a gate waiting, a
+paused flow). Every such node now also carries `unblock_options` in the flow graph: a
+server-computed list of what a person can do, each with the engine's observation in
+plain words, the effect of taking it, who may take it (owner, platform admin, or the
+engine itself), whether its preconditions hold right now, the exact `adp` command, the
+API call and the dashboard location. Options whose preconditions are known to fail are
+still listed, marked "not now" with the reason, so a resume that the server would refuse
+is explained before it is tried.
+
+- **Dashboard:** the node panel shows an **Unblock** section with the options, copyable
+  commands, and a one-click **Re-review the current pull request head** form (preview,
+  then accept exactly the previewed snapshot) for the exhausted-review-cycle case. Node
+  resume, gate decisions and flow execution keep their existing controls, which the
+  option text points at.
+- **CLI:** `adp flow show` lists every node needing attention with its numbered options
+  and commands (detection uses the server's `display_state`, not only the `stalled`
+  flag); `adp flow node resume` refuses up front with the options when the node's state
+  does not allow a resume; `adp flow node review-recovery NODE --flow FLOW --head SHA
+  --reason TEXT` previews the review recovery and, with `--yes`, accepts it.
+- An unknown block code never produces silence: the node gets at least "wait for the
+  engine's next check" with the time, or "report this block" with the code.
+- **Why it stopped (#9694):** a story that has been through the review cycle also carries
+  `review_history`: one entry per review or repair attempt (the head it was dispatched
+  for, the reviewer's verdict and the head it reviewed, the required checks that failed or
+  the findings left open, how the worker exited) and a one-paragraph `summary`. When the
+  engine stops on exhausted attempts it writes that summary as the block detail, so the
+  observation reads "4 attempts on aws-e/adp#9689: 1 review, 3 repairs. Every attempt
+  ended with 'request-changes' because required check DevLake POC / verify failed
+  (heads 1732553d, 756e1489)." instead of the code. The dashboard shows the list under
+  **What happened** in the Unblock section; `adp flow show` prints it under each node
+  needing attention. Nothing is fetched from the provider or the run logs: the history
+  is the engine's own evidence rows.
 
 ### Budget visibility in the Delivery Flow UI
 

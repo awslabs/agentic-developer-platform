@@ -92,7 +92,7 @@ async def test_native_observation_crosses_initial_assignment_with_same_fence(
         return captured["server"]
 
     monkeypatch.setattr(task_worker, "SkyPilot", lambda *args: sky)
-    monkeypatch.setattr(task_worker, "Workspace", lambda *args: kube)
+    monkeypatch.setattr(task_worker, "Workspace", lambda *args, **kwargs: kube)
     monkeypatch.setattr(task_worker, "Provider", lambda **kwargs: provider)
     monkeypatch.setattr(task_worker, "ControllerRPCServer", server_factory)
 

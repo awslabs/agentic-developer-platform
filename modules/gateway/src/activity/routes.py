@@ -44,6 +44,7 @@ from src.activity.schemas import (
 from src.activity.service import ActivityService
 from src.activity.stats_schemas import Spend, StatsResponse
 from src.activity.stats_service import StatsService
+from src.activity.tool_routes import router as tool_activity_router
 from src.admin.access_control import AccessControl
 from src.admin.config import Permission
 from src.auth.dependencies import get_current_user
@@ -57,6 +58,7 @@ router = APIRouter(tags=["activity"])
 router.include_router(project_activity_router)
 router.include_router(exit_recovery_router)
 router.include_router(campaign_recovery_router)
+router.include_router(tool_activity_router)
 
 
 def get_activity_service() -> ActivityService:
@@ -208,6 +210,19 @@ async def _enrich_stats_with_cost(
         )
 
     return result
+
+
+def _annotate_run_ownership(items: list[InvocationItem], *, canonical_user_id: str, token_user_id: str) -> None:
+    """Annotate already-authorized rows; read access alone does not imply ownership.
+
+    Native dispatch records the workspace's canonical user ID. Older rows may
+    retain the authenticated subject, as on the Project Activity read surface.
+    Missing or different root attribution must remain a non-owner response.
+    This display flag does not replace the server's run-control authorization.
+    """
+    viewer_ids = {canonical_user_id, token_user_id} - {""}
+    for item in items:
+        item.viewer_is_run_owner = item.root_human_id in viewer_ids
 
 
 async def _enrich_with_cost(db: AsyncSession, response: InvocationListResponse, *, tenant_id: str | None = None) -> InvocationListResponse:
@@ -412,6 +427,9 @@ async def get_my_invocations(
                 until=until,
                 include_non_triggering=include_non_triggering,
             )
+            _annotate_run_ownership(
+                [chain.root for chain in chain_result.chains], canonical_user_id=canonical_user_id, token_user_id=current_user.user_id
+            )
             # Issue #1662: Batch cost enrichment across all chains on the page
             return await _enrich_chains_with_cost(db, chain_result)
         else:
@@ -427,6 +445,7 @@ async def get_my_invocations(
                 until=until,
                 include_non_triggering=include_non_triggering,
             )
+            _annotate_run_ownership(result.items, canonical_user_id=canonical_user_id, token_user_id=current_user.user_id)
             # Issue #1616: Enrich with per-run cost from Postgres
             return await _enrich_with_cost(db, result)
     except ValueError as exc:
@@ -583,7 +602,7 @@ async def get_my_task_invocations(
     from src.activity import task_readthrough
 
     canonical_user_id = await resolve_canonical_user_id(db, current_user.user_id, org_id=current_user.org_id)
-    return await task_readthrough.list_owned(
+    result = await task_readthrough.list_owned(
         request,
         db,
         canonical_user_id=canonical_user_id,
@@ -591,6 +610,8 @@ async def get_my_task_invocations(
         page_size=page_size,
         after=last_key,
     )
+    _annotate_run_ownership(result.items, canonical_user_id=canonical_user_id, token_user_id=current_user.user_id)
+    return result
 
 
 @router.get("/me/agent-invocations/{invocation_id}", response_model=InvocationItem)
@@ -619,6 +640,7 @@ async def get_my_invocation_detail(
             raise HTTPException(status_code=404, detail="Invocation not found")
         item = task_readthrough.detail(task_record, request)
 
+    _annotate_run_ownership([item], canonical_user_id=canonical_user_id, token_user_id=current_user.user_id)
     # Enrich with cost data
     try:
         cost_map = await get_cost_by_run_ids(db, [item.invocation_id])
@@ -978,6 +1000,30 @@ async def command_invocation_agent(
 
     user_id, tenant_id = await _control_identity(current_user, db)
     try:
+        if action == "abort":
+            target = control.resolve_target(invocation_id, user_id=user_id, tenant_id=tenant_id)
+            if (
+                target.channel == "gitlab"
+                and not target.is_registered
+                and (target.status == "queued" or (target.status == "aborted" and target.pending_cancellation))
+            ):
+                from src.agentauth.gitlab_pending_cancellation import pending_cancellation_request
+
+                # Stop an already-admitted protected root before registration:
+                # either still pending, or bound to an exact retained exited Pod.
+                # This cannot enable admission or forward to a live worker.
+                receipt = await pending_cancellation_request(invocation_id, current_user, db, body=await request.json())
+                return JSONResponse(
+                    {
+                        "run_id": invocation_id,
+                        "action": "abort",
+                        "state": "terminal",
+                        "command_id": receipt["command_id"],
+                        "command_status": "applied",
+                        "cancellation": receipt,
+                    },
+                    headers={"Cache-Control": "no-store"},
+                )
         # Preserve the authorization/flag/terminal/verb status ordering before
         # doing the additional signing and live-session checks.
         control.authorize_command(invocation_id, action, user_id=user_id, tenant_id=tenant_id)
@@ -986,5 +1032,24 @@ async def command_invocation_agent(
         return JSONResponse(result.model_dump(), status_code=status, headers={"Cache-Control": "no-store"})
     except BootstrapRefusedError:
         raise HTTPException(status_code=404, detail="run not found") from None
+    except ControlError as exc:
+        _raise_control_error(exc)
+
+
+@router.get("/activity/invocations/{invocation_id}/agent/cancellation/{command_id}")
+async def get_pending_gitlab_cancellation(
+    invocation_id: Annotated[str, Path(min_length=1, max_length=128)],
+    command_id: Annotated[str, Path(min_length=1, max_length=128)],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    control: Annotated[ControlService, Depends(get_control_service)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    from src.agentauth.gitlab_pending_cancellation import pending_cancellation_request
+
+    user_id, tenant_id = await _control_identity(current_user, db)
+    try:
+        control.resolve_target(invocation_id, user_id=user_id, tenant_id=tenant_id)
+        receipt = await pending_cancellation_request(invocation_id, current_user, db, command_id=command_id)
+        return JSONResponse(receipt, headers={"Cache-Control": "no-store"})
     except ControlError as exc:
         _raise_control_error(exc)

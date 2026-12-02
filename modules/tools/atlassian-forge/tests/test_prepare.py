@@ -20,6 +20,10 @@ class PreparationTests(unittest.TestCase):
             self.assertIn("https://adp.example.com", manifest)
             self.assertNotIn("never-copy", manifest)
             self.assertTrue((output / "static/main.js").is_file())
+            self.assertEqual(
+                (output / "vendor/forge-cli-15.1.0-adp.1.tgz").read_bytes(),
+                (ROOT / "vendor/forge-cli-15.1.0-adp.1.tgz").read_bytes(),
+            )
             self.assertEqual((output / "manifest.yml").stat().st_mode & 0o777, 0o600)
             with self.assertRaises(FileExistsError):
                 module.prepare({"app_id": "ari:cloud:ecosystem::app/11111111-1111-1111-1111-111111111111", "adp_base_url": "https://adp.example.com"}, output)

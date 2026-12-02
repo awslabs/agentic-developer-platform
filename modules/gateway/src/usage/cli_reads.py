@@ -138,7 +138,7 @@ def project(row: UsageLog) -> UsageMetadata:
         invocation_id=row.agent_run_id,
         chain_id=row.chain_id,
         root_invocation_id=row.root_invocation_id,
-        root_human_id=None,
+        root_human_id=row.root_human_id,
         requested_model_id=row.requested_model_id,
         resolved_model_id=row.resolved_model_id,
         resolution_source=row.resolution_source,

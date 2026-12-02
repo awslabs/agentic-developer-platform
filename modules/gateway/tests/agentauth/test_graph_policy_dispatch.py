@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-from src.orchestration.execution_policy import Action, ExecutionPolicy, PolicyLimits, stamp_policy
+from src.orchestration.execution_policy import Action, CoordinationScope, ExecutionPolicy, PolicyLimits, stamp_policy
 from src.orchestration.models import OrchestrationAcceptedPlan
 from src.shared.models.onboarding import TenantMembership
 from tests.agentauth.test_graph_dispatch import (  # noqa: F401
@@ -28,11 +28,20 @@ graph_context = graph_context_fixture
 
 
 async def accept(ctx, *, actions=None, human_gates=None):
+    # These exercise delegated coordinator dispatch. Native delivery policies
+    # intentionally retain the author's issue-scoped grant at enrollment.
+    actions = actions or [Action.DEVELOP, Action.REVIEW, Action.REPAIR, Action.MERGE]
     policy = stamp_policy(
         ExecutionPolicy(
+            schema_version=3,
             org_id="tenant",
             repository_ids=["org/repo"],
-            allowed_actions=actions or [Action.DEVELOP, Action.REVIEW, Action.REPAIR, Action.MERGE],
+            allowed_actions=[Action.COORDINATE, *actions],
+            coordination=CoordinationScope(
+                assigned_node_addresses=[f"{ctx.flow.slug}/{ctx.node.epic_ref}/{ctx.node.wave_ref}/{ctx.node.node_ref}"],
+                allowed_child_personas=["developer", "reviewer"],
+                allowed_child_actions=[action for action in actions if action in {Action.DEVELOP, Action.REVIEW, Action.REPAIR}],
+            ),
             human_gates=human_gates or [],
             expires_at=datetime.now(UTC) + timedelta(hours=3),
             limits=PolicyLimits(max_wall_clock_seconds=7200, max_spend_usd=100, max_attempts_per_node=3, max_concurrent_actions=3),

@@ -10,12 +10,28 @@ from l5_services.security_registration import observed_registration
 
 
 class SecurityBindingAdapter:
-    def __init__(self, client, provider_identity, *, scope_document=None):
+    def __init__(self, client, provider_identity, *, scope_document=None, continuum_readback=None, source_resources=None):
         if not {"account_id", "role_arn", "region", "verified_at"} <= provider_identity.keys():
             raise ValueError("verified provider identity is required")
         self.client = client
         self.provider_identity = provider_identity
         self.scope_document = scope_document
+        self.continuum_readback = continuum_readback
+        self.source_resources = source_resources
+
+    def _owned_space(self, binding, reference, native):
+        if binding is None:
+            return False
+        receipt = binding.creation_receipt or {}
+        return bool(
+            binding.ownership == "adp_created" and receipt.get("native_resource_ref") == reference
+            and receipt.get("provider_identity") == binding.provider_identity
+            and all(binding.provider_identity.get(field) == self.provider_identity[field]
+                    for field in ("account_id", "role_arn", "region"))
+            and receipt.get("operation_id") and receipt.get("intent_hash")
+            and native.get("name") == f'adp-{receipt["operation_id"]}'
+            and native.get("description") == f'ADP setup {receipt["intent_hash"]}'
+        )
 
     @staticmethod
     def _name(intent):
@@ -117,23 +133,49 @@ class SecurityBindingAdapter:
         if not isinstance(created_at, datetime) or created_at.isoformat() != reference["record_revision"]:
             raise ValueError("native_scope_mismatch")
         registration = observed_registration(matches[0].get("awsResources"), verified["account_id"])
+        if (registration is None and self.source_resources is not None
+                and self._owned_space(binding, reference, matches[0])):
+            resources = matches[0].get("awsResources") or {}
+            # An empty original workspace can register its installed Product
+            # resources. Never replace a customer's existing source selection.
+            if (isinstance(resources, dict) and set(resources) <= {"iamRoles", "s3Buckets"}
+                    and all(value == [] for value in resources.values())):
+                expected = observed_registration(self.source_resources, verified["account_id"])
+                if expected is None:
+                    raise ValueError("security_source_scope_unavailable")
+                try:
+                    await to_thread(
+                        self.client.update_agent_space, agentSpaceId=reference["record_id"],
+                        name=matches[0]["name"], description=matches[0]["description"],
+                        awsResources=self.source_resources,
+                        codeReviewSettings=matches[0].get("codeReviewSettings") or {
+                            "controlsScanning": True, "generalPurposeScanning": True},
+                    )
+                except (BotoCoreError, ClientError) as error:
+                    # A lost update response is reconciled by the next exact
+                    # space read. It never creates another workspace or scan.
+                    raise ConnectionError("security_source_registration_unconfirmed") from error
+                response = await self._read(self.client.batch_get_agent_spaces, agentSpaceIds=[reference["record_id"]])
+                matches = [space for space in response.get("agentSpaces", [])
+                           if space.get("agentSpaceId") == reference["record_id"]]
+                if (len(matches) != 1 or not self._owned_space(binding, reference, matches[0])
+                        or matches[0].get("createdAt") != created_at
+                        or observed_registration(matches[0].get("awsResources"), verified["account_id"]) != expected):
+                    raise ConnectionError("security_source_registration_unconfirmed")
+                registration = expected
         if registration is not None:
             readiness = [{"kind": "code_review_source_registration", "registration": registration,
                           "observed_at": datetime.now(UTC).isoformat()}]
             if binding is not None:
-                receipt = binding.creation_receipt or {}
-                native = matches[0]
-                if (binding.ownership == "adp_created" and receipt.get("native_resource_ref") == reference
-                        and receipt.get("provider_identity") == binding.provider_identity
-                        and all(binding.provider_identity.get(field) == self.provider_identity[field]
-                                for field in ("account_id", "role_arn", "region"))
-                        and receipt.get("operation_id") and receipt.get("intent_hash")
-                        and native.get("name") == f'adp-{receipt["operation_id"]}'
-                        and native.get("description") == f'ADP setup {receipt["intent_hash"]}'):
+                if self._owned_space(binding, reference, matches[0]):
                     model = await read_model(self.client, reference, registration, binding, selected_model,
                                              scope_document=self.scope_document)
                     if model:
                         readiness.append(model)
+            if self.continuum_readback is not None:
+                continuum = await self.continuum_readback()
+                if continuum:
+                    readiness.append(continuum)
             return {"native_resource_ref": reference, "provider_identity": self.provider_identity,
                     "state": "ready", "readiness": readiness, "gaps": []}
         previous_model = ([item for item in binding.readiness or []

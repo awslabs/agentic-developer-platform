@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,6 +74,7 @@ func TestHealth_ServerError(t *testing.T) {
 // --- Launch ---
 
 func TestLaunch_Success(t *testing.T) {
+	requestID := "12345678-1234-1234-1234-123456789abc"
 	mux := http.NewServeMux()
 	mux.HandleFunc("/launch", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -92,8 +92,8 @@ func TestLaunch_Success(t *testing.T) {
 			t.Errorf("expected cluster_name=test-cluster, got %s", req.ClusterName)
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(RequestResponse{RequestID: "req-abc-123"})
+		w.Header().Set("X-Skypilot-Request-ID", requestID)
+		_ = json.NewEncoder(w).Encode(nil)
 	})
 	_, client := newTestServer(t, mux)
 
@@ -106,86 +106,27 @@ func TestLaunch_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if reqID != "req-abc-123" {
-		t.Errorf("expected request_id=req-abc-123, got %s", reqID)
+	if reqID != requestID {
+		t.Errorf("expected request_id=%s, got %s", requestID, reqID)
 	}
 }
 
 // --- Status ---
 
-func TestStatus_Success(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			t.Errorf("expected POST, got %s", r.Method)
-		}
-
-		body, _ := io.ReadAll(r.Body)
-		if len(body) > 0 {
-			var req StatusRequest
-			_ = json.Unmarshal(body, &req)
-			if len(req.ClusterNames) > 0 && req.ClusterNames[0] != "my-cluster" {
-				t.Errorf("expected cluster name my-cluster, got %s", req.ClusterNames[0])
-			}
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		clusters := []ClusterInfo{
-			{
-				Name:   "my-cluster",
-				Status: ClusterStatusUp,
-				Handle: ClusterHandle{
-					ClusterName: "my-cluster",
-					HeadIP:      "10.0.0.1",
-				},
-			},
-		}
-		_ = json.NewEncoder(w).Encode(clusters)
+func TestStatus_RefusesUntrustedResultWithoutSubmittingRequest(t *testing.T) {
+	mux := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("legacy status call must not schedule an untracked request")
 	})
 	_, client := newTestServer(t, mux)
-
-	clusters, err := client.Status(context.Background(), "my-cluster")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(clusters) != 1 {
-		t.Fatalf("expected 1 cluster, got %d", len(clusters))
-	}
-	if clusters[0].Name != "my-cluster" {
-		t.Errorf("expected name=my-cluster, got %s", clusters[0].Name)
-	}
-	if clusters[0].Status != ClusterStatusUp {
-		t.Errorf("expected status=UP, got %s", clusters[0].Status)
-	}
-	if clusters[0].Handle.HeadIP != "10.0.0.1" {
-		t.Errorf("expected head_ip=10.0.0.1, got %s", clusters[0].Handle.HeadIP)
-	}
-}
-
-func TestStatus_NoFilter(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if len(body) > 0 {
-			t.Errorf("expected empty body for no-filter status, got %s", string(body))
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode([]ClusterInfo{})
-	})
-	_, client := newTestServer(t, mux)
-
-	clusters, err := client.Status(context.Background())
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(clusters) != 0 {
-		t.Errorf("expected 0 clusters, got %d", len(clusters))
+	if clusters, err := client.Status(context.Background(), "my-cluster"); err == nil || clusters != nil {
+		t.Fatalf("obsolete synchronous status must refuse: clusters=%v err=%v", clusters, err)
 	}
 }
 
 // --- Down ---
 
 func TestDown_Success(t *testing.T) {
+	requestID := "abcdefab-1234-1234-1234-123456789abc"
 	mux := http.NewServeMux()
 	mux.HandleFunc("/down", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -194,15 +135,15 @@ func TestDown_Success(t *testing.T) {
 
 		var req DownRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		if len(req.ClusterNames) != 1 || req.ClusterNames[0] != "doomed-cluster" {
-			t.Errorf("unexpected cluster names: %v", req.ClusterNames)
+		if req.ClusterName != "doomed-cluster" {
+			t.Errorf("unexpected cluster name: %v", req.ClusterName)
 		}
 		if !req.Purge {
 			t.Error("expected purge=true")
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(RequestResponse{RequestID: "req-down-456"})
+		w.Header().Set("X-Skypilot-Request-ID", requestID)
+		_ = json.NewEncoder(w).Encode(nil)
 	})
 	_, client := newTestServer(t, mux)
 
@@ -210,8 +151,68 @@ func TestDown_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if reqID != "req-down-456" {
-		t.Errorf("expected request_id=req-down-456, got %s", reqID)
+	if reqID != requestID {
+		t.Errorf("expected request_id=%s, got %s", requestID, reqID)
+	}
+}
+
+func TestAsyncHandlesRejectAbsentAndMalformedIDs(t *testing.T) {
+	for _, header := range []string{"", "12345678", "12345678-1234-1234-1234-123456789abz"} {
+		t.Run(header, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/launch", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Skypilot-Request-ID", header)
+				_ = json.NewEncoder(w).Encode(map[string]string{"request_id": "12345678-1234-1234-1234-123456789abc"})
+			})
+			_, client := newTestServer(t, mux)
+			if _, err := client.Launch(context.Background(), LaunchRequest{}); err == nil {
+				t.Fatal("must reject ambiguous handle without retrying the launch")
+			}
+		})
+	}
+}
+
+func TestRequestStatusExactIdentityAndFailure(t *testing.T) {
+	requestID := "12345678-1234-1234-1234-123456789abc"
+	for _, fixture := range []struct {
+		name   string
+		ids    []string
+		status string
+		valid  bool
+	}{
+		{"waiting", []string{requestID}, "WAITING", true},
+		{"failed", []string{requestID}, "FAILED", true},
+		{"collision", []string{requestID, "12345678-1234-1234-1234-123456789abd"}, "SUCCEEDED", false},
+		{"prefix", []string{"12345678-1234-1234-1234-123456789abd"}, "SUCCEEDED", false},
+		{"invalid status", []string{requestID}, "UNKNOWN", false},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("request_ids") != requestID || r.URL.Query().Get("all_status") != "true" {
+					t.Errorf("unexpected status query: %s", r.URL.RawQuery)
+				}
+				var results []map[string]string
+				for _, id := range fixture.ids {
+					results = append(results, map[string]string{"request_id": id, "status": fixture.status})
+				}
+				_ = json.NewEncoder(w).Encode(results)
+			})
+			_, client := newTestServer(t, mux)
+			status, err := client.RequestStatus(context.Background(), requestID)
+			if (err == nil) != fixture.valid || (fixture.valid && status != fixture.status) {
+				t.Fatalf("status=%q error=%v", status, err)
+			}
+		})
+	}
+}
+
+func TestRequestStatusRejectsMalformedIDWithoutNetwork(t *testing.T) {
+	_, client := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("malformed ID reached API")
+	}))
+	if _, err := client.RequestStatus(context.Background(), "12345678"); err == nil {
+		t.Fatal("expected invalid handle refusal")
 	}
 }
 

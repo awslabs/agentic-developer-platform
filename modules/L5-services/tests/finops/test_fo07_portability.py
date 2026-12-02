@@ -274,7 +274,7 @@ def test_scoped_route_uses_same_installed_wheel_for_both_projects(tmp_path):
         package.extractall(installed)
     digest = sha256(wheel.read_bytes()).hexdigest()
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join((
-        str(installed), str(module.parent / "gateway/src"))),
+        str(installed), str(module.parent / "gateway/src"), str(module.parents[1] / "libs/python/adp-common/src"))),
         "FO07_INSTALLED_ROOT": str(installed), "FO07_WHEEL_PATH": str(wheel),
         "FO07_WHEEL_SHA256": digest, "AWS_CONFIG_FILE": "/dev/null",
         "AWS_SHARED_CREDENTIALS_FILE": "/dev/null", "AWS_EC2_METADATA_DISABLED": "true",

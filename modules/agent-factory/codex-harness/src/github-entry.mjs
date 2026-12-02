@@ -8,6 +8,8 @@ import { randomUUID, createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { planningPersona, planningContract, parsePlanning, directPlanningSchemas, planningIssueContext, planningCorrection } from './planning.js';
+import { gitlabHost } from './gitlab-host.js';
+import { gitlabOperations, operationsScope } from './gitlab-operations.js';
 import { PlanningProvider } from './planning-provider.js';
 import { retryModelHttp } from './model-http.js';
 import { runAdmittedSession } from './session.js';
@@ -22,8 +24,9 @@ const shared = async name => {
 };
 
 const contextSchema = z.strictObject({
-  version: z.literal(1), persona: z.string(), repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
+  version: z.literal(1), persona: z.string(), repository: z.string().regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/),
   repositoryId: z.string().regex(/^[1-9][0-9]*$/),
+  provider: z.enum(['github', 'gitlab']).optional(), providerInstance: z.string().optional(), operations: operationsScope.optional(),
   issue: z.number().int().positive(), snapshot: z.object({ definition: z.string(), digest: z.string(), instructions: z.string(), skillSources: z.string() }).strict(),
   capabilities: z.array(z.enum(['artifacts.publish', 'repository.read', 'story.create', 'agents.delegate', 'actions.read', 'actions.write', 'repository.write', 'change.create', 'change.merge'])).min(1).max(9),
   deadlineMs: z.number().int().positive(), maxTurns: z.number().int().min(1).max(20),
@@ -32,26 +35,36 @@ const contextSchema = z.strictObject({
 });
 
 async function main() {
-  if (!process.argv.includes('--embedded')) throw new Error('GitHub persona requires the shared worker');
+  if (!process.argv.includes('--embedded')) throw new Error('Repository persona requires the shared worker');
   const persona = process.env.AGENT_TYPE;
   const { admitCodexPersonaModel, codexPersonaOperation } = await shared('codex-persona-policy');
   const { startCodexPersonaControls } = await shared('codex-persona-controls');
   const { createCodexPersonaReporter } = await shared('codex-persona-reporting');
-  const operational = persona === 'agent-codex-operations' && process.env.ADP_ENGINE_OPERATIONS_STORY === 'true';
+  const engineOperational = persona === 'agent-codex-operations' && process.env.ADP_ENGINE_OPERATIONS_STORY === 'true';
+  const gitlabOperational = persona === 'agent-codex-operations' && process.env.ADP_REPOSITORY_PROVIDER === 'gitlab';
+  const operational = engineOperational || gitlabOperational;
   const executeSession = async () => {
     const lifetime = AbortSignal.timeout(2700000);
     const initial = await admitCodexPersonaModel(persona, lifetime);
     const context = contextSchema.parse(initial.context);
+    const repositoryProvider = context.provider ?? 'github';
+    const repositoryPlanningContext = process.env.ADP_REPOSITORY_CONTEXT
+      ? (await shared('repository-context')).repositoryContextPrompt(process.env.ADP_REPOSITORY_CONTEXT,
+        { provider: repositoryProvider, repository: context.repository, repositoryId: context.repositoryId,
+          instance: context.providerInstance, issue: context.issue }, persona)
+      : '';
+    if (repositoryProvider !== (process.env.ADP_REPOSITORY_PROVIDER ?? 'github')) throw new Error('Repository provider binding mismatch');
+    const gitlab = repositoryProvider === 'gitlab' ? gitlabHost(context) : undefined;
     const snapshot = verifySnapshot(context.snapshot);
     const definition = personaSchema.parse(JSON.parse(snapshot.definition));
     if (context.persona !== persona || definition.key !== (operational ? 'gpt-operations-story' : `gpt-${persona.replace(/^agent-codex-/, '')}`) ||
         definition.completionPolicy !== 'report' || context.repository !== process.env.TARGET_REPO || context.issue !== Number(process.env.ISSUE_NUMBER)) {
-      throw new Error('GitHub persona binding mismatch');
+      throw new Error('Repository persona binding mismatch');
     }
     const remaining = context.deadlineMs - Date.now();
-    if (remaining <= 0) throw new Error('GitHub persona expired');
+    if (remaining <= 0) throw new Error('Repository persona expired');
     const deadline = AbortSignal.any([lifetime, AbortSignal.timeout(remaining)]);
-    const reporter = operational ? {
+    const reporter = engineOperational ? {
       log: () => {}, progress: () => {},
       async finish(result) {
         if (Buffer.byteLength(result.response) > 12000) throw new Error('Operations report exceeds bound');
@@ -64,20 +77,21 @@ async function main() {
     try {
       controls = await startCodexPersonaControls(reporter.log, deadline);
       const signal = AbortSignal.any([deadline, controls.signal]);
-      const storyBoard = operational
+      const storyBoard = engineOperational
         ? await (await shared('operations-story-board')).restoreOperationsStoryBoard(controls.explain)
         : undefined;
       const storyContext = process.env.ADP_OPERATIONS_STORY_CONTEXT || '';
       if (operational && Buffer.byteLength(storyContext) > 8192) throw new Error('Operations context exceeds bound');
-      const input = operational ? {
+      const input = engineOperational ? {
         number: context.issue, ...JSON.parse(storyContext), comments: [],
-      } : JSON.parse((await execute('gh', ['issue', 'view', String(context.issue), '--repo', context.repository,
+      } : gitlab ? await gitlab.issue(context.issue, signal) : JSON.parse((await execute('gh', ['issue', 'view', String(context.issue), '--repo', context.repository,
         '--json', 'number,title,body,comments,url,state'], { signal, timeout: 15000, maxBuffer: Infinity })).stdout);
-      if (operational && (input.repository !== context.repository || input.issue !== context.issue ||
+      if (engineOperational && (input.repository !== context.repository || input.issue !== context.issue ||
           typeof input.title !== 'string' || input.title.length > 300 || !Array.isArray(input.workflows) || input.workflows.length > 20)) {
         throw new Error('Operations story binding mismatch');
       }
-      if (!operational) {
+      if (gitlab) await gitlab.identity(signal);
+      else if (!operational) {
         const repositoryIdentity = JSON.parse(await hostCommand('gh', ['api', `repos/${context.repository}`], signal));
         if (String(repositoryIdentity.id) !== context.repositoryId) throw new Error('Repository identity changed');
       }
@@ -101,20 +115,19 @@ async function main() {
         const fresh = await admitCodexPersonaModel(persona, active).catch(() => { throw new ResponsesBridgeError('model_authority_failed'); });
         if (fresh.model !== initial.model || fresh.snapshotDigest !== initial.snapshotDigest ||
             fresh.generation !== initial.generation || JSON.stringify(fresh.context) !== JSON.stringify(initial.context)) {
-          throw new Error('GitHub persona authority changed');
+          throw new Error('Repository persona authority changed');
         }
         return fresh;
       };
       const reportProgress = (text, detail) => { reporter.progress(text, detail); controls.explain(text, detail); };
       let analysisStarted = false;
-      const tools = githubTools({ persona, repository: context.repository, revision,
-        capabilities: context.capabilities, ...(storyBoard ? { storyProgress: storyBoard.update } : {}) },
-        (name, args, work, active) => controls.operation(async () => {
-          // PreToolUse already owns the active effect ticket. A nested pause
-          // checkpoint here could park the effect that pause is waiting to drain.
-          await current(active, false);
-          return journal('tool', { name, args, revision }, work, active);
-        }), reportProgress);
+      const executeTool = (name, args, work, active) => controls.operation(async () => {
+        await current(active, false);
+        return journal('tool', { name, args, revision }, work, active);
+      });
+      const tools = gitlabOperational ? gitlabOperations(context, initial.runId, executeTool, reportProgress)
+        : githubTools({ persona, repository: context.repository, revision,
+          capabilities: context.capabilities, ...(storyBoard ? { storyProgress: storyBoard.update } : {}) }, executeTool, reportProgress);
       const planner = operational ? undefined : planningPersona(persona);
       if (!planner && !operational) throw new Error('Unsupported planning persona');
       const refs = new Set(['issue', ...input.comments.map(comment => `follow_up_input.${comment.id}`)]);
@@ -130,9 +143,9 @@ async function main() {
           }
         } catch { /* Other issue comments are not planning documents. */ }
       }
-      const provider = operational ? undefined : new PlanningProvider('github', context.repository, context.issue, {
-        read: async path => { signal.throwIfAborted(); await controls.checkpoint(); return JSON.parse(await hostCommand('gh', ['api', path], signal)); },
-        write: async (path, body) => JSON.parse(await hostCommand('gh', ['api', '--method', 'POST', path, '--input', '-'], signal, body)),
+      const provider = operational ? undefined : new PlanningProvider(repositoryProvider, context.repository, context.issue, {
+        read: async path => { signal.throwIfAborted(); await controls.checkpoint(); return gitlab ? gitlab.api(path, signal) : JSON.parse(await hostCommand('gh', ['api', path], signal)); },
+        write: async (path, body) => gitlab ? gitlab.api(path, signal, body) : JSON.parse(await hostCommand('gh', ['api', '--method', 'POST', path, '--input', '-'], signal, body)),
         effect: (key, request, work) => controls.operation(async () => { await current(signal, false); if (controls.pendingSteering()) throw new Error('Amendment pending before planning effect'); return journal('planning', request, work, signal, key); }),
         dispatch: async (issue, persona, reason) => JSON.parse(await hostCommand('adp-trigger', ['--persona', `agent-${persona}`, '--issue', String(issue), '--repo', context.repository, '--reason', reason], signal)),
       });
@@ -141,12 +154,14 @@ async function main() {
         policy: { personaKey: definition.key, personaDigest: snapshot.digest, compatibilityClass: 'codex-sdk',
           harnessRevision: context.harnessRevision, canonicalModel: initial.model, allowedEfforts: [definition.effort],
           capabilityLayers: layers, limits: { ...definition.limits, maxTurns: context.maxTurns }, deadlineMs: context.deadlineMs },
-        repository: { provider: 'github', repositoryId: context.repositoryId, sourceRevision: revision },
-        source: { kind: 'github', eventId: initial.runId }, prompt: JSON.stringify(operational
+        repository: { provider: repositoryProvider, repositoryId: context.repositoryId, sourceRevision: revision },
+        source: { kind: repositoryProvider, eventId: initial.runId }, prompt: JSON.stringify(gitlabOperational
+          ? { task: planningIssueContext(input), registered_scope: context.operations, output_contract: 'Use the registered GitLab CI recovery tools. Diagnose, repair only approved files, publish and verify MR CI, merge only when permitted, and observe target acceptance jobs. Return a concise evidence-based report after target CI passes. Do not claim cloud deployment or formal approvals from a job status.' }
+          : operational
           ? { task: { title: input.title, workflows: input.workflows, issue: input.number }, correction, saved_story_board: storyBoard?.context,
             output_contract: 'Own diagnosis, repair publication, CI verification, merge and deployment recovery until runtime verification passes. Use repair tools and Actions tools; observe automatic deployment before dispatching. Continue fixing when tests or runtime fail. Report PRs, revisions, runs, evidence and actual blockers. Do not claim engine acceptance.' }
           : { task: planningIssueContext(input, artifactComment, artifactBlock),
-            source_refs: [...refs], previous_artifact: previousArtifact, backlog, correction, output_contract: planningContract(planner, true) }),
+            source_refs: [...refs], previous_artifact: previousArtifact, backlog, correction, output_contract: planningContract(planner, true) }) + repositoryPlanningContext,
         signal,
       }, {
         assertCurrent: current,
@@ -203,6 +218,11 @@ async function main() {
       if (operational) {
         result = await invoke();
         if (!result.response || result.response.length > 12000) throw new Error('Operations report is missing or exceeds bound');
+        if (gitlabOperational) {
+          await current(signal);
+          const verified = await tools.verify(signal);
+          result.response += `\n\nVerified GitLab CI evidence: ${JSON.stringify(verified)}`;
+        }
       } else {
         for (let attempt = 0; attempt < 2; attempt++) {
           result = await invoke(correction);
@@ -234,17 +254,22 @@ async function main() {
     } catch (error) { await reporter.fail(error); throw error; }
     finally { await controls?.close(); }
   };
-  if (operational) await executeSession();
+  if (operational || process.env.ADP_REPOSITORY_PROVIDER === 'gitlab') await executeSession();
   else {
     const tokenLifecycle = await import(new URL('../../codex-reviewer/dist/token-lifecycle.js', import.meta.url));
     await tokenLifecycle.withGitHubTokenRenewal(executeSession);
   }
 }
-main().catch(error => {
+main().catch(async error => {
+  // Admission and snapshot validation precede reporter creation. The worker
+  // streams this adapter's output, so preserve those failures through the same
+  // private, redacted diagnostic channel used after the reporter starts.
+  try { (await shared('failure-report')).writeFailureReport(error); }
+  catch { console.error('[worker] Failure diagnostic could not be persisted'); }
   // Name the failure class so an operator can tell a binding mismatch from a model
   // or tool failure without a debugger. Only the error's own message is printed,
   // bounded and single-line; provider bodies and tokens never reach this path.
   const detail = String(error && error.message ? error.message : error).replace(/\s+/g, ' ').slice(0, 300);
-  console.error(`GitHub Codex persona did not complete with verified authority and output: ${detail}`);
+  console.error(`Repository Codex persona did not complete with verified authority and output: ${detail}`);
   process.exitCode = 1;
 });

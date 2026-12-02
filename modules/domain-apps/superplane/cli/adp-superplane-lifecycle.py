@@ -44,12 +44,37 @@ def configure(commands, workspaces, deployments, leaf, mutation, events):
     cluster_list.add_argument(
         "--eligible-for", choices=["workspace-sharing"], default="workspace-sharing"
     )
+    register = mutation(
+        leaf(
+            cluster_subs,
+            "register",
+            help="Register an existing EKS cluster without adopting it",
+        )
+    )
+    for flag in (
+        "name",
+        "product",
+        "credential-reference",
+        "account",
+        "region",
+        "cluster",
+        "namespace",
+    ):
+        register.add_argument("--" + flag, required=flag in {"name", "product"})
+    register.add_argument(
+        "--placement", choices=["dedicated", "management"], default="dedicated"
+    )
+    register.add_argument("--project")
+    register.add_argument("--operation-id")
     profiles = leaf(
         deployments,
         "profiles",
-        help="Read server-supported serving profiles and readiness",
+        help="Read server-supported workload profiles and admission eligibility",
     )
     profiles.add_argument("--workspace", required=True)
+    profiles.add_argument(
+        "--workload-kind", choices=("serving", "batch"), default="serving"
+    )
     delete = mutation(
         leaf(
             workspaces,
@@ -545,9 +570,10 @@ def cluster_list(args, api):
 
 def deployment_profiles(args, api):
     workspace = identifier(args.workspace)
-    value = api.request(
-        "GET", BASE + "/workspaces/" + workspace + "/deployment-profiles"
+    collection = (
+        "batch-profiles" if args.workload_kind == "batch" else "deployment-profiles"
     )
+    value = api.request("GET", BASE + "/workspaces/" + workspace + "/" + collection)
     if (
         not isinstance(value, dict)
         or value.get("workspace_id") != workspace
@@ -562,4 +588,94 @@ def deployment_profiles(args, api):
         "superplane deploy profiles",
         value,
         "Installed profiles govern supported values; this is not proof of GPU availability.",
+    )
+
+
+def register_management(args, api, *, mutation_guard, prepare_recovery, save_recovery):
+    command, path = (
+        "superplane cluster register",
+        BASE + "/workspaces/register-existing-cluster",
+    )
+    if any(
+        getattr(args, name, None) is not None
+        for name in (
+            "credential_reference",
+            "account",
+            "region",
+            "cluster",
+            "namespace",
+        )
+    ):
+        raise common.CliError(
+            "Management placement uses the installed cluster; omit target flags.",
+            "usage_error",
+            1,
+        )
+    body = {"name": args.name, "product_id": args.product, "placement": "management"}
+    if args.project is not None:
+        body["project_id"] = args.project
+    if any(
+        not isinstance(v, str) or not v.strip() or len(v) > 255 for v in body.values()
+    ):
+        raise common.CliError(
+            "Name and Product must contain 1–255 characters.", "usage_error", 1
+        )
+    operation_id = identifier(args.operation_id) if args.operation_id else None
+    preview = mutation_guard(
+        args,
+        command,
+        {"request": body},
+        "Create this Product workspace on the management cluster?",
+    )
+    if preview:
+        return preview
+    receipt = prepare_recovery(command, path, body, api=api, operation_id=operation_id)
+    operation_id = receipt["operation_id"]
+    try:
+        result = api.request(
+            "POST", path, {**body, "operation_id": operation_id}, timeout=35
+        )
+    except common.CliError as exc:
+        raise common.CliError(
+            f"{exc} Retry unchanged inputs with --operation-id {operation_id}.",
+            exc.code,
+            exc.exit_code,
+            status_code=exc.status_code,
+        ) from None
+    if (
+        not isinstance(result, dict)
+        or result.get("operation_id") != operation_id
+        or result.get("product_id") != args.product
+        or result.get("name") != args.name
+        or result.get("placement") != "management"
+        or result.get("status") not in {"registering", "registered"}
+        or (args.project is not None and result.get("project_id") != args.project)
+    ):
+        raise common.CliError(
+            f"Registration response unavailable; retry --operation-id {operation_id}.",
+            "registration_delivery_uncertain",
+            4,
+        )
+    workspace = identifier(result.get("workspace_id"))
+    if result.get("namespace") != "sp-ws-" + uuid.UUID(workspace).hex or (
+        receipt.get("resource_id") and receipt["resource_id"] != workspace
+    ):
+        raise common.CliError(
+            "Original namespace registration changed.", "invalid_response", 4
+        )
+    save_recovery(
+        {
+            **receipt,
+            "resource_id": workspace,
+            "phase": "completed" if result["status"] == "registered" else "pending",
+            "status": result["status"],
+        }
+    )
+    return common.envelope(
+        "ok",
+        command,
+        result,
+        f"adp superplane workspace describe --workspace {workspace}"
+        if result["status"] == "registering"
+        else None,
     )

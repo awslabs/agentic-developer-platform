@@ -14,10 +14,23 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from src.crew.conversation_index import OWNER_SHELL_PREFIXES
+
 HEX_SHA256 = re.compile(r"^[a-f0-9]{64}$")
 COMPATIBLE_CREW_VERSION = "0.11.2"
-MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
-MAX_MANIFEST_BYTES = 1024 * 1024
+# These two are the SERVER half of a two-sided bound; the host helper
+# modules/user-services/dev-box/image/checkpoint_crew_host.py carries its own copy and checks
+# first. Both must hold the same values, and tests/crew/test_checkpoint_bound_parity.py fails
+# when they drift: raising only the host's (#9869, #9949, #9983) moved the refusal here instead
+# of fixing it, and the owner's box went another four days with no backup while reporting a
+# 422 that named neither the limit nor the size (#10181).
+#
+# Sized from a measured developer home (owner box 2026-11-14): 17,091 files produced a
+# 479 MiB archive and a 2,956,582-byte manifest. The manifest grows with the FILE COUNT, at
+# roughly 173 bytes per path, which is why 1 MiB was the binding constraint while the archive
+# sat inside its own bound.
+MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 ALLOWED_FILES = frozenset({"memory.db", "memory_index.db", "lessons.jsonl", "notifications.jsonl", "telemetry_salt"})
 # Mirrored by the host helper modules/agent-factory/agent/scripts/crew_checkpoint.py (FILES/TREES): a path
 # the helper archives that these rules refuse makes the checkpoint "unsafe archive inventory" and it is never
@@ -65,7 +78,16 @@ EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp")
 
 
 class InvalidCheckpointObjectsError(Exception):
-    pass
+    """Refusal to grant or verify checkpoint objects.
+
+    ``reason`` is an authored, non-secret string safe to return to the host. Without it the
+    host could only report "gateway refused begin: 422", which named neither the limit nor
+    the size and cost four days of diagnosis (#10181).
+    """
+
+    def __init__(self, message, *, reason=None):
+        super().__init__(message)
+        self.reason = reason
 
 
 def checkpoint_s3_client(region: str | None = None):
@@ -106,6 +128,23 @@ def valid_path(name):
         raise InvalidCheckpointObjectsError("unsafe archive inventory")
 
 
+def archive_shape(files):
+    """The shape counts a restore decision needs, from the manifest's ``files`` inventory.
+
+    ``user_state_files`` counts entries OUTSIDE the owner-shell prefixes, i.e. the Crew home
+    state that follows an owner to a new box. The owner-shell trees hold the owner's own Claude
+    Code / Codex material, and ``.codex/owner-shell/config.toml`` is re-rendered by the image on
+    every boot (prepare_shell.sh), so a capture whose only entries are owner-shell paths proves
+    nothing of the home was archived even though it is a well-formed, non-empty archive. Such a
+    checkpoint is recorded and stays readable (its conversations are indexed) but is never a
+    restore source: restoring it onto an empty home would present an empty home as the owner's.
+    """
+    return {
+        "file_count": len(files),
+        "user_state_files": sum(1 for name in files if not name.startswith(OWNER_SHELL_PREFIXES)),
+    }
+
+
 class VersionedCheckpointObjects:
     def __init__(self, s3, bucket: str):
         if not bucket or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{2,62}", bucket):
@@ -121,8 +160,15 @@ class VersionedCheckpointObjects:
             item = objects[label]
             digest, size = item["sha256"], item["size"]
             limit = MAX_ARCHIVE_BYTES if label == "archive" else MAX_MANIFEST_BYTES
-            if not HEX_SHA256.fullmatch(digest) or type(size) is not int or not 0 < size <= limit:
+            if not HEX_SHA256.fullmatch(digest) or type(size) is not int or size <= 0:
                 raise InvalidCheckpointObjectsError("invalid checkpoint object")
+            if size > limit:
+                # Name the limit and the measured size. A bare refusal here is indistinguishable
+                # from a corrupt digest, and the host cannot tell the owner what to do about it.
+                raise InvalidCheckpointObjectsError(
+                    f"checkpoint {label} too large: {size} > {limit} bytes",
+                    reason=f"checkpoint_{label}_too_large: {size} > {limit} bytes",
+                )
             key = f"crew-checkpoints/{checkpoint.owner_key}/{checkpoint.id}/{label}"
             checksum = base64.b64encode(bytes.fromhex(digest)).decode("ascii")
             url = _require_sigv4(
@@ -217,7 +263,7 @@ class VersionedCheckpointObjects:
         with closing(self._read_exact(objects["archive"], limit=MAX_ARCHIVE_BYTES)) as archive:
             with closing(self._read_exact(objects["manifest"], limit=MAX_MANIFEST_BYTES)) as manifest_file:
                 manifest_bytes = manifest_file.read()
-            self._verify_archive(archive, manifest_bytes, objects["archive"]["sha256"])
+            return self._verify_archive(archive, manifest_bytes, objects["archive"]["sha256"])
 
     def conversation_turns(self, checkpoint, path, source, conversation_id, offset, limit):
         from src.crew.conversation_index import codex_turns_extract, read_turns
@@ -279,5 +325,6 @@ class VersionedCheckpointObjects:
                         raise InvalidCheckpointObjectsError("archive member checksum mismatch")
             if seen != set(expected):
                 raise InvalidCheckpointObjectsError("incomplete archive")
+            return archive_shape(expected)
         except (KeyError, TypeError, ValueError, tarfile.TarError, UnicodeDecodeError) as error:
             raise InvalidCheckpointObjectsError("invalid checkpoint archive") from error

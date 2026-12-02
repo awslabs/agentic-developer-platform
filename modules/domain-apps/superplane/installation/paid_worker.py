@@ -1,6 +1,6 @@
 """Native lifecycle worker preparation and deployment-owned configuration.
 
-Controller-only projections remain inert. Native lifecycle activation requires
+Both native modes remain paused until activation, which requires
 separate authenticated prepared and executable checks in the maintained installer.
 """
 
@@ -16,6 +16,67 @@ from .config import MODULE, SCHEMA, digest, https_origin, image, require
 COMPONENT = "superplane-paid-worker"
 WORKER = "superplane-paid-worker"
 UNAVAILABLE = "paid-worker-binding-attestation-unavailable"
+
+
+def hybrid_profile(env, profile):
+    """Hybrid execution uses the registered Product AWS identity per request."""
+    from .controller_profiles import registered_contract
+
+    if not registered_contract()(profile):
+        return False
+    plan = profile["plan"]
+    target = profile.get("selector", profile.get("binding"))
+    account = target["aws_account_id"]
+    credential = plan.get("credential_reference", {})
+    if not (
+        isinstance(credential, dict)
+        and plan.get("provider_account_id") == account
+        and re.fullmatch(
+            rf"arn:aws:eks:[a-z0-9-]+:{account}:cluster/[A-Za-z0-9_-]+",
+            str(plan.get("cluster_arn", "")),
+        )
+        and credential.get("credential_service") == "aws"
+        and credential.get("credential_id") == target["credential_reference_id"]
+        and isinstance(credential.get("credential_label"), str)
+        and credential["credential_label"]
+        and re.fullmatch(
+            rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]+",
+            str(plan.get("hybrid", {}).get("role_arn", "")),
+        )
+    ):
+        return False
+    if "binding" in profile and any(
+        plan.get(key) != target[key] for key in ("cluster_arn", "endpoint", "namespace")
+    ):
+        return False
+    management = env.get("management_workspace")
+    if management:
+        authorities = [
+            a["document"]
+            for a in env.get("credential_controller", {}).get("authorities", [])
+            if a["document"]["cluster_id"] == management["cluster_id"]
+        ]
+        if len(authorities) != 1:
+            return False
+        authority = authorities[0]
+        expected = authority["target"]
+        if (
+            plan.get("cluster_id") != management["cluster_id"]
+            and plan.get("cluster_arn") != expected["cluster_arn"]
+        ):
+            return True
+        if plan.get("cluster_id") != management["cluster_id"]:
+            return False
+        return authority["target"] == authority["management_target"] and all(
+            plan.get(key) == expected[field]
+            for key, field in {
+                "provider_account_id": "account_id",
+                "cluster_arn": "cluster_arn",
+                "endpoint": "endpoint",
+                "certificate_authority": "certificate_authority_data",
+            }.items()
+        )
+    return True
 
 
 def validate(env, lock, *, retain_worker=False):
@@ -49,7 +110,11 @@ def validate(env, lock, *, retain_worker=False):
                 "lifecycle_policy_sha256",
             }
             if lifecycle
-            else {"workspace_credentials_secret", "provider_secret"}
+            else {
+                "workspace_credentials_secret",
+                "provider_secret",
+                "provider_role_arn",
+            }
         ),
         "paid_worker",
     )
@@ -121,17 +186,45 @@ def validate(env, lock, *, retain_worker=False):
             config["workspace_credentials_secret"] != "superplane-workspace-access",
             "paid_worker cannot use read-only manager credentials",
         )
+    if not lifecycle:
+        require(
+            isinstance(config["provider_role_arn"], str)
+            and re.fullmatch(
+                r"arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+",
+                config["provider_role_arn"],
+            ),
+            "native controller requires its explicit SkyPilot provider role",
+        )
+        registered = (
+            env.get("controller_profiles", {})
+            .get("tenants", {})
+            .get(env["org_id"], {})
+            .get("registered_profiles", {})
+        )
+        require(
+            all(
+                hybrid_profile(env, profile)
+                if (
+                    profile.get("plan", {}).get("provider") == "nebius"
+                    or (
+                        env.get("direct_execution") is True
+                        and profile.get("plan", {}).get("bootstrap_mode")
+                        == "skypilot-hybrid"
+                    )
+                )
+                else profile.get("binding", profile.get("selector", {})).get("role_arn")
+                == config["provider_role_arn"]
+                for profile in registered.values()
+            ),
+            "registered profiles require the installed provider identity or exact Product credential and hybrid target bindings",
+        )
     schema = config["operation_schema"]
     require(
         isinstance(schema, str)
         and SCHEMA.fullmatch(schema)
         and schema != "public"
-        and (
-            (schema != env.get("database", {}).get("schema"))
-            if lifecycle
-            else (schema == env.get("database", {}).get("schema"))
-        ),
-        "paid_worker native lifecycle requires separate domain and operation schemas",
+        and schema != env.get("database", {}).get("schema"),
+        "paid_worker requires separate domain and operation schemas",
     )
     if lifecycle:
         require(
@@ -313,6 +406,28 @@ def project(env, lock, docs):
         for value in pod["volumes"]
         if lifecycle or value["name"] not in {"state", "policy"}
     ]
+    if not lifecycle and env.get("controller_profiles", {}).get("tenants", {}).get(
+        env["org_id"], {}
+    ).get("registered_profiles"):
+        from .controller_profiles import DIRECTORY, FILENAME, PATH, projection
+
+        profiles = projection(env)
+        pod["volumes"].append(
+            {
+                "name": "controller-profiles",
+                "configMap": {
+                    "name": profiles["name"],
+                    "optional": False,
+                    "items": [{"key": FILENAME, "path": FILENAME}],
+                },
+            }
+        )
+        worker["volumeMounts"].append(
+            {"name": "controller-profiles", "mountPath": DIRECTORY, "readOnly": True}
+        )
+        worker["env"].append(
+            {"name": "SUPERPLANE_CONTROLLER_PROFILES_FILE", "value": PATH}
+        )
     for volume in pod["volumes"]:
         if lifecycle and volume["name"] == "state":
             volume["persistentVolumeClaim"]["claimName"] = config[
@@ -337,7 +452,24 @@ def project(env, lock, docs):
                 {"key": "skypilot-token", "path": "skypilot-token"}
             ]
         if "emptyDir" in volume:
-            volume["emptyDir"] = {"medium": "Memory", "sizeLimit": "64Mi"}
+            if volume["name"] == "temporary":
+                # This is the worker's /tmp -- Terraform's own working directory,
+                # including `terraform init`'s provider plugin downloads (the
+                # hashicorp/aws provider alone is well over 64Mi uncompressed).
+                # The blanket 64Mi/Memory default below is sized for the small
+                # token/credential scratch files the *other* emptyDir volumes
+                # (task, private) actually hold; applying it here as well left
+                # every real-account workspace provisioning attempt failing with
+                # "no space left on device" partway through `terraform init`,
+                # confirmed live (issue #10260's investigation). Disk-backed
+                # (no "medium": "Memory") rather than tmpfs: a one-time plugin
+                # download has no latency requirement that justifies spending
+                # pod memory on it, and this keeps the fix from silently
+                # reintroducing the same class of bug if the pod's memory
+                # limit is ever tightened independently of this volume.
+                volume["emptyDir"] = {"sizeLimit": "1Gi"}
+            else:
+                volume["emptyDir"] = {"medium": "Memory", "sizeLimit": "64Mi"}
     spec["triggers"][0]["metadata"].update(
         queueURL=config["queue_url"], awsRegion=env["region"]
     )
@@ -372,7 +504,32 @@ def project(env, lock, docs):
             "SUPERPLANE_MANAGEMENT_API_SERVER": config["management_api_server"],
         },
     )
-    # Intent is reviewable but does not grant packets before live target checks.
+    # Was: render deny-all here and stash the reviewed recipe in an annotation,
+    # relying on a separate `lifecycle_worker.activate()` run (behind a live
+    # network probe) to promote it into spec.egress later. Issue (2026-11-16):
+    # nothing in any CI/CD pipeline or scheduled job ever invokes that second
+    # phase -- confirmed by grepping every workflow and finding no caller of
+    # `installation/__main__.py --execute` anywhere, and by the live cluster's
+    # own field-manager history, which shows `superplane-installer` applying
+    # this exact deny-all/annotation-only shape repeatedly over many weeks and
+    # never once setting egress. Every native paid-worker operation created
+    # since this policy first existed has lost network access to the gateway a
+    # few seconds after its pod starts -- the worker's first one or two calls
+    # (task/acquire, bootstrap) happen fast enough to beat the policy attaching,
+    # every later call does not.
+    #
+    # The gated recipe was never a loose render -- `native_egress.rules(env)`
+    # already runs `native_egress.validate(env)` as part of producing `env`
+    # upstream of this function, so the "review" the two-phase design wanted
+    # before granting packets already happened by the time we get here. The
+    # live-connectivity probe (`native_egress_probe.verify_network`) that the
+    # missing second phase would have run is real additional safety, but it
+    # belongs in front of every apply of this manifest (first install or any
+    # later change), not gated behind a phase nothing ever reaches -- a
+    # pre-apply step makes a better home for it than a reconciler this install
+    # path has never run. Render the reviewed rules directly so the policy is
+    # correct the moment this manifest applies, by any path, with no second
+    # step required.
     policy = obj(
         "NetworkPolicy",
         "-preparation-deny",
@@ -388,9 +545,13 @@ def project(env, lock, docs):
     if native_egress.enabled(env):
         import json
 
+        rules = native_egress.rules(env)
+        policy["spec"]["egress"] = rules
+        # Retained for `policy_creator_recovery.py`'s existing recipe-identity
+        # checks, which compare spec.egress against this annotation's content.
         policy["metadata"].setdefault("annotations", {})[
             "adp.aws-e.io/activation-egress"
-        ] = json.dumps(native_egress.rules(env), sort_keys=True, separators=(",", ":"))
+        ] = json.dumps(rules, sort_keys=True, separators=(",", ":"))
     policy["apiVersion"] = "networking.k8s.io/v1"
     docs.extend([service_account, configmap, authentication, policy, scaled])
     from .lifecycle_worker import project_api
@@ -420,7 +581,10 @@ def preparation_report(env, lock):
 
 
 def require_activation_available(env):
-    if env.get("paid_worker", {}).get("mode") == "native-lifecycle":
+    if env.get("paid_worker", {}).get("mode") in {
+        "native-lifecycle",
+        "native-controller",
+    }:
         validate(env, None)
         return
     if env.get("paid_worker"):

@@ -38,6 +38,13 @@ async def read(reader, *, org="org-a", runs=None, continuations=None, seconds=5)
 
 
 async def test_hundred_viewers_across_twelve_workers_share_one_provider_read(readers, monkeypatch):
+    # Test healthy cross-worker coalescing independently of the production
+    # Redis I/O deadline; timeout-driven local fallback is exercised separately.
+    async def healthy_redis(operation):
+        return await operation()
+
+    for reader in readers:
+        monkeypatch.setattr(reader, "_redis", healthy_redis)
     calls = []
 
     def source(org, run, deadline, cancelled, continuation):
@@ -52,6 +59,57 @@ async def test_hundred_viewers_across_twelve_workers_share_one_provider_read(rea
     results[0]["run-1"].runs.clear()
     assert (await read(readers[0]))["run-1"] == execution()
     assert len(calls) == 1
+
+
+async def test_redis_io_timeout_coalesces_local_subscribers_without_publishing(readers, monkeypatch):
+    reader = readers[0]
+    joined, started = asyncio.Event(), asyncio.Event()
+    release = Event()
+    loop = asyncio.get_running_loop()
+    calls, arrivals, cancelled_redis = [], 0, 0
+
+    async def unavailable(*args):
+        nonlocal cancelled_redis
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled_redis += 1
+
+    client = AsyncMock(mget=AsyncMock(side_effect=unavailable))
+    reader.client = client
+    original = reader._shared
+
+    async def shared(*args):
+        nonlocal arrivals
+        arrivals += 1
+        if arrivals == 100:
+            joined.set()
+        return await original(*args)
+
+    def source(org, run, *args):
+        calls.append((org, run))
+        loop.call_soon_threadsafe(started.set)
+        release.wait()
+        return execution(run)
+
+    monkeypatch.setattr(reader, "_shared", shared)
+    monkeypatch.setattr(node_activity, "_read_bounded_execution", source)
+    tasks = [asyncio.create_task(read(reader, seconds=30)) for _ in range(100)]
+    try:
+        await asyncio.wait_for(asyncio.gather(joined.wait(), started.wait()), 10)
+        assert calls == [("org-a", "run-1")]
+        assert cancelled_redis > 0
+        release.set()
+        results = await asyncio.gather(*tasks)
+        assert all(result == {"run-1": execution()} for result in results)
+        assert calls == [("org-a", "run-1")]
+        client.set.assert_not_awaited()
+        client.eval.assert_not_awaited()
+    finally:
+        release.set()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def test_scope_run_and_full_continuation_identity_isolate_observations(readers, monkeypatch):
@@ -188,10 +246,12 @@ async def test_cancelling_one_subscriber_does_not_cancel_shared_read(readers, mo
     assert len(calls) == 1
 
 
-async def test_worker_limit_is_per_process_and_cancelled_queue_never_starts(readers, monkeypatch):
+@pytest.mark.parametrize("inspection_delay", [0, 3.2])
+async def test_worker_limit_is_per_process_and_cancelled_queue_never_starts(readers, monkeypatch, inspection_delay):
     reader = readers[0]
     reader.cache_enabled = False
-    started, release = Event(), Event()
+    started, release = asyncio.Event(), Event()
+    loop = asyncio.get_running_loop()
     lock = Lock()
     calls = []
 
@@ -199,27 +259,31 @@ async def test_worker_limit_is_per_process_and_cancelled_queue_never_starts(read
         with lock:
             calls.append(cancelled)
             if len(calls) == 4:
-                started.set()
-        assert release.wait(3)
+                loop.call_soon_threadsafe(started.set)
+        release.wait()
         return execution(run)
 
     monkeypatch.setattr(node_activity, "_read_bounded_execution", source)
-    tasks = [asyncio.create_task(read(reader, runs=[f"run-{i}-{j}" for j in range(20)])) for i in range(10)]
+    tasks = [asyncio.create_task(read(reader, runs=[f"run-{i}-{j}" for j in range(20)], seconds=60)) for i in range(10)]
     try:
-        assert await asyncio.to_thread(started.wait, 1)
-        await asyncio.sleep(0.02)
-        assert len(reader.pending) <= 128
-        assert len(calls) == 4
+        async with asyncio.timeout(30):
+            await started.wait()
+            await asyncio.sleep(inspection_delay)
+            assert len(reader.pending) <= 128
+            assert reader.slots.locked()
+            assert len(calls) == 4
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            assert all(cancelled.is_set() for cancelled in calls)
+            # Running threads still own four slots; queued work has been cancelled.
+            assert reader.slots._value == 28
+    finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        assert all(cancelled.is_set() for cancelled in calls)
-        # Running threads still own four slots; queued work has been cancelled.
-        await asyncio.sleep(0.01)
-        assert reader.slots._value == 28
-    finally:
         release.set()
-    await asyncio.sleep(0.02)
+        await asyncio.to_thread(reader.executor.shutdown, wait=True)
     assert len(calls) == 4
     assert reader.slots._value == 32
 

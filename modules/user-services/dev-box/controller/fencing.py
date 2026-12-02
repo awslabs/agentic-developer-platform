@@ -75,7 +75,7 @@ async def current(db, operation_id, worker_id, lease_generation, *, cleanup=Fals
                 or template.disk_gb > policy.max_disk_gb):
             return operation, box, "entitlement_revoked"
         try:
-            await check_capacity(db, policy, box.deployment_id, new_box=False, admitted=True)
+            await check_capacity(db, policy, box.deployment_id, new_box=False, admitted=True, box_id=box.id)
         except HTTPException:
             return operation, box, "quota_changed"
     return operation, box, None

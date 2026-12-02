@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from src.orchestration.compile import ApprovalContext
 from src.orchestration.dispatch_pass import _fetch_ready_nodes
@@ -192,7 +192,10 @@ async def test_acceptance_yields_to_production_dispatch_node_then_flow_locks(con
                 await asyncio.wait_for(accept_evaluation(request_session, flow_id=ctx.flow.id, actor=ctx.actor, request=replacement), timeout=2)
             # No caller rollback: the failed acceptance's savepoint must release
             # its flow/plan locks, allowing the real evaluator to finish unchanged.
-            assert await asyncio.wait_for(observe_repository_evaluation(dispatcher, node, provider=ctx.provider), timeout=2)
+            # PostgreSQL, rather than CI wall time, proves no lock is retained.
+            # Leave time for the evaluator's other real database queries.
+            await dispatcher.execute(text("SET LOCAL lock_timeout = '500ms'"))
+            assert await asyncio.wait_for(observe_repository_evaluation(dispatcher, node, provider=ctx.provider), timeout=10)
             assert node.state == "passed" and node.attempts == 1
             await dispatcher.commit()
         decisions = list(await request_session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == ACCEPTANCE_KIND)))

@@ -1,19 +1,33 @@
 """Compile a confirmed interview and published issue ledger into an inert plan."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import runpy
 import shutil
+import sys
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bindings import connection, context, positive, verify_ledger_context
+
 OPERATIONAL_ACTIONS = {"deploy", "operate"}
 
 
 def shared_directory() -> Path:
+    marker = Path(__file__).resolve().parents[1] / ".adp-provenance.json"
+    if marker.is_file():
+        provenance = json.loads(marker.read_text())
+        if provenance.get("source") == "adp-skills":
+            bundle = Path(provenance.get("bundle", ""))
+            if not bundle.is_absolute() or not (bundle / "MANIFEST.json").is_file() or not (bundle / "_shared").is_dir():
+                raise ValueError("refreshed skills bundle is missing; run adp codex setup --skills-only or adp claude setup --skills-only")
+            return bundle / "_shared"
     checkout = Path(__file__).resolve().parents[2] / "_shared"
     if checkout.is_dir():
         return checkout
@@ -49,11 +63,29 @@ def build_plan(intent: dict, ledger: dict, facts: dict) -> tuple[dict, dict, str
     home = facts["home_repository"]
     repositories = facts["repositories"]
     epic = issues[intent["epic"]]
-    if epic["repository"] != home or not epic.get("number"):
+    if epic["repository"] != home or not positive(epic.get("number")):
         raise ValueError("epic must be published in the delivery home")
+    home_connection = connection(repositories.get(home, {}), "delivery home")
+    gitlab = home_connection["provider"] == "gitlab"
+    if gitlab and operational_authority:
+        raise ValueError("GitLab delivery flows currently support code-only stories, not deploy/operate actions")
     flow = f"adp-{epic['number']}"
+    if gitlab:
+        scope = json.dumps([facts.get("product_id"), facts.get("project_id"), home_connection], sort_keys=True)
+        flow = f"adp-gl-{home_connection['project_id']}-{epic['number']}-{hashlib.sha256(scope.encode()).hexdigest()[:12]}"
     epic_ref = f"epic-{epic['number']}"
     nodes, edges, metadata, addresses = [], [], [], {}
+    contracts = intent.get("node_contracts", {})
+    story_aliases = [alias for wave in intent["waves"] for alias in wave["stories"]]
+    if len(story_aliases) != len(set(story_aliases)):
+        raise ValueError("story aliases must be unique across waves")
+    if not isinstance(contracts, dict) or set(contracts) - set(story_aliases):
+        raise ValueError("node_contracts must map known story aliases to node contracts")
+    contract_fields = {"executor", "required_inputs", "criteria", "evidence_expectations",
+                       "operational_release_binding", "delivery_mode"}
+    for alias, contract in contracts.items():
+        if not isinstance(contract, dict) or set(contract) - contract_fields:
+            raise ValueError(f"story {alias} node_contracts contains unsupported fields")
     previous_eval = None
     evaluation_aliases = set()
     for wave in intent["waves"]:
@@ -87,30 +119,42 @@ def build_plan(intent: dict, ledger: dict, facts: dict) -> tuple[dict, dict, str
         if not wave["stories"]:
             raise ValueError(f"wave {wave_ref} has no stories")
         for alias in wave["stories"]:
+            contract = deepcopy(contracts.get(alias, {}))
+            if operations and not contract.get("executor"):
+                raise ValueError(f"story {alias} in operational wave {wave_ref} needs an explicit node_contracts executor")
+            operating = (contract.get("executor") or {}).get("role") == "operate"
+            if operating and not operations:
+                raise ValueError(f"story {alias} operate executor requires a declared operational wave and readiness_gate")
             issue = issues[alias]
             repo = issue["repository"]
             expected_repo = intent["story_repositories"].get(alias)
             if not expected_repo or repo != expected_repo:
                 raise ValueError(f"story {alias} repository mismatch: interview {expected_repo}, ledger {repo}")
             binding = repositories.get(repo, {})
-            for field, value in (("number", issue.get("number")),
-                                 ("provider_repository_id", binding.get("provider_repository_id")),
-                                 ("installation_id", binding.get("installation_id"))):
-                if type(value) is not int or value <= 0:
-                    raise ValueError(f"story {alias} is missing valid {field}")
+            if not positive(issue.get("number")):
+                raise ValueError(f"story {alias} is missing valid number")
+            selected_connection = connection(binding, f"story {alias}")
             address = f"{flow}/{epic_ref}/{wave_ref}/{alias}"
             addresses[alias] = address
             nodes.append({"address": address, "kind": "story", "title": issue["title"], "issue_ref": str(issue["number"]),
                           "executor": {"schema_version": 1, "kind": "agent", "role": "develop", "persona": "agent-codex-developer"},
                           "repository_identity": repo, "provider_repository_id": binding["provider_repository_id"],
-                          "repository_connection": {"provider": "github", "installation_id": binding["installation_id"]}})
-            if operational_authority and "deploy" not in actions:
+                          "repository_connection": selected_connection})
+            if gitlab or operational_authority and not operating:
                 nodes[-1]["delivery_mode"] = "code_only"
                 nodes[-1]["evidence_expectations"] = ["verified-merge"]
+            nodes[-1].update(contract)
+            if gitlab and operating:
+                raise ValueError(f"story {alias}: GitLab operations are not supported")
             if predecessor:
                 edges.append({"from_address": predecessor, "to_address": address})
+        wave_stories = [node for node in nodes if node["kind"] == "story" and node["address"].startswith(f"{flow}/{epic_ref}/{wave_ref}/")]
+        if operations and not any(node["executor"].get("role") == "operate" for node in wave_stories):
+            raise ValueError(f"wave {wave_ref} operational actions need an operate story contract")
+        if "deploy" in operations and not any(node.get("operational_release_binding") is not None or any(e.startswith("runtime_verified:") for e in node.get("evidence_expectations", [])) for node in wave_stories):
+            raise ValueError(f"wave {wave_ref} deploy action needs a runtime_verified deployment contract")
         evaluation = issues[evaluation_alias]
-        if evaluation["repository"] != home or not evaluation.get("number"):
+        if evaluation["repository"] != home or not positive(evaluation.get("number")):
             raise ValueError(f"wave {wave_ref} evaluation must be published in the delivery home")
         home_binding = repositories[home]
         eval_address = f"{flow}/{epic_ref}/{wave_ref}/evidence"
@@ -118,11 +162,41 @@ def build_plan(intent: dict, ledger: dict, facts: dict) -> tuple[dict, dict, str
         nodes.append({"address": eval_address, "kind": "eval", "title": evaluation["title"],
                       "issue_ref": str(evaluation["number"]), "repository_identity": home,
                       "provider_repository_id": home_binding["provider_repository_id"]})
+        if gitlab:
+            nodes[-1]["repository_connection"] = home_connection
         edges.extend({"from_address": addresses[alias], "to_address": eval_address} for alias in wave["stories"])
         previous_eval = eval_address
+    expected = context(facts, [home, *(node["repository_identity"] for node in nodes if node["kind"] == "story")])
+    if gitlab or ledger.get("context"):
+        verify_ledger_context(ledger, expected)
+    if gitlab:
+        for alias, issue in issues.items():
+            if (issue.get("repository_connection") != expected["repositories"].get(issue["repository"], {}).get("repository_connection")
+                    or issue.get("url") not in {f"{home_connection['instance']}/{issue['repository']}/-/{kind}/{issue['number']}"
+                                                for kind in ("issues", "work_items")}):
+                raise ValueError(f"issue {alias} ledger GitLab binding or URL conflicts with facts")
     if operational_authority - declared_operations:
         missing = ", ".join(sorted(operational_authority - declared_operations))
         raise ValueError(f"policy operational authority {missing} requires a declared wave action and readiness_gate")
+
+    def resolve_alias(value):
+        if value in addresses:
+            return addresses[value]
+        if value in addresses.values():
+            return value
+        raise ValueError(f"unknown prerequisite node alias or address: {value}")
+
+    for node in nodes:
+        for item in node.get("required_inputs", []):
+            if item["source"].startswith("node:"):
+                item["source"] = "node:" + resolve_alias(item["source"][5:])
+        release = node.get("operational_release_binding")
+        if release:
+            for predecessor in release.get("predecessors", []):
+                predecessor["address"] = resolve_alias(predecessor["address"])
+            release["build_prerequisites"] = [resolve_alias(alias) for alias in release.get("build_prerequisites", [])]
+            if release.get("definition_predecessor") is not None:
+                release["definition_predecessor"] = resolve_alias(release["definition_predecessor"])
     edges.extend({"from_address": addresses[source], "to_address": addresses[target]} for source, target in intent.get("edges", []))
     if not facts.get("product_id"):
         raise ValueError("product_id is required")
@@ -161,16 +235,46 @@ def build_plan(intent: dict, ledger: dict, facts: dict) -> tuple[dict, dict, str
                 "spec_revision": facts["spec_revision"],
                 "epic_metadata": [{"epic_ref": epic_ref, "title": epic["title"], "description": intent["description"]}],
                 "wave_metadata": metadata, "nodes": nodes, "edges": edges, "proposed_execution_policy": policy}
+    if facts.get("project_id"):
+        proposal["project_id"] = facts["project_id"]
+    if gitlab:
+        origin = {**home_connection, "repository": home, "repository_id": repositories[home]["provider_repository_id"],
+                  "issue_number": epic["number"]}
+        proposal["origin_ref"] = origin
+        proposal["tracker_refs"] = [{"scope": "epic", "address": f"{flow}/{epic_ref}", "issue": origin}]
+    default_facts = deepcopy(facts)
+    default_facts["node_environment_selections"] = {
+        resolve_alias(alias): selection for alias, selection in facts.get("node_environment_selections", {}).items()
+    }
+    proposal, default_report = runpy.run_path(str(shared_directory() / "prerequisite_defaults.py"))["resolve_defaults"](proposal, default_facts)
+    try:
+        if default_report["unresolved"]:
+            raise ValueError("Product prerequisite defaults remain unresolved; reconcile the reported choices before submission")
+        runpy.run_path(str(shared_directory() / "check_proposal.py"))["check"](proposal)
+    except ValueError as error:
+        guidance = {key: default_report[key] for key in ("unresolved", "policy_suggestions") if default_report[key]}
+        if guidance:
+            raise ValueError(f"{error}\nProduct defaults guidance: {json.dumps(guidance)}") from error
+        raise
     policy_intent = {"status": "proposed_not_authorized", "proposed_execution_policy": policy,
                      "evaluation_issues": [issues[wave["evaluation"]]["url"] for wave in intent["waves"]],
                      "unresolved_bindings": []}
+    if facts.get("product_profile") is not None:
+        policy_intent["prerequisite_defaults"] = default_report
     readme = f"# {intent['title']}\n\n{intent['description']}\n\n"
+    if gitlab:
+        readme += f"Source control: GitLab. Product: {facts['product_id']}; ADP Project: {facts['project_id']}.\n\n"
+        readme += f"Delivery home: {home}; tracking epic: {epic['url']}. Stories complete at verified merge.\n\n"
     readme += "\n".join(f"- {wave['title']}: {', '.join(wave['stories'])}; evaluation {wave['evaluation']}" for wave in intent["waves"])
     for wave in intent["waves"]:
         if wave.get("readiness_gate"):
             readme += f"\n- Human readiness before {wave['title']}: {wave['readiness_gate']['title']}"
     budget_note = ("Project uncapped, metered" if headroom is None else f"Project available: ${headroom}")
     readme += f"\n\n{budget_note}; proposed flow limit: ${limit}.\n"
+    if default_report["applied"]:
+        readme += "\nDefaults filled from Product configuration:\n"
+        for item in default_report["applied"]:
+            readme += f"- {item['node']}: {item['field']} = {json.dumps(item['value'])} ({item['source']})\n"
     readme += "\nThis plan is proposed, not authorized. Registration creates an inert draft; only the owner can accept its gate.\n"
     return proposal, policy_intent, readme
 

@@ -305,6 +305,7 @@ resource "aws_cloudfront_distribution" "frontend" {
         vpc_origin_id            = aws_cloudfront_vpc_origin.api[0].id
         origin_read_timeout      = var.vpc_origin_read_timeout
         origin_keepalive_timeout = var.vpc_origin_keepalive_timeout
+        owner_account_id         = "" # Same-account origin; the provider omits this API field.
       }
     }
   }
@@ -392,7 +393,9 @@ resource "aws_cloudfront_distribution" "frontend" {
         function_arn = aws_cloudfront_function.strip_api_prefix.arn
       }
 
-      compress = true
+      # Recompression weakens origin ETags, breaking strong If-Match on the
+      # next configuration save. This behavior also carries Task SSE streams.
+      compress = false
     }
   }
 
@@ -459,6 +462,21 @@ resource "aws_cloudfront_distribution" "frontend" {
       target_origin_id = local.use_vpc_origin ? local.vpc_origin_id : local.alb_origin_id
 
       viewer_protocol_policy = "redirect-to-https"
+
+      # Keep existing API defaults known when inserting another ordered route.
+      # AWS provider 6.x otherwise replans these omitted fields as null/unknown
+      # after their list index changes. CachePolicyId governs the effective TTLs.
+      default_ttl                = 0
+      max_ttl                    = 0
+      response_headers_policy_id = ""
+      realtime_log_config_arn    = ""
+      field_level_encryption_id  = ""
+      trusted_key_groups         = []
+      trusted_signers            = []
+      smooth_streaming           = false
+      grpc_config {
+        enabled = false
+      }
 
       # Disable caching — well-known responses may change (key rotation, etc.)
       cache_policy_id          = data.aws_cloudfront_cache_policy.caching_disabled.id

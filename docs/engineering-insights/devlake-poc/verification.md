@@ -104,6 +104,424 @@ Crash injection covers submission before acknowledgement, before/after durable s
 
 Cleanup starts with verified scheduled/manual authority and a protected ownership/retention ledger before resource creation, not a namespace deletion. It covers raw/tool/domain and sealed batch state, roles/grants/jobs/volumes, object versions/delete markers/old manifests, datasets/exports/quarantine/cache/spill/logs, source fixtures, images and backup holds. Inject one deletion failure and verify resume plus independent absence/retention. Preserve shared PostgreSQL, ADP DBs/other tenants, connections/vault and required retained evidence. Physical shared-backup expiry is separately owned and reported; revoked readers remain denied.
 
+The scheduled artifact finalizer also supports a normal-completion handoff through
+`campaign_cleanup.py --plan docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json`.
+The existing finalizer environment opts in with `ADP_DEVLAKE_NORMAL_COMPLETION=true`;
+without it, scheduled expiry behavior is unchanged. Before enabling it, the
+coordinator must bind the sealed pilot manifest's `dispatch_revision` separately
+from its source and definition revisions. The handoff verifies that sealed
+campaign and independently reads the exact pilot run, attempt, qualification job
+and successful artifact. It checks all 41 pilot results and native predicates
+before conditionally recording `normal_completion`, with the artifact digest and
+sealed manifest digest, in the protected finalizer ledger. No caller-supplied
+success flag or closure verdict authorizes this transition.
+
+Subsequent scheduled runs resume the durable request, including after a lost
+acknowledgement, without requiring the pilot artifact to remain available.
+Existing abort/failure/expiry requests are never replaced. Expiry cleanup does
+not require the plan or pilot readback. This path retires **registered artifacts
+only**, preserves approved holds, and still refuses retirement when optional
+resources need an unimplemented qualified finalizer. It does not establish full
+S08 cleanup or qualified closure. The controlled entry-point regressions are
+`python3 -m unittest modules.insights.tests.devlake_poc.test_campaign_cleanup -q`;
+they use storage, workflow and registry doubles and do not run live cleanup.
+
+### Accepted cost forecasts
+
+An optional private campaign-source `cost_estimate` selection contains absolute
+`definition` and `config` paths for the existing accepted evaluation-definition
+reader. The native accepted plan must bind that definition to the campaign, code
+revision and current requirement revision. In its
+`approved_limits_retention_rubric_and_evidence_refs` readiness record, the
+`details.cost_estimate` object has `schema_version: "campaign-cost-estimate/1"`,
+the exact `campaign_id` and `source_revision`, UTC `starts_at` and `through_at`,
+`currency: "USD"`, `items`, and `total_usd`. The five `items` keys are `compute`,
+`storage`, `transfer`, `provider`, and `retained`; each requires a decimal-string
+`usd` estimate and a nonempty `basis`. The total must equal their sum and not
+exceed the separately approved ceiling, which cannot exceed the frozen pilot cap.
+The forecast must be accepted before its
+period starts, and its period must cover the planned campaign through expiry.
+An explicit zero is still only an accepted forecast, not a measured free service.
+
+The initial campaign snapshot is sealed before source inventory and fixture
+effects. The inventory publisher independently reads native acceptance and seals
+the forecast, its readiness record and acceptance receipt in private storage.
+Restart validation binds them back to that same initial snapshot without needing
+the old token or rereading the original local definition files. Operating batches
+expose only the numeric forecast, period and proof/revision digests; private
+assumptions and credentials are not copied into batch observations. Changed
+amounts, missing categories, foreign pins, unrecorded acceptance and altered
+private proofs are refused.
+
+`--pin-inventory` seals evidence; it does not admit collection. The workflow's
+separate `--preflight` still refuses the incomplete producer set before storage
+or fixture effects. Accepted estimates populate only `cost_usd.estimate`;
+`billed` remains unavailable. Tagged daily charges are not a fully attributable
+campaign bill, resource samples are not whole-attempt peaks, and no additional
+pilot or closure pass is enabled by a legacy forecast. Run the controlled entry-point and restart tests
+from the repository root with the existing Insights CI dependencies:
+
+```bash
+python3 -m unittest modules.insights.tests.devlake_poc.test_cost_estimate_source modules.insights.tests.devlake_poc.test_operating_batch_source -q
+```
+
+#### Explicitly calculated estimates
+
+The measurement plan permits actual cost **or a clearly identified estimate**.
+To qualify S07-AC-01 on the latter basis, the native accepted evaluation definition
+must also contain `cost_calculation`. This is an opt-in calculation, not an actual
+bill or an approval inferred from a comment. It has `scope:
+"accepted-campaign-cost-calculation/1"`, the forecast's exact `campaign_id`,
+`source_revision`, `starts_at`, `through_at`, `currency` and `total_usd`, plus
+`items`. Its period must cover the sealed launch, the entire 48-hour sample and
+expiry, and be between 48 hours and 16 days (including setup).
+
+Each of the five forecast categories requires 1–64 line items. Each item has
+`unit`, `quantity`, `unit_rate_usd` and `basis_sha256`; the last is the SHA-256 of
+that category's private forecast `basis` text. Quantities and rates are
+nonnegative decimal strings with at most nine integer and six fractional digits.
+Units are `instance-hour`, `vcpu-hour` or `gib-hour` for compute; `gib-month` or
+`request` for storage and retained costs; `gib` for transfer; and `request` or
+`user-month` for provider charges. Inventory publication independently recomputes
+quantity × rate, rounds each category upward to six decimal places, and requires
+the category amounts and total to match the accepted forecast. The private basis
+must account for ownership, pricing assumptions, setup, idle time and retention
+through authorized cleanup; unknown inputs cannot be represented as zero.
+
+The protected operating observer restores the sealed calculation and its native
+acceptance receipt. Its consumer rechecks acceptance, campaign/revision pins,
+arithmetic and period coverage. A pass additionally requires complete served-query,
+storage and independently bounded whole-attempt CPU/memory evidence in **every**
+window, and all 20 frozen updates meeting the unchanged freshness contract.
+The cost result explicitly records `qualification_basis:
+"accepted-calculated-estimate"`; `billed` remains unavailable. Independently
+attributed charges above the estimate invalidate that estimate, while known budget
+or resource violations remain failures even if other evidence is missing.
+
+This enables only S07-AC-01's estimated-cost route. The remaining missing
+producer/oracle chains still prevent preflight admission and aggregate original-41
+pilot/original-44 closure qualification; S08 cleanup is not qualified by this
+calculation. The controlled test below exercises publication, empty-directory
+restore in another interpreter, protected artifact readback and both consumers,
+including missing, foreign and altered evidence. It performs no live billing or
+campaign operations:
+
+```bash
+python3 -m unittest modules.insights.tests.devlake_poc.test_cost_calculation -q
+```
+
+The accepted evaluation definition can optionally select `billing_attribution`
+with scope `accepted-exclusive-account-daily-billing/1`. This restricted source
+compares campaign-tagged charges with all charges in the selected AWS account for
+the same finalized UTC days. Its contract contains the exact `campaign_id`,
+`source_revision`, billing `selection_sha256`, `starts_at`, `ends_at`, decimal-string
+`estimate_usd`, and `categories`. The five forecast categories must each select
+`selected-aws-account-only`; this source does not support off-account provider
+billing. The selection digest uses the existing billing account/role/connection
+selection. The period must match either the planned 48-hour observation or the
+complete accepted forecast's `starts_at` / `through_at` interval, including setup
+and the campaign expiry. Both ends must be at UTC midnight. Read-only billing is
+bounded to 16 days, allowing setup alongside the 14-day expiry; this does not
+extend campaign execution authority. The estimate must match the accepted
+forecast and approved cap.
+Native acceptance must precede the observation; private configuration alone does
+not authorize this selection. Existing definitions without it remain compatible.
+
+Inventory publication validates these pins and the forecast before effects.
+Cumulative reconciliation reads campaign-tagged billing before and after an
+account-wide read grouped by charge type. It requires matching nonnegative USD
+totals for every day and refuses credits, refunds, unknown adjustments, extra
+account charges, missing pages/days, changed authority and changed readback.
+Estimated account days stay pending without sealing a receipt. The receipt is
+conditionally persisted and independently read back; replay validates the exact
+inventory-bound acceptance without issuing new billing calls. It contains only
+the accepted definition receipt, daily charge totals and read time, not private
+forecast assumptions or credential selections.
+
+The resulting `cost_usd.attributed_period_usd` is **period-only attribution**, not
+complete campaign billing. It does not establish setup/idle charges outside that
+period, retained costs through authorized cleanup, or all provider costs. The
+conservative billed lower bound remains available for detecting budget breaches;
+`billed` stays unavailable, and S07 and full closure cannot gain a pass from this
+proof. Controlled tests cover native response refusals, pending billing,
+lost-acknowledgement reconciliation, read-only replay and pinned consumption:
+
+```bash
+python3 -m unittest modules.insights.tests.devlake_poc.test_attributed_billing_source -q
+```
+
+When the finalizer environment supplies the same `ADP_DEVLAKE_BATCH_SOURCE_CONFIG`
+used to seal the campaign source inventory, scheduled and manual campaign cleanup
+also retire its admitted collector Jobs before retiring images. The corresponding
+CLI option is `campaign_cleanup.py --source-config /private/campaign-source.json`;
+the selected file must be private and outside the repository, and the runner must
+have the selected kubeconfig and `kubectl`. The source selection must match the
+sealed inventory; changing source identities is not a cleanup override.
+
+Admission now persists each Job's immutable Kubernetes UID before the final
+Product recheck. Cleanup checks that identity and uses UID/resource-version
+preconditions with foreground deletion. It independently reads the Job and all
+Pod owners in the namespace before recording absence in the private checkpoint
+store. Lost deletion acknowledgements are reconciled by readback; failed requests
+have a 60-second lease and at most three attempts. A remaining Pod, changed UID,
+truncated inventory or unavailable ownership prevents an absence receipt. Cleanup
+and admission compete for one immutable, conditionally written creation
+reservation per campaign Job, shared across observation windows. Cleanup closes
+that reservation before checking absence. If a creator already owns it, cleanup
+waits for the same owner's durable cancellation or independently read Job UID;
+it cannot finish merely because the Job is not visible yet. An admission paused
+before reserving creation cannot create after cleanup wins the reservation.
+The creation reservation does not expire: a lost creator or an ambiguous create
+without confirmed readback remains unresolved and requires operator
+reconciliation, rather than a blind retry or a timed release. The 60-second lease
+above applies only to deletion attempts. Earlier Jobs without a durable UID
+cannot be adopted by name for deletion.
+
+This removes only campaign Jobs and their owned Pods, including while collection
+flags are off. It does not remove namespaces, databases, IAM roles, Secrets,
+ConfigMaps or retained evidence, and it does not qualify S08-AC-03. Full optional
+resource removal, retained-read policy and shared-state preservation oracles still
+require implementation. Run
+`python3 -m unittest modules.insights.tests.devlake_poc.test_workload_cleanup -q`
+for controlled native-transport, private-restart and finalizer-entry-point tests;
+these are not live cleanup evidence.
+
+The same sealed source configuration can include `optional_workloads`, keyed by
+each registered optional intent (`connectors` or `collection:<cell>`). Each entry
+contains the private absolute `kubeconfig` path and `state_sha256`, the exact
+SHA-256 of that intent's Terraform state. The selected finalizer reads only the
+registered state key from the account's existing Terraform bucket, checks the
+sealed digest, and checkpoints the Deployment UID before requesting deletion.
+The actual Deployment must also match the registered image. UID/resource-version
+preconditions prevent deleting a replacement. Restart uses the private ownership
+checkpoint even if the original state object is subsequently unavailable;
+ReplicaSet and Pod readbacks must confirm removal before an absence receipt is
+stored. Deletion acknowledgements alone are not evidence of absence.
+The selected finalizer needs read access to that Terraform object and Kubernetes
+read/list access for those workloads plus Deployment deletion permission; this
+code does not grant those permissions or fall back to another connection.
+
+After Deployment retirement, the campaign finalizer checks the same pinned state
+for each registered Service, service account, network policy, namespace, IAM role
+and inline role policy. Native Kubernetes UIDs, IAM role IDs and policy documents
+must agree before cleanup. Unknown IAM attachments or namespace occupants prevent
+removal of their dependencies. Deletes have durable bounded attempts and native
+readback; restart does not adopt replacement resources. Shared IAM policies and
+retained databases, CA ConfigMaps and evidence are never deleted by this path.
+The selected finalizer additionally needs Kubernetes API discovery, namespace
+resource listing and deletion of the registered resource kinds, plus IAM role
+inventory/dependency reads and deletion of the registered role and inline policy.
+No permissions are granted by this code.
+
+For a completely absent owned inventory, the protected ledger and private store
+record matching `optional-owned-resource-absence` receipts. This permits artifact
+retirement for an emptied connector namespace. Collection cleanup can instead keep
+the pinned namespace and CA ConfigMap under a preaccepted retention record. It emits
+`optional-owned-resource-disposition` with outcome `retained`, never an absence
+receipt for those objects. All other registered resources must be independently
+absent. Shared database cost remains explicitly unverified; no full S08 pass follows
+from this narrower disposition. Without the accepted record, cleanup still refuses
+to delete a namespace containing retained references.
+
+The private campaign source configuration may select this path with
+`optional_namespace_retention: {"definition": "/private/evaluation.json", "config": "/private/evaluation-source.json"}`.
+These are owner-only absolute files using the existing S01 evaluation-definition
+source format. The sealed campaign manifest must select that immutable definition.
+Its native accepted plan and requirement revision must match, and acceptance must
+precede the pilot workflow. This reuses launch acceptance; it does not require a
+new finalization approval. A changed or superseded acceptance is refused.
+
+Within the accepted readiness record for
+`approved_limits_retention_rubric_and_evidence_refs`, set `state` to `recorded` and
+place policies in `details.optional_namespace_retention`, keyed by the canonical
+SHA-256 of each retained collection intent. Each policy contains:
+
+- `scope: "optional-namespace-retention/1"` and the matching `intent_sha256`;
+- `namespace` with its exact `name` and Terraform-owned `uid`;
+- `ca_configmap` with its namespace-qualified `name`, native `uid` and
+  `content_sha256`, the canonical JSON digest of its `data` and `binaryData` maps
+  (use an empty map for an absent field);
+- `retained`, exactly matching the protected intent's database and CA references;
+- nonempty `owner`, `classification` and `purpose`, plus a future `expires_at`;
+- `remaining_cost: {"namespace": "no-workloads-or-volumes", "shared_database": "unverified"}`.
+
+Acceptance pins the readiness record's digest, not a manually stamped comment.
+Cleanup checks namespace and ConfigMap identity and content before effects, then
+requires that only the accepted CA and Kubernetes default namespace objects remain.
+It persists matching private/protected receipts and repeats native acceptance and
+resource readback after restart. Missing, altered, foreign or expired retention
+cannot produce a current retention result; it never authorizes deletion of retained
+data. A historical receipt remains historical after expiry.
+
+The independent finalized infrastructure source accepts an optional
+`optional_cleanup` configuration containing private absolute `campaign_store` and
+`campaign_sources` paths. It checks the sealed source selection, both receipt stores
+and current resource absence without executing deletes. This remains partial S08
+evidence: retained-read policy, full shared-state preservation and holds are not
+qualified, and S08-AC-03 still cannot earn a pass.
+Run `python3 -m unittest discover -s modules/insights/tests/devlake_poc -p 'test_optional*_cleanup.py' -q`
+for controlled Terraform/IAM/Kubernetes transports, interrupted deletion, private
+restart, protected campaign CLI and independent readback coverage. These checks
+do not authorize or perform a live deployment or cleanup.
+
+Protected optional-resource deletion attempts also retain their finalizer job's
+run, attempt, mode and source/dispatch revisions in the private checkpoint before
+the delete. Restart preserves the original context rather than attributing old
+effects to the retrying job. The independent infrastructure reader verifies each
+recorded job and its time interval against native workflow/job readbacks, then
+binds a sanitized `optional_removal_execution` summary to the sealed removal
+history. Legacy attempts without job context remain unattributed; a missing
+observation remains unknown even if a later read finds the resource absent.
+`complete` in this summary describes only the recorded deletion executions, not
+all cleanup obligations or S08 acceptance. The pinned closure consumer preserves
+that distinction. Run `python3 -m unittest modules.insights.tests.devlake_poc.test_optional_removal_execution -q`
+for controlled native readback, process restart and attribution-refusal checks.
+
+For selected shared application tables, the private campaign source configuration
+can also include `shared_state` with `database` and `relations`. `database` uses
+the existing independent IAM database-reader fields (`host`, `database`, `cell`,
+`resource_id`, `username`, `writer_username`, `ca_path`, `region`, `account`,
+`role`, `worker_role`, `label`); its reader and role must differ from the worker's.
+`relations` is a sorted, unique list of explicit lower-case `schema.table` names,
+with at most 64 tables and 100,000 rows per table. Select the shared tables that
+must remain unchanged, not collection tables that the campaign is expected to update.
+This selection is sealed in the source inventory before campaign effects.
+
+The campaign cleanup entry point reads these tables before retirement in one
+read-only, repeatable-read PostgreSQL transaction. It hashes row contents, retaining
+duplicates, and records table identity and column-definition hashes. Row security
+cannot silently hide rows: a reader without complete access fails the observation
+rather than producing partial preservation proof. The baseline lives in the private
+checkpoint store, and its digest is bound to the protected finalizer ledger before
+retirement. A restarted process reuses it; an interrupted baseline observation is
+unavailable and is never replaced by a post-cleanup snapshot. Observation failure
+does not prevent cleanup once that unavailable result is durably recorded.
+
+The same transaction hashes view and materialized-view definitions, column/default
+metadata, rules, triggers, and routine definitions across non-system schemas. It
+includes overloaded functions, procedures, aggregates, routine permissions/settings,
+and procedural-language metadata without executing any view or routine. Only a
+digest, schema version and entry count leave PostgreSQL; private definition bodies
+are not published. More than 10,000 program entries makes the observation unavailable
+rather than silently truncating it. The independent readback reports `programs_status`;
+changed definitions fail cleanup evaluation even when table data is unchanged. Older
+sealed snapshots without this field retain unavailable program coverage and are never
+replaced by a later baseline. This is definition coverage, not verification of external
+routine libraries or complete shared-service preservation.
+
+The independent infrastructure observer uses the existing `optional_cleanup` paths
+to reread the sealed baseline and selected tables. It reports unchanged, changed,
+or unavailable; it does not claim that cleanup caused a detected change. Changed
+snapshots produce a failing S08-AC-03 receipt that the pinned closure reader must
+preserve. Unchanged or unavailable snapshots remain `not-run` for the full criterion:
+selected table data alone does not prove complete shared-service preservation,
+disable behavior, current retained-read policy, or retention costs. Neither full
+S08 qualification nor successful campaign startup is enabled by this observation.
+Run `python3 -m unittest modules.insights.tests.devlake_poc.test_shared_state_source -v`
+with the collection CI dependencies (`pgserver==0.1.4`, `psycopg[binary]==3.3.6` and
+the Insights schema requirements) for controlled cleanup/restart transports and
+isolated PostgreSQL checks. No live database or cloud access is needed.
+
+An optional private `retained_reads` selection observes retained results against
+current native Project access. It contains `served`, `control`, and `probe`.
+`served` uses the existing served-result `source_revision`, `gateway` and
+`bindings` fields; its `gateway` omits `authorization`. Each selected user has a
+distinct `user_id` and private `authorization` bearer. The exact HTTPS result URL,
+tenant, Product, Project, dataset, as-of time and frozen result references are
+sealed in the campaign inventory. Tokens may rotate, but the independently read
+native user and tenant must continue to match. Do not put tokens or real identities
+in a public configuration example.
+
+Before cleanup, the observer calls `/auth/me`, the native Product/Project Profile
+route, and the pinned Insights result route for both users. Both must observe the
+same Profile configuration/revision and complete result. The private baseline is
+bound by digest to the protected cleanup ledger before retirement; restarts reuse
+it rather than capturing post-cleanup data. An unavailable baseline stays
+unavailable and does not prevent cleanup after its state is durably recorded.
+The existing independent `optional_cleanup` readback then compares current access:
+the control user must still read unchanged data, while a probe whose native Project
+access is denied must also be denied the retained result. Authentication failures,
+generic errors, foreign identities and unstable observations cannot prove denial.
+This observer does not change permissions; an authorized fixture/provider owner
+must exercise the access transition separately.
+
+A readable retained result after native Project denial produces a failing
+S08-AC-03 receipt, as does changed control data. The pinned closure consumer
+preserves these failures. Matching denials are reported as scoped `verified`
+observations but still yield `not-run` for full S08; unchanged permissions are
+`not-exercised`. This does not qualify source/evidence dependency revocation,
+cached or exported results, final-read races, all shared-service preservation,
+disable behavior or retention costs. From the repository root, with the same CI
+dependencies, run the controlled CLI, restart and closure tests:
+
+```bash
+python3 -m unittest modules.insights.tests.devlake_poc.test_retained_read_source modules.insights.tests.devlake_poc.test_closure_campaign -v
+```
+
+No live access transition is performed by these tests.
+
+### Disabled deployment observations during cleanup
+
+The private campaign source configuration may select `disabled_mode` to observe
+the deployed flags instead of trusting the cleanup runner's environment:
+
+```json
+{
+  "disabled_mode": {
+    "kubeconfig": "/private/observer.kubeconfig",
+    "namespace": "adp",
+    "deployments": [{
+      "name": "gateway",
+      "uid": "00000000-0000-0000-0000-000000000001",
+      "container": "gateway",
+      "image": "registry.example.test/gateway@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }]
+  }
+}
+```
+
+Use the selected cluster's existing read-only access. Select every relevant
+Deployment separately; the observer makes no claim about omitted components.
+It reads bounded Deployment, ReplicaSet and Pod inventories, follows controller
+ownership, checks rollout completion and ready running containers, and compares
+each runtime image ID with the selected immutable leaf-image digest. Both
+`FEATURE_DEVLAKE_CONNECTORS_ENABLED` and `DEVLAKE_COLLECTION_ENABLED` must be
+explicit literal `false` values in the selected template and running containers.
+Missing or dynamically sourced flags cannot prove the image's effective setting.
+An incomplete rollout, changed inventory, foreign owner, truncated list or
+unavailable API remains unavailable. Terminating replicas are not silently
+excluded while they can still run.
+
+Before retirement, the observation is stored privately and its digest is bound
+to the protected finalizer ledger. Retries reuse that baseline; a process that
+started but did not seal its observation cannot capture a later disabled state as
+the original baseline. Independent post-cleanup readback repeats the inspection.
+An enabled flag observed before or after cleanup produces a failing S08-AC-03
+receipt that the closure CLI and private receipt store preserve. Unavailable
+observations do not prevent cleanup, but never count as disabled. Only digests
+and scoped outcomes leave the observer; container environment values are not
+published or persisted.
+
+Matching disabled flags remain partial `not-run` evidence for full S08. They do
+not prove request fencing, zero provider calls, continuously disabled operation
+between reads, all shared-resource preservation, or retention costs. They do not
+enable qualified campaign startup or closure. Exercise the actual cleanup and
+closure entry points with controlled Kubernetes transport from the repository root:
+
+```bash
+python3 -m unittest modules.insights.tests.devlake_poc.test_disabled_mode_source modules.insights.tests.devlake_poc.test_closure_campaign -v
+```
+
+Closure aggregation uses the independently read pilot, all 44 required criterion
+results and the native requirements/authority/operation predicates. A failed
+criterion or native predicate produces `fail`; skipped/not-run criteria and
+unavailable prerequisites produce `incomplete`. A completed native predicate
+inspection is not reported as an absent future machine verdict. Only all-pass
+inputs can produce a qualified envelope, which is checked again by the native
+consumer contract before publication. This aggregation logic does not supply
+the still-missing per-row producers or full S08 cleanup oracle; unit aggregation
+fixtures are not evidence that the complete qualified campaign path exists.
+
 ### Review correction procedures
 
 - **R1 / S03 SCN-01/03, S04 SCN-01/03, S07 SCN-02:** independently capture B1 native bytes, links and digests before collection. Block at the sealing transaction and test crashes before and after its commit. Verify incomplete versus sealed state and deny a stale-generation write. During paginated B1 export, run B2 edits/deletes against the workspace; kill/restart export between pages and before/after admission acknowledgement. Compare every B1 item and relationship to the original native oracle, distinguish B2, preserve the pinned mapper, reject conflicting replay, and refuse normal retirement before full manifest acknowledgement. Test staging row/byte ceilings and current-grant revocation without exposing restricted diagnostics. A volatile SQL snapshot is not a passing handoff.

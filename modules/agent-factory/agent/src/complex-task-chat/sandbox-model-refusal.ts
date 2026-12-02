@@ -54,3 +54,15 @@ export async function publishFailedTurn(client: ChatDataClient, error: unknown):
     await client.submitTurnResult({ outcome: 'failed' });
   }
 }
+
+/** Only the gateway's named scope decision becomes a normal, fixed reply. */
+export function scopeReply(error: unknown): string | undefined {
+  if (!(error instanceof ChatDataError) || error.status !== 403 || error.code !== 'denied') return undefined;
+  if (error.detail === 'chat_scope_redirect') {
+    return 'I can help with ADP and your Products—their code, knowledge and delivery. Ask me about one of those.';
+  }
+  if (error.detail === 'chat_scope_clarify') {
+    return 'How does this relate to ADP or the Product you want to work on?';
+  }
+  return undefined;
+}

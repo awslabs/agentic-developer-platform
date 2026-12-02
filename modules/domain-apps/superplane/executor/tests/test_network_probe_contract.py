@@ -31,6 +31,10 @@ from superplane_executor.workspace import Workspace
         "fetched_mount",
         "module_mount",
         "env",
+        "username_changed",
+        "username_missing",
+        "username_injected",
+        "username_duplicate",
         "envFrom",
         "workingDir",
         "init",
@@ -162,6 +166,18 @@ async def test_probe_result_requires_original_service_and_matching_pod_log(chang
         pod["spec"]["containers"][0]["env"] = [
             {"name": "PYTHONPATH", "value": "/injected"}
         ]
+    elif change == "username_changed":
+        pod["spec"]["containers"][0]["env"][0]["value"] = "injected"
+    elif change == "username_missing":
+        pod["spec"]["containers"][0].pop("env")
+    elif change == "username_injected":
+        pod["spec"]["containers"][0]["env"].append(
+            {"name": "PYTHONPATH", "value": "/injected"}
+        )
+    elif change == "username_duplicate":
+        pod["spec"]["containers"][0]["env"].append(
+            {"name": "USER", "value": "injected"}
+        )
     elif change == "envFrom":
         pod["spec"]["containers"][0]["envFrom"] = [
             {"configMapRef": {"name": "injected"}}

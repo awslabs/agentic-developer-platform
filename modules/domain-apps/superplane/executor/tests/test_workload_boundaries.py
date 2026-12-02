@@ -3,6 +3,7 @@
 from workload_support import declared_placement
 
 import base64
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -57,6 +58,33 @@ def node_labels():
         "topology.kubernetes.io/region": "us-east-1",
         "topology.kubernetes.io/zone": "us-east-1a",
     }
+
+
+@pytest.mark.parametrize("kind", ["batch", "serving"])
+def test_batch_images_without_a_user_have_an_explicit_nonroot_identity(kind):
+    plan = serving_plan()
+    plan.data["workload"]["kind"] = kind
+    operation = SimpleNamespace(
+        request=SimpleNamespace(parameters={}),
+        max_runtime_seconds=600,
+        grant=SimpleNamespace(
+            lease=SimpleNamespace(
+                runtime_deadline=datetime.now(UTC) + timedelta(seconds=600)
+            )
+        ),
+    )
+    workload = Workspace.objects(None, operation, {"namespace": "tenant"}, plan)[0]
+    pod = workload["spec"]["template"]["spec"]
+    security = pod["containers"][0]["securityContext"]
+    assert security["runAsNonRoot"] is True
+    assert security["allowPrivilegeEscalation"] is False
+    assert security["capabilities"] == {"drop": ["ALL"]}
+    if kind == "batch":
+        assert security["runAsUser"] == 65532
+        assert security["runAsGroup"] == pod["securityContext"]["fsGroup"] == 65532
+    else:
+        assert "runAsUser" not in security
+        assert "runAsGroup" not in security
 
 
 @pytest.mark.parametrize(

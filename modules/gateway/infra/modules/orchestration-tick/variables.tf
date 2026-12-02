@@ -310,6 +310,27 @@ variable "agent_authority_enabled" {
   default     = false
 }
 
+variable "gitlab_flow_enabled" {
+  description = "Enable registered Product GitLab delivery flows after runtime qualification."
+  type        = bool
+  default     = false
+}
+
+variable "gitlab_automation_table" {
+  type    = string
+  default = ""
+}
+
+variable "model_root_bindings_parameter" {
+  description = "Deployment-owned GitLab Product registrations; read only when GitLab flow dispatch is enabled."
+  type        = string
+  default     = ""
+  validation {
+    condition     = !var.gitlab_flow_enabled || startswith(var.model_root_bindings_parameter, "/")
+    error_message = "GitLab flows require a deployment-owned root-registration parameter."
+  }
+}
+
 variable "product_story_dispatch_enabled" {
   description = "Explicit Product-bound story rollout setting, shared with gateway readiness. Does not resume paused flows."
   type        = bool

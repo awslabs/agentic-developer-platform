@@ -3,8 +3,10 @@
   "title": "Private run-owned GitLab runner qualification scope",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "run_owned", "run_id", "source_revision", "account_id", "group_a", "group_b", "project_namespace_a", "project_namespace_b", "project_a", "project_b", "runner_a", "vpc_id", "private_subnet_ids", "job_security_group_ids", "ami_id", "asg_names", "identity_role_arns", "network_targets"],
+  "required": ["qualification_parent", "retained_group_ids", "schema_version", "run_owned", "run_id", "source_revision", "account_id", "group_a", "group_b", "project_namespace_a", "project_namespace_b", "project_a", "project_b", "runner_a", "vpc_id", "private_subnet_ids", "job_security_group_ids", "ami_id", "asg_names", "identity_role_arns", "network_targets"],
   "properties": {
+    "qualification_parent": {"type": "object", "additionalProperties": false, "required": ["group_id", "tenant_id"], "properties": {"group_id": {"type": "integer", "minimum": 1}, "tenant_id": {"type": "string", "pattern": "^gitlab-runner-qualification/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/[ab]$"}}},
+    "retained_group_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 1}},
     "schema_version": {"const": 1},
     "run_owned": {"const": true},
     "run_id": {"type": "string", "format": "uuid"},

@@ -1,3 +1,6 @@
+import { meteredModelConfig } from './model-config.js';
+import { GitlabReviewClient } from "./gitlab-review.js";
+import { gitlabProject } from "./gitlab.js";
 import { DEVELOPMENT_TIMEOUT_MS } from "./timeouts.js";
 import { reviewEvents, reviewSignal, reviewOperation, type ReviewObserver } from "./review-observer.js";
 import { loadSharedInstructions } from "./shared-instructions.js";
@@ -34,6 +37,8 @@ export type ReviewRunResult =
   | { status: "merged"; sha: string; mergeSha: string };
 
 export interface ReviewRuntime {
+  provider?: "github" | "gitlab";
+  mergeRequest?: number;
   /** Existing checkout prepared by the shared worker entrypoint. */
   workspace: string;
   observer?: ReviewObserver;
@@ -50,11 +55,18 @@ function issueReviewPrompt(
   issue: { title: string; body: string | null },
   request: string,
 ): string {
-  return `${persona}\n\nReview this GitHub issue:\n# ${issue.title}\n${issue.body ?? "(no body)"}\n\nThe human requested:\n${request}\n\nInspect the current repository where useful. Assess whether the issue is clear, feasible, consistent with the codebase, and testable. Identify missing acceptance criteria, security or operational risks, dependency gaps, and ambiguous product decisions. Return only the requested structured verdict. Do not modify files.`;
+  return `${persona}\n\nReview this repository issue:\n# ${issue.title}\n${issue.body ?? "(no body)"}\n\nThe human requested:\n${request}\n\nInspect the current repository where useful. Assess whether the issue is clear, feasible, consistent with the codebase, and testable. Identify missing acceptance criteria, security or operational risks, dependency gaps, and ambiguous product decisions. Return only the requested structured verdict. Do not modify files.`;
 }
 
 /** Retry only an explicit authentication rejection, never a lost push reply. */
 export async function authenticatedGit(runtime: ReviewRuntime, args: string[]) {
+  if (runtime.provider === "gitlab") {
+    const env = { ...childEnvironment() };
+    for (const key of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2", "ADP_GITLAB_INSTANCE", "TARGET_REPO", "ADP_GITLAB_TOKEN_FILE"]) {
+      if (process.env[key] !== undefined) env[key] = process.env[key]!;
+    }
+    return reviewOperation(runtime.observer, () => run("git", args, { cwd: runtime.workspace, env, signal: runtime.observer?.control?.signal }));
+  }
   for (let attempt = 0; ; attempt++) {
     const token = runtime.getGitHubToken ? await runtime.getGitHubToken(attempt > 0) : runtime.githubToken;
     try { return await reviewOperation(runtime.observer, () => run("git", args, { cwd: runtime.workspace, env: gitEnvironment(token), signal: runtime.observer?.control?.signal })); }
@@ -92,7 +104,11 @@ export function childEnvironment(): Record<string, string> {
   };
 }
 
-export function repositoryUrl(repository: string): string {
+export function repositoryUrl(repository: string, provider?: string): string {
+  if (provider === "gitlab") {
+    if (repository !== process.env.TARGET_REPO) throw new Error("GitLab remote binding mismatch");
+    return `${gitlabProject().instance}/${repository}.git`;
+  }
   return `https://x-access-token@github.com/${repository}.git`;
 }
 
@@ -136,10 +152,12 @@ async function runIssueReview(
   envelope: CodexIssueReviewEnvelope,
   runtime: ReviewRuntime,
 ): Promise<ReviewRunResult> {
-  if (!runtime.workspace || !runtime.githubToken || !runtime.proxyBaseUrl) {
+  if (!runtime.workspace || (runtime.provider !== "gitlab" && !runtime.githubToken) || !runtime.proxyBaseUrl) {
     throw new Error("Codex review requires the shared worker workspace, GitHub token, and gateway proxy");
   }
-  const github = new GitHubClient(envelope.repository, runtime.getGitHubToken ?? (async () => runtime.githubToken));
+  const github = runtime.provider === "gitlab" ? new GitlabReviewClient(envelope.repository)
+    : new GitHubClient(envelope.repository, runtime.getGitHubToken ?? (async () => runtime.githubToken),
+      { signal: runtime.observer?.control?.signal });
   const [issue, persona] = await Promise.all([
     github.getIssue(envelope.issue.number),
     readFile(new URL("../prompts/reviewer.md", import.meta.url), "utf8").then(text => loadSharedInstructions("reviewer", text)),
@@ -147,7 +165,7 @@ async function runIssueReview(
   const codex = new Codex({
     baseUrl: runtime.proxyBaseUrl,
     apiKey: "sigv4-proxy-placeholder",
-    config: { developer_instructions: persona.text },
+    config: meteredModelConfig(persona.text, runtime.proxyBaseUrl),
     env: { ...childEnvironment(), ...(runtime.observer?.control ? { ADP_CODEX_CONTROL_SOCKET: runtime.observer.control.socket } : {}) },
   });
   const verdict = await codexVerdict(

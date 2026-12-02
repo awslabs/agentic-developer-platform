@@ -1,0 +1,266 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: smart-gateway
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: smart-endpoint-release-names
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['*']
+        apiVersions: ['*']
+        operations: [CREATE, UPDATE]
+        resources: ['*']
+  matchConditions:
+    - name: endpoint-publisher
+      expression: "'adp:smart-endpoint-release' in request.userInfo.groups"
+  validations:
+    - expression: >-
+        (request.resource.group in ['eks.amazonaws.com', 'karpenter.sh'] &&
+         object.metadata.name == 'smart-gateway-von-gpu') ||
+        (request.namespace == 'smart-gateway' && object.metadata.name in ['von', 'smart-endpoint-reconciler', 'von-classifier-ingress']) ||
+        (request.namespace == 'adp-gateway' && object.metadata.name == 'smart-endpoint-reconciler') ||
+        (request.resource.resource == 'namespaces' && object.metadata.name == 'smart-gateway')
+      message: Smart Endpoint publication may only write its named resources.
+    - expression: >-
+        request.resource.resource != 'nodepools' ||
+        (object.spec.limits == {'nvidia.com/gpu': '1'} &&
+         object.spec.template.spec.nodeClassRef.name == 'smart-gateway-von-gpu' &&
+         object.spec.template.spec.requirements.exists(requirement,
+           requirement.key == 'node.kubernetes.io/instance-type' &&
+           requirement.operator == 'In' && requirement.values == ['g5.xlarge']))
+      message: The GPU pool must remain limited to one g5.xlarge.
+    - expression: >-
+        request.resource.resource != 'deployments' ||
+        ((request.namespace == 'adp-gateway' && object.metadata.name == 'smart-endpoint-reconciler' &&
+          object.spec.template.spec.serviceAccountName == 'smart-endpoint-reconciler') ||
+         (request.namespace == 'smart-gateway' && object.metadata.name == 'von' &&
+          (!has(object.spec.template.spec.serviceAccountName) || object.spec.template.spec.serviceAccountName == 'default')))
+      message: Published workloads may not borrow another service account's authority.
+    - expression: >-
+        request.resource.resource != 'deployments' ||
+        ((!has(object.spec.template.spec.hostNetwork) || !object.spec.template.spec.hostNetwork) &&
+         (!has(object.spec.template.spec.hostPID) || !object.spec.template.spec.hostPID) &&
+         (!has(object.spec.template.spec.hostIPC) || !object.spec.template.spec.hostIPC) &&
+         (!has(object.spec.template.spec.initContainers) || size(object.spec.template.spec.initContainers) == 0) &&
+         (!has(object.spec.template.spec.volumes) || object.spec.template.spec.volumes.all(volume, has(volume.emptyDir))) &&
+         object.spec.template.spec.containers.all(container,
+           has(container.securityContext) && !container.securityContext.allowPrivilegeEscalation &&
+           (!has(container.securityContext.privileged) || !container.securityContext.privileged) &&
+           (!has(container.securityContext.capabilities) || !has(container.securityContext.capabilities.add) || size(container.securityContext.capabilities.add) == 0) &&
+           (!has(container.env) || container.env.all(variable, !has(variable.valueFrom))) &&
+           (!has(container.envFrom) || container.envFrom.all(source,
+             has(source.configMapRef) && source.configMapRef.name == 'bedrockgateway-config'))))
+      message: Publication cannot mount secrets, use host access or start privileged containers.
+    - expression: >-
+        request.resource.resource != 'networkpolicies' ||
+        (object.spec.podSelector == {'matchLabels': {'app': 'von'}} &&
+         has(object.spec.policyTypes) && object.spec.policyTypes == ['Ingress'] && !has(object.spec.egress) &&
+         has(object.spec.ingress) && size(object.spec.ingress) == 1 &&
+         object.spec.ingress.all(rule, rule == {'ports': [{'protocol': 'TCP', 'port': 8000}]}))
+      message: The classifier network policy may only admit TCP 8000 to von.
+    - expression: >-
+        request.resource.resource != 'roles' ||
+        (size(object.rules) == 2 && object.rules.all(rule,
+          rule.apiGroups == ['apps'] && rule.resourceNames == ['von'] &&
+          rule.verbs == ['get', 'patch']) &&
+         object.rules.exists(rule, rule.resources == ['deployments']) &&
+         object.rules.exists(rule, rule.resources == ['deployments/scale']))
+      message: The worker role may only read and conditionally patch von.
+    - expression: >-
+        request.resource.resource != 'rolebindings' ||
+        (object.roleRef.kind == 'Role' && object.roleRef.name == 'smart-endpoint-reconciler' &&
+         size(object.subjects) == 1 && object.subjects[0].kind == 'ServiceAccount' &&
+         object.subjects[0].name == 'smart-endpoint-reconciler' && object.subjects[0].namespace == 'adp-gateway')
+      message: Worker permissions may only be bound to the reconciler service account.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: smart-endpoint-release-names
+spec:
+  policyName: smart-endpoint-release-names
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: smart-endpoint-worker-fence
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [deployments]
+        scope: Namespaced
+  matchConditions:
+    - name: endpoint-worker
+      expression: "request.userInfo.username == 'system:serviceaccount:adp-gateway:smart-endpoint-reconciler'"
+  variables:
+    - name: annotations
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: oldAnnotations
+      expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+  validations:
+    - expression: >-
+        has(oldObject.spec) && object.metadata.name == 'von' && request.namespace == 'smart-gateway' &&
+        object.spec == oldObject.spec &&
+        (has(object.status) ? object.status : {}) == (has(oldObject.status) ? oldObject.status : {})
+      message: The worker may not change Deployment configuration or status; replicas use the Scale subresource.
+    - expression: >-
+        (has(object.metadata.labels) ? object.metadata.labels : {}) ==
+          (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&
+        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==
+          (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&
+        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
+          (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []) &&
+        (has(object.metadata.generateName) ? object.metadata.generateName : '') ==
+          (has(oldObject.metadata.generateName) ? oldObject.metadata.generateName : '')
+      message: The worker may not change Deployment labels, ownership, finalizers or generated names.
+    - expression: >-
+        'smart-endpoint.adp/claim' in variables.annotations &&
+        variables.annotations['smart-endpoint.adp/claim'] != '' &&
+        variables.annotations.all(key, key == 'smart-endpoint.adp/claim' ||
+          (key in variables.oldAnnotations && variables.annotations[key] == variables.oldAnnotations[key])) &&
+        variables.oldAnnotations.all(key, key == 'smart-endpoint.adp/claim' ||
+          (key in variables.annotations && variables.oldAnnotations[key] == variables.annotations[key]))
+      message: Only the non-empty smart-endpoint.adp/claim annotation may change.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: smart-endpoint-worker-fence
+spec:
+  policyName: smart-endpoint-worker-fence
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: smart-endpoint-release
+rules:
+  - apiGroups: [eks.amazonaws.com]
+    resources: [nodeclasses]
+    verbs: [create]
+  - apiGroups: [eks.amazonaws.com]
+    resources: [nodeclasses]
+    resourceNames: [smart-gateway-von-gpu]
+    verbs: [get, patch, update]
+  - apiGroups: [karpenter.sh]
+    resources: [nodepools]
+    verbs: [create]
+  - apiGroups: [karpenter.sh]
+    resources: [nodepools]
+    resourceNames: [smart-gateway-von-gpu]
+    verbs: [get, patch, update]
+  - apiGroups: ['']
+    resources: [namespaces]
+    resourceNames: [smart-gateway]
+    verbs: [get, patch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: smart-endpoint-release
+subjects:
+  - kind: Group
+    name: adp:smart-endpoint-release
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: smart-endpoint-release
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: smart-endpoint-release
+  namespace: smart-gateway
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [create]
+  - apiGroups: [apps]
+    resources: [deployments, deployments/scale]
+    resourceNames: [von]
+    verbs: [get, patch]
+  - apiGroups: ['']
+    resources: [services]
+    verbs: [create]
+  - apiGroups: ['']
+    resources: [services]
+    resourceNames: [von]
+    verbs: [get, patch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    resourceNames: [smart-endpoint-reconciler]
+    verbs: [get, patch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    resourceNames: [von-classifier-ingress]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: smart-endpoint-release
+  namespace: smart-gateway
+subjects:
+  - kind: Group
+    name: adp:smart-endpoint-release
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: smart-endpoint-release
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: smart-endpoint-release
+  namespace: adp-gateway
+rules:
+  - apiGroups: ['']
+    resources: [configmaps]
+    resourceNames: [bedrockgateway-config]
+    verbs: [get]
+  - apiGroups: ['']
+    resources: [serviceaccounts]
+    verbs: [create]
+  - apiGroups: ['']
+    resources: [serviceaccounts]
+    resourceNames: [smart-endpoint-reconciler]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [create]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [smart-endpoint-reconciler]
+    verbs: [get, list, watch, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: smart-endpoint-release
+  namespace: adp-gateway
+subjects:
+  - kind: Group
+    name: adp:smart-endpoint-release
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: smart-endpoint-release

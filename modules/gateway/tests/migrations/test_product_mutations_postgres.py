@@ -13,7 +13,7 @@ from src.products.models import Product, ProductChange, ProductOperation, Produc
 from src.products.routes import router
 from src.shared.database import get_db
 from src.shared.models.organization import Organization, User
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 from tests.products.membership import add_team_member
 
 
@@ -22,13 +22,12 @@ from tests.products.membership import add_team_member
     [("bindProject", False), ("bindProject", True), ("unbindProject", False), ("updateProject", False)],
     ids=["bindProject", "createProject", "unbindProject", "updateProject"],
 )
-async def test_product_mutation_commits_receipt_and_journal(pg_url, valid_token_context, monkeypatch, operation_name, create_project):
-    upgrade(pg_url, "head")
+async def test_product_mutation_commits_receipt_and_journal(pg_head_url, valid_token_context, monkeypatch, operation_name, create_project):
     monkeypatch.setenv("BG_PRODUCT_PROFILE_ENABLED", "true")
     changed_at = datetime(2026, 2, 2, tzinfo=UTC)
     bound_at = datetime(2026, 2, 1, tzinfo=UTC)
     monkeypatch.setattr("src.products.routes.utcnow", lambda: changed_at)
-    engine = create_async_engine(to_async_url(pg_url))
+    engine = create_async_engine(to_async_url(pg_head_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     actor = valid_token_context
     product_id = "receipt-order-product"

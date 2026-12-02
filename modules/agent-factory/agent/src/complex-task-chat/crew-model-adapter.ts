@@ -87,6 +87,10 @@ function buildResponsesRequest(body: unknown, modelId: string, limits: ModelRequ
   const parsed = z.object({
     model: z.literal(modelId), instructions: z.string().max(limits.systemChars).optional(),
     input: z.union([z.string().min(1).max(limits.contentChars), z.array(inputItem).min(1).max(limits.messages)]),
+    // Preserve the caller's explicit bound through Responses → Messages translation.
+    // Missing bounds retain the host ceiling; malformed/over-ceiling bounds never
+    // silently become a larger default request.
+    max_output_tokens: z.number().int().min(1).max(limits.maxTokens).optional(),
     // Only `function` and `custom` tools become Claude tools. Every other family Codex declares
     // (`tool_search`, `web_search`, `local_shell`, image or MCP tools — the set grows with each CLI
     // release; 0.164.0 refused the whole turn on dev 2026-10-23 at tools[7]) is accepted and dropped.
@@ -131,7 +135,7 @@ function buildResponsesRequest(body: unknown, modelId: string, limits: ModelRequ
     }
   }
   const modelRequest: ChatModelRequest = { messages, ...(system.length ? { system: system.join('\n') } : {}),
-    max_tokens: limits.maxTokens,
+    max_tokens: parsed.max_output_tokens ?? limits.maxTokens,
     ...(parsed.tools ? { tools: parsed.tools.flatMap(tool => tool.type === 'function'
       ? [{ name: tool.name, description: tool.description, input_schema: tool.parameters }]
       : tool.type === 'custom' ? [{ name: tool.name, description: tool.description,
@@ -139,28 +143,31 @@ function buildResponsesRequest(body: unknown, modelId: string, limits: ModelRequ
   return { modelRequest, customTools: new Set(parsed.tools?.filter(tool => tool.type === 'custom').map(tool => tool.name) ?? []) };
 }
 
-type ResponsesOutputItem = { id: string; type: 'message'; role: 'assistant'; status: 'completed';
+type ResponsesOutputItem = { id: string; type: 'message'; role: 'assistant'; status: 'completed' | 'incomplete';
   content: { type: 'output_text'; text: string; annotations: never[] }[] }
-  | { id: string; type: 'function_call'; status: 'completed'; call_id: string; name: string; arguments: string }
-  | { id: string; type: 'custom_tool_call'; status: 'completed'; call_id: string; name: string; input: string };
+  | { id: string; type: 'function_call'; status: 'completed' | 'incomplete'; call_id: string; name: string; arguments: string }
+  | { id: string; type: 'custom_tool_call'; status: 'completed' | 'incomplete'; call_id: string; name: string; input: string };
 
 function writeResponses(response: ServerResponse, modelId: string, result: Awaited<ReturnType<ChatDataClient['invokeModel']>>,
   stream: boolean, customTools: Set<string>): void {
   const id = `resp_${randomBytes(12).toString('hex')}`;
+  const incomplete = result.stopReason === 'max_tokens';
+  const status = incomplete ? 'incomplete' : 'completed';
   const output = result.content.flatMap<ResponsesOutputItem>((block, index) => block.type === 'text'
-    ? [{ id: `msg_${index}`, type: 'message', role: 'assistant', status: 'completed',
+    ? [{ id: `msg_${index}`, type: 'message', role: 'assistant', status,
       content: [{ type: 'output_text', text: block.text, annotations: [] }] }]
     : block.type === 'tool_use'
       ? [customTools.has(block.name)
-        ? { id: `call_${index}`, type: 'custom_tool_call', status: 'completed', call_id: block.id,
+        ? { id: `call_${index}`, type: 'custom_tool_call', status, call_id: block.id,
           name: block.name, input: typeof block.input.input === 'string' ? block.input.input : '' }
-        : { id: `call_${index}`, type: 'function_call', status: 'completed', call_id: block.id,
+        : { id: `call_${index}`, type: 'function_call', status, call_id: block.id,
           name: block.name, arguments: JSON.stringify(block.input) }]
       : []);
   const usage = { input_tokens: result.usage.input_tokens, output_tokens: result.usage.output_tokens,
     total_tokens: result.usage.input_tokens + result.usage.output_tokens };
   const completed = { id, object: 'response', created_at: Math.floor(Date.now() / 1000), model: modelId,
-    status: 'completed', output, usage, error: null, incomplete_details: null };
+    status, output, usage, error: null,
+    incomplete_details: incomplete ? { reason: 'max_output_tokens' } : null };
   if (!stream) {
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify(completed));
@@ -168,7 +175,7 @@ function writeResponses(response: ServerResponse, modelId: string, result: Await
   }
   response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
   const event = (type: string, fields: object) => response.write(`data: ${JSON.stringify({ type, ...fields })}\n\n`);
-  event('response.created', { response: { ...completed, status: 'in_progress', output: [], usage: null } });
+  event('response.created', { response: { ...completed, status: 'in_progress', output: [], usage: null, incomplete_details: null } });
   for (const [output_index, item] of output.entries()) {
     event('response.output_item.added', { response_id: id, output_index, item: { ...item, status: 'in_progress',
       ...(item.type === 'message' ? { content: [] } : { arguments: '' }) } });
@@ -188,7 +195,7 @@ function writeResponses(response: ServerResponse, modelId: string, result: Await
     }
     event('response.output_item.done', { response_id: id, output_index, item });
   }
-  event('response.completed', { response: completed });
+  event(incomplete ? 'response.incomplete' : 'response.completed', { response: completed });
   response.end('data: [DONE]\n\n');
 }
 
@@ -389,6 +396,24 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
     if (request.method === 'HEAD' && request.url === '/api/hello') {
       response.writeHead(204);
       response.end();
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/activity') {
+      const current = scope;
+      try {
+        current.signal?.throwIfAborted();
+        if (scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+        const input = z.object({ busy: z.boolean() }).strict().parse(await readBody(request, 1024));
+        const mark = (current.client as unknown as { reportActivity?: (busy: boolean) => Promise<void> }).reportActivity;
+        if (!mark) { respond(response, 503, 'Host work activity unavailable', 'api_error'); return; }
+        await mark.call(current.client, input.busy);
+        current.signal?.throwIfAborted();
+        if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+        response.writeHead(204, { 'cache-control': 'no-store' }).end();
+      } catch (error) {
+        const status = error instanceof z.ZodError ? 400 : error instanceof ChatDataError ? error.status ?? 409 : 503;
+        respond(response, status, 'Host work activity refused', 'api_error');
+      }
       return;
     }
     if (request.method === 'POST' && request.url === '/aws/credentials') {

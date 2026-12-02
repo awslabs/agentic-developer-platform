@@ -183,13 +183,17 @@ describe('Transform run and result evidence', () => {
     expect(readTransformPatch).not.toHaveBeenCalled();
     expect(submitTransformRun).not.toHaveBeenCalled();
   });
-  it('does not accept or replay a conflicting run submission', async () => {
-    vi.mocked(submitTransformRun).mockRejectedValue({ status: 409 });
+  it.each([
+    [undefined, 'HTTP 409'],
+    ['transform_budget_unavailable', 'Transform budget could not be verified'],
+    ['budget_exhausted', 'Transform allowance cannot cover this run'],
+  ])('does not accept or replay a refused run submission (%s)', async (code, message) => {
+    vi.mocked(submitTransformRun).mockRejectedValue({ status: 409, detail: { code } });
     render(<TransformRunsResults {...props} />);
     await screen.findByRole('option', { name: 'binding-one' });
     await userEvent.selectOptions(screen.getByLabelText('Ready Transform binding'), 'binding-one');
     await userEvent.click(screen.getByRole('button', { name: 'Start Transform run' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 409');
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.queryByText(/Run accepted/)).not.toBeInTheDocument();
     expect(submitTransformRun).toHaveBeenCalledTimes(1);
     expect(mutateTransformRun).not.toHaveBeenCalled();

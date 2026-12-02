@@ -125,7 +125,7 @@ describe('SetupInstructions', () => {
     // default (Claude Code) tab — wrapped in the paste-ready heredoc command.
     const snippet = screen
       .getAllByText((_, el) => el?.tagName === 'PRE' && !!el.textContent?.includes('ANTHROPIC_BASE_URL'))
-      .at(0);
+      .find((el) => el.textContent?.startsWith("mkdir -p ~/.claude\n"));
     expect(snippet).toBeTruthy();
 
     const text = snippet!.textContent!;
@@ -135,9 +135,9 @@ describe('SetupInstructions', () => {
     const payload = text.split("<< 'EOF'\n")[1].replace(/\nEOF$/, '');
     const parsed = JSON.parse(payload);
     expect(parsed).toEqual({
-      env: { ANTHROPIC_BASE_URL: `${STUB_ORIGIN}/api` },
+      env: buildAnthropicSettings(`${STUB_ORIGIN}/api`).env,
       apiKeyHelper: '~/.adp/bin/adp token',
-      apiKeyHelperTtlMs: 3300000,
+      apiKeyHelperTtlMs: 300000,
       permissions: { allow: ['WebSearch', 'WebFetch'] },
       model: 'global.anthropic.claude-opus-4-6-v1',
     });
@@ -196,17 +196,14 @@ describe('SetupInstructions', () => {
     expect(snippets).not.toMatch(/^adp serve\b/m);
   });
 
-  it('notes that bare codex needs the opt-in daemon, and adp claude is optional', async () => {
-    // The asymmetry is documented, not hidden: Claude Code refreshes its own
-    // token per request, so bare `claude` already works and `adp claude` is a
-    // convenience. A user who thinks otherwise files a bug that is not one.
+  it('keeps the bare Codex option and recommends launchers for target selection', async () => {
     render(<SetupInstructions />);
     await openCodexTab();
     const text = document.body.textContent ?? '';
 
     expect(text).toContain('adp daemon install');
     expect(text).toContain('adp claude');
-    expect(text).toMatch(/optional/i);
+    expect(text).toContain('each new session uses your selected target');
   });
 
   it('does not present a manually exported token as the Codex path', async () => {
@@ -483,6 +480,24 @@ describe('SetupInstructions', () => {
     expect(document.body.textContent ?? '').not.toContain('aws');
   });
 
+  it('includes the fresh-machine prerequisites and supported headless/admin paths on both tabs', async () => {
+    render(<SetupInstructions />);
+    for (const tool of ['claude-code', 'codex']) {
+      if (tool === 'codex') await openCodexTab();
+      const text = document.body.textContent ?? '';
+      expect(text).toContain('Bash');
+      expect(text).toContain('Python 3.11 or newer');
+      expect(text).toContain('Node.js and npm');
+      expect(text).toContain(tool === 'codex' ? 'npm install -g @openai/codex' : 'npm install -g @anthropic-ai/claude-code');
+      expect(text).toContain('adp login --no-browser');
+      expect(text).toContain('short codes match');
+      expect(text).toContain('adp admin login\nadp admin setup');
+      expect(text).toContain('This fallback requires AWS CLI');
+      expect(text).not.toContain('~/.adp/bin/bg-cognito-auth.sh login');
+      expect(text).not.toContain('macOS and Linux ship it');
+    }
+  });
+
   it('keeps the raw-script flow available per tab', async () => {
     // Two audiences: people who want to read what they run, and anyone already
     // set up this way whose working install must not be called wrong.
@@ -620,10 +635,9 @@ describe('buildInstallCommand', () => {
 });
 
 describe('settings builders', () => {
-  it('uses a 55-minute apiKeyHelper TTL, not the legacy 5-minute value', () => {
-    // 300000 came from the bg-auth.sh-era cli/claude-settings.example.json and
-    // would make Claude Code re-shell 11x more often than the token needs.
-    expect(buildAnthropicSettings('https://x/api').apiKeyHelperTtlMs).toBe(3300000);
+  it('keeps the Messages helper cache within the token refresh margin', () => {
+    expect(buildAnthropicSettings('https://x/api').apiKeyHelperTtlMs).toBe(300000);
+    expect(buildAnthropicSettings('https://x/api').env.CLAUDE_CODE_API_KEY_HELPER_TTL_MS).toBe('300000');
     expect(buildBedrockSettings('https://x/api').apiKeyHelperTtlMs).toBe(3300000);
   });
 

@@ -15,19 +15,52 @@ def group_tag(group_id):
     return f"adp-group-{group_id}"
 
 
-async def verify_tenant_group(admin, tenant_id, group_id):
+def verify_qualification_parent(tenant_id, group_id, parent):
+    """Bind a fixture child to one explicit qualification run and parent."""
+    import uuid
+
+    if (not isinstance(parent, dict) or set(parent) != {"group_id", "tenant_id", "run_id"}
+            or type(parent["group_id"]) is not int or parent["group_id"] <= 0
+            or parent["group_id"] == group_id):
+        raise RegistrationError("qualification_parent_not_verified")
+    try:
+        if str(uuid.UUID(parent["run_id"])) != parent["run_id"]:
+            raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise RegistrationError("qualification_run_not_verified") from None
+    prefix = "gitlab-runner-qualification/"
+    if (not isinstance(tenant_id, str)
+            or tenant_id not in {f"{prefix}{parent['run_id']}/a", f"{prefix}{parent['run_id']}/b"}
+            or not isinstance(parent["tenant_id"], str)
+            or not re.fullmatch(prefix + r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/[ab]",
+                                parent["tenant_id"])
+            or tenant_id == parent["tenant_id"]):
+        raise RegistrationError("qualification_tenant_not_verified")
+
+
+async def verify_tenant_group(admin, tenant_id, group_id, *, qualification_parent=None):
     if not isinstance(tenant_id, str) or not tenant_id or len(tenant_id) > 256:
         raise RegistrationError("invalid_tenant_id")
     tag = group_tag(group_id)
     tenant_key = hashlib.sha256(tenant_id.encode()).hexdigest()[:24]
     path = f"tenant-{tenant_key}"
+    parent_id, full_path = None, path
+    if qualification_parent is not None:
+        verify_qualification_parent(tenant_id, group_id, qualification_parent)
+        parent_id = qualification_parent["group_id"]
+        parent_tenant = qualification_parent["tenant_id"]
+        # The approved parent must itself be a canonical, exclusively owned
+        # top-level qualification group. A product group cannot be substituted.
+        await verify_tenant_group(admin, parent_tenant, parent_id)
+        parent_key = hashlib.sha256(parent_tenant.encode()).hexdigest()[:24]
+        full_path = f"tenant-{parent_key}/{path}"
     group = await admin.request("GET", f"groups/{group_id}", missing=True)
     if not isinstance(group, dict) or (
         group.get("id") != group_id
         or group.get("path") != path
-        or group.get("full_path") != path
+        or group.get("full_path") != full_path
         or group.get("description") != f"ADP tenant {tenant_key}"
-        or group.get("parent_id") is not None
+        or group.get("parent_id") != parent_id
         or group.get("shared_with_groups")
     ):
         raise RegistrationError("tenant_group_not_verified")
@@ -72,36 +105,62 @@ async def verify_product_scope(admin, tenant_id, group_id, product_id, product_g
     return project
 
 
+def project_ci_member(members, developer_user_id):
+    if not isinstance(members, list) or any(not isinstance(row, dict) for row in members):
+        raise RegistrationError("developer_access_not_verified")
+    selected = [row for row in members if row.get("id") == developer_user_id]
+    if (len(selected) != 1 or type(selected[0].get("id")) is not int
+            or type(selected[0].get("access_level")) is not int
+            or selected[0]["access_level"] not in (30, 40)):
+        raise RegistrationError("developer_access_not_verified")
+    return {"id": selected[0]["id"], "access_level": selected[0]["access_level"]}
+
+
+async def verify_ci_developer(admin, developer_user_id):
+    # The reviewed Product binding selects the current ADP human. An admin
+    # user read additionally excludes blocked users, admins and resource-token
+    # bots/service accounts; usernames need not use ADP's generated prefix.
+    user = await admin.request("GET", f"users/{developer_user_id}", missing=True)
+    if (not isinstance(user, dict) or type(user.get("id")) is not int
+            or user["id"] != developer_user_id or user.get("state") != "active"
+            or user.get("is_admin") is not False or user.get("bot") is not False):
+        raise RegistrationError("developer_identity_not_verified")
+
+
 async def enable_project_ci(admin, tenant_id, group_id, product_id, product_group_id, project_id, developer_user_id):
     if type(developer_user_id) is not int or developer_user_id <= 0 or developer_user_id == admin.owner_id:
         raise RegistrationError("developer_identity_not_verified")
     before = await verify_product_scope(admin, tenant_id, group_id, product_id, product_group_id, project_id)
-    if (before.get("shared_runners_enabled") is not False
-            or before.get("group_runners_enabled") not in (True, False)
+    if (type(before.get("shared_runners_enabled")) is not bool
+            or type(before.get("group_runners_enabled")) is not bool
             or before.get("builds_access_level") not in ("enabled", "disabled")):
         raise RegistrationError("project_ci_scope_not_verified")
+    await verify_ci_developer(admin, developer_user_id)
     members = await admin.pages(f"projects/{project_id}/members/all")
-    if (not isinstance(members, list)
-            or sum(type(row.get("id")) is int and row["id"] == developer_user_id
-                   and row.get("access_level") == 30 for row in members if isinstance(row, dict)) != 1
-            or any(not isinstance(row, dict) or row.get("id") == developer_user_id and row.get("access_level") != 30
-                   for row in members)):
-        raise RegistrationError("developer_access_not_verified")
-    if before["builds_access_level"] != "enabled" or before["group_runners_enabled"] is not True:
+    # Current Product member/lead mappings grant Maintainer (40); existing
+    # Developer (30) membership is also sufficient. Never grant/change a role.
+    developer = project_ci_member(members, developer_user_id)
+    # Existing repositories may inherit instance runners as enabled. Converge this
+    # verified Product project to its tenant's group runners before any job.
+    if (before["builds_access_level"] != "enabled" or before["group_runners_enabled"] is not True
+            or before["shared_runners_enabled"] is not False):
         await admin.request("PUT", f"projects/{project_id}", json={
-            "builds_access_level": "enabled", "group_runners_enabled": True,
+            "builds_access_level": "enabled", "group_runners_enabled": True, "shared_runners_enabled": False,
         })
     after = await verify_product_scope(admin, tenant_id, group_id, product_id, product_group_id, project_id)
+    await verify_ci_developer(admin, developer_user_id)
+    members_after = await admin.pages(f"projects/{project_id}/members/all")
+    developer_after = project_ci_member(members_after, developer_user_id)
     if (after.get("builds_access_level") != "enabled"
             or after.get("shared_runners_enabled") is not False
             or after.get("group_runners_enabled") is not True
-            or await admin.pages(f"projects/{project_id}/members/all") != members):
+            or members_after != members or developer_after != developer):
         raise RegistrationError("project_ci_enablement_not_verified")
-    return after
+    return {"project": after, "developer": developer_after}
 
 
-async def create_paused_runner(admin, tenant_id, group_id, tag_list, access_level, operation_id):
-    tag = await verify_tenant_group(admin, tenant_id, group_id)
+async def create_paused_runner(admin, tenant_id, group_id, tag_list, access_level, operation_id, *, qualification_parent=None):
+    tag = await verify_tenant_group(admin, tenant_id, group_id, qualification_parent=qualification_parent)
     if (
         not isinstance(tag_list, list)
         or not tag_list
@@ -151,13 +210,27 @@ class RunnerLifecycle:
     manager integration must explicitly qualify a staged replacement to activate it.
     """
 
-    def __init__(self, admin, store, tenant_id, group_id, tag_list, access_level):
+    def __init__(self, admin, store, tenant_id, group_id, tag_list, access_level, *, qualification_parent=None):
         self.admin = admin
         self.store = store
         self.tenant_id = tenant_id
         self.group_id = group_id
         self.tag_list = tag_list
         self.access_level = access_level
+        if qualification_parent is not None:
+            verify_qualification_parent(tenant_id, group_id, qualification_parent)
+        self.qualification_parent = dict(qualification_parent) if qualification_parent is not None else None
+
+    async def _verify_fixture_scope(self, record=None):
+        if record and record.get("qualification_parent") != self.qualification_parent:
+            raise RegistrationError("qualification_scope_changed")
+        if self.qualification_parent is not None:
+            await verify_tenant_group(self.admin, self.tenant_id, self.group_id,
+                                      qualification_parent=self.qualification_parent)
+
+    def _bind_fixture_scope(self, record):
+        if self.qualification_parent is not None:
+            record["qualification_parent"] = self.qualification_parent
 
     async def begin(self, operation_id, *, rotate=False):
         if not isinstance(operation_id, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", operation_id):
@@ -165,7 +238,8 @@ class RunnerLifecycle:
         record = self.store.read_record()
         if record and record["phase"] != "finished":
             raise RegistrationError("operation_in_progress")
-        await verify_tenant_group(self.admin, self.tenant_id, self.group_id)
+        await verify_tenant_group(self.admin, self.tenant_id, self.group_id,
+                                  qualification_parent=self.qualification_parent)
         group_tag(self.group_id)
         current = self.store.current()
         if current and (current.get("group_id") != self.group_id or current.get("tenant_id") != self.tenant_id):
@@ -178,6 +252,7 @@ class RunnerLifecycle:
             "new_runner_id": None, "secret_version_id": operation_id,
             "generation": current["generation"] + 1 if current else 1,
         }
+        self._bind_fixture_scope(record)
         self.store.write_record(record)
         return await self.reconcile(operation_id)
 
@@ -226,13 +301,15 @@ class RunnerLifecycle:
         """
         if not isinstance(operation_id, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", operation_id):
             raise RegistrationError("invalid_operation_id")
-        await verify_tenant_group(self.admin, self.tenant_id, self.group_id)
+        await verify_tenant_group(self.admin, self.tenant_id, self.group_id,
+                                  qualification_parent=self.qualification_parent)
         for runner_id in await self._candidates(operation_id):
             await self._remove_runner(runner_id)
         created = None
         try:
             created = await create_paused_runner(self.admin, self.tenant_id, self.group_id,
-                                                 self.tag_list, self.access_level, operation_id)
+                                                 self.tag_list, self.access_level, operation_id,
+                                                 qualification_parent=self.qualification_parent)
             token = created.get("token")
             if not isinstance(token, str) or not token.startswith("glrt-"):
                 raise RegistrationError("runner_token_missing")
@@ -257,6 +334,7 @@ class RunnerLifecycle:
         record = self.store.read_record()
         if not record or record.get("operation_id") != operation_id or record.get("group_id") != self.group_id:
             raise RegistrationError("operation_ownership_conflict")
+        await self._verify_fixture_scope(record)
         if record["phase"] == "revoking":
             return await self.revoke(operation_id)
         if record["phase"] not in ("intent", "candidate"):
@@ -280,7 +358,7 @@ class RunnerLifecycle:
             self.store.write_record(record)
             created = await create_paused_runner(
                 self.admin, self.tenant_id, self.group_id, self.tag_list,
-                self.access_level, operation_id,
+                self.access_level, operation_id, qualification_parent=self.qualification_parent,
             )
             runner_id = created["id"]
             record["new_runner_id"] = runner_id
@@ -304,6 +382,7 @@ class RunnerLifecycle:
         if (not record or record.get("operation_id") != operation_id or record.get("group_id") != self.group_id
                 or record["phase"] not in ("staged", "switching", "promoted", "qualified")):
             raise RegistrationError("operation_not_staged")
+        await self._verify_fixture_scope(record)
         new_id = record["new_runner_id"]
         old_id = record["old_runner_id"]
         if type(new_id) is not int or new_id <= 0 or old_id is not None and (type(old_id) is not int or old_id <= 0 or old_id == new_id):
@@ -340,6 +419,7 @@ class RunnerLifecycle:
 
     async def revoke(self, operation_id):
         record = self.store.read_record()
+        await self._verify_fixture_scope(record)
         if record and record["phase"] == "revoking" and record["operation_id"] == operation_id:
             pass
         elif record and record["phase"] != "finished":
@@ -350,6 +430,7 @@ class RunnerLifecycle:
                 raise RegistrationError("runner_secret_not_verified")
             record = {"operation_id": operation_id, "group_id": self.group_id,
                       "phase": "revoking", "old_runner_id": current["runner_id"]}
+            self._bind_fixture_scope(record)
             self.store.write_record(record)
         runner_id = record["old_runner_id"]
         existing = await self.admin.request("GET", f"runners/{runner_id}", missing=True)
@@ -398,9 +479,11 @@ class AwsRunnerStore:
 
         if not isinstance(record, dict) or set(record) - {
             "operation_id", "phase", "group_id", "generation", "old_runner_id", "new_runner_id",
-            "secret_version_id",
+            "secret_version_id", "qualification_parent",
         }:
             raise RegistrationError("operation_record_invalid")
+        if "qualification_parent" in record:
+            verify_qualification_parent(self.tenant_id, self.group_id, record["qualification_parent"])
         self.ssm.put_parameter(Name=self.record_name, Value=json.dumps(record, sort_keys=True),
                                Type="String", Overwrite=True)
 
@@ -531,11 +614,13 @@ async def execute(argv=None, *, sdk=None, admin_factory=None, clock=None):
         product_scope = {"product_id", "product_group_id", "project_id"}
         extra = set(config) - required if isinstance(config, dict) else set()
         if (not isinstance(config, dict) or not required <= set(config)
-                or extra not in (set(), product_scope, product_scope | {"developer_user_id"})
+                or extra not in (set(), {"qualification_parent"}, product_scope, product_scope | {"developer_user_id"})
                 or arguments.enable_ci != (extra == product_scope | {"developer_user_id"})):
             raise RegistrationError("invalid_operator_config")
         if not isinstance(config["ca_file"], str) or not config["ca_file"]:
             raise RegistrationError("invalid_operator_config")
+        if "qualification_parent" in config:
+            verify_qualification_parent(config["tenant_id"], config["group_id"], config["qualification_parent"])
     except (OSError, ValueError):
         raise RegistrationError("invalid_operator_config") from None
     if sdk is None:
@@ -569,7 +654,8 @@ async def execute(argv=None, *, sdk=None, admin_factory=None, clock=None):
             await verify_product_scope(admin, config["tenant_id"], group_id, config["product_id"],
                                        config["product_group_id"], config["project_id"])
         lifecycle = RunnerLifecycle(admin, store, config["tenant_id"], group_id,
-                                    config["tag_list"], config["access_level"])
+                                    config["tag_list"], config["access_level"],
+                                    qualification_parent=config.get("qualification_parent"))
         if arguments.enable_ci:
             await enable_project_ci(admin, config["tenant_id"], group_id, config["product_id"],
                                     config["product_group_id"], config["project_id"], config["developer_user_id"])

@@ -1,0 +1,42 @@
+name: DevLake POC / controlled offline scenario source
+on:
+  workflow_dispatch:
+    inputs:
+      launch_manifest:
+        description: Private admitted campaign manifest on the protected runner
+        type: string
+        required: true
+      criterion_id:
+        description: One frozen Insights scenario to execute as an offline contract
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 15
+    env:
+      LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
+      CRITERION_ID: ${{ inputs.criterion_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - run: |
+          python3 modules/insights/poc/devlake/criterion_execution.py \
+            --manifest "$LAUNCH_MANIFEST" \
+            --plan docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json \
+            --criterion-id "$CRITERION_ID" --output "$RUNNER_TEMP/observation.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devlake-offline-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7

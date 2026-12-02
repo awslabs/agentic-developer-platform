@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Independent task agent for the ADP Task API: investigates caller-supplied evidence with host-mediated model access and no GitHub or credential dependency",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').cpSync('skills', 'dist/skills', {recursive:true})\"",
     "test": "npm run build && node --test dist/**/*.test.js",
     "start": "node dist/index.js --embedded"
   },

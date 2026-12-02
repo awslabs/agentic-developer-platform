@@ -50,7 +50,9 @@ DYNAMO_TABLE = settings.dynamo_table
 
 # Timeouts per content type (seconds)
 TIMEOUTS = {
-    "repo": 3600,  # 60 min — large Python repos need ~10-20 min for Neptune load (#3160)
+    # Clone/search precede run_selected's separately bounded 7200s Product
+    # structure/guide budget. The process must allow both sets of stages.
+    "repo": 8400,
     "url": 600,  # 10 min
     "doc": 300,  # 5 min
     "infra": 300,  # 5 min
@@ -394,7 +396,7 @@ def receive_sqs_message() -> tuple[dict[str, Any], str] | None:
             QueueUrl=SQS_QUEUE_URL,
             MaxNumberOfMessages=1,
             WaitTimeSeconds=20,
-            VisibilityTimeout=3600,
+            VisibilityTimeout=9000,
             MessageAttributeNames=["All"],
         )
         messages = resp.get("Messages", [])
@@ -503,9 +505,14 @@ def main():
     scope_env = scope.to_env()
     scope_env["INGESTION_REGISTRY_ASSET_ID"] = registry_asset_id or ""
     scope_env["INGESTION_ATTEMPT_ID"] = message.get("ingestion_attempt_id") or ""
+    if job_client.enabled() and message.get("context_plan"):
+        scope_env["PRODUCT_CONTEXT_PLAN_JSON"] = json.dumps(message["context_plan"])
     if scope.is_product or (scope.is_personal and registry_asset_id):
         validate_ingestion_attempt(message.get("ingestion_attempt_id"))
     state_source = registry_asset_id if scope.is_product or (scope.is_personal and registry_asset_id) else source
+    if job_client.enabled() and message.get("context_plan", {}).get("completed") is True:
+        delete_sqs_message(receipt_handle)
+        return
 
     # Set correlation context from SQS envelope (fail-open)
     safe_emit(

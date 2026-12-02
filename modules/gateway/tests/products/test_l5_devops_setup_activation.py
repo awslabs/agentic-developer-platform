@@ -186,7 +186,7 @@ async def api_setup(test_client, test_engine, db_session, app, l5_owner, monkeyp
         l5_credential_routes,
         "verify_assumed_session",
         AsyncMock(
-            return_value={
+            side_effect=lambda *_: {
                 "account_id": fixture.selection.account_id,
                 "role_arn": fixture.role,
                 "region": fixture.selection.region,

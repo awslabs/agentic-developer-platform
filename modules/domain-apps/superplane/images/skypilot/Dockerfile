@@ -1,4 +1,4 @@
-FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:7b3df072a13b928bddbf70d71735fdc8572006442048868914627ebc8e635b68 AS high-maintenance
+FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:f794f5fbf71042bc6c659bd040b014991d216e30f3145224c5f885890f7c7649 AS high-maintenance
 FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:46c383b2c236e48d58734e26a44da734a0ef6b7baf6cdb867430bfdbf4d92a86 AS rsync-security
 FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-deepwiki@sha256:782f7587ec1a803231eb0fa38518975842d1748df09a6b20f179af1caedf823b AS curl-security
 FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:2ea72b3f76d6e2f8b584c9ec780811a14bc94dc983d94382bc751363bb59a020 AS openssh-security
@@ -7,7 +7,7 @@ FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256
 FROM public.ecr.aws/docker/library/python:3.10.22-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d AS python-security
 RUN rm -rf /usr/local/lib/python3.10/site-packages
 
-# Preserve the reviewed S03 SkyPilot 0.12.3 + setuptools artifact, then apply
+# Preserve the reviewed S03 SkyPilot 0.12.3 + setuptools artifact and its
 # maintained distro and Python dependency fixes. Do not restart from :latest.
 FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:f8d893cfabadff1946f7ccb8e2c0ba002322d1bfb0ee416cf6ce039f45de55ec
 
@@ -33,10 +33,6 @@ COPY --from=python-security /usr/local/include/python3.10/ /usr/local/include/py
 ENV PYTHON_VERSION=3.10.22 \
     PYTHON_SHA256=c61fe9b1a1a7ec2a0b0388e664187c378a5325a89e3606d220abf5bdfccb2543
 RUN python -m pip check && python -c "import sys, ssl, sqlite3, bz2, lzma, ctypes; assert sys.version_info[:3] == (3, 10, 22)"
-
-# Keep the upstream entrypoint/command and API behavior; deployment supplies
-# the API process command. Health/compatibility tests must use this final image.
-RUN python -c "import sky; import ssl; import OpenSSL; import cryptography; import anyio; assert sky.__version__ == '0.12.3'"
 
 # Preserve all three SSH packages with the reviewed critical/high backports.
 COPY --from=openssh-security /out/ /tmp/adp-openssh-packages/
@@ -85,5 +81,36 @@ COPY --from=rsync-security /provenance/ /opt/adp-rsync-security/
 RUN --network=none --mount=type=bind,from=high-maintenance,source=/,target=/maintenance-input \
     python3 /maintenance-input/maintenance/install.py /maintenance-input
 
+ADD --checksum=sha256:8ff60b16ff13c80a9a2a6fbe133fb23955834bbe493739f8e8ff3d9f6294de1b \
+    https://files.pythonhosted.org/packages/a5/2c/11807bcb20e18c376d9e182323afb3906013068043377a570c8c78401c89/skypilot-0.14.3-py3-none-any.whl /tmp/skypilot-0.14.3-py3-none-any.whl
+RUN --network=none python -m pip install --no-index --no-deps /tmp/skypilot-0.14.3-py3-none-any.whl \
+    && rm /tmp/skypilot-0.14.3-py3-none-any.whl \
+    && python -m pip check \
+    && python -c "import sky, ssl, OpenSSL, cryptography, anyio; assert sky.__version__ == '0.14.3'"
+
+# The pinned upstream adapter uses the SDK's explicit Spot pricing model.
+ADD --checksum=sha256:954c86cc7420781280053e6885261f7de5ef65a2782e43116f76ecfb22919cac \
+    https://files.pythonhosted.org/packages/f5/72/3ffe22c5eaffa277c4d6f832608c51400d0394f70267226cd24301d168b9/nebius-0.6.12-py3-none-any.whl /tmp/nebius-0.6.12-py3-none-any.whl
+RUN --network=none python3 -m pip install --no-index --no-deps /tmp/nebius-0.6.12-py3-none-any.whl \
+    && rm /tmp/nebius-0.6.12-py3-none-any.whl && python3 -m pip check
+
+COPY protect_request_state.py /opt/adp-skypilot/protect_request_state.py
+RUN --network=none python /opt/adp-skypilot/protect_request_state.py
+
 COPY high-maintenance/distrust_system_root.py /opt/adp-system-ca-security/distrust_system_root.py
 RUN --network=none python /opt/adp-system-ca-security/distrust_system_root.py
+
+# Bounded native SkyPilot plugin: provider metadata and reviewed hybrid steps.
+COPY nebius_backend.py /opt/adp-skypilot/nebius_backend.py
+COPY aws_hybrid_backend.py /opt/adp-skypilot/aws_hybrid_backend.py
+COPY aws_native_placement.py /opt/adp-skypilot/aws_native_placement.py
+COPY hybrid/ /opt/adp-skypilot/hybrid/
+COPY plugins.yaml /opt/adp-skypilot/plugins.yaml
+RUN --network=none python - <<'PYTHON'
+import hashlib, json, pathlib, site
+root = pathlib.Path('/opt/adp-skypilot')
+for name, expected in json.loads((root/'hybrid/manifest.json').read_text()).items():
+    assert hashlib.sha256((root/'hybrid'/(name+'.py')).read_bytes()).hexdigest() == expected
+pathlib.Path(site.getsitepackages()[0], 'adp-skypilot-plugin.pth').write_text(str(root)+'\n')
+PYTHON
+ENV SKYPILOT_SERVER_PLUGINS_CONFIG=/opt/adp-skypilot/plugins.yaml

@@ -5,6 +5,7 @@ import { ApprovalPanel } from '@superplane-ui/ApprovalPanel';
 import { CreateWorkspaceFlow } from '@superplane-ui/CreateWorkspaceFlow';
 import { LifecycleProposalPanel } from '@superplane-ui/LifecycleProposalPanel';
 import { RetirementPanel } from '@superplane-ui/RetirementPanel';
+import { WorkspaceDeploymentProgress } from '@superplane-ui/ProvisioningProgress';
 import { ScopeGuard } from '@superplane-ui/client';
 import type { OperationApproval } from '@superplane-ui/contract';
 import { browserReceiptStore } from '@superplane-ui/operations';
@@ -27,6 +28,10 @@ const initialApproval: OperationApproval = {
 function Fixture() {
   const [creating, setCreating] = useState(false);
   const [approval, setApproval] = useState(initialApproval);
+  if (new URLSearchParams(window.location.search).has('progress')) {
+    return <main className="mx-auto max-w-5xl p-4"><h1 className="text-xl font-semibold">Workspace setup</h1>
+      <WorkspaceDeploymentProgress workspaceId={initialApproval.workspace_id} /></main>;
+  }
   return <main className="mx-auto max-w-5xl p-4 space-y-6">
     {continuation ? <LifecycleProposalPanel workspaceId={initialApproval.workspace_id}
       scope={scope} store={store} mayManage /> : <>

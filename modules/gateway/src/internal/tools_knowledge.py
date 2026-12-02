@@ -16,7 +16,7 @@ import os
 import re
 import secrets
 import time
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
@@ -53,7 +53,7 @@ router = APIRouter(tags=["tools-knowledge"])
 logger = logging.getLogger(__name__)
 
 
-def require_transport(request: Request, *, namespace="knowledge") -> None:
+def require_private_transport(request: Request) -> None:
     """The edge proof is mandatory; an asserted role header is never enough."""
     if any(len(request.headers.getlist(name)) != 1 for name in ("x-caller-identity", "x-adp-edge-provenance", "x-adp-knowledge-edge-provenance")):
         raise HTTPException(403, "knowledge transport refused")
@@ -64,6 +64,10 @@ def require_transport(request: Request, *, namespace="knowledge") -> None:
     expected = os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN", "")
     if not expected or parse_assumed_role_arn(caller or "") != expected:
         raise HTTPException(403, "knowledge transport refused")
+
+
+def require_transport(request: Request, *, namespace="knowledge") -> None:
+    require_private_transport(request)
     if namespace not in {"knowledge", "github", "jira", "slack"} or os.environ.get(f"ADP_TOOLS_{namespace.upper()}_MEDIATOR_ENABLED") != "true":
         raise HTTPException(503, "knowledge mediator unavailable")
 
@@ -406,14 +410,75 @@ def require_read_admission(operation, arguments, claims=None):
             raise HTTPException(503, "knowledge_admission_unavailable")
         memory.validate_arguments(operation, arguments)
         return
+    if operation in {"explain", "trace"} and os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() != "true":
+        raise HTTPException(404, "knowledge tool unavailable")
     if (
         operation == "search"
         and arguments.get("scope", "code") not in ("code", "personal")
         and not (arguments.get("product_id") and arguments.get("scope") == "docs")
     ):
         raise HTTPException(503, "knowledge_admission_unavailable")
-    if operation not in {"search", "understand", "impact", "browse", "secure"}:
+    if operation not in {"search", "understand", "impact", "browse", "secure", "explain", "trace"}:
         raise HTTPException(404, "knowledge tool unavailable")
+
+
+async def discover_catalogue(runtime, binding, request_id):
+    """Refresh only metadata through signed Door transport and protected publication.
+
+    Shared by the IAM mediator and ordinary authenticated tool admission. This
+    never calls a content tool and never consumes caller-supplied schemas.
+    """
+    base = door_config(runtime)
+    target = urlsplit(base)
+    if target.hostname not in {
+        "context-mcp",
+        "context-mcp.agent-context",
+        "context-mcp.agent-context.svc",
+        "context-mcp.agent-context.svc.cluster.local",
+    } or target.port not in {None, 80, 443, 5100}:
+        raise ValueError("private Door transport unavailable")
+    body = canonical({"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": {}})
+    assertion = sign_door_catalogue(body=body, env=runtime.env)
+    response = await forward_door(
+        "POST",
+        base + "/mcp/",
+        {
+            "x-adp-door-catalogue": assertion,
+            "content-type": "application/json",
+            "accept": "application/json, text/event-stream",
+        },
+        body,
+    )
+    answer = decode_response(response, request_id)
+    result = answer.get("result")
+    if not isinstance(result, dict) or result.get("nextCursor") or result.get("isError") is True or "error" in answer:
+        raise ValueError("knowledge discovery unavailable")
+    tools = validate_tools(result.get("tools"))
+    if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
+        tools = [
+            {
+                **tool,
+                "description": tool["description"] + "; Product view=map needs product_id (no target or asset_id)",
+                "inputSchema": {
+                    **tool["inputSchema"],
+                    "properties": {**tool["inputSchema"]["properties"], "view": {"type": "string", "enum": ["map"]}},
+                    "required": [field for field in tool["inputSchema"].get("required", []) if field != "target"],
+                },
+            }
+            if tool["name"] == "understand"
+            else tool
+            for tool in tools
+        ]
+        from src.internal.tools_context_configuration import DESCRIPTORS
+        from src.internal.tools_product_explain import DESCRIPTOR
+        from src.internal.tools_product_trace import DESCRIPTOR as TRACE_DESCRIPTOR
+
+        tools = validate_tools([*tools, *DESCRIPTORS, DESCRIPTOR, TRACE_DESCRIPTOR])
+    if await asyncio.to_thread(current_binding, metadata_only=True) != binding:
+        raise ValueError("knowledge deployment changed")
+    if binding["target_status"] == "READY" and os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID"):
+        await asyncio.to_thread(publish_catalogue, binding=binding, tools=tools, client=runtime.store.client, table_name=runtime.store.table)
+    return tools
 
 
 async def _serve(request: Request, packet: dict, runtime):
@@ -448,27 +513,7 @@ async def _serve(request: Request, packet: dict, runtime):
     } or target.port not in {None, 80, 443, 5100}:
         raise ValueError("private Door transport unavailable")
     if method == "tools/list" and params == {}:
-        body = canonical({"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": {}})
-        assertion = sign_door_catalogue(body=body, env=runtime.env)
-        response = await forward_door(
-            "POST",
-            base + "/mcp/",
-            {
-                "x-adp-door-catalogue": assertion,
-                "content-type": "application/json",
-                "accept": "application/json, text/event-stream",
-            },
-            body,
-        )
-        answer = decode_response(response, request_id)
-        result = answer.get("result")
-        if not isinstance(result, dict) or result.get("nextCursor") or result.get("isError") is True or "error" in answer:
-            raise ValueError("knowledge discovery unavailable")
-        tools = validate_tools(result.get("tools"))
-        if await asyncio.to_thread(current_binding, metadata_only=True) != binding:
-            raise ValueError("knowledge deployment changed")
-        if binding["target_status"] == "READY" and os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID"):
-            await asyncio.to_thread(publish_catalogue, binding=binding, tools=tools, client=runtime.store.client, table_name=runtime.store.table)
+        tools = await discover_catalogue(runtime, binding, request_id)
         # The interceptor injects this transport proof after authorization. It
         # is stripped from the public catalogue and never forwarded to Door.
         transported = [
@@ -492,9 +537,56 @@ async def _serve(request: Request, packet: dict, runtime):
         raise HTTPException(400, "invalid knowledge request")
     arguments = dict(arguments)
     claims = await verify_facade(arguments.pop("adp_assertion", None), operation, arguments, request_id)
-    from src.agentauth.product_knowledge import authorize_product, requested_product
+    from src.agentauth.product_knowledge import authorize_product, authorize_product_impact, authorize_product_structure, requested_product
 
+    if operation in {"explain", "trace"} and os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() != "true":
+        raise HTTPException(404, "knowledge tool unavailable")
     product_id = requested_product(operation, arguments)
+    from src.internal import tools_context_configuration as context_tools
+
+    if context_tools.is_configuration_tool(operation):
+        async with locked_human_identity(claims["principal"]) as (_, db):
+            await check_policy(claims, operation, db, runtime)
+            check_fresh(claims)
+            await claim_request(claims, runtime)
+            result = await context_tools.execute(operation, arguments, claims["principal"], db)
+            check_fresh(claims)
+            return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": result}, headers={"Cache-Control": "no-store"})
+    if operation in {"explain", "trace"}:
+        if operation == "explain":
+            from src.internal.tools_product_explain import execute
+        else:
+            from src.internal.tools_product_trace import execute
+
+        async with locked_human_identity(claims["principal"]) as (_, db):
+            await check_policy(claims, operation, db, runtime)
+            await authorize_product(db, user_id=claims["principal"]["user_id"], tenant_id=claims["principal"]["tenant_id"], product_id=product_id)
+            check_fresh(claims)
+            await claim_request(claims, runtime)
+            result = await (
+                execute(arguments, claims["principal"], db, request) if operation == "explain" else execute(arguments, claims["principal"], db)
+            )
+            await check_policy(claims, operation, db, runtime)
+            if await asyncio.to_thread(current_binding) != binding:
+                raise ValueError("knowledge deployment changed")
+            check_fresh(claims)
+            return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": result}, headers={"Cache-Control": "no-store"})
+    if operation == "understand" and arguments.get("view") == "map":
+        if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() != "true":
+            raise HTTPException(404, "knowledge tool unavailable")
+        from src.internal.tools_product_map import execute
+
+        async with locked_human_identity(claims["principal"]) as (_, db):
+            await check_policy(claims, operation, db, runtime)
+            await authorize_product(db, user_id=claims["principal"]["user_id"], tenant_id=claims["principal"]["tenant_id"], product_id=product_id)
+            check_fresh(claims)
+            await claim_request(claims, runtime)
+            result = await execute(arguments, claims["principal"], db)
+            await check_policy(claims, operation, db, runtime)
+            if await asyncio.to_thread(current_binding) != binding:
+                raise ValueError("knowledge deployment changed")
+            check_fresh(claims)
+            return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": result}, headers={"Cache-Control": "no-store"})
     try:
         require_read_admission(operation, arguments, claims)
     except HTTPException as exc:
@@ -531,6 +623,23 @@ async def _serve(request: Request, packet: dict, runtime):
         if product_id:
             await authorize_product(db, user_id=claims["principal"]["user_id"], tenant_id=claims["principal"]["tenant_id"], product_id=product_id)
             identity["x-product-id"] = product_id
+        if product_id and operation in {"understand", "impact"}:
+            from src.shared.database_agent_context import get_agent_context_db
+
+            async with aclosing(get_agent_context_db()) as sessions:
+                context_db = await anext(sessions)
+                if operation == "impact":
+                    await authorize_product_impact(
+                        context_db,
+                        db,
+                        tenant_id=claims["principal"]["tenant_id"],
+                        product_id=product_id,
+                        source_binding_id=arguments["source_binding_id"],
+                    )
+                else:
+                    await authorize_product_structure(
+                        context_db, db, tenant_id=claims["principal"]["tenant_id"], product_id=product_id, asset_id=arguments["asset_id"]
+                    )
         await check_policy(claims, operation, db, runtime)
         check_fresh(claims)
         native = None
@@ -595,6 +704,21 @@ async def _serve(request: Request, packet: dict, runtime):
         await check_policy(claims, operation, db, runtime)
         if product_id:
             await authorize_product(db, user_id=claims["principal"]["user_id"], tenant_id=claims["principal"]["tenant_id"], product_id=product_id)
+        if product_id and operation in {"understand", "impact"}:
+            async with aclosing(get_agent_context_db()) as sessions:
+                context_db = await anext(sessions)
+                if operation == "impact":
+                    await authorize_product_impact(
+                        context_db,
+                        db,
+                        tenant_id=claims["principal"]["tenant_id"],
+                        product_id=product_id,
+                        source_binding_id=arguments["source_binding_id"],
+                    )
+                else:
+                    await authorize_product_structure(
+                        context_db, db, tenant_id=claims["principal"]["tenant_id"], product_id=product_id, asset_id=arguments["asset_id"]
+                    )
         if await asyncio.to_thread(current_binding) != binding:
             raise ValueError("knowledge deployment changed")
         check_fresh(claims)

@@ -689,6 +689,33 @@ def test_platform_deploy_requires_its_own_verified_run(broker_harness):
     assert effects == ["mint"]
 
 
+def test_producer_transport_still_requires_original_issue_proof_and_broker_capability(broker_harness, store):
+    client, headers, effects, identity = broker_harness
+    # The verified IAM signer changes; the original run and Pod proof do not.
+    identity.user_id = identity.agent_registry_id = "superplane-api-producer"
+    identity.credential_scopes = ["domain:operation-producer"]
+    headers = {**headers, "X-Caller-Identity": "superplane-api-producer"}
+    body = {"invocation_id": "run-a", "user_id": "human"}
+    path = "/internal/v1/credential-assume-role"
+    assert client.post(path, json=body, headers=headers).status_code == 403
+    assert effects == []
+    # Represents a separately reviewed registry change, never an automatic grant.
+    identity.credential_scopes.append("credential:assume-role")
+    assert client.post(path, json=body, headers=headers).status_code == 200
+    for changed in ({**body, "user_id": "different-human"}, {**body, "invocation_id": "different-run"}):
+        assert client.post(path, json=changed, headers=headers).status_code == 404
+    assert client.post(path, json=body, headers={key: value for key, value in headers.items() if key != WORKLOAD_HEADER}).status_code == 404
+    store.client.update_item(
+        TableName=store.table,
+        Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": "AUTHORITY#approval"}},
+        UpdateExpression="SET #s = :s",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":s": {"S": "cancelled"}},
+    )
+    assert client.post(path, json=body, headers=headers).status_code == 404
+    assert effects == ["mint"]
+
+
 def test_broker_cancellation_prevents_further_credentials(broker_harness, store):
     client, headers, effects, _ = broker_harness
     store.client.update_item(

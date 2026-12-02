@@ -40,6 +40,7 @@ def triggers(doc):
     "e2e-new-ui-playwright.yml",
     "product-profile-regression.yml",
     "product-profile-regression-standalone.yml",
+    "product-catalog-regression-standalone.yml",
 ])
 @pytest.mark.parametrize("authorization", ["", "false", "TRUE", "1", "true"])
 def test_live_browser_requires_explicit_target_authorization(filename, authorization, tmp_path):
@@ -49,7 +50,10 @@ def test_live_browser_requires_explicit_target_authorization(filename, authoriza
     assert guard["id"] == "live-browser-policy"
     assert "if" not in guard
     assert not guard.get("continue-on-error") and not job.get("continue-on-error")
-    assert guard["env"]["LIVE_BROWSER_AUTHORIZED"] == "${{ vars.ADP_LIVE_BROWSER_AUTOMATION_ENABLED }}"
+    setting = ("PRODUCT_PROFILE_LIVE_BROWSER_AUTOMATION_ENABLED"
+               if filename.startswith(("product-profile-", "product-catalog-"))
+               else "ADP_LIVE_BROWSER_AUTOMATION_ENABLED")
+    assert guard["env"]["LIVE_BROWSER_AUTHORIZED"] == "${{ vars." + setting + " }}"
     summary = tmp_path / "summary.md"
     result = subprocess.run(
         ["bash", "-e", "-c", guard["run"]],
@@ -441,8 +445,15 @@ def test_product_smoke_requires_protected_fixture_instead_of_refresh_token():
     job = smoke["jobs"]["smoke"]
     product = next(step for step in job["steps"] if step.get("id") == "product-smoke")
     assert product["if"] == "inputs.product_profile"
+    resolver = next(step for step in job["steps"] if step.get("uses") == "./.github/actions/aws-workflow-config")
+    assert resolver["with"] == {
+        "profile": "checks",
+        "environment": "${{ inputs.target_environment || inputs.environment || 'dev' }}",
+        "account_id": "${{ inputs.account_id }}",
+    }
+    assert job["steps"].index(resolver) < job["steps"].index(product)
     assert product["env"] == {
-        "ADP_PRODUCT_SMOKE_FIXTURE_ARN": "${{ vars.ADP_PRODUCT_SMOKE_FIXTURE_ARN }}"
+        "ADP_PRODUCT_SMOKE_FIXTURE_ARN": "${{ env.ADP_PRODUCT_SMOKE_FIXTURE_ARN }}"
     }
     assert product["run"] == "python3 platform/scripts/product_authenticated_smoke.py"
     assert not job.get("continue-on-error", False)

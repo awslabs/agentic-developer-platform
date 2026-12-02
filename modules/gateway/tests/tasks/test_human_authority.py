@@ -15,6 +15,20 @@ TENANT = str(uuid.uuid4())
 
 
 @pytest.mark.asyncio
+async def test_closing_new_intake_preserves_live_accepted_task_owner_checks(monkeypatch):
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "false")
+    monkeypatch.setenv("ADP_TASK_API_HUMAN_ENABLED", "true")
+    member = AsyncMock()
+    monkeypatch.setattr(human, "require_live_human_membership", member)
+    db = object()
+    assert await human.require_current_owner(db, tenant=TENANT, principal=human.human_locator(USER)) == ("human", USER)
+    member.assert_awaited_once_with(db, user_id=USER, tenant_id=TENANT)
+    member.side_effect = BootstrapRefusedError("revoked")
+    with pytest.raises(errors.TaskApiError):
+        await human.require_current_owner(db, tenant=TENANT, principal=human.human_locator(USER))
+
+
+@pytest.mark.asyncio
 async def test_human_disabled_does_not_consult_service_alias(monkeypatch):
     monkeypatch.delenv("ADP_TASK_API_HUMAN_ENABLED", raising=False)
     service = AsyncMock()
@@ -121,17 +135,61 @@ async def test_signed_selected_tenant_wins_over_login_org_and_revocation_denies(
 async def test_human_budget_preflight_uses_actual_owner_and_no_new_ledger():
     from decimal import Decimal
 
-    enforcement = SimpleNamespace(check_budget_hierarchy=AsyncMock(return_value=SimpleNamespace(allowed=False)))
+    enforcement = SimpleNamespace(
+        prepare_enforcement_context=AsyncMock(return_value=None),
+        check_budget_hierarchy=AsyncMock(return_value=SimpleNamespace(allowed=False)),
+    )
     context = SimpleNamespace(user_id=USER, org_id=TENANT)
     with pytest.raises(errors.TaskApiError) as refused:
         await human.require_admission_headroom(context, "0.25", enforcement=enforcement)
     assert refused.value.status == 402 and refused.value.code == "budget_exceeded"
-    enforcement.check_budget_hierarchy.assert_awaited_once_with(context, Decimal("0.25"), request_id=None)
+    enforcement.prepare_enforcement_context.assert_awaited_once_with(context, None)
+    enforcement.check_budget_hierarchy.assert_awaited_once_with(context, Decimal("0.25"), request_id=None, reserve=False)
+
+
+async def test_human_preflight_honors_live_off_without_reservations_or_observations(db_session):
+    from src.budget.enforcement_service import BudgetEnforcementService
+    from src.budget.enforcement_settings import BudgetEnforcementSetting
+    from src.budget.reservations import ReservationStore
+    from src.shared.models.budget import BudgetConfig
+    from tests.budget.test_budget_overshoot import _context
+
+    control = BudgetEnforcementSetting(scope_key="global", enabled=False, revision=1, updated_by="operator")
+    db_session.add(control)
+    db_session.add(BudgetConfig(org_id=TENANT, entity_type="user", entity_id=USER, period_type="daily", budget_amount_usd=0, enforcement_mode="hard"))
+    await db_session.commit()
+    enforcement = BudgetEnforcementService(db_session=db_session)
+    ledger = Mock(spec=ReservationStore)
+    enforcement._reservations = ledger
+    context = _context(user_id=USER, org_id=TENANT)
+    await human.require_admission_headroom(context, "0.25", enforcement=enforcement)
+    assert not context._budget_enforcement_enabled
+    ledger.reserve.assert_not_called()
+    ledger.observe.assert_not_called()
+    control.enabled = True
+    await db_session.commit()
+    with pytest.raises(errors.TaskApiError) as refused:
+        await human.require_admission_headroom(context, "0.25", enforcement=enforcement)
+    assert refused.value.code == "budget_exceeded"
     assert context._budget_enforcement_enabled
+    ledger.reserve.assert_not_called()
+    ledger.observe.assert_not_called()
+
+
+async def test_human_preflight_fails_closed_when_live_posture_is_unavailable():
+    enforcement = SimpleNamespace(
+        prepare_enforcement_context=AsyncMock(return_value=SimpleNamespace(allowed=False)),
+        check_budget_hierarchy=AsyncMock(),
+    )
+    with pytest.raises(errors.TaskApiError) as refused:
+        await human.require_admission_headroom(SimpleNamespace(), "0.25", enforcement=enforcement)
+    assert refused.value.code == "budget_exceeded"
+    enforcement.check_budget_hierarchy.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_human_budget_refusal_precedes_task_acceptance(monkeypatch):
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "true")
     from src.agentauth.task_admission import TaskAdmission
 
     repository = SimpleNamespace(_read_idempotency=Mock(return_value=None), accept=Mock())
@@ -199,7 +257,10 @@ async def test_selected_tenant_model_and_budget_context_use_current_membership(d
         "secondary-team",
         "secondary-dept",
     )
-    enforcement = SimpleNamespace(check_budget_hierarchy=AsyncMock(return_value=SimpleNamespace(allowed=True)))
+    enforcement = SimpleNamespace(
+        prepare_enforcement_context=AsyncMock(return_value=None),
+        check_budget_hierarchy=AsyncMock(return_value=SimpleNamespace(allowed=True)),
+    )
     await human.require_admission_headroom(policy.context, "0.1", enforcement=enforcement)
     assert enforcement.check_budget_hierarchy.call_args.args[0].org_id == secondary
     member.is_active = False

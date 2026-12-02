@@ -3,10 +3,8 @@
 import pytest
 from sqlalchemy import create_engine, inspect, text
 
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 from alembic.script import ScriptDirectory
-from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
+from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
 from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
@@ -21,12 +19,19 @@ def test_collection_and_service_parents_are_preserved():
         assert parent not in pending and "169_merge_collection" in pending
 
 
-def test_current_head_preserves_existing_downgrade_refusal():
-    scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    context = MigrationContext.configure(dialect_name="postgresql", opts={"as_sql": True})
-    with Operations.context(context), pytest.raises(RuntimeError, match=f"^{HEAD_DOWNGRADE_REFUSAL}$"):
-        for revision in scripts.iterate_revisions("head", "169_atlassian_system"):
-            revision.module.downgrade()
+def test_current_head_preserves_existing_downgrade_refusal(pg_url):
+    # Later revisions inspect retained records before downgrading. Exercise the
+    # actual chain so those reads run before the historical refusal is reached.
+    upgrade(pg_url)
+    result = run_alembic(pg_url, "downgrade", "169_atlassian_system")
+    assert result.returncode != 0
+    assert HEAD_DOWNGRADE_REFUSAL in result.stderr
+    engine = create_engine(pg_url)
+    try:
+        with engine.connect() as connection:
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.parametrize("parent", ["167_connector_installation", "168_merge_security_wa"])

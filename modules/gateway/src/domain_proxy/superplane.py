@@ -199,7 +199,29 @@ async def _proxy_to_domain(request: Request, native_path: str, *, content: bytes
     if not active or not config:
         raise HTTPException(404, "Not found")
     authorization = request.headers.get("authorization", "")
-    if not authorization.lower().startswith("bearer "):
+    run_headers = {name: request.headers.get(name, "") for name in ("X-Adp-Run-Credential", "X-Adp-Workload-Token")}
+    issue_run = any(run_headers.values())
+    if issue_run and (
+        not all(run_headers.values())
+        or authorization.lower().startswith("bearer ")
+        or bool(request.url.query)
+        or not (
+            request.method == "POST"
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/(?:deployments|batch-jobs)(?:/preview)?", native_path)
+            or request.method == "POST"
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/kubeconfig", native_path)
+            or request.method == "GET"
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/(?:deployments|deployment-profiles|batch-profiles)", native_path)
+            or request.method in {"POST", "GET"}
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/deployments/[0-9a-f-]{36}/execution", native_path)
+            or request.method == "POST"
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/capacity-requests(?:/preview|/[0-9a-f-]{36}/(?:allocations|workload-receipt))?", native_path)
+            or request.method == "GET"
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/capacity-requests/[0-9a-f-]{36}(?:/workload)?", native_path)
+        )
+    ):
+        raise HTTPException(403, "issue authority is limited to registered deployments")
+    if not issue_run and not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "ADP bearer token required")
     if content is None:
         body = bytearray()
@@ -210,14 +232,15 @@ async def _proxy_to_domain(request: Request, native_path: str, *, content: bytes
         content = bytes(body)
     target = f"http://superplane-api.{config['namespace']}.svc.cluster.local:8000{native_path}"
     headers = {
-        "Authorization": authorization,
         "Content-Type": request.headers.get("content-type", "application/json"),
+        **(run_headers if issue_run else {"Authorization": authorization}),
     }
     try:
         async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False) as client:
             if before_send is not None:
                 await before_send()
-            headers["Authorization"] = await _domain_authorization(authorization)
+            if not issue_run:
+                headers["Authorization"] = await _domain_authorization(authorization)
             async with client.stream(
                 request.method,
                 target,

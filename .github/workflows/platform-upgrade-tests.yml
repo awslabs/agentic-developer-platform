@@ -4,15 +4,37 @@ on:
   workflow_call: {}
   pull_request:
     paths:
+      - 'modules/source-control/gitlab/infra/**'
+      - 'modules/source-control/gitlab/scripts/**'
+      - 'modules/source-control/gitlab/qualification/**'
+      - 'platform/scripts/operator/wave2/11-gitlab-producer.py'
+      - 'platform/scripts/operator/wave2/lib/ownership.py'
+      - 'platform/scripts/gitlab_inputs.py'
+      - 'platform/scripts/tests/test_gitlab_install.py'
       - 'platform/scripts/deploy-all.sh'
+      - 'platform/scripts/product_profile_inputs.py'
+      - 'platform/scripts/crew_dashboard_inputs.py'
+      - 'platform/scripts/tests/test_crew_dashboard_install.py'
+      - 'platform/scripts/product_onboarding_inputs.py'
+      - 'platform/scripts/tests/test_product_onboarding_entrypoint.py'
+      - 'platform/scripts/tests/test_product_onboarding_install.py'
+      - 'modules/gateway/infra/product-onboarding.tf'
+      - 'platform/scripts/activate-product-profile.py'
+      - 'platform/scripts/tests/test_product_profile_install.py'
+      - 'modules/gateway/infra/product-profile.tf'
       - 'platform/scripts/deploy-prerequisites.sh'
       - 'platform/infra/modules/eks/**'
+      - 'platform/infra/modules/iam/**'
       - 'platform/infra/modules/networking/**'
       - 'platform/infra/private-capacity/**'
       - 'platform/infra/modules/ecr/**'
       - 'platform/infra/main.tf'
       - 'platform/infra/variables.tf'
       - 'modules/gateway/infra/main.tf'
+      - 'modules/gateway/infra/modules/api-gateway/**'
+      - 'modules/gateway/infra/modules/orchestration-tick/**'
+      - 'platform/scripts/alb-rule-order.py'
+      - 'platform/scripts/wire-gateway-alb.sh'
       - 'modules/gateway/infra/modules/rds-bootstrap/**'
       - 'platform/scripts/tests/test_rds_bootstrap.py'
       - 'modules/gateway/infra/variables.tf'
@@ -36,6 +58,8 @@ on:
       - 'platform/scripts/tests/test_gateway_writer_release.py'
       - 'platform/scripts/tests/test_gateway_deploy_efficiency.py'
       - 'modules/gateway/scripts/batch-ssm.py'
+      - 'modules/gateway/scripts/live-explanation-config.py'
+      - 'platform/scripts/tests/test_live_explanation_config.py'
       - 'modules/gateway/scripts/deploy-budget-lambda-code.py'
       - 'platform/scripts/tests/test_gateway_engine_release.py'
       - '.github/workflows/gateway-deploy.yml'
@@ -58,11 +82,36 @@ on:
       - 'modules/agent-factory/agent/src/complex-task-chat/sweepers/**'
       - 'modules/agent-factory/infra/chat-agent-infra.tf'
       - 'platform/scripts/upgrade-*.py'
+      - 'platform/scripts/worker_installation.py'
+      - 'platform/scripts/agent_control_inputs.py'
+      - 'platform/scripts/github_user_access_inputs.py'
+      - '.github/workflows/gateway-infra-plan.yml'
+      - '.github/workflows/gateway-infra-apply.yml'
+      - 'platform/scripts/tests/test_agent_control_inputs.py'
+      - 'modules/gateway/infra/agent-control.tf'
+      - 'modules/gateway/infra/tests/agent_control.tftest.hcl'
+      - 'platform/scripts/internal_task*.py'
+      - 'platform/scripts/task_model_readiness.py'
+      - 'platform/scripts/tests/test_internal_task*.py'
+      - 'platform/scripts/tests/test_task_model_readiness.py'
+      - 'platform/scripts/reconcile-github-app-secrets.py'
+      - 'platform/scripts/tests/test_github_app_secret_reconciliation.py'
+      - 'platform/scripts/worker_marker.py'
+      - 'platform/scripts/bootstrap-model-defaults.py'
+      - 'platform/scripts/tests/test_worker_installation.py'
+      - 'platform/scripts/tests/test_worker_installation_wiring.py'
+      - 'platform/scripts/tests/test_worker_installation_policy.py'
+      - 'platform/scripts/tests/test_worker_marker.py'
+      - 'platform/scripts/tests/test_bootstrap_model_defaults.py'
+      - 'platform/scripts/release/acceptance.py'
+      - 'modules/agent-context/scripts/worker_door_build.py'
+      - 'platform/scripts/release/upgrade.py'
       - 'platform/scripts/upgrade-*.sh'
       - 'platform/scripts/terraform-update.sh'
       - 'platform/scripts/deploy-checkpoints.*'
       - 'platform/scripts/tfvars-account-check.py'
       - 'platform/scripts/tests/test_deployment_recovery.py'
+      - 'platform/scripts/tests/test_preapply_recovery.py'
       - 'platform/scripts/tests/test_gateway_deployment_render.py'
       - 'platform/scripts/tests/test_self_managed_parity.py'
       - 'platform/scripts/tests/test-configmap-render-parity.sh'
@@ -99,15 +148,37 @@ on:
   push:
     branches: [main]
     paths:
+      - 'modules/source-control/gitlab/infra/**'
+      - 'modules/source-control/gitlab/scripts/**'
+      - 'modules/source-control/gitlab/qualification/**'
+      - 'platform/scripts/operator/wave2/11-gitlab-producer.py'
+      - 'platform/scripts/operator/wave2/lib/ownership.py'
+      - 'platform/scripts/gitlab_inputs.py'
+      - 'platform/scripts/tests/test_gitlab_install.py'
       - 'platform/scripts/deploy-all.sh'
+      - 'platform/scripts/product_profile_inputs.py'
+      - 'platform/scripts/crew_dashboard_inputs.py'
+      - 'platform/scripts/tests/test_crew_dashboard_install.py'
+      - 'platform/scripts/product_onboarding_inputs.py'
+      - 'platform/scripts/tests/test_product_onboarding_entrypoint.py'
+      - 'platform/scripts/tests/test_product_onboarding_install.py'
+      - 'modules/gateway/infra/product-onboarding.tf'
+      - 'platform/scripts/activate-product-profile.py'
+      - 'platform/scripts/tests/test_product_profile_install.py'
+      - 'modules/gateway/infra/product-profile.tf'
       - 'platform/scripts/deploy-prerequisites.sh'
       - 'platform/infra/modules/eks/**'
+      - 'platform/infra/modules/iam/**'
       - 'platform/infra/modules/networking/**'
       - 'platform/infra/private-capacity/**'
       - 'platform/infra/modules/ecr/**'
       - 'platform/infra/main.tf'
       - 'platform/infra/variables.tf'
       - 'modules/gateway/infra/main.tf'
+      - 'modules/gateway/infra/modules/api-gateway/**'
+      - 'modules/gateway/infra/modules/orchestration-tick/**'
+      - 'platform/scripts/alb-rule-order.py'
+      - 'platform/scripts/wire-gateway-alb.sh'
       - 'modules/gateway/infra/modules/rds-bootstrap/**'
       - 'platform/scripts/tests/test_rds_bootstrap.py'
       - 'modules/gateway/infra/variables.tf'
@@ -131,6 +202,8 @@ on:
       - 'platform/scripts/tests/test_gateway_writer_release.py'
       - 'platform/scripts/tests/test_gateway_deploy_efficiency.py'
       - 'modules/gateway/scripts/batch-ssm.py'
+      - 'modules/gateway/scripts/live-explanation-config.py'
+      - 'platform/scripts/tests/test_live_explanation_config.py'
       - 'modules/gateway/scripts/deploy-budget-lambda-code.py'
       - 'platform/scripts/tests/test_gateway_engine_release.py'
       - '.github/workflows/gateway-deploy.yml'
@@ -153,11 +226,36 @@ on:
       - 'modules/agent-factory/agent/src/complex-task-chat/sweepers/**'
       - 'modules/agent-factory/infra/chat-agent-infra.tf'
       - 'platform/scripts/upgrade-*.py'
+      - 'platform/scripts/worker_installation.py'
+      - 'platform/scripts/agent_control_inputs.py'
+      - 'platform/scripts/github_user_access_inputs.py'
+      - '.github/workflows/gateway-infra-plan.yml'
+      - '.github/workflows/gateway-infra-apply.yml'
+      - 'platform/scripts/tests/test_agent_control_inputs.py'
+      - 'modules/gateway/infra/agent-control.tf'
+      - 'modules/gateway/infra/tests/agent_control.tftest.hcl'
+      - 'platform/scripts/internal_task*.py'
+      - 'platform/scripts/task_model_readiness.py'
+      - 'platform/scripts/tests/test_internal_task*.py'
+      - 'platform/scripts/tests/test_task_model_readiness.py'
+      - 'platform/scripts/reconcile-github-app-secrets.py'
+      - 'platform/scripts/tests/test_github_app_secret_reconciliation.py'
+      - 'platform/scripts/worker_marker.py'
+      - 'platform/scripts/bootstrap-model-defaults.py'
+      - 'platform/scripts/tests/test_worker_installation.py'
+      - 'platform/scripts/tests/test_worker_installation_wiring.py'
+      - 'platform/scripts/tests/test_worker_installation_policy.py'
+      - 'platform/scripts/tests/test_worker_marker.py'
+      - 'platform/scripts/tests/test_bootstrap_model_defaults.py'
+      - 'platform/scripts/release/acceptance.py'
+      - 'modules/agent-context/scripts/worker_door_build.py'
+      - 'platform/scripts/release/upgrade.py'
       - 'platform/scripts/upgrade-*.sh'
       - 'platform/scripts/terraform-update.sh'
       - 'platform/scripts/deploy-checkpoints.*'
       - 'platform/scripts/tfvars-account-check.py'
       - 'platform/scripts/tests/test_deployment_recovery.py'
+      - 'platform/scripts/tests/test_preapply_recovery.py'
       - 'platform/scripts/tests/test_gateway_deployment_render.py'
       - 'platform/scripts/tests/test_self_managed_parity.py'
       - 'platform/scripts/tests/test-configmap-render-parity.sh'
@@ -222,6 +320,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gitlab-install-contracts:
+    runs-on: arc-runner-org
+    permissions:
+      contents: read
+    env:
+      AWS_EC2_METADATA_DISABLED: 'true'
+      AWS_CONFIG_FILE: /dev/null
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
+      AWS_CREDENTIAL_FILE: /dev/null
+      BOTO_CONFIG: /dev/null
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      KUBECONFIG: /dev/null
+    defaults:
+      run:
+        shell: >-
+          env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN
+          -u AWS_SECURITY_TOKEN -u AWS_ROLE_ARN -u AWS_WEB_IDENTITY_TOKEN_FILE
+          -u AWS_CONTAINER_CREDENTIALS_FULL_URI -u AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
+          -u AWS_CONTAINER_AUTHORIZATION_TOKEN -u AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE
+          -u AWS_PROFILE -u AWS_DEFAULT_PROFILE
+          bash --noprofile --norc -e -o pipefail {0}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install pytest pytest-socket boto3 cryptography PyYAML 'moto[sqs]==5.0.27'
+      - name: Verify optional selection and complete module orchestration
+        run: >-
+          python -m pytest -q --disable-socket
+          platform/scripts/tests/test_gitlab_install.py
+          modules/source-control/gitlab/scripts/tests/test_deploy_gitlab.py
+          modules/source-control/gitlab/qualification/tests
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.14.6'
+          terraform_wrapper: false
+      - run: terraform init -backend=false -input=false
+        working-directory: modules/source-control/gitlab/infra
+      - run: terraform test -no-color
+        working-directory: modules/source-control/gitlab/infra
+
   factory-lambda-build:
     runs-on: arc-runner-org
     # Packaging only: npm ci, esbuild, and pip-installed manylinux wheels. No `aws`
@@ -276,7 +419,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - run: pip install PyYAML pytest boto3
+      - run: pip install PyYAML pytest pytest-socket boto3
       - uses: azure/setup-kubectl@v4
         with:
           version: 'v1.35.8'
@@ -285,8 +428,23 @@ jobs:
           terraform_version: '1.14.6'
           terraform_wrapper: false
       - run: python -m unittest discover -s platform/scripts/tests -p 'test_upgrade*.py' -v
+      - run: python -m unittest discover -s platform/scripts/tests -p test_release.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_integration_clean_install.py -v
       - run: python -m pytest platform/scripts/tests/test_upgrade_worker_migration.py platform/scripts/tests/test_reuse_release_images.py -q
+      - name: Verify automatic worker installation and first model defaults
+        run: >-
+          python -m pytest -q --disable-socket
+          platform/scripts/tests/test_worker_installation.py
+          platform/scripts/tests/test_agent_control_inputs.py
+          platform/scripts/tests/test_internal_tasks.py
+          platform/scripts/tests/test_internal_task_inputs.py
+          platform/scripts/tests/test_internal_task_close.py
+          platform/scripts/tests/test_task_model_readiness.py
+          platform/scripts/tests/test_worker_installation_wiring.py
+          platform/scripts/tests/test_worker_installation_policy.py
+          platform/scripts/tests/test_worker_marker.py
+          platform/scripts/tests/test_bootstrap_model_defaults.py
+          platform/scripts/tests/test_github_app_secret_reconciliation.py
       - run: python -m unittest discover -s platform/scripts/tests -p test_rds_bootstrap.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_bootstrap_admin_cli.py -v
       - run: terraform init -backend=false -input=false
@@ -297,8 +455,23 @@ jobs:
         working-directory: modules/gateway/infra
       - run: terraform test -no-color -filter=tests/test_users.tftest.hcl
         working-directory: modules/gateway/infra
+      - run: terraform test -no-color -filter=tests/product_onboarding.tftest.hcl
+        working-directory: modules/gateway/infra
+      - run: terraform test -no-color -filter=tests/agent_control.tftest.hcl
+        working-directory: modules/gateway/infra
+      - run: terraform init -backend=false -input=false
+        working-directory: modules/gateway/infra/modules/orchestration-tick
+      - name: Verify scheduled engine runtime permissions with mocked providers
+        run: terraform test -no-color -filter=tests/vpc_permissions.tftest.hcl
+        working-directory: modules/gateway/infra/modules/orchestration-tick
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
-      - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
+      - run: python -m unittest discover -s platform/scripts/tests -p test_crew_dashboard_install.py -v
+      - name: Verify deployment recovery and pre-apply context handoff
+        run: |
+          python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
+          python -m unittest discover -s platform/scripts/tests -p test_preapply_recovery.py -v
+      - run: python -m unittest discover -s platform/scripts/tests -p test_product_profile_install.py -v
+      - run: python -m pytest platform/scripts/tests/test_product_onboarding_entrypoint.py platform/scripts/tests/test_product_onboarding_install.py -q
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_engine_release.py -v
       - run: python -m pytest platform/scripts/tests/test_gateway_writer_release.py platform/scripts/tests/test_gateway_deploy_efficiency.py -q
       - run: python -m pytest platform/scripts/tests/test_gateway_deployment_apply.py platform/scripts/tests/test_gateway_deployment_apply_wire.py -q
@@ -306,11 +479,16 @@ jobs:
         env:
           KUBECONFIG: /dev/null
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_deployment_render.py -v
+      - run: python -m unittest discover -s platform/scripts/tests -p test_live_explanation_config.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_self_managed_parity.py -v
       - run: bash platform/scripts/tests/test-configmap-render-parity.sh
       - run: terraform init -backend=false -input=false
+        working-directory: platform/infra/modules/iam
+      - run: terraform test -no-color -filter=tests/fixture_listener_rules.tftest.hcl
+        working-directory: platform/infra/modules/iam
+      - run: terraform init -backend=false -input=false
         working-directory: platform/infra/modules/eks
-      - run: terraform test -no-color -filter=tests/legacy_bootstrap_admin.tftest.hcl -filter=tests/endpoint_access.tftest.hcl -filter=tests/additional_capacity_subnets.tftest.hcl
+      - run: terraform test -no-color -filter=tests/legacy_bootstrap_admin.tftest.hcl -filter=tests/endpoint_access.tftest.hcl -filter=tests/additional_capacity_subnets.tftest.hcl -filter=tests/remote_networks.tftest.hcl
         working-directory: platform/infra/modules/eks
       - run: terraform init -backend=false -input=false
         working-directory: platform/infra/modules/ecr

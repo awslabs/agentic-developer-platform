@@ -24,7 +24,11 @@ export function ProductStoragePanel({ productId, onChanged }: { productId: strin
   </Card>;
 }
 
-function StorageDialog({ productId, onClose, onChanged }: { productId: string; onClose: () => void; onChanged: () => void }) {
+export function ProductDocumentUpload({ productId, onClose, onChanged }: { productId: string; onClose: () => void; onChanged: () => void }) {
+  return <StorageDialog key={productId} productId={productId} onClose={onClose} onChanged={onChanged} uploadOnly />;
+}
+
+function StorageDialog({ productId, onClose, onChanged, uploadOnly = false }: { productId: string; onClose: () => void; onChanged: () => void; uploadOnly?: boolean }) {
   const lifetime = useRef(new AbortController());
   const fileInput = useRef<HTMLInputElement>(null);
   const [settings, setSettings] = useState<ContextStorage | null>(null);
@@ -95,19 +99,19 @@ function StorageDialog({ productId, onClose, onChanged }: { productId: string; o
     finally { if (!controller.signal.aborted) setBusy(''); }
   }
 
-  return <Modal isOpen onClose={onClose} title="Product Context storage" size="lg">
+  return <Modal isOpen onClose={onClose} title={uploadOnly ? "Upload document" : "Product Context storage"} size="lg">
     <div className="space-y-5">
       <p className="text-sm text-gray-600 dark:text-gray-400">Files belong to this Product and are available to its team and platform admins.</p>
       {busy && <p role="status" className="text-sm text-gray-500">{busy}</p>}
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
       {success && <p role="status" className="text-sm text-green-700 dark:text-green-300">{success}</p>}
-      <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void load()}>Refresh storage</Button>
+      <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void load()}>{uploadOnly ? 'Refresh' : 'Refresh storage'}</Button>
       {settings && <>
-        <dl className="space-y-2 text-sm">
+        {!uploadOnly && <dl className="space-y-2 text-sm">
           <div><dt className="text-gray-500">Product location</dt><dd className="break-all text-gray-900 dark:text-white">{settings.location}</dd></div>
           <div><dt className="text-gray-500">Current encryption key</dt><dd className="break-all text-gray-900 dark:text-white">{settings.kms_key_arn}</dd></div>
-        </dl>
-        {settings.can_configure && <div className="space-y-3 border-t border-gray-200 pt-4 dark:border-gray-700">
+        </dl>}
+        {!uploadOnly && settings.can_configure && <div className="space-y-3 border-t border-gray-200 pt-4 dark:border-gray-700">
           <label className="block text-sm text-gray-700 dark:text-gray-300">Encryption for new content
             <select className="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-800" value={mode}
               disabled={!!busy} onChange={event => setMode(event.target.value as ContextStorage['encryption'])}>

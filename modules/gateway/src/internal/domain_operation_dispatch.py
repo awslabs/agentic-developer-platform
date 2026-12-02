@@ -87,6 +87,9 @@ async def paid_operation(binding, operation_id, *, connection=None, require_curr
 
 
 async def dispatch(binding, body, store, *, authorize=None):
+    continuation = getattr(body, "observation_continuation", None)
+    if continuation is not None and (body.mode != "recovery" or not binding.current_identity_enforced or authorize is None):
+        raise BootstrapRefusedError("closed observation requires its original producer")
     async with operation_connect(binding) as connection:
         async with connection.transaction():
             # Serialize admission withdrawal and two producer retries. Nothing is
@@ -95,6 +98,10 @@ async def dispatch(binding, body, store, *, authorize=None):
                 "SELECT operation_id FROM harness_operations WHERE operation_id=$1 AND org_id=$2 FOR UPDATE", body.operation_id, binding.org_id
             )
             operation = await paid_operation(binding, body.operation_id, connection=connection, require_current=body.mode == "execution")
+            if str(operation.get("approved_by", "")).startswith("strategy-delegation:"):
+                raise HTTPException(
+                    403, "capacity allocations require their original issue execution; broker execution and recovery are not supported"
+                )
             if body.mode == "recovery" and binding.current_identity_enforced:
                 from src.internal.domain_current_identity import revalidate_original_humans
 
@@ -102,7 +109,10 @@ async def dispatch(binding, body, store, *, authorize=None):
             for key in ("operation_id", "job_id", "attempt_id", "org_id", "workspace_id"):
                 if operation[key] != getattr(body, key):
                     raise HTTPException(403, "paid operation dispatch refused")
-            lease = await connection.fetchrow("SELECT * FROM harness_operation_leases WHERE operation_id=$1", body.operation_id)
+            lease = await connection.fetchrow(
+                "SELECT * FROM harness_operation_leases WHERE operation_id=$1" + (" FOR UPDATE" if continuation is not None else ""),
+                body.operation_id,
+            )
             version, fence = getattr(body, "expected_version", None), getattr(body, "expected_fence", None)
             if (version is not None or fence is not None) and (
                 body.mode != "recovery"
@@ -143,16 +153,22 @@ async def dispatch(binding, body, store, *, authorize=None):
                 generation = lease["fence_token"]
             identity = {key: operation[key] for key in ("operation_id", "job_id", "attempt_id", "org_id", "workspace_id")}
             identity.update(domain=binding.domain, domain_org_id=binding.org_id, adp_org_id=binding.adp_org_id, mode=body.mode)
-            pending = await run_in_threadpool(
-                provision,
-                store,
-                binding,
-                identity,
-                operation,
-                generation,
-                allow_retry=body.mode == "recovery" or lease is None or lease["holder"] is None,
-                must_exist=body.mode == "execution" and lease is not None and lease["holder"] is not None,
-            )
+            if continuation is not None:
+                from src.internal.domain_observation_continuation import continue_observation
+
+                pending = await continue_observation(binding, body, store, connection, operation, lease, identity, authorize=authorize)
+            else:
+                pending = await run_in_threadpool(
+                    provision,
+                    store,
+                    binding,
+                    identity,
+                    operation,
+                    generation,
+                    allow_retry=body.mode == "recovery" or lease is None or lease["holder"] is None,
+                    must_exist=body.mode == "execution" and lease is not None and lease["holder"] is not None,
+                    allow_observer=body.mode == "recovery" and version is not None and fence is not None,
+                )
             if body.mode == "execution" and lease is not None and lease["holder"] is not None:
                 if pending["envelope"]["message_id"] + "#1" != lease["holder"]:
                     raise HTTPException(403, "paid execution mapping differs from current lease")
@@ -178,11 +194,38 @@ async def dispatch(binding, body, store, *, authorize=None):
         "principal": envelope["message_id"] + "#1",
         "status": "pending",
         "not_after": pending["not_after"],
+        **(
+            {
+                "continuation": {
+                    key: pending[key]
+                    for key in (
+                        "receipt_id",
+                        "predecessor_invocation_id",
+                        "predecessor_envelope_digest",
+                        "predecessor_not_after",
+                        "issued_at",
+                        "max_runtime_seconds",
+                        "authority_reference_id",
+                    )
+                }
+            }
+            if continuation is not None
+            else {}
+        ),
     }
 
 
-def provision(store, binding, identity, operation, generation, *, allow_retry=False, retry=0, must_exist=False):
+def provision(store, binding, identity, operation, generation, *, allow_retry=False, retry=0, must_exist=False, allow_observer=False):
     """Persist original-ID mapping before creating pending grant/queue envelope."""
+    if (
+        type(retry) is not int
+        or not 0 <= retry <= 5
+        or retry == 5
+        and not allow_observer
+        or allow_observer
+        and (identity["mode"] != "recovery" or not allow_retry or must_exist)
+    ):
+        raise BootstrapRefusedError("bounded observation dispatch refused")
     digest = hashlib.sha256(canonical({**identity, "generation": generation, "bootstrap_retry": retry}).encode()).hexdigest()
     key = _key("TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + digest)
     if must_exist and store._read(key["pk"]["S"], key["sk"]["S"]) is None:
@@ -250,12 +293,28 @@ def provision(store, binding, identity, operation, generation, *, allow_retry=Fa
         invocation = envelope["message_id"]
         expires = datetime.fromisoformat(value["not_after"].replace("Z", "+00:00"))
     if expires <= now:
-        if retry < 4:
+        if retry < 4 or allow_observer and retry == 4:
             # Retain each expired bootstrap mapping and select at most four
-            # successors. Recovery can do this only while the shared claim is
+            # ordinary successors. Recovery requires that the shared claim is
             # expired; an active recovery holder was refused before this function.
             # Execution with a held lease cannot create a replacement mapping.
-            return provision(store, binding, identity, operation, generation, allow_retry=allow_retry, retry=retry + 1, must_exist=not allow_retry)
+            # One additional fixed slot belongs only to an explicitly guarded
+            # observation of this exact expired version/fence. A paused launcher
+            # may have consumed all five ordinary delivery windows without ever
+            # observing the claim. Preserve those mappings; neither a scheduler
+            # retry nor an execution request can allocate the observer slot.
+            # Its own expiry is final for this fence, not an unbounded renewal.
+            return provision(
+                store,
+                binding,
+                identity,
+                operation,
+                generation,
+                allow_retry=allow_retry,
+                retry=retry + 1,
+                must_exist=not allow_retry,
+                allow_observer=allow_observer,
+            )
         raise BootstrapRefusedError("domain dispatch expired")
     reference = "paid-domain:" + digest
     authority = {

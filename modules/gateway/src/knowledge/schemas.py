@@ -70,6 +70,7 @@ class AssetResponse(BaseModel):
     registered_by: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
+    last_indexed_at: datetime | None = None
 
 
 class QuotaDetail(BaseModel):

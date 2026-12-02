@@ -14,7 +14,8 @@ import publish
 
 INFRA = deploy.ROOT / "modules/connectors/devlake/infra"
 REQUIRED = {"enabled", "environment", "aws_account_id", "aws_region", "deployment_label",
-            "deployment_role", "api_receipt", "api_role_boundary_arn", "provider_egress_cidrs"}
+            "deployment_role", "api_receipt", "api_role_boundary_arn", "provider_egress_cidrs",
+            "gateway_api_url", "gateway_api_arn", "gateway_api_egress_cidrs"}
 
 
 def selected_config(path):
@@ -41,13 +42,22 @@ def selected_config(path):
     boundary = config["api_role_boundary_arn"]
     if (not isinstance(boundary, str) or not re.fullmatch(
             rf"arn:aws:iam::{config['aws_account_id']}:policy/[A-Za-z0-9_/-]+", boundary) or
-            not isinstance(config["provider_egress_cidrs"], list)):
+            not isinstance(config["provider_egress_cidrs"], list) or
+            not isinstance(config["gateway_api_url"], str) or not re.fullmatch(
+                r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9_-]+)?", config["gateway_api_url"]) or
+            not isinstance(config["gateway_api_arn"], str) or not re.fullmatch(
+                rf"arn:aws:execute-api:{config['aws_region']}:{config['aws_account_id']}:"
+                r"[a-z0-9]+/[A-Za-z0-9_-]+/POST/internal/v1/profile-discovery/github-page",
+                config["gateway_api_arn"]) or
+            not isinstance(config["gateway_api_egress_cidrs"], list) or
+            not config["gateway_api_egress_cidrs"]):
         raise ValueError("connector boundary or provider egress differs")
     try:
-        for cidr in config["provider_egress_cidrs"]:
+        for cidr in config["provider_egress_cidrs"] + config["gateway_api_egress_cidrs"]:
             if not isinstance(cidr, str):
                 raise ValueError
-            ipaddress.ip_network(cidr, strict=True)
+            if ipaddress.ip_network(cidr, strict=True).prefixlen == 0:
+                raise ValueError
     except ValueError:
         raise ValueError("connector boundary or provider egress differs") from None
     return config
@@ -67,7 +77,10 @@ def checked_install(config):
                  "aws_account_id": account, "aws_region": config["aws_region"],
                  "api_image": image,
                  "deployment_role_boundaries": {role_arn: config["api_role_boundary_arn"]},
-                 "provider_egress_cidrs": config["provider_egress_cidrs"]}
+                 "provider_egress_cidrs": config["provider_egress_cidrs"],
+                 "gateway_api_url": config["gateway_api_url"],
+                 "gateway_api_arn": config["gateway_api_arn"],
+                 "gateway_api_egress_cidrs": config["gateway_api_egress_cidrs"]}
     return variables
 
 

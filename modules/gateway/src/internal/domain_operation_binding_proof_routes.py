@@ -29,9 +29,67 @@ _QUEUE = re.compile(r"https://sqs\.([a-z0-9-]+)\.amazonaws\.com/(\d{12})/([A-Za-
 
 class BindingProofRequest(DomainScope):
     state: Literal["prepared", "executable", "quiescent"] = "executable"
+    worker_mode: Literal["native-lifecycle", "native-controller"] = "native-lifecycle"
 
 
-def installed_worker(binding, runtime, state="executable"):
+def controller_dependencies(pod, worker, environment):
+    """Recognize the maintained isolated controller, without sharing credentials."""
+    try:
+        (controller,) = pod["initContainers"]
+        if (
+            controller["name"] != "scoped-controller"
+            or controller["restartPolicy"] != "Always"
+            or not re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", controller["image"])
+            or controller.get("command")
+            or controller.get("args")
+            or controller.get("envFrom")
+            or controller["volumeMounts"] != [{"name": "task", "mountPath": "/run/task"}]
+            or controller["securityContext"]
+            != {
+                "runAsNonRoot": True,
+                "runAsUser": 65532,
+                "allowPrivilegeEscalation": False,
+                "readOnlyRootFilesystem": True,
+                "capabilities": {"drop": ["ALL"]},
+            }
+        ):
+            return False
+        expected = {
+            "SUPERPLANE_TASK_ASSIGNMENT_FILE": "/run/task/assignment.json",
+            "SUPERPLANE_EXECUTION_SOCKET": "/run/task/execution.sock",
+            "SUPERPLANE_EXECUTION_CREDENTIALS_DIR": "/run/task/tokens",
+        }
+        if controller["env"] != [{"name": key, "value": value} for key, value in expected.items()]:
+            return False
+        if any(environment.get(key) != value for key, value in expected.items()):
+            return False
+        if (
+            environment.get("SUPERPLANE_WORKSPACE_CREDENTIALS_DIR") != "/run/workspaces"
+            or environment.get("SKYPILOT_SERVICE_TOKEN_FILE") != "/run/provider/skypilot-token"
+        ):
+            return False
+        volumes = {value["name"]: value for value in pod["volumes"]}
+        mounts = {value["name"]: value for value in worker["volumeMounts"]}
+        if len(volumes) != len(pod["volumes"]) or len(mounts) != len(worker["volumeMounts"]):
+            return False
+        if {name for name, value in volumes.items() if "secret" in value} != {"database", "workspaces", "provider"}:
+            return False
+        if "emptyDir" not in volumes["task"]:
+            return False
+        for name, path in (("workspaces", "/run/workspaces"), ("provider", "/run/provider")):
+            secret = volumes[name]["secret"]
+            if (
+                not _NAME.fullmatch(secret["secretName"])
+                or secret.get("optional", False)
+                or mounts[name] != {"name": name, "mountPath": path, "readOnly": True}
+            ):
+                return False
+        return volumes["provider"]["secret"].get("items") == [{"key": "skypilot-token", "path": "skypilot-token"}]
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def installed_worker(binding, runtime, state="executable", worker_mode="native-lifecycle"):
     """Read the installed ScaledJob; a zero-replica installation has no pod to review."""
     namespace, name = binding.worker_namespace, binding.worker_scaled_job
     if any(not _NAME.fullmatch(value) for value in (namespace, name, binding.worker_service_account)):
@@ -74,10 +132,19 @@ def installed_worker(binding, runtime, state="executable"):
         # Secrets and a controller sidecar must not gate first workspace create.
         volumes = pod.get("volumes", [])
         secret_volumes = [volume for volume in volumes if "secret" in volume]
-        database_only = (
-            len(secret_volumes) == 1
-            and secret_volumes[0].get("name") == "database"
-            and secret_volumes[0]["secret"].get("items") == [{"key": key, "path": key} for key in ("domain-dsn", "execution-dsn", "ca.pem")]
+        databases = [volume for volume in secret_volumes if volume.get("name") == "database"]
+        database_valid = len(databases) == 1 and databases[0]["secret"].get("items") == [
+            {"key": key, "path": key} for key in ("domain-dsn", "execution-dsn", "ca.pem")
+        ]
+        dependencies_valid = (
+            (
+                not pod.get("initContainers")
+                and len(secret_volumes) == 1
+                and not any(value.get("name") in {"workspaces", "provider"} for value in volumes)
+                and not {"SUPERPLANE_WORKSPACE_CREDENTIALS_DIR", "SKYPILOT_SERVICE_TOKEN_FILE"}.intersection(environment)
+            )
+            if worker_mode == "native-lifecycle"
+            else controller_dependencies(pod, worker, environment)
         )
         if (
             metadata["namespace"] != namespace
@@ -99,15 +166,19 @@ def installed_worker(binding, runtime, state="executable"):
             or worker.get("command")
             or worker.get("args")
             or environment.get("ADP_AGENT_AUTHORITY_ENABLED") != "true"
-            or environment.get("SUPERPLANE_PAID_WORKER_MODE") != "native-lifecycle"
+            or worker_mode not in {"native-lifecycle", "native-controller"}
+            or environment.get("SUPERPLANE_PAID_WORKER_MODE") != worker_mode
             or environment.get("SUPERPLANE_OPERATION_SCHEMA", binding.database_schema) != binding.database_schema
             or environment.get("SUPERPLANE_DOMAIN_SCHEMA", binding.domain_database_schema) != binding.domain_database_schema
             or len(pod["containers"]) != 1
-            or pod.get("initContainers")
-            or not database_only
-            or any(value.get("name") in {"workspaces", "provider"} for value in volumes)
+            or not database_valid
+            or not dependencies_valid
+            or (
+                worker_mode == "native-controller"
+                and spec["jobTargetRef"]["template"].get("metadata", {}).get("annotations", {}).get("eks.amazonaws.com/skip-containers")
+                != "scoped-controller"
+            )
             or any("secret" in source for volume in volumes for source in volume.get("projected", {}).get("sources", []))
-            or {"SUPERPLANE_WORKSPACE_CREDENTIALS_DIR", "SKYPILOT_SERVICE_TOKEN_FILE"}.intersection(environment)
             or source != {"configMapRef": {"name": name + "-config"}}
             or configuration["metadata"]["namespace"] != namespace
             or configuration["metadata"]["name"] != name + "-config"
@@ -166,7 +237,8 @@ async def binding_proof(body: BindingProofRequest, request: Request):
     table = await run_in_threadpool(store.client.describe_table, TableName=store.table)
     if table.get("Table", {}).get("TableStatus") != "ACTIVE":
         raise HTTPException(503, "domain worker authority unavailable")
-    digest, role, queue_arn = await run_in_threadpool(installed_worker, binding, runtime_for(binding), state)
+    worker_mode = getattr(body, "worker_mode", "native-lifecycle")
+    digest, role, queue_arn = await run_in_threadpool(installed_worker, binding, runtime_for(binding), state, worker_mode)
     agent = await run_in_threadpool(get_agent_registry_service().get_current_agent, binding.worker_registry_id, role)
     if (
         agent is None
@@ -188,6 +260,7 @@ async def binding_proof(body: BindingProofRequest, request: Request):
         "version": 1,
         "checked_at": datetime.now(UTC).isoformat(),
         "installed": True,
+        "worker_mode": worker_mode,
         "state": state,
         "quiescent": quiescent,
         "domain_schema": binding.domain_database_schema,

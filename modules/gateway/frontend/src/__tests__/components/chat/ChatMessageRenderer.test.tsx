@@ -9,7 +9,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ChatMessageRenderer } from '@/components/chat/ChatMessageRenderer';
+import { getProductMap, listProductGuides } from '@/services/knowledge';
 import type { ChatMessage } from '@/types/chat';
+
+vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), listProductGuides: vi.fn() }));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -259,6 +262,51 @@ describe('ChatMessageRenderer', () => {
     await user.tab({ shift: true });
     expect(screen.getByRole('link', { name: 'Written source' })).toHaveFocus();
   });
+
+  it('navigates independently cited Product claims and reports mixed revisions, omissions and corrections', async () => {
+    const citation = 'a'.repeat(64);
+    render(<ChatMessageRenderer message={makeMessage({ content: 'Summary', evidence: {
+      status: 'ok', product_answer: {
+        sections: [{ claims: [{
+          text: 'Repository one requires approval. <img src=x onerror=alert(1)>', citation_id: citation, source_id: 'repo-one', kind: 'repository',
+          native_revision: 'rev-3', analyzed_revision: 'rev-2', evidence: [
+            { label: 'Source code', url: 'https://example.test/one#L7' },
+            { label: 'Unsafe source', url: 'javascript:alert(1)' },
+          ], corrections: [{ revision: 4, summary: 'Review before release.', conflicting_inference: true }],
+        }, {
+          text: 'Document records a rollback.', citation_id: 'b'.repeat(64), source_id: 'guide-one', kind: 'guide',
+          native_revision: 'doc-v1', analyzed_revision: 'doc-v1', evidence: [{ label: 'Version doc-v1' }],
+        }] }],
+        coverage: { status: 'partial', missing_sources: ['service'], unavailable_services: [] },
+        mixed_revisions: [{ source_id: 'repo-one', revisions: ['rev-2', 'rev-3'] }],
+        truncation: { truncated: true },
+      },
+    } })} />);
+    const evidence = screen.getByRole('region', { name: 'Answer evidence' });
+    expect(evidence).toHaveTextContent('Partial results');
+    expect(evidence).toHaveTextContent('Missing sources: service');
+    expect(evidence).toHaveTextContent('repo-one: rev-2, rev-3');
+    expect(evidence).toHaveTextContent('Some cited claims were omitted');
+    expect(evidence).toHaveTextContent('<img src=x onerror=alert(1)>');
+    expect(evidence.querySelector('img')).toBeNull();
+    const citationLinks = screen.getAllByRole('link', { name: /^Citation [12]$/ });
+    expect(citationLinks).toHaveLength(2);
+    const user = userEvent.setup();
+    await user.tab();
+    expect(citationLinks[0]).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByLabelText('Citation 1 source')).toHaveFocus();
+    expect(screen.getByLabelText('Citation 1 source')).toHaveTextContent('Correction revision 4: Review before release. (conflicts with inferred claim)');
+    expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://example.test/one#L7');
+    expect(screen.queryByRole('link', { name: 'Unsafe source' })).not.toBeInTheDocument();
+    expect(evidence).toHaveTextContent('Version doc-v1');
+  });
+
+  it('reports source checking while an answer is streaming', () => {
+    render(<ChatMessageRenderer message={makeMessage({ content: '', status: 'streaming' })} />);
+    expect(screen.getByText('Checking sources; citations are not ready.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Answer evidence' })).not.toBeInTheDocument();
+  });
   it('renders GFM tables', () => {
     const md = '| Header |\n|--------|\n| Cell |';
     const msg = makeMessage({ content: md });
@@ -267,4 +315,21 @@ describe('ChatMessageRenderer', () => {
     const table = screen.getByTestId('message-content').querySelector('table');
     expect(table).toBeTruthy();
   });
+});
+
+
+it('opens the authorized architecture view only after an assistant answer completes', async () => {
+  const product = '10000000-0000-4000-8000-000000000001';
+  vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
+  vi.mocked(getProductMap).mockResolvedValue({ schema_version: 1, product_id: product, groups: [], components: [], edges: [],
+    coverage: { status: 'partial', omissions: ['no_current_publications'], analyzed_revisions: [], source_count: 0, max_nodes: 200, truncated: false } });
+  const message = makeMessage({ status: 'streaming', evidence: { status: 'partial', coverage: [], sources: [], has_more: false,
+    product_answer: { sections: [{ claims: [] }], architecture_view: { product_id: product },
+      coverage: { status: 'partial', missing_sources: [], unavailable_services: [] }, mixed_revisions: [], truncation: { truncated: false } } } });
+  const { rerender } = render(<ChatMessageRenderer message={message} />);
+  expect(screen.queryByLabelText('Product architecture answer')).not.toBeInTheDocument();
+  rerender(<ChatMessageRenderer message={{ ...message, status: 'complete' }} />);
+  expect(await screen.findByText(/No current architecture has been verified/)).toBeVisible();
+  expect(getProductMap).toHaveBeenCalledWith(product, expect.any(AbortSignal), { overview: true, directory: '', source_id: undefined });
+  await waitFor(() => expect(listProductGuides).toHaveBeenCalledWith(product, {}, expect.any(AbortSignal)));
 });

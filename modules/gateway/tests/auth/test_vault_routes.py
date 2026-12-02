@@ -27,6 +27,7 @@ import pytest
 from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -36,6 +37,9 @@ from src.agentauth.routes import get_agent_runtime
 from src.auth import vault_routes
 from src.auth.middleware import get_current_user_context
 from src.auth.vault_routes import get_secrets_manager, router
+from src.orchestration.user_credentials import resolve_user_credential
+from src.products.models import ProductSourceBinding, Project
+from src.products.source_routes import connection_access
 from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
 from src.shared.models.base import Base
@@ -43,7 +47,9 @@ from src.shared.models.organization import Department, Organization, Team, User
 from src.shared.models.tool_entitlement import ToolEntitlement
 from src.shared.models.vault import CredentialType, UserCredential, UserIdentity, VerificationMethod
 from src.shared.schemas.auth import TokenContext
+from src.shared.services.credential_resolver import CredentialNotFoundError, CredentialResolver
 from src.shared.services.secrets_manager import SecretsManagerHelper
+from tests.migrations.conftest_postgres import pg_head_url, pg_server, to_async_url  # noqa: F401
 
 # ---------------------------------------------------------------------------
 # Test database
@@ -176,6 +182,49 @@ def sm() -> MagicMock:
     mock.create_secret.return_value = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-arn"
     mock.delete_secret.return_value = None
     return mock
+
+
+@pytest.fixture
+async def postgres_profile_history(pg_head_url):  # noqa: F811
+    engine = create_async_engine(to_async_url(pg_head_url))
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            db.add(
+                Organization(
+                    id="org-acme",
+                    name="Test org",
+                    aws_accounts=[],
+                    role_mappings={},
+                    settings={},
+                    github_installation_ids=[],
+                    cognito_client_ids=[],
+                )
+            )
+            await db.commit()
+            db.add_all(
+                [
+                    User(id="user-alice", org_id="org-acme", team_id="team-eng", email="alice@example.test"),
+                    Project(tenant_id="org-acme", id="project-test", name="Test project", owner_user_id="user-alice"),
+                ]
+            )
+            await db.commit()
+            credential = await _insert_cred(db, user_id="user-alice", label="history")
+            binding = ProductSourceBinding(
+                tenant_id="org-acme",
+                project_id="project-test",
+                kind="repository",
+                provider="github",
+                credential_id=credential.id,
+                namespace="sample",
+                native_id="sample/repository",
+                desired={},
+                status="healthy",
+            )
+            db.add(binding)
+            await db.commit()
+            yield db, credential, binding
+    finally:
+        await engine.dispose()
 
 
 # ---------------------------------------------------------------------------
@@ -756,6 +805,91 @@ class TestCreateCredential:
         call_kwargs = sm.create_secret.call_args
         assert call_kwargs.kwargs.get("org_id") == "org-acme"
 
+    def test_admin_can_create_and_retire_connection_for_selected_product_team(self, db, sm):
+        async def seed():
+            db.add(Team(id="team-product", org_id="org-acme", department_id="dept-eng", name="Product team"))
+            await db.commit()
+
+        asyncio.get_event_loop().run_until_complete(seed())
+        client = _make_app(ADMIN, db, sm)
+        sm.create_secret.return_value = "arn:aws:secretsmanager:us-east-1:123:secret:product-team"
+        created = client.put(
+            "/auth/credentials/12345678-1234-4567-8912-123456789012",
+            json={
+                "service": "github",
+                "label": "product-connection",
+                "credential_type": "oauth_token",
+                "value": "fixture-app-token",
+                "scope_hint": "team",
+                "team_id": "team-product",
+            },
+        )
+        assert created.status_code == 201, created.text
+        assert sm.create_secret.call_args.kwargs["team_id"] == "team-product"
+        target = _make_app(_make_context(team_id="team-product"), db, sm)
+        assert created.json()["id"] in {item["id"] for item in target.get("/auth/credentials").json()}
+        assert created.json()["id"] not in {item["id"] for item in _make_app(BOB, db, sm).get("/auth/credentials").json()}
+        path = "/auth/credentials/" + created.json()["id"]
+        assert target.delete(path).status_code == 403
+        assert client.delete(path).status_code == 204
+        sm.delete_secret.assert_called_once_with("arn:aws:secretsmanager:us-east-1:123:secret:product-team", force=False)
+        assert target.get("/auth/credentials").json() == []
+
+    @pytest.mark.parametrize("target", ["missing-team", "foreign-team"])
+    def test_selected_team_must_exist_in_callers_organization(self, db, sm, target):
+        async def seed():
+            db.add(Organization(id="org-other", name="Other"))
+            db.add(Department(id="dept-other", org_id="org-other", name="Other"))
+            db.add(Team(id="foreign-team", org_id="org-other", department_id="dept-other", name="Other team"))
+            await db.commit()
+
+        asyncio.get_event_loop().run_until_complete(seed())
+        response = _make_app(ADMIN, db, sm).post(
+            "/auth/credentials",
+            json={
+                "service": "github",
+                "label": "owned",
+                "credential_type": "oauth_token",
+                "value": "fixture-token",
+                "scope_hint": "team",
+                "team_id": target,
+            },
+        )
+        assert response.status_code == 422, response.text
+        sm.create_secret.assert_not_called()
+
+    @pytest.mark.parametrize("scope", ["user", "org", "domain_app"])
+    def test_explicit_team_does_not_change_another_ownership_scope(self, db, sm, scope):
+        response = _make_app(ADMIN, db, sm).post(
+            "/auth/credentials",
+            json={
+                "service": "github",
+                "label": "owned",
+                "credential_type": "oauth_token",
+                "value": "fixture-token",
+                "scope_hint": scope,
+                "domain_app_id": "example-domain",
+                "team_id": "team-eng",
+            },
+        )
+        assert response.status_code == 422
+        sm.create_secret.assert_not_called()
+
+    def test_explicit_team_cannot_escalate_an_ordinary_member(self, db, sm):
+        response = _make_app(ALICE, db, sm).post(
+            "/auth/credentials",
+            json={
+                "service": "github",
+                "label": "owned",
+                "credential_type": "oauth_token",
+                "value": "fixture-token",
+                "scope_hint": "team",
+                "team_id": "team-eng",
+            },
+        )
+        assert response.status_code == 403
+        sm.create_secret.assert_not_called()
+
     def test_create_domain_app_scoped_as_admin(self, db, sm):
         client = _make_app(ADMIN, db, sm)
         sm.create_secret.return_value = "arn:aws:secretsmanager:us-east-1:123:secret:app-arn"
@@ -876,6 +1010,233 @@ class TestUpdateCredential:
 class TestDeleteCredential:
     """DELETE /auth/credentials/{id}"""
 
+    @pytest.mark.parametrize("caller", [BOB, OTHER_ORG], ids=["foreign-owner", "foreign-tenant"])
+    @pytest.mark.parametrize("pending", [False, True], ids=["active", "pending-deletion"])
+    @pytest.mark.parametrize("status", ["healthy", "unlinked"])
+    async def test_delete_denies_foreign_owner(self, postgres_profile_history, sm, caller, pending, status):
+        db, credential, binding = postgres_profile_history
+        db.add_all(
+            [
+                Organization(
+                    id="org-other",
+                    name="Other org",
+                    aws_accounts=[],
+                    role_mappings={},
+                    settings={},
+                    github_installation_ids=[],
+                    cognito_client_ids=[],
+                ),
+                User(id="user-bob", org_id="org-acme", team_id="team-eng", email="bob@example.test"),
+                User(id="user-carol", org_id="org-other", team_id="team-x", email="carol@example.test"),
+            ]
+        )
+        if pending:
+            credential.deletion_requested_at = datetime.now(UTC)
+            credential.expires_at = credential.deletion_requested_at
+        if status == "unlinked":
+            binding.status = "unlinked"
+            binding.unlinked_at = datetime.now(UTC)
+        await db.commit()
+
+        async with async_sessionmaker(db.bind, expire_on_commit=False)() as check_db:
+            before_credential = await check_db.get(UserCredential, credential.id)
+            before_binding = await check_db.get(ProductSourceBinding, (binding.tenant_id, binding.id))
+            credential_snapshot = (
+                before_credential.org_id,
+                before_credential.user_id,
+                before_credential.secret_arn,
+                before_credential.expires_at,
+                before_credential.deletion_requested_at,
+                before_credential.deletion_completed_at,
+            )
+            binding_snapshot = (
+                before_binding.credential_id,
+                before_binding.status,
+                before_binding.unlinked_at,
+            )
+
+        async with AsyncClient(transport=ASGITransport(app=_make_app(caller, db, sm).app), base_url="http://test") as client:
+            response = await client.delete(f"/auth/credentials/{credential.id}")
+
+        assert response.status_code == 404
+        assert response.json()["detail"]["error"] == "not_found"
+        sm.delete_secret.assert_not_called()
+        async with async_sessionmaker(db.bind, expire_on_commit=False)() as check_db:
+            retained_credential = await check_db.get(UserCredential, credential.id)
+            retained_binding = await check_db.get(ProductSourceBinding, (binding.tenant_id, binding.id))
+            assert (
+                retained_credential.org_id,
+                retained_credential.user_id,
+                retained_credential.secret_arn,
+                retained_credential.expires_at,
+                retained_credential.deletion_requested_at,
+                retained_credential.deletion_completed_at,
+            ) == credential_snapshot
+            assert (
+                retained_binding.credential_id,
+                retained_binding.status,
+                retained_binding.unlinked_at,
+            ) == binding_snapshot
+            if status == "healthy":
+                assert (await connection_access(check_db, ALICE, retained_binding) is not None) is not pending
+
+    @pytest.mark.parametrize("status", ["healthy", "unlinked"])
+    async def test_delete_with_profile_history(self, postgres_profile_history, sm, status):
+        db, credential, binding = postgres_profile_history
+        if status == "unlinked":
+            binding.status = "unlinked"
+            binding.unlinked_at = datetime.now(UTC)
+            await db.commit()
+        if status == "healthy":
+            assert await connection_access(db, ALICE, binding) is not None
+        async with AsyncClient(transport=ASGITransport(app=_make_app(ALICE, db, sm).app), base_url="http://test") as client:
+            response = await client.delete(f"/auth/credentials/{credential.id}")
+        assert response.status_code == 204
+        assert not response.content
+        assert (await db.get(UserCredential, credential.id)).deletion_completed_at is not None
+        assert (await db.get(ProductSourceBinding, (binding.tenant_id, binding.id))).credential_id == credential.id
+        assert await connection_access(db, ALICE, binding) is None
+        sm.delete_secret.assert_called_once_with(credential.secret_arn, force=False)
+
+    @pytest.mark.parametrize("scope", ["team", "domain_app"])
+    @pytest.mark.parametrize("status", ["healthy", "unlinked"])
+    @pytest.mark.parametrize("pending", [False, True], ids=["active", "pending"])
+    async def test_replace_shared_credential_after_history_delete(self, postgres_profile_history, sm, scope, status, pending):
+        db, credential, binding = postgres_profile_history
+        credential.user_id = None
+        if scope == "team":
+            credential.team_id = "team-eng"
+            owner = {"team_id": "team-eng"}
+        else:
+            credential.domain_app_id = "domain-test"
+            owner = {"domain_app_id": "domain-test"}
+        credential.scopes = {"status": "verified", "verified_at": datetime.now(UTC).isoformat()}
+        if status == "unlinked":
+            binding.status = status
+            binding.unlinked_at = datetime.now(UTC)
+        if pending:
+            credential.deletion_requested_at = datetime.now(UTC)
+            credential.expires_at = credential.deletion_requested_at
+        await db.commit()
+        credential_id = credential.id
+        binding_key = (binding.tenant_id, binding.id)
+        owner_snapshot = (credential.org_id, credential.user_id, credential.team_id, credential.domain_app_id)
+        binding_snapshot = (binding.credential_id, binding.status, binding.unlinked_at)
+        caller = _make_context(user_id="user-alice", is_admin=True)
+        payload = {
+            "scope_hint": scope,
+            "domain_app_id": "domain-test" if scope == "domain_app" else None,
+            "service": credential.service,
+            "credential_type": "api_key",
+            "label": credential.label,
+            "value": "replacement-test-token",
+        }
+        if scope == "team":
+            if pending:
+                with pytest.raises(CredentialNotFoundError):
+                    await resolve_user_credential(
+                        db, org_id=caller.org_id, user_id=caller.user_id, service=credential.service, label=credential.label
+                    )
+            else:
+                initial = await resolve_user_credential(
+                    db, org_id=caller.org_id, user_id=caller.user_id, service=credential.service, label=credential.label
+                )
+                assert initial.id == credential_id
+        async with AsyncClient(transport=ASGITransport(app=_make_app(caller, db, sm).app), base_url="http://test") as client:
+            conflict = await client.post("/auth/credentials", json=payload)
+            assert conflict.status_code == 409
+            assert conflict.json()["detail"]["error"] == "duplicate_credential"
+            await db.refresh(credential)
+            await db.refresh(binding)
+            sm.reset_mock()
+            deleted = await client.delete(f"/auth/credentials/{credential_id}")
+            assert deleted.status_code == 204
+            assert not deleted.content
+            for label in (payload["label"], None):
+                with pytest.raises(CredentialNotFoundError):
+                    await CredentialResolver(db).resolve(org_id=caller.org_id, service=payload["service"], label=label, **owner)
+            replacement = await client.post("/auth/credentials", json=payload)
+            assert replacement.status_code == 201, replacement.json()
+            replacement_id = replacement.json()["id"]
+            assert replacement_id != credential_id
+            assert (await client.delete(f"/auth/credentials/{credential_id}")).status_code == 204
+            assert (await client.patch(f"/auth/credentials/{credential_id}", json={"label": "restored"})).status_code == 404
+
+        sm.delete_secret.assert_called_once_with(credential.secret_arn, force=False)
+        async with async_sessionmaker(db.bind, expire_on_commit=False)() as check_db:
+            retained = await check_db.get(UserCredential, credential_id)
+            retained_binding = await check_db.get(ProductSourceBinding, binding_key)
+            current = await check_db.get(UserCredential, replacement_id)
+            assert (retained.org_id, retained.user_id, retained.team_id, retained.domain_app_id) == owner_snapshot
+            assert (retained_binding.credential_id, retained_binding.status, retained_binding.unlinked_at) == binding_snapshot
+            assert retained.deletion_requested_at is not None
+            assert retained.deletion_completed_at is not None
+            assert retained.expires_at <= datetime.now(UTC)
+            assert await connection_access(check_db, caller, retained_binding) is None
+            assert (current.org_id, current.user_id, current.team_id, current.domain_app_id) == owner_snapshot
+            assert current.service == payload["service"]
+            assert current.label == payload["label"]
+            assert current.deletion_requested_at is None
+            assert current.deletion_completed_at is None
+            assert current.expires_at is None
+            for label in (payload["label"], None):
+                selected = await CredentialResolver(check_db).resolve(org_id=caller.org_id, service=payload["service"], label=label, **owner)
+                assert selected.id == replacement_id
+                assert selected.secret_arn == current.secret_arn
+                if scope == "team":
+                    usable = await resolve_user_credential(
+                        check_db, org_id=caller.org_id, user_id=caller.user_id, service=payload["service"], label=label
+                    )
+                    assert usable.id == replacement_id
+            if scope == "team":
+                usable = await resolve_user_credential(check_db, org_id=caller.org_id, user_id=caller.user_id, credential_id=replacement_id)
+                assert usable.id == replacement_id
+                with pytest.raises(CredentialNotFoundError):
+                    await resolve_user_credential(check_db, org_id=caller.org_id, user_id=caller.user_id, credential_id=credential_id)
+
+    async def test_delete_recovers_partial_success(self, postgres_profile_history):
+        db, credential, binding = postgres_profile_history
+        assert await connection_access(db, ALICE, binding) is not None
+        pending = ClientError({"Error": {"Code": "InvalidRequestException", "Message": "scheduled for deletion"}}, "DeleteSecret")
+        backend = MagicMock()
+        backend.delete_secret.side_effect = [{}, pending]
+        backend.describe_secret.return_value = {"DeletedDate": datetime.now(UTC)}
+        secrets = SecretsManagerHelper(client=backend)
+        original_commit = db.commit
+        commit_calls = 0
+
+        async def fail_after_secret_once():
+            nonlocal commit_calls
+            commit_calls += 1
+            if commit_calls == 2:
+                raise RuntimeError("synthetic post-secret metadata failure")
+            await original_commit()
+
+        db.commit = fail_after_secret_once
+        async with AsyncClient(transport=ASGITransport(app=_make_app(ALICE, db, secrets).app), base_url="http://test") as client:
+            first = await client.delete(f"/auth/credentials/{credential.id}")
+            assert first.status_code == 500
+            await db.rollback()
+            await db.refresh(credential)
+            await db.refresh(binding)
+            assert credential.deletion_requested_at is not None
+            assert credential.deletion_completed_at is None
+            assert await connection_access(db, ALICE, binding) is None
+            assert (await client.patch(f"/auth/credentials/{credential.id}", json={"expires_at": "2030-01-01T00:00:00Z"})).status_code == 404
+
+            retry = await client.delete(f"/auth/credentials/{credential.id}")
+            assert retry.status_code == 204
+            assert not retry.content
+            assert (await client.delete(f"/auth/credentials/{credential.id}")).status_code == 204
+
+        assert (await db.get(UserCredential, credential.id)).deletion_completed_at is not None
+        assert (await db.get(ProductSourceBinding, (binding.tenant_id, binding.id))).credential_id == credential.id
+        assert await connection_access(db, ALICE, binding) is None
+        assert backend.delete_secret.call_count == 2
+        for call in backend.delete_secret.call_args_list:
+            assert call.kwargs == {"SecretId": credential.secret_arn}
+        backend.describe_secret.assert_called_once_with(SecretId=credential.secret_arn)
+
     def test_delete_removes_db_row(self, db, sm):
         cred = asyncio.get_event_loop().run_until_complete(_insert_cred(db, user_id="user-alice", label="delete-me"))
         cred_id = cred.id
@@ -961,7 +1322,7 @@ class TestDeleteCredential:
         async def fail_metadata_commit_once():
             nonlocal commit_calls
             commit_calls += 1
-            if commit_calls == 1:
+            if commit_calls == 2:
                 raise RuntimeError("synthetic post-Secrets-Manager commit failure")
             await original_commit()
 

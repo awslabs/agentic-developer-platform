@@ -381,7 +381,7 @@ async def test_worker_identity_outage_is_unavailable_before_grant_read(monkeypat
         ("workspace:renew_credential", {"workspace:read", "workspace:renew_credential"}),
         ("workspace:administer", {
             "workspace:read", "workspace:spend", "workspace:provision",
-            "workspace:renew_credential", "workspace:administer",
+            "workspace:renew_credential", "workspace:recover", "workspace:administer",
         }),
     ],
 )

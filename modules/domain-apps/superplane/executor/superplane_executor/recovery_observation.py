@@ -107,7 +107,9 @@ async def observe_request(
     if operation_kind in KINDS and plan.node_bootstrap is not None:
         from .node_command_inventory import recover
 
-        return await recover(provider, operation, plan, operation_kind, request_id)
+        return await recover(
+            provider, operation, plan, operation_kind, request_id, target=target
+        )
     if operation_kind not in {"launch", "delete_cluster"}:
         raise OperationRefused("journalled controller request unavailable")
     if not request_id:

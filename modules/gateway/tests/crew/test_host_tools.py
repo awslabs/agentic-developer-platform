@@ -330,6 +330,10 @@ async def test_the_catalogue_listing_is_remembered_per_run_for_a_minute(active, 
     listing is cached, per (tenant, owner, run), for LISTING_CACHE_TTL_SECONDS; calls and
     operation reads always reach the façade, and a different run never shares an entry."""
     host_tools._LISTING_CACHE.clear()
+    # Cache creation and expiry must use the same clock; fixture setup can take
+    # multiple seconds on CI before the first request reaches the relay.
+    clock = active.now
+    monkeypatch.setattr(host_tools.time, "time", lambda: clock)
     token = await mint_model_token(active.owner, active.target, now=active.now)
     first = await post_tools(relay, active, token)
     second = await post_tools(relay, active, token)
@@ -359,9 +363,13 @@ async def test_the_catalogue_listing_is_remembered_per_run_for_a_minute(active, 
         now=active.now,
     )
     assert host_tools._cached_listing(("tenant-a", "owner-a", other_run), active.now) is None
-    # The entry expires after the TTL.
-    monkeypatch.setattr(host_tools.time, "time", lambda: active.now + host_tools.LISTING_CACHE_TTL_SECONDS + 1)
-    token = await mint_model_token(active.owner, active.target, now=active.now + host_tools.LISTING_CACHE_TTL_SECONDS + 1)
+    # The entry remains valid until the TTL and expires at the exact boundary.
+    clock = active.now + host_tools.LISTING_CACHE_TTL_SECONDS - 1
+    token = await mint_model_token(active.owner, active.target, now=clock)
+    cached = await post_tools(relay, active, token)
+    assert cached.status_code == 200 and [r.method for r in relay.forwarded] == ["GET", "POST"]
+    clock += 1
+    token = await mint_model_token(active.owner, active.target, now=clock)
     third = await post_tools(relay, active, token)
     assert third.status_code == 200 and [r.method for r in relay.forwarded] == ["GET", "POST", "GET"]
     host_tools._LISTING_CACHE.clear()

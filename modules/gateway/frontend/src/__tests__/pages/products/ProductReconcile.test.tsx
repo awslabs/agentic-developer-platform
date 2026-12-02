@@ -8,6 +8,7 @@ import { getProductPeople, createProduct, getProduct, updateProduct, type Produc
 
 vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ superplane: false }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
@@ -89,12 +90,12 @@ describe('uncertain Product saves', () => {
     expect(await screen.findByText(/couldn't confirm/i)).toBeInTheDocument();
     expect(field).toHaveValue('My edit');
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
-    expect(screen.queryByRole('status', { name: 'Saved revision 2' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Saved revision 2', { selector: '[role="status"]' })).not.toBeInTheDocument();
     const original = vi.mocked(updateProduct).mock.calls[0];
     await user.click(screen.getByRole('button', { name: 'Check save status' }));
     await waitFor(() => expect(updateProduct).toHaveBeenCalledTimes(2));
     expect(vi.mocked(updateProduct).mock.calls[1]).toEqual(original);
-    expect(await screen.findByRole('status')).toHaveTextContent('Saved revision 2');
+    expect(await screen.findByText('Saved revision 2', { selector: '[role="status"]' })).toHaveAttribute('role', 'status');
   });
   it('ui_input_recovery: focuses invalid fields and preserves an offline save for single-receipt reconciliation', async () => {
     const user = userEvent.setup();

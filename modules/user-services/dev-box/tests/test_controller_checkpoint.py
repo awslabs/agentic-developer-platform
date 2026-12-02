@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from botocore.exceptions import ClientError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -124,6 +125,10 @@ def fast(monkeypatch):
     ('{"status": "verified", "checkpoint_id": "c1", "sequence": 3}', "verified"),
     ('noise line\n{"status": "unchanged", "checkpoint_id": "c1"}', "unchanged"),
     ('{"status": "failed", "error": "CheckpointRefused"}', "failed"),
+    ('{"status": "skipped", "mode": "final", "reason": "crew_checkpoints_disabled"}', "skipped"),
+    ('{"status": "skipped"}', "failed"),
+    ('{"status": "skipped", "mode": "periodic", "reason": "crew_checkpoints_disabled"}', "failed"),
+    ('{"status": "skipped", "mode": "final", "reason": "checkpoint_storage_unavailable"}', "failed"),
     ("not json", "failed"),
 ])
 async def test_pre_stop_capture_is_recorded_and_the_stop_completes(controller_db, verdict, expected):
@@ -197,6 +202,8 @@ async def test_nothing_is_captured_or_recorded_outside_the_first_crew_stop_attem
 def test_verdict_parsing_only_trusts_a_clean_json_status():
     assert checkpoint.pre_stop_outcome(None) == "failed"
     assert checkpoint.pre_stop_outcome({"Status": "Failed", "StandardOutputContent": '{"status": "verified"}'}) == "failed"
+    assert checkpoint.pre_stop_outcome({"Status": "Failed", "StandardOutputContent": json.dumps({
+        "status": "skipped", "mode": "final", "reason": "crew_checkpoints_disabled"})}) == "failed"
     assert checkpoint.pre_stop_outcome({"Status": "Success", "StandardOutputContent": ""}) == "failed"
     assert checkpoint.pre_stop_outcome({"Status": "Success", "StandardOutputContent": '{"status": "published"}'}) == "failed"
     assert checkpoint.pre_stop_outcome({"Status": "Success", "StandardOutputContent": json.dumps({"status": "unchanged"})}) == "unchanged"
@@ -216,3 +223,99 @@ async def test_capture_before_stop_renews_the_operation_lease_while_waiting(cont
     outcome = await checkpoint.capture_before_stop(controller_db, ssm, box=box, instance=instance, operation=operation, lease=lease)
     assert outcome == "verified" and len(renewals) == 4 and await events(controller_db) == ["pre_stop_checkpoint_verified"]
     await asyncio.sleep(0)
+
+
+class CloudWatch:
+    """Records the gauge the controller publishes; ``broken`` makes every publish raise."""
+
+    def __init__(self, broken=False):
+        self.broken, self.published = broken, []
+
+    def put_metric_data(self, **kwargs):
+        if self.broken:
+            raise ClientError({"Error": {"Code": "Throttling", "Message": "slow down"}}, "PutMetricData")
+        self.published.append(kwargs)
+
+
+async def details(controller_db):
+    async with controller_db() as session:
+        return [row[0] for row in (await session.execute(select(DevBoxEvent.detail).order_by(DevBoxEvent.created_at))).all()]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_capture_records_the_hosts_own_reason_for_the_owner(controller_db):
+    """The five-day silence (2026-11-06 to 11-10) recorded an outcome and no reason; the refusal is stored now."""
+    ec2 = await provider(controller_db)
+    ssm = SSM('{"status": "failed", "mode": "final", "error": "CheckpointRefused"}',
+              stderr="Crew host checkpoint failed: CheckpointRefused: Crew home exceeds the checkpoint size bound\n")
+    assert await state.reconcile_state(controller_db, ec2, "stop", "worker", ssm=ssm)
+    assert ec2.stop_calls == 1, "a refused capture must never block the stop"
+    assert await events(controller_db) == ["pre_stop_checkpoint_failed"]
+    assert await details(controller_db) == ["CheckpointRefused: Crew home exceeds the checkpoint size bound"]
+
+
+@pytest.mark.asyncio
+async def test_a_verified_capture_records_no_reason_and_publishes_a_zero_streak(controller_db):
+    ec2 = await provider(controller_db)
+    metrics = CloudWatch()
+    assert await state.reconcile_state(controller_db, ec2, "stop", "worker", ssm=SSM('{"status": "verified"}'), cloudwatch=metrics)
+    assert await details(controller_db) == [None]
+    assert [point["MetricData"][0]["Value"] for point in metrics.published] == [0.0]
+    assert metrics.published[0]["Namespace"] == "ADP/DevBox"
+    assert metrics.published[0]["MetricData"][0]["MetricName"] == "PreStopCheckpointFailureStreak"
+    assert "Dimensions" not in metrics.published[0]["MetricData"][0], "a dimensioned metric cannot be alarmed on"
+
+
+@pytest.mark.asyncio
+async def test_consecutive_refusals_publish_a_growing_streak_and_a_recovery_clears_it(controller_db):
+    """Five days of refusals must page someone: the gauge counts the current run and the alarm reads it."""
+    metrics = CloudWatch()
+    async with controller_db() as session:
+        box, instance, operation = (await session.get(DevBox, "box"), await session.scalar(select(DevBoxInstance)),
+                                    await session.get(DevBoxOperation, "stop"))
+    refused = SSM('{"status": "failed", "error": "CheckpointRefused"}',
+                  stderr="Crew host checkpoint failed: CheckpointRefused: Crew home exceeds the checkpoint size bound")
+    for _ in range(3):
+        assert await checkpoint.capture_before_stop(controller_db, refused, box=box, instance=instance, operation=operation,
+                                                    cloudwatch=metrics) == "failed"
+    assert [point["MetricData"][0]["Value"] for point in metrics.published] == [1.0, 2.0, 3.0]
+    assert await checkpoint.capture_before_stop(controller_db, SSM('{"status": "verified"}'), box=box, instance=instance,
+                                                operation=operation, cloudwatch=metrics) == "verified"
+    assert metrics.published[-1]["MetricData"][0]["Value"] == 0.0, "a verified capture must let the alarm return to OK"
+
+
+@pytest.mark.asyncio
+async def test_a_broken_metric_endpoint_never_affects_the_stop(controller_db):
+    ec2 = await provider(controller_db)
+    assert await state.reconcile_state(controller_db, ec2, "stop", "worker", ssm=SSM('{"status": "verified"}'),
+                                       cloudwatch=CloudWatch(broken=True))
+    assert ec2.stop_calls == 1 and await events(controller_db) == ["pre_stop_checkpoint_verified"]
+
+
+@pytest.mark.asyncio
+async def test_a_skipped_capture_publishes_nothing(controller_db):
+    async with controller_db() as session:
+        (await session.scalar(select(DevBoxInstance))).readiness_class = "machine_running"
+        await session.commit()
+    metrics = CloudWatch()
+    ec2 = await provider(controller_db)
+    assert await state.reconcile_state(controller_db, ec2, "stop", "worker", ssm=SSM(""), cloudwatch=metrics)
+    assert metrics.published == [], "a box with nothing to save must not claim a healthy capture"
+
+
+def test_refusal_detail_is_one_bounded_line_from_the_hosts_own_vocabulary():
+    assert checkpoint.refusal_detail(None).startswith("Timeout")
+    assert checkpoint.refusal_detail({"Status": "Success", "StandardErrorContent": "", "StandardOutputContent": ""}) is None
+    assert checkpoint.refusal_detail({"Status": "Failed"}) == "The host command ended Failed"
+    long_line = "Crew host checkpoint failed: CheckpointRefused: " + "x" * 400
+    assert len(checkpoint.refusal_detail({"Status": "Success", "StandardErrorContent": long_line})) == checkpoint.DETAIL_LIMIT
+    multiline = "an earlier warning\nCrew host checkpoint failed: CheckpointRefused:   spaced   message  \ntrailing noise"
+    assert checkpoint.refusal_detail({"Status": "Success", "StandardErrorContent": multiline}) == "CheckpointRefused: spaced message"
+
+
+def test_publishing_the_streak_is_inert_without_a_metric_client():
+    assert checkpoint.publish_failure_streak(None, 7) is False
+    assert checkpoint.publish_failure_streak(CloudWatch(broken=True), 7) is False
+    healthy = CloudWatch()
+    assert checkpoint.publish_failure_streak(healthy, 7) is True
+    assert healthy.published[0]["MetricData"][0]["Value"] == 7.0

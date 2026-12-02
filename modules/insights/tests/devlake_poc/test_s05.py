@@ -764,3 +764,72 @@ class NativeCIMapperTest(unittest.TestCase):
                     map_native_ci_run(run_bytes, run_snapshot, selection_bytes, {**selection_snapshot, field: value},
                                       [], self.event, authority)
                 self.assertEqual(resolved, [])
+
+
+SCENARIO_CASES = {
+    "evidence_chain": (
+        (OfflineChainSelectorTest, "test_bounded_readonly_selector_shows_edges_and_missing_instance"),
+        (OfflineChainSelectorTest, "test_shared_projection_authorizes_artifact_and_receipt_dependencies"),
+        (OfflineChainSelectorTest, "test_selector_requires_trusted_resolver_and_exact_delivery_references"),
+        (OfflineChainSelectorTest, "test_selector_refuses_cross_scope_and_reports_missing_source"),
+        (ExactOfflineLinkTest, "test_evidence_chain"),
+        (NegativeChainTest, "test_wrong_deployed_digest_and_source_are_rejected"),
+        (NegativeChainTest, "test_authority_private_dependency_refuses_requested_shared_capture"),
+    ),
+    "requirement_change": (
+        (OfflineChainSelectorTest, "test_requirement_change"),
+        (RevisionHistoryTest, "test_edited_criterion_keeps_old_assessment_without_inheriting_acceptance"),
+        (RevisionHistoryTest, "test_conflicting_or_mutated_revisions_are_rejected"),
+        (NativeRequirementMapperTest, "test_pinned_native_source_revision_and_criterion_bytes"),
+        (NativeRequirementMapperTest, "test_missing_or_ambiguous_native_history_never_invents_criterion"),
+    ),
+    "attempts_and_missing": (
+        (OfflineChainSelectorTest, "test_attempts_and_missing"),
+        (AttemptCoverageTest, "test_attempts_and_missing"),
+        (AttemptCoverageTest, "test_rerun_does_not_merge_retry_history"),
+        (AttemptCoverageTest, "test_green_run_cannot_invent_results_or_full_coverage"),
+        (NativeCIMapperTest, "test_pinned_selection_attempts_and_missing_result"),
+        (NativeCIMapperTest, "test_rerun_stays_distinct_and_green_summary_does_not_invent_tests"),
+        (NativeCIMapperTest, "test_unselected_or_duplicate_native_attempts_refuse_capture"),
+    ),
+}
+
+
+def _offline_scenario(name):
+    cases = SCENARIO_CASES[name]
+    suite = unittest.TestSuite(case(method) for case, method in cases)
+    result = unittest.TestResult()
+    suite.run(result)
+    if (result.testsRun != len(cases) or result.failures or result.errors or result.skipped or
+            result.expectedFailures or result.unexpectedSuccesses):
+        raise AssertionError("S05 offline scenario did not pass every required assertion")
+
+
+def test_evidence_chain():
+    _offline_scenario("evidence_chain")
+
+
+def test_requirement_change():
+    _offline_scenario("requirement_change")
+
+
+def test_attempts_and_missing():
+    _offline_scenario("attempts_and_missing")
+
+
+class S05SelectorContractTest(unittest.TestCase):
+    def test_mapped_offline_selectors_run_their_distinct_oracles(self):
+        for selector in (test_evidence_chain, test_requirement_change, test_attempts_and_missing):
+            with self.subTest(selector=selector.__name__):
+                selector()
+
+    def test_failure_or_skip_in_a_required_oracle_refuses_the_selector(self):
+        from unittest.mock import patch
+
+        for replacement in (lambda self: self.fail("changed oracle"),
+                            lambda self: self.skipTest("not executed")):
+            with (self.subTest(replacement=replacement),
+                  patch.object(OfflineChainSelectorTest,
+                               "test_bounded_readonly_selector_shows_edges_and_missing_instance", replacement),
+                  self.assertRaisesRegex(AssertionError, "did not pass every required assertion")):
+                test_evidence_chain()

@@ -1,15 +1,15 @@
 {
   "syft": {
     "revision": "02ba369d13b4248395b20a504eca94b0cab564d8",
-    "go_mod_sha256": "7b0a3e1b337949054857ea7f6090442133af5c710e3523a1b4044a9e64186d43",
-    "go_sum_sha256": "77baf98d72c4ffc86f484a7966a55deae08d240f1b6a3f0a65b0caffecc9909e",
-    "toolchain": "go1.26.9"
+    "go_mod_sha256": "6731660b2dc81be86cd1575e3baff81168692fd8011bf5b25791b3685f3cd0a3",
+    "go_sum_sha256": "7498d12f34b4b528ef8359550bdf09b26b3fafa2f0c7bb2f53266415bf33d769",
+    "toolchain": "go1.26.11"
   },
   "trivy": {
     "revision": "e1fd17a0ea4a8cf24bc4b4dd7e2cfbf4bb31b994",
-    "go_mod_sha256": "50478198fb77d6958b00830aaeda8ef9b23f8598f81ac98acdcea60d76d45815",
-    "go_sum_sha256": "4d4f851e4a80c7fb04e42a2a9da28baf3f09c83a756f0b7236ea21b4efd7a018",
-    "toolchain": "go1.26.9"
+    "go_mod_sha256": "d7dab93581ba395dcfdca6bd897a6b84bd583b603148243d8a0383b39816ebf1",
+    "go_sum_sha256": "b223c16bfbe46d4b08075bd0ab46fc7d04902bdd04d8628983749a78643d9dd6",
+    "toolchain": "go1.26.11"
   },
   "scip": {
     "revision": "2e9ff3c2603a85daabe125c9f20075ec52df0731",

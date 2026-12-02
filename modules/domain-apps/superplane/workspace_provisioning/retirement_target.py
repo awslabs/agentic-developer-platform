@@ -37,6 +37,7 @@ async def retirement_target(operation, context, plan, session, verify):
         client = GuardedClient(
             session.client("eks", region_name=request.region), verify
         )
+        observed_version = ""
         try:
             cluster = client.describe_cluster(name=outputs["cluster_name"])["cluster"]
         except Exception as error:
@@ -49,6 +50,7 @@ async def retirement_target(operation, context, plan, session, verify):
             # still refuses to reissue an unknown destructive operation.
         else:
             require_cluster(cluster, outputs)
+            observed_version = cluster.get("version", "")
         return VerifiedTarget(
             org_id=lease.org_id,
             workspace_id=lease.workspace_id,
@@ -60,6 +62,7 @@ async def retirement_target(operation, context, plan, session, verify):
             certificate_authority_data=outputs["cluster_certificate_authority_data"],
             principal_arn=provider.principal_arn,
             cluster_ownership="adp-created",
+            version=observed_version,
         )
 
     return await asyncio.to_thread(observe), outputs

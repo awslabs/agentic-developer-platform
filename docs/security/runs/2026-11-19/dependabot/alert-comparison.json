@@ -1,0 +1,170 @@
+[
+  {
+    "alert": 696,
+    "advisory": "GHSA-jm3w-gw2p-xjfj",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<=3.14.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 694,
+    "advisory": "GHSA-xgw8-8ccx-rmqh",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<=3.14.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 693,
+    "advisory": "GHSA-24c4-3p7v-29cm",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<=3.14.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 692,
+    "advisory": "GHSA-3rp8-rxj8-mvjw",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<=3.14.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 691,
+    "advisory": "GHSA-pw86-h8fm-j323",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<=3.14.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 690,
+    "advisory": "GHSA-28qf-cpwq-vmc2",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<=3.14.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 689,
+    "advisory": "GHSA-h4cc-hm5h-fmm9",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<=3.14.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 688,
+    "advisory": "GHSA-5rmc-48h2-hvcm",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<=3.14.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 571,
+    "advisory": "GHSA-2qm8-x737-gmw5",
+    "package": "pyasn1",
+    "installed": "0.6.5",
+    "affected_range": "<=0.6.4",
+    "vulnerable": false
+  },
+  {
+    "alert": 570,
+    "advisory": "GHSA-mm57-4v3p-rchx",
+    "package": "pyasn1",
+    "installed": "0.6.5",
+    "affected_range": "<=0.6.4",
+    "vulnerable": false
+  },
+  {
+    "alert": 569,
+    "advisory": "GHSA-9m75-vc3g-4x39",
+    "package": "pyasn1",
+    "installed": "0.6.5",
+    "affected_range": "<=0.6.4",
+    "vulnerable": false
+  },
+  {
+    "alert": 568,
+    "advisory": "GHSA-fm9c-5rcf-2q5p",
+    "package": "pyasn1",
+    "installed": "0.6.5",
+    "affected_range": "<0.6.5,>=0.3.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 545,
+    "advisory": "GHSA-23mf-xhv8-69c2",
+    "package": "GitPython",
+    "installed": "3.2.1",
+    "affected_range": "<=3.1.62",
+    "vulnerable": false
+  },
+  {
+    "alert": 543,
+    "advisory": "GHSA-f9j4-qggq-h239",
+    "package": "GitPython",
+    "installed": "3.2.1",
+    "affected_range": "<3.2.0,>=3.1.30",
+    "vulnerable": false
+  },
+  {
+    "alert": 542,
+    "advisory": "GHSA-w8jc-g24h-crhw",
+    "package": "GitPython",
+    "installed": "3.2.1",
+    "affected_range": "<=3.1.62",
+    "vulnerable": false
+  },
+  {
+    "alert": 540,
+    "advisory": "GHSA-m64x-33q8-m5h7",
+    "package": "GitPython",
+    "installed": "3.2.1",
+    "affected_range": "<=3.1.62",
+    "vulnerable": false
+  },
+  {
+    "alert": 539,
+    "advisory": "GHSA-j586-36cw-2gc2",
+    "package": "msgpack",
+    "installed": "1.2.3",
+    "affected_range": "<1.2.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 506,
+    "advisory": "GHSA-83vg-56qc-22m7",
+    "package": "Gitpython",
+    "installed": "3.2.1",
+    "affected_range": "<=3.2.0",
+    "vulnerable": false
+  },
+  {
+    "alert": 455,
+    "advisory": "GHSA-9xw5-w5jj-pvcg",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<3.14.4,>=2.0.0",
+    "vulnerable": false
+  },
+  {
+    "alert": 433,
+    "advisory": "GHSA-5wr8-gcqf-gqf3",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<=3.14.3",
+    "vulnerable": false
+  },
+  {
+    "alert": 431,
+    "advisory": "GHSA-2g87-pp6c-29x5",
+    "package": "aiohttp",
+    "installed": "3.14.5",
+    "affected_range": "<=3.14.3",
+    "vulnerable": false
+  }
+]

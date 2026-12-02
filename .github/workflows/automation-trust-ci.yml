@@ -8,6 +8,8 @@ on:
       - modules/agent-factory/infra/**
       - modules/agent-factory/runner-infra/**
       - platform/automation-infra/**
+      - modules/insights/bootstrap/**
+      - modules/insights/deployment-policy.json.tftpl
       - platform/scripts/tests/test_release.py
       - platform/scripts/verify-chat-release-controls.py
       - platform/scripts/tests/test_chat_release_controls.py
@@ -67,7 +69,7 @@ jobs:
       - name: Verify workflow trust without cloud access
         run: |
           python -m venv /tmp/automation-contracts
-          /tmp/automation-contracts/bin/pip install pytest==8.3.5 PyYAML==6.0.2
+          /tmp/automation-contracts/bin/pip install pytest==8.3.5 PyYAML==6.0.2 cel-python==0.5.0
           /tmp/automation-contracts/bin/python -m pytest -q platform/automation-infra/tests platform/infra/modules/codebuild/tests
           /tmp/automation-contracts/bin/python -m pytest -q platform/scripts/tests/test_chat_release_controls.py
           /tmp/automation-contracts/bin/python -m pytest -q .github/scripts/tests/test_gitlab_config_fail_closed.py
@@ -80,7 +82,7 @@ jobs:
           # boundary wiring ran a green job that asserted nothing about the file
           # changed. Its tests mock every provider and substitute the cluster/OIDC
           # attributes, so like the others they need no credentials or backend.
-          for module in modules/agent-factory/infra/modules/agent-workflow-iam modules/agent-factory/infra/modules/agent-workflow-pool modules/agent-factory/infra/modules/runner-runtime-policy modules/agent-factory/infra/modules/runner-iam modules/agent-factory/runner-infra/infrastructure platform/infra/modules/codebuild platform/automation-infra modules/domain-apps/cyber/image-builder; do
+          for module in modules/agent-factory/infra/modules/agent-workflow-iam modules/agent-factory/infra/modules/agent-workflow-pool modules/agent-factory/infra/modules/runner-runtime-policy modules/agent-factory/infra/modules/runner-iam modules/agent-factory/runner-infra/infrastructure platform/infra/modules/codebuild platform/automation-infra modules/insights/bootstrap modules/insights/bootstrap/release-read modules/domain-apps/cyber/image-builder; do
             terraform -chdir="$module" init -backend=false -input=false
             terraform -chdir="$module" test -no-color
           done

@@ -294,7 +294,12 @@ def test_lambda_zip_metadata_ignored_but_source_mismatch_rejected(args, monkeypa
 
     def payload(changed=False):
         stream = io.BytesIO()
-        with zipfile.ZipFile(stream, "w", zipfile.ZIP_STORED) as archive:
+        # Deflate like scripts/build-budget-lambda-archives.py does. Storing the
+        # members uncompressed inflated this fixture past verify_lambda_code's
+        # 10 MiB download bound once the snapshot chain grew; the real archive
+        # is ~0.3 MiB. Default timestamps still differ from the builder's pinned
+        # ones, so this keeps proving metadata is ignored.
+        with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
             for name, path in reversed(list(entries.items())):
                 archive.writestr(name, b"wrong source" if changed and name == "handler.py" else path.read_bytes())
         return stream.getvalue()
@@ -535,6 +540,19 @@ def test_partial_recovery_cannot_hide_transport_failure(cli, args):
     args.allow_partial_refresh = True
     with pytest.raises(AssertionError, match="Transport failures"):
         rollout.finalize(args)
+    assert cli.state == "DISABLED"
+
+
+def test_refused_partial_refresh_preserves_source_gap_evidence(cli, args, capsys):
+    cli.partial = True
+    cli.retained_variants = 99
+    cli.retained_models = ["anthropic.claude-3-haiku-20240307-v1:0"]
+    with pytest.raises(RuntimeError, match="retained older rates"):
+        rollout.finalize(args)
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"immediate_refresh":')]
+    assert len(records) == 1
+    assert records[0]["immediate_refresh"]["retained_variants"] == 99
+    assert records[0]["immediate_refresh"]["retained_models"] == cli.retained_models
     assert cli.state == "DISABLED"
 
 

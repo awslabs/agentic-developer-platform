@@ -1,0 +1,9 @@
+# Exact L5 check-runner dependencies; the selected Node demo has no npm dependencies.
+httpx==0.28.1
+fastapi==0.136.3
+sqlalchemy[asyncio]==2.0.46
+pydantic==2.12.5
+asyncpg==0.30.0
+rfc8785==0.1.4
+boto3==1.43.111
+botocore==1.43.119

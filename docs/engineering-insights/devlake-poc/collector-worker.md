@@ -79,6 +79,42 @@ and verifying TLS. No static database password or credential fallback exists.
 The image and private target configuration must be supplied by the authorized
 deployment process; this command does not provision or start a deployment.
 
+## Automatic cell pickup
+
+The optional collector deployment uses one worker per enabled cell. Its protected,
+read-only `config.json` contains `GatewayURL`, `Region`, `CellID` and exactly one
+registered `Cells` entry whose `ID` equals `CellID`. The cell entry also supplies
+the existing database/role references, RDS hostname and resource ID, database
+name, distinct writer/reader usernames, region and CA path shown above. It has
+**no** `TenantID`, `JobID` or `ClaimKey`: these are derived from stored work after
+pickup, not placed in a per-job Secret. The pod's `DEVLAKE_CELL_ID` must match.
+
+The enabled optional root requires a pinned worker image and private installer
+fields `worker_config_secret_name`, `allowed_egress_cidrs`, `gateway_api_id` and
+`gateway_stage`. These select the pre-existing protected cell configuration Secret,
+bounded egress CIDRs for the Gateway, RDS, DNS and IAM endpoints, and the Gateway
+REST API and stage matching the worker's `GatewayURL`. The worker role receives
+`execute-api:Invoke` only for that API/stage's collection-job and connector-context
+callbacks; its operator-approved permissions boundary must also permit them.
+Wildcard APIs/stages and unrestricted egress CIDRs are rejected. The root does
+not create the Secret or a database; the protected operator must arrange its
+availability in the cell namespace before rollout is ready. Its default remains disabled, and
+the worker retains deny-all ingress and only bounded egress. Enabled deployment
+starts one replica with `--config /etc/devlake-worker/config.json --pickup`.
+
+For ongoing collection on EKS Auto Mode, set `enable_dns_egress=true` after verifying the installed `ApplicationNetworkPolicy` API. The worker then selects Auto Mode nodes and follows rotating DNS answers only for its configured Gateway API, regional STS endpoint and RDS host. Existing default-deny and DNS rules remain in place. This setting defaults to false for existing deployments.
+
+The worker polls the Gateway every 15 seconds with jitter. Pickup checks the
+registered IAM consumer, its selected cell and both feature flags, and returns
+only stored tenant/job IDs; idle pickup opens no cell connection or provider
+read. Each poller creates a random claimant identity and derives a stable claim
+key per job within that process. Overlapping replacement workers therefore cannot
+replay one another's active claim. A replacement waits for lease expiry before
+claiming a new attempt and recovering any sealed batch. The Gateway's claim,
+source and lease checks still decide whether work may proceed. Collection is
+sequential with the existing 30-minute job deadline. Disable the optional deployment
+to stop polling; live rollout, IAM connection and source reconciliation are verified separately.
+
 ## Lease, collection and replay
 
 The internal IAM-only job routes are `receipt`, `claim`, `renew` and `finish` beneath
@@ -96,8 +132,10 @@ The gateway restricts this metadata read to the job's registered IAM consumer;
 terminal recovery also requires the original claim key. Pending/running jobs
 continue through ordinary claim admission. Successful finish stores
 `content_digest`, `batch_id` and `items` atomically with terminal state and source
-revocation. If that response is lost, a restart returns the stored result without
-claiming, renewing, opening cell pools or fetching source records. Receipt reads
+revocation. If that response is lost, a retry with the original claim key returns
+the stored result without claiming, renewing, opening cell pools or fetching
+source records. Automatic pickup no longer returns successfully finished jobs,
+so a new poller does not need the old key or recollect their records. Receipt reads
 do not extend leases, recreate source contexts or change the original attempt.
 They remain available after the completed job's lease expires. Failed, cancelled
 or expired jobs cannot recover as success. Older digest-only receipts remain
@@ -137,7 +175,7 @@ first/new scopes, exact native bytes, private exclusions, native links, immutabl
 B1/B2, lost-response replay, incomplete pages, missing privacy, revocation,
 throttling and receipt mismatch. HTTP providers and workload signing are injected
 only by tests; the production executable has no bypass flag. These checks do not
-establish deployed IAM/TLS, native API coverage, scheduling or live acceptance.
+establish deployed IAM/TLS, native API coverage or live pickup acceptance.
 
 The cross-language recovery regression connects the Go runtime to the real
 gateway routes with a synthetic sealed-result receipt. Its local HTTP bridge

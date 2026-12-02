@@ -86,4 +86,15 @@ describe('saved source capture preflight', () => {
     expect(screen.getByRole('button', { name: 'Check source size' })).toBeDisabled();
     expect(getSecuritySourcePreflight).not.toHaveBeenCalled();
   });
+
+  it('shows provider capture limits separately from the shared run ceiling', async () => {
+    vi.mocked(getSecuritySourcePreflight).mockResolvedValue({ ...report,
+      limits: { max_files: 100000, max_bytes: 1073741824 },
+      sources: [{ ...report.sources[0], limits: { max_files: 10000, max_bytes: 67108864 } }],
+    });
+    render(<SourceCapturePreflight {...props} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Check source size' }));
+    expect(await screen.findByText(/Source capture limits: 10,000 files and 67,108,864 archive bytes/)).toBeInTheDocument();
+    expect(screen.getByText(/Shared run limits: 100,000 files and 1,073,741,824 content bytes/)).toBeInTheDocument();
+  });
 });

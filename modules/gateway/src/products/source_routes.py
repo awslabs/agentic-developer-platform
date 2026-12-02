@@ -1,5 +1,7 @@
 """Scoped Product source selections and read-only verification."""
 
+import hashlib
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -50,7 +52,7 @@ KINDS = Literal[
 
 class ConnectionRef(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["github_installation", "credential"]
+    kind: Literal["github_installation", "credential", "managed_gitlab"]
     id: str = Field(min_length=1, max_length=36)
 
 
@@ -83,6 +85,13 @@ class BindingInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_selection(self):
+        if self.connection_ref.kind == "managed_gitlab" and (self.provider != "gitlab" or self.kind not in {"repository", "document"}):
+            raise ValueError("Managed GitLab connections select repositories or documents from the Product home")
+        if self.connection_ref.kind == "managed_gitlab" and self.source_revision is not None:
+            if re.fullmatch(r"[a-f0-9]{40}", self.source_revision) is None:
+                raise ValueError("GitLab source_revision must be a full lowercase commit SHA")
+        if self.connection_ref.kind == "managed_gitlab" and self.kind == "document" and self.source_revision is None:
+            raise ValueError("GitLab documents require an immutable repository commit")
         kinds = {
             "sonarqube": "quality_project",
             "argocd": "deployment_application",
@@ -129,9 +138,13 @@ class BindingInput(BaseModel):
         return self
 
 
-async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, *, lock=False):
+async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, *, lock=False, refresh=False):
     if actor.account_type != "human":
         return None
+    if getattr(binding, "managed_gitlab_product_id", None):
+        from src.gitlab.managed_source import binding_connection
+
+        return await binding_connection(db, actor, binding)
     if binding.provider in ("jenkins", "sonarqube", "argocd", "pagerduty", "linear", "slack"):
         from src.product_onboarding.discovery import connector_enabled
 
@@ -148,7 +161,7 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
     if actor is None:
         return None
     if binding.installation_id is not None:
-        mapping = await db.get(ChannelTenantMap, binding.installation_id, with_for_update=lock, populate_existing=lock)
+        mapping = await db.get(ChannelTenantMap, binding.installation_id, with_for_update=lock, populate_existing=lock or refresh)
         if (
             mapping is None
             or mapping.org_id != actor.org_id
@@ -163,7 +176,16 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
         except (InstallationOwnershipError, ValueError):
             return None
         return mapping
-    visible = _visible_credential_filter(actor)
+    from src.products.models import ProductProjectBinding
+
+    product_id = await db.scalar(
+        select(ProductProjectBinding.product_id).where(
+            ProductProjectBinding.tenant_id == actor.org_id,
+            ProductProjectBinding.project_id == binding.project_id,
+            ProductProjectBinding.valid_to.is_(None),
+        )
+    )
+    visible = _visible_credential_filter(actor, product_id=product_id)
     if not visible:
         return None
     query = select(UserCredential).where(
@@ -172,7 +194,9 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
         or_(*visible),
     )
     if lock:
-        query = query.with_for_update().execution_options(populate_existing=True)
+        query = query.with_for_update()
+    if lock or refresh:
+        query = query.execution_options(populate_existing=True)
     credential = await db.scalar(query)
     if credential is None or (credential.provider or credential.service) != binding.provider:
         return None
@@ -194,6 +218,13 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
 
 
 async def collection_connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, product_id: str, *, lock=False):
+    if getattr(binding, "managed_gitlab_product_id", None):
+        if binding.managed_gitlab_product_id != product_id:
+            return None
+        connection = await connection_access(db, actor, binding, lock=lock)
+        if connection is None or (binding.observed or {}).get("managed_home_revision") != connection.revision:
+            return None
+        return connection
     if binding.provider != "atlassian-mcp":
         return await connection_access(db, actor, binding, lock=lock)
     if (
@@ -255,6 +286,10 @@ def binding_view(binding: ProductSourceBinding, accessible: bool, now: datetime 
             }
         )
     return view
+
+
+def native_gitlab_repository_id(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,19}", value) is not None
 
 
 _SOURCE_CHECKS = {
@@ -343,7 +378,7 @@ async def source_overlay(
     restricted = set()
     authorized = set()
     for binding in rows:
-        connection_id = binding.installation_id or binding.credential_id
+        connection_id = binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None)
         source_refs = {(connection_id, binding.native_id)}
         if binding.provider == "atlassian-mcp":
             source_refs.add((connection_id, binding.native_id.rsplit(":", 1)[-1]))
@@ -393,7 +428,7 @@ async def permitted_source_refs(db: AsyncSession, actor: TokenContext, project_i
         )
     ).all()
     return {
-        (binding.installation_id or binding.credential_id, binding.native_id)
+        (binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None), binding.native_id)
         for binding in rows
         if await connection_access(db, actor, binding) is not None
     }
@@ -415,7 +450,7 @@ async def list_sources(
     limit: int = Query(50, ge=1, le=100),
     cursor: str | None = Query(None, max_length=2048),
     connection_id: str | None = None,
-    connection_kind: Literal["github_installation", "credential"] | None = None,
+    connection_kind: Literal["github_installation", "credential", "managed_gitlab"] | None = None,
     resource_cursor: str | None = Query(None, max_length=2048),
     pipeline_repository_id: str | None = Query(None, max_length=20),
     secrets_manager: SecretsManagerHelper = Depends(get_secrets_manager),
@@ -438,7 +473,7 @@ async def list_sources(
         connection_kind != "github_installation" or not pipeline_repository_id.isascii() or not pipeline_repository_id.isdecimal()
     ):
         raise HTTPException(400, detail={"code": "invalid_cursor"})
-    connections = await authorized_connections(db, actor)
+    connections = await authorized_connections(db, actor, product_id=product_id)
     if connection_id is not None:
         matches = [pair for pair in connections if pair[0]["connection_ref"] == {"kind": connection_kind, "id": connection_id}]
         if not matches:
@@ -457,8 +492,11 @@ async def list_sources(
             source.update(document_event_support(source["resources"]))
             if start + limit < len(linked):
                 source["resource_cursor"] = f"linked:{start + limit}"
-            db.expire(connection)
-            if not any(item["connection_ref"] == source["connection_ref"] for item, _ in await authorized_connections(db, actor)):
+            if connection_kind != "managed_gitlab":
+                db.expire(connection)
+            if not any(
+                item["connection_ref"] == source["connection_ref"] for item, _ in await authorized_connections(db, actor, product_id=product_id)
+            ):
                 raise HTTPException(404, detail={"code": "not_found"})
             headers(response, product.revision)
             return {"items": [source], "next_cursor": None, "coverage": "partial"}
@@ -483,6 +521,15 @@ async def list_sources(
             source.update(resources=resources, coverage=coverage)
             if continuation:
                 source["resource_cursor"] = continuation
+        elif connection_kind == "managed_gitlab":
+            from src.gitlab.managed_source import repositories
+
+            if resource_cursor is not None and re.fullmatch(r"[1-5]", resource_cursor) is None:
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            resources, continuation, coverage = await repositories(connection, page=int(resource_cursor or 1), limit=limit)
+            source.update(resources=resources, coverage=coverage)
+            if continuation:
+                source["resource_cursor"] = continuation
         elif source["provider"] == "gitlab" and connection_kind == "credential":
             if resource_cursor is not None and (
                 not resource_cursor.isascii() or not resource_cursor.isdecimal() or not 1 <= int(resource_cursor) <= 100000
@@ -503,6 +550,13 @@ async def list_sources(
             source.update(resources=resources, coverage=coverage)
             if continuation:
                 source["resource_cursor"] = continuation
+        elif source["provider"] in ("jenkins", "argocd", "sonarqube") and connection_kind == "credential":
+            from src.product_onboarding.source_discovery import connector_picker_resources
+
+            if resource_cursor is not None:
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            resources, coverage = await connector_picker_resources(connection, secrets_manager, limit=limit)
+            source.update(resources=resources, coverage=coverage)
         elif source["provider"] == "aws" and connection_kind == "credential":
             if resource_cursor is not None:
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
@@ -515,12 +569,19 @@ async def list_sources(
             if resource_cursor is not None:
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
             source["coverage"] = "unavailable"
-        db.expire(connection)
+        if connection_kind != "managed_gitlab":
+            db.expire(connection)
         current = next(
-            (credential for item, credential in await authorized_connections(db, actor) if item["connection_ref"] == source["connection_ref"]),
+            (
+                credential
+                for item, credential in await authorized_connections(db, actor, product_id=product_id)
+                if item["connection_ref"] == source["connection_ref"]
+            ),
             None,
         )
         if current is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        if connection_kind == "managed_gitlab" and current.revision != connection.revision:
             raise HTTPException(404, detail={"code": "not_found"})
         if installation_id is not None and current.installation_id != installation_id:
             raise HTTPException(404, detail={"code": "not_found"})
@@ -566,6 +627,14 @@ def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourc
 
     if isinstance(grant.execution_scope, dict) and OCCURRENCE in grant.execution_scope:
         return occurrence_source(grant) if occurrence_binding(grant, binding) else None
+    from src.auth import l5_continuum_scope as continuum
+
+    if isinstance(grant.execution_scope, dict) and continuum.OCCURRENCE in grant.execution_scope:
+        return continuum.occurrence_source(grant) if continuum.occurrence_binding(grant, binding) else None
+    from src.auth import l5_continuum_branch_scope as branch
+
+    if isinstance(grant.execution_scope, dict) and branch.OCCURRENCE in grant.execution_scope:
+        return branch.occurrence_source(grant) if branch.occurrence_binding(grant, binding) else None
     revision = (binding.observed or {}).get("source_revision") or (binding.desired or {}).get("source_revision")
     required_fields = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
     for ref in grant.sources:
@@ -574,7 +643,8 @@ def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourc
             and set(ref) == required_fields
             and ref.get("tenant_id") == grant.tenant_id
             and ref.get("project_id") == grant.project_id
-            and ref.get("source_connection_id") == (binding.installation_id or binding.credential_id)
+            and ref.get("source_connection_id")
+            == (binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None))
             and (
                 ref.get("record_type") == binding.kind
                 or binding.kind == "repository"
@@ -610,7 +680,7 @@ def source_ref_authorized(grant, binding, reference):
         and reference in grant.sources
         and reference in scope.get("sources", [])
         and binding.kind == "repository"
-        and binding.provider == "github"
+        and binding.provider in {"github", "gitlab"}
         and isinstance(reference, dict)
         and set(reference) == set(current)
         and reference.get("record_type") == "repository_commit"
@@ -619,7 +689,105 @@ def source_ref_authorized(grant, binding, reference):
     )
 
 
+async def collection_native_connection(db: AsyncSession, grant: CredentialServiceDelegation, binding: ProductSourceBinding):
+    from src.shared.identity.product_scope import current_l5_parent, product_member
+
+    if (
+        grant.managed_gitlab_product_id != grant.product_id
+        or grant.credential_id is not None
+        or grant.installation_id is not None
+        or binding.managed_gitlab_product_id != grant.product_id
+        or binding.provider != "gitlab"
+        or binding.kind != "repository"
+        or binding.tenant_id != grant.tenant_id
+        or binding.project_id != grant.project_id
+        or binding.generation != grant.binding_generation
+        or binding.unlinked_at is not None
+        or binding_view(binding, True)["status"] != "healthy"
+        or allowed_source_ref(grant, binding) is None
+        or not await current_l5_parent(db, grant)
+    ):
+        return None
+    operation = await db.get(ProductOperation, (grant.tenant_id, grant.operation_id), populate_existing=True) if grant.operation_id else None
+    if (
+        operation is None
+        or operation.operation not in ("collectConnectorSource", "exportConnectorSource")
+        or operation.product_id != grant.product_id
+        or operation.project_id != grant.project_id
+        or operation.actor_id != grant.created_by
+        or operation.binding_id != binding.id
+        or operation.binding_generation != binding.generation
+        or not isinstance(operation.request, dict)
+        or operation.request.get("delegation_id") != grant.id
+        or operation.request.get("source_ref") != allowed_source_ref(grant, binding)
+        or operation.request.get("consumer") != grant.service_id
+    ):
+        return None
+    collected = operation
+    if operation.operation == "exportConnectorSource":
+        # Export inherits the sealed collection's home, including continuations
+        # persisted before this handoff supported managed GitLab sources.
+        job_id = operation.request.get("job_id")
+        job = await db.get(ProductOperation, (grant.tenant_id, job_id), populate_existing=True) if job_id else None
+        if (
+            job is None
+            or job.operation != "collectConnectorSources"
+            or job.state != "succeeded"
+            or job.product_id != operation.product_id
+            or job.project_id != operation.project_id
+            or job.actor_id != operation.actor_id
+            or not isinstance(job.request, dict)
+            or operation.id not in job.request.get("export_children", [])
+            or operation.request.get("collection_grant_id") not in job.request.get("grant_ids", [])
+        ):
+            return None
+        matches = []
+        for child_id in job.request.get("children", []):
+            child = await db.get(ProductOperation, (grant.tenant_id, child_id), populate_existing=True)
+            if (
+                child is not None
+                and isinstance(child.request, dict)
+                and child.request.get("grant_id") == operation.request.get("collection_grant_id")
+            ):
+                matches.append(child)
+        if len(matches) != 1:
+            return None
+        collected = matches[0]
+        if (
+            collected.operation != "collectConnectorSource"
+            or collected.state != "succeeded"
+            or collected.receipt != job.receipt
+            or collected.product_id != operation.product_id
+            or collected.project_id != operation.project_id
+            or collected.actor_id != operation.actor_id
+            or collected.binding_id != binding.id
+            or collected.binding_generation != binding.generation
+            or collected.request.get("job_id") != job.id
+            or collected.request.get("consumer") != grant.service_id
+            or collected.request.get("source_ref") != operation.request.get("source_ref")
+        ):
+            return None
+    home_revision = collected.request.get("managed_home_revision")
+    if not home_revision or home_revision != (binding.observed or {}).get("managed_home_revision"):
+        return None
+    member = await product_member(db, user_id=grant.created_by, org_id=grant.tenant_id)
+    if member is None:
+        return None
+    actor = TokenContext(
+        user_id=member.id,
+        org_id=grant.tenant_id,
+        team_id=member.team_id or "",
+        department_id="",
+        account_type="human",
+        expires_at=grant.expires_at,
+        auth_source="l5-source-delegation",
+    )
+    return await collection_connection_access(db, actor, binding, grant.product_id)
+
+
 async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDelegation) -> list[ProductSourceBinding]:
+    from src.auth import l5_continuum_branch_scope as branch
+    from src.auth import l5_continuum_scope as continuum
     from src.auth.l5_devops_knowledge_scope import current_knowledge_scope, is_knowledge_scope
     from src.auth.l5_transform_branch_scope import OCCURRENCE
     from src.shared.identity.product_scope import current_l5_parent, product_member
@@ -633,7 +801,11 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
         if knowledge_owner is None:
             return []
 
-    if isinstance(grant.execution_scope, dict) and OCCURRENCE in grant.execution_scope and not await current_l5_parent(db, grant):
+    if (
+        isinstance(grant.execution_scope, dict)
+        and (OCCURRENCE in grant.execution_scope or continuum.OCCURRENCE in grant.execution_scope or branch.OCCURRENCE in grant.execution_scope)
+        and not await current_l5_parent(db, grant)
+    ):
         return []
     if "source:read" not in grant.operations or not grant.sources:
         return []
@@ -661,7 +833,16 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
         )
         if binding is None or allowed_source_ref(grant, binding) is None:
             continue
-        if binding.credential_id is not None:
+        if getattr(binding, "managed_gitlab_product_id", None):
+            if grant.managed_gitlab_product_id:
+                connection = await collection_native_connection(db, grant, binding)
+            else:
+                from src.products.gitlab_snapshots import capture_connection
+
+                connection = await capture_connection(db, binding, grant=grant)
+            if connection is None:
+                continue
+        elif binding.credential_id is not None:
             if binding.credential_id != grant.credential_id and not knowledge:
                 continue
             if knowledge:
@@ -671,7 +852,7 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
                 from types import SimpleNamespace
 
                 owner = SimpleNamespace(org_id=grant.tenant_id, user_id=knowledge_owner.id, team_id=knowledge_owner.team_id, is_admin=False)
-                visible = _visible_credential_filter(owner)
+                visible = _visible_credential_filter(owner, product_id=grant.product_id)
                 if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == binding.credential_id, or_(*visible))):
                     continue
             credential = await db.scalar(
@@ -737,8 +918,12 @@ async def service_sources(db: AsyncSession, actor: TokenContext, product_id: str
         "items": [
             {
                 "connection_ref": {
-                    "kind": "github_installation" if binding.installation_id else "credential",
-                    "id": binding.installation_id or binding.credential_id,
+                    "kind": "github_installation"
+                    if binding.installation_id
+                    else "managed_gitlab"
+                    if getattr(binding, "managed_gitlab_product_id", None)
+                    else "credential",
+                    "id": binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None),
                 },
                 "provider": binding.provider,
                 "resources": [allowed_source_ref(grant, binding)],
@@ -784,7 +969,16 @@ async def list_bindings(
     headers(response, product.revision)
     return {
         "items": [
-            binding_view(row, actor.account_type == "service" or await collection_connection_access(db, actor, row, product_id) is not None)
+            binding_view(
+                row,
+                actor.account_type == "service"
+                or (
+                    await connection_access(db, actor, row)
+                    if row.managed_gitlab_product_id == product_id
+                    else await collection_connection_access(db, actor, row, product_id)
+                )
+                is not None,
+            )
             for row in page
         ],
         "next_cursor": page[-1].id if len(rows) > limit else None,
@@ -832,6 +1026,8 @@ async def create_binding(
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
     connection_id = selection.connection_ref.id
+    if selection.connection_ref.kind == "managed_gitlab" and connection_id != product_id:
+        raise HTTPException(404, detail={"code": "connection_unavailable"})
     binding = ProductSourceBinding(
         tenant_id=actor.org_id,
         project_id=project_id,
@@ -842,6 +1038,7 @@ async def create_binding(
         desired=desired,
         installation_id=connection_id if selection.connection_ref.kind == "github_installation" else None,
         credential_id=connection_id if selection.connection_ref.kind == "credential" else None,
+        managed_gitlab_product_id=connection_id if selection.connection_ref.kind == "managed_gitlab" else None,
         revision=product.revision + 1,
     )
     connection = await connection_access(db, actor, binding)
@@ -1182,6 +1379,113 @@ async def unlink_binding(
     return binding_view(binding, False)
 
 
+@router.get("/operations/{operation_id}/execution", operation_id="getDiscoveryExecution")
+async def get_discovery_execution(
+    product_id: str,
+    project_id: str,
+    operation_id: str,
+    response: Response,
+    attempt_id: str | None = Query(default=None, min_length=1, max_length=64),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.product_onboarding.discovery import configured_devlake
+
+    # Reuse the protected operation readback and all current source checks.
+    visible = await get_operation(product_id, project_id, operation_id, response, db, actor)
+    operation = await db.get(ProductOperation, (actor.org_id, operation_id), populate_existing=True)
+    config = configured_devlake()
+    receipt = operation.receipt or {}
+    pages = receipt.get("execution_pages")
+    if (
+        operation.operation != "discoverSources"
+        or operation.request.get("adapter") != "devlake"
+        or config is None
+        or config[1] != operation.request.get("consumer")
+        or visible.get("coverage") not in ("complete", "partial")
+        or _aware(operation.expires_at) <= utcnow()
+        or receipt.get("execution_status") != "recorded"
+        or not isinstance(pages, list)
+        or not pages
+        or any(
+            any(
+                page["runtime"]["request"].get(key) != value or page["broker"]["work"].get(key) != value
+                for key, value in {
+                    "tenant_id": actor.org_id,
+                    "product_id": product_id,
+                    "project_id": project_id,
+                    "operation_id": operation_id,
+                }.items()
+            )
+            for page in pages
+        )
+        or attempt_id is not None
+        and any(page["runtime"]["request"]["attempt_id"] != attempt_id for page in pages)
+    ):
+        raise HTTPException(404, detail={"code": "discovery_execution_unavailable"})
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "schema_version": "profile-discovery-execution/1",
+        "tenant_id": actor.org_id,
+        "product_id": product_id,
+        "project_id": project_id,
+        "operation_id": operation_id,
+        "consumer": operation.request["consumer"],
+        "expires_at": _aware(operation.expires_at),
+        "pages": pages,
+    }
+
+
+@router.get("/operations", operation_id="listProductOperations")
+async def list_product_operations(
+    product_id: str,
+    project_id: str,
+    response: Response,
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=36, pattern=r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    """Read this actor's stored operation inventory without running or reconciling it."""
+    member, product, _ = await scoped_product(db, actor, product_id, project_id)
+    query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.product_id == product_id,
+        ProductOperation.project_id == project_id,
+        ProductOperation.actor_id == member.id,
+    )
+    if cursor:
+        query = query.where(ProductOperation.id > cursor)
+    rows = (await db.scalars(query.order_by(ProductOperation.id).limit(limit + 1))).all()
+    page = rows[:limit]
+    headers(response, product.revision)
+    return {
+        "tenant_id": actor.org_id,
+        "product_id": product_id,
+        "project_id": project_id,
+        "visibility": "current_actor",
+        "state_semantics": "stored",
+        "receipt_fingerprint_algorithm": "sha256-json-receipt-v1",
+        "items": [
+            {
+                "id": operation.id,
+                "kind": operation.operation,
+                "state": operation.state,
+                "attempt_count": operation.attempt_count,
+                "callback_sequence": operation.callback_sequence,
+                "has_provider_operation": operation.provider_operation_id is not None,
+                "receipt_fingerprint": hashlib.sha256(
+                    json.dumps(operation.receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+                ).hexdigest()
+                if operation.receipt is not None
+                else None,
+            }
+            for operation in page
+        ],
+        "next_cursor": page[-1].id if len(rows) > limit else None,
+    }
+
+
 @router.get("/operations/{operation_id}", operation_id="getOperation")
 async def get_operation(
     product_id: str,
@@ -1198,9 +1502,14 @@ async def get_operation(
         or operation.actor_id != member.id
         or operation.product_id != product_id
         or operation.project_id != project_id
-        or operation.operation not in ("verifyBinding", "unlinkBinding", "startHandoff", "discoverSources")
+        or operation.operation not in ("verifyBinding", "unlinkBinding", "startHandoff", "discoverSources", "repositoryPreview")
     ):
         raise HTTPException(404, detail={"code": "not_found"})
+    if operation.operation == "repositoryPreview":
+        from src.product_onboarding.handoffs import repository_preview_readback
+
+        headers(response, product.revision)
+        return await repository_preview_readback(db, operation, product.revision)
     if operation.operation == "startHandoff":
         from src.product_onboarding.handoffs import handoff_readback
 

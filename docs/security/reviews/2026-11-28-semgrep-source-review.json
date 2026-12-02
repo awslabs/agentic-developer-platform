@@ -1,0 +1,543 @@
+{
+  "schema_version": 1,
+  "purpose": "Nineteen exact source-bound SQL and deployment-checkpoint finding reviews; no accepted vulnerability or blanket suppression",
+  "reviewed_source_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
+  "collected_source_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
+  "scanned_source_revision": "05ca2125c27c6bc9040b4452306033b77b2793e7",
+  "scan_run": 46097725378,
+  "scan_attempt": 1,
+  "scan_job_url": "https://github.com/aws-e/adp/actions/runs/46097725378/job/140832848224",
+  "scan_artifact_sha256": "4ce242d31a541d78aba4cd89f6f4d503b704603dd100c8f991799196ada3d687",
+  "input_artifacts": {
+    "gate_sha256": "ed25997a79d7e63191f5630a26f23c289edb4036039b5ffece5d235847eec329",
+    "sarif_sha256": "ea4dad22da00592523ba7c52eaf3afa531fc3b20ef487fe4503ef430d81cf818"
+  },
+  "existing_baseline_entries_retained": 235,
+  "baseline_before_sha256": "f05d7e246323b0ae25ea71e99abe484dd9362a7603ccd195b8fdb54f1589925a",
+  "scope": {
+    "exact_occurrences": 19,
+    "go_occurrences": 6,
+    "dependency_bound_sources": 19,
+    "baseline_rows_after": 254,
+    "python_sql_occurrences": 11,
+    "checkpoint_occurrences": 2
+  },
+  "method": "Static sink, value, identifier and caller review; exact prior/current byte and AST comparisons; independent review of all occurrences; focused scanner reproduction; canonical original-report reevaluation and per-source invalidation checks. Runtime SQL is unchanged.",
+  "reviewed_findings": [
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/architecture_inventory.py:53",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/architecture_inventory.py",
+      "line": 53,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The publication query combines fixed SELECT/LIMIT text with scope_from and scope_where. Its sole production caller is read_product_map, which passes the literal-only MAP_SCOPE_FROM and MAP_SCOPE_WHERE constants. Tenant, Product and asset values use the separate scope mapping. Neither HTTP input nor database values select SQL fragments.",
+      "sources": {
+        "modules/gateway/src/knowledge/architecture_inventory.py": "a86a387e6c0ca8e0e9e83178b906590380d7413d0aa560f1d9cedf029f1e2dc3",
+        "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+      },
+      "comparison_class": "new_query_new_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/architecture_inventory.py:67",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/architecture_inventory.py",
+      "line": 67,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "This file-list SELECT is a complete literal statement. The prior qualified publication ID is bound through :publication and the fixed bounded limit through :file_limit. It has no dynamic SQL identifier, fragment or interpolated data value. The source caller and publication-selection predicates are retained in the dependency binding.",
+      "sources": {
+        "modules/gateway/src/knowledge/architecture_inventory.py": "a86a387e6c0ca8e0e9e83178b906590380d7413d0aa560f1d9cedf029f1e2dc3",
+        "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+      },
+      "comparison_class": "new_query_new_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/architecture_inventory.py:123",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/architecture_inventory.py",
+      "line": 123,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "map_rows is the literal-only MAP_ROWS constant supplied by the sole production caller in read_product_map. The appended publication/entity/record-ID/order predicates are literal. The selected publication UUID and record IDs from the validated inventory enter :publication and :ids parameters; no file name or record ID enters SQL text.",
+      "sources": {
+        "modules/gateway/src/knowledge/architecture_inventory.py": "a86a387e6c0ca8e0e9e83178b906590380d7413d0aa560f1d9cedf029f1e2dc3",
+        "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+      },
+      "comparison_class": "new_query_new_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/guide_routes.py:53",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/guide_routes.py",
+      "line": 53,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "read_guides initializes a literal SELECT and appends only fixed optional source/role/objective predicates, a fixed pagination predicate, fixed ordering/limit, and either a fixed FOR SHARE OF p, asset clause or empty text. Tenant, Product, guide/source IDs, role/objective and pagination cursor are separately bound values. Query construction, cursor selection and lock selection are unchanged from the prior review; the file change adds asset_id/source_url to the returned guide.",
+      "sources": {
+        "modules/gateway/src/knowledge/guide_routes.py": "2361299d90382e22045ea7b3640b56de9ab26cd491004eeef2d10fb2aa0ce0f5"
+      },
+      "comparison_class": "unchanged_query_renewal"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/index_request_routes.py:115",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/index_request_routes.py",
+      "line": 115,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "require_sources chooses one of two literal source predicates from configured kind: a binding-id equality or asset UUID equality. Tenant, Product and source ID are named parameters passed separately to execute. Its complete function AST is unchanged from the prior review; an operation retry timeout change elsewhere shifts its line.",
+      "sources": {
+        "modules/gateway/src/knowledge/index_request_routes.py": "ba3038a68f0b16862d0c311beec71bd2e3bff017c781ee534395b7096e552097"
+      },
+      "comparison_class": "unchanged_function_renewal"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/product_explain.py:90",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/product_explain.py",
+      "line": 90,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The SELECT, joins, tenant/Product/current-publication/source-array predicates and limit are literal. lock selects only a fixed FOR SHARE OF p, asset suffix or empty text. Tenant, Product and asset UUID array are separately bound. The complete function AST is unchanged from the prior review; ranking/output/search-fallback changes elsewhere expire the full-file binding.",
+      "sources": {
+        "modules/gateway/src/knowledge/product_explain.py": "cbf7cbceccd69e59a2af9803e5f771b842d84ee0e1ecbb443da870420bab9b06"
+      },
+      "comparison_class": "unchanged_function_final_main_renewal"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/product_explain.py:213",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/product_explain.py",
+      "line": 213,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The service-publication SELECT, destination/state/Product predicates and limit are literal. lock selects only a fixed FOR SHARE suffix or empty text. Tenant and Product are separately bound. The complete function AST is unchanged from the prior review; file-level review expiry does not establish a new injection path.",
+      "sources": {
+        "modules/gateway/src/knowledge/product_explain.py": "cbf7cbceccd69e59a2af9803e5f771b842d84ee0e1ecbb443da870420bab9b06"
+      },
+      "comparison_class": "unchanged_function_final_main_renewal"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/product_map.py:148",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/product_map.py",
+      "line": 148,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The current-publication query joins a fixed SELECT and LIMIT 2 to literal-only MAP_SCOPE_FROM and MAP_SCOPE_WHERE. Tenant, Product and asset are separately bound. The prequery enforces exactly one current qualified publication before selecting records. Splitting MAP_ROWS into these constants preserves the prior row query after whitespace normalization.",
+      "sources": {
+        "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+      },
+      "comparison_class": "changed_query_new_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/product_map.py:167",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/product_map.py",
+      "line": 167,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "MAP_ROWS is assembled entirely from module-owned literal constants. directory_filter is either empty or the single fixed starts_with predicate. The caller-provided directory contributes only to the separately bound directory_prefix value. Publication ID and record limit are also parameters. Ordering and all current Product/publication joins and predicates remain fixed.",
+      "sources": {
+        "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+      },
+      "comparison_class": "changed_query_new_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/product_map.py:198",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/product_map.py",
+      "line": 198,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The endpoint lookup appends only a fixed publication/entity/record-ID/order clause to literal-only MAP_ROWS. Publication UUID and selected record IDs are separately bound as :publication and :ids; graph content cannot alter the SQL text. The original tenant/Product/asset/current-publication predicates remain in MAP_ROWS.",
+      "sources": {
+        "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+      },
+      "comparison_class": "changed_query_new_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/product_map.py:216",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/product_map.py",
+      "line": 216,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The directory file lookup appends a fixed publication/entity/file-type/file-array/order/limit clause to literal-only MAP_ROWS. File paths from selected node payloads, selected publication and remaining limit are bound through :files, :publication and :file_limit. A malicious file or record name remains data and cannot choose an SQL identifier or predicate.",
+      "sources": {
+        "modules/gateway/src/knowledge/product_map.py": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+      },
+      "comparison_class": "new_query_new_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G202-1:modules/insights/poc/devlake/cmd/collector-worker/internal/collection/domain_query.go:92",
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/domain_query.go",
+      "line": 92,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "No injectable SQL data flow identified at this occurrence. queryCollectedDomain validates flags, reader/authority, source membership, time range, cell/tenant/project bindings and source authority before a read-only repeatable-read transaction. filters contains a repeated literal Tool/ConnectionID/Scope predicate. Only integer placeholder indices (first=4+index*3) enter fmt.Sprintf; strings.Join uses the literal OR separator. QueryContext receives query and args separately. Cell, tenant, project and every source Tool/ConnectionID/Scope are bound arguments; no supplied value becomes SQL text. The entire validation/authority/transaction/query/argument block through the QueryContext error check is byte-identical to the prior review. The only file delta broadens the later per-feed source-coverage filter from repository.deployments.v1 to any nonempty FeedMode, after query execution. It does not change SQL construction or argument binding. Authority is rechecked after reading. Existing fake-driver tests inspect bound source arguments and reject scope interpolation; inspected, not executed in this review.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/domain_query.go": "e6999b1629e0177cfb6c3dd8cf8f483dee8de044579e0cfd7043182ff0a33163"
+      },
+      "comparison_class": "unchanged_query_with_current_provenance_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G202-1:modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go:912",
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 912,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "No injectable SQL data flow identified at this occurrence. The complete persist function is byte-identical to the prior review. Both identifiers come exclusively from five literal tool/kind switch arms: github:repository->_raw_github_scopes/repos, github:issue->_raw_github_api_issues/issues, github:pull_request->_raw_github_api_pull_requests/pull_requests, jira:board->_raw_jira_api_boards/boards, jira:issue->_raw_jira_api_issues/issues. Unknown keys return ErrMapping before SQL; there is no fallback identifier derived from supplied data. The key hash remains a bound identity parameter. Raw DELETE and domain DELETE bind identity; raw INSERT binds identity/native bytes/serialized key; domain INSERT binds identity/raw-table value/raw ID. The issue INSERT is also literal SQL with bound fields. Changes elsewhere in runtime.go concern collection/paging/diagnostics and do not modify persist. No runtime test was executed as part of this review.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "6c3e0093f02e3b066c142c55c0f6c2a522b0e058202a0aca66f5271635e33e9c"
+      },
+      "comparison_class": "unchanged_query_with_current_provenance_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G202-1:modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go:915",
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 915,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "No injectable SQL data flow identified at this occurrence. The complete persist function is byte-identical to the prior review. Both identifiers come exclusively from five literal tool/kind switch arms: github:repository->_raw_github_scopes/repos, github:issue->_raw_github_api_issues/issues, github:pull_request->_raw_github_api_pull_requests/pull_requests, jira:board->_raw_jira_api_boards/boards, jira:issue->_raw_jira_api_issues/issues. Unknown keys return ErrMapping before SQL; there is no fallback identifier derived from supplied data. The key hash remains a bound identity parameter. Raw DELETE and domain DELETE bind identity; raw INSERT binds identity/native bytes/serialized key; domain INSERT binds identity/raw-table value/raw ID. The issue INSERT is also literal SQL with bound fields. Changes elsewhere in runtime.go concern collection/paging/diagnostics and do not modify persist. No runtime test was executed as part of this review.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "6c3e0093f02e3b066c142c55c0f6c2a522b0e058202a0aca66f5271635e33e9c"
+      },
+      "comparison_class": "unchanged_query_with_current_provenance_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G202-1:modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go:922",
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 922,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "No injectable SQL data flow identified at this occurrence. The complete persist function is byte-identical to the prior review. Both identifiers come exclusively from five literal tool/kind switch arms: github:repository->_raw_github_scopes/repos, github:issue->_raw_github_api_issues/issues, github:pull_request->_raw_github_api_pull_requests/pull_requests, jira:board->_raw_jira_api_boards/boards, jira:issue->_raw_jira_api_issues/issues. Unknown keys return ErrMapping before SQL; there is no fallback identifier derived from supplied data. The key hash remains a bound identity parameter. Raw DELETE and domain DELETE bind identity; raw INSERT binds identity/native bytes/serialized key; domain INSERT binds identity/raw-table value/raw ID. The issue INSERT is also literal SQL with bound fields. Changes elsewhere in runtime.go concern collection/paging/diagnostics and do not modify persist. No runtime test was executed as part of this review.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "6c3e0093f02e3b066c142c55c0f6c2a522b0e058202a0aca66f5271635e33e9c"
+      },
+      "comparison_class": "unchanged_query_with_current_provenance_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G202-1:modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go:934",
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 934,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "No injectable SQL data flow identified at this occurrence. The complete persist function is byte-identical to the prior review. Both identifiers come exclusively from five literal tool/kind switch arms: github:repository->_raw_github_scopes/repos, github:issue->_raw_github_api_issues/issues, github:pull_request->_raw_github_api_pull_requests/pull_requests, jira:board->_raw_jira_api_boards/boards, jira:issue->_raw_jira_api_issues/issues. Unknown keys return ErrMapping before SQL; there is no fallback identifier derived from supplied data. The key hash remains a bound identity parameter. Raw DELETE and domain DELETE bind identity; raw INSERT binds identity/native bytes/serialized key; domain INSERT binds identity/raw-table value/raw ID. The issue INSERT is also literal SQL with bound fields. Changes elsewhere in runtime.go concern collection/paging/diagnostics and do not modify persist. No runtime test was executed as part of this review.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "6c3e0093f02e3b066c142c55c0f6c2a522b0e058202a0aca66f5271635e33e9c"
+      },
+      "comparison_class": "unchanged_query_with_current_provenance_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G202-1:modules/insights/poc/devlake/cmd/collector-worker/internal/worker/story_postgres_test.go:201",
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/story_postgres_test.go",
+      "line": 201,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "No injectable SQL data flow identified within this fixed local fixture. The entire test file is byte-identical to the prior review. TestPostgresStoryProviderToAdmissionFixture uses literal github/gitlab tools and fixed httptest payloads. stageSpec chooses each raw table from a closed literal tool/story-kind mapping. stageAndProcessNativeRowsWithParents assigns origins[row.record.Key].RawDataTable=row.table after INSERT. collectAndProcessStory now delegates to collectAndProcessStoryWindow with empty cursor and refresh=false; the same story/tool guard, VerifyStoryRevisions, staging call, key/source/kind/revision/native-byte checks and generated-origin assignment remain. Staging failures still return; traceError preserves nonnil failure. PrepareIncrementalItems preserves the selected original item after identity/revision/native-digest checks. PrepareSourceBatch copies RawDataOrigin and seals the item. ExportAuthorizedPage/loadSealedPage/LoadSealedBatch/MapPreparedObservations validate sealed content and source membership, then copy RawDataOrigin. The fixture does not edit the origin before QueryRowContext. Only the locally derived RawDataTable is concatenated; RawDataId and RawDataParams remain $1,$2 parameters. Changed checkpoint/seal dependencies add bounded error diagnostics without changing this origin flow or seal query arguments. RawDataTable is not a general identifier sanitizer. This conclusion does not cover an arbitrary local operator rewriting and re-sealing database contents. The disposable PostgreSQL fixture was inspected, not executed.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/batch.go": "edadae49ba24f6f76dad896141d51e4e85d3877646705c89f40d8de78eeea5d8",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export.go": "9093f9c1bb112a908e43d467bb0eafca49eedd2205dea69f45ed6615b0a8d9e2",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export_authority.go": "6b8e6eb9f5e81f2faec229a7cee98fc609b9ca77f75990df7ecf1e9ca5b46532",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/incremental_checkpoint.go": "ae7b86691374814ce856c92413713470e51ec33063b3af33c30f9fdfff9e4af6",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/observation.go": "e46747ec7f02039518d4bc2cfea6d458f5e0f62de2579edbf140785d5bc18e88",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/seal.go": "25a10af0feabfa5c338fa5df1c56a394c61fa116263c366b4ffd9439681733e0",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/sealed_readback.go": "395d7e6256cf1d24a19f17f085104fb98cf349a7e39d0107242685441a288ea9",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/diagnostics.go": "2b6762712047dda39334eb4b939545a1cd8fe6c36a2432292b25c34f3f95d85c",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_collection.go": "f37247951f6d01b15f4e8a0eaae6f658ec2221906ba1483bb4310db6cf36e2b4",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_staging.go": "ae8b9558d4e9c8fd20e417e4a26136a5b5ec8b5a028d134f262b1af6d9890545",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "6c3e0093f02e3b066c142c55c0f6c2a522b0e058202a0aca66f5271635e33e9c",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/story_postgres_test.go": "2093fa10d2f609fc6418bf3ffd04d1af016fd480db470fcca9d5eae1ba68e5df"
+      },
+      "comparison_class": "unchanged_query_with_current_provenance_review"
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B603:platform/scripts/deploy-checkpoints.py:18",
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": "platform/scripts/deploy-checkpoints.py",
+      "line": 18,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The CLI invokes fixed git -C <operator-selected root> diff HEAD -- with fixed pathspecs as an argv list, without shell evaluation. The only variable is the single -C path argument; environment/configuration file bytes are hashed afterward and never become executable command text. The complete fingerprint function and command argv are unchanged from the prior review; the sole file change adds worker-door to PHASES. This is a trusted local deployment-operator boundary, not a sandbox for hostile PATH, environment, Git configuration, external diff/textconv helpers or a hostile checkout.",
+      "sources": {
+        "platform/scripts/deploy-checkpoints.py": "1f2e9ae15fc20cb01e893a6ec2af5215d6399835b69bb6a589b7a4223dc4ebba"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.python_exec_rule-subprocess-call-array:platform/scripts/deploy-checkpoints.py:18",
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": "platform/scripts/deploy-checkpoints.py",
+      "line": 18,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The CLI invokes fixed git -C <operator-selected root> diff HEAD -- with fixed pathspecs as an argv list, without shell evaluation. The only variable is the single -C path argument; environment/configuration file bytes are hashed afterward and never become executable command text. The complete fingerprint function and command argv are unchanged from the prior review; the sole file change adds worker-door to PHASES. This is a trusted local deployment-operator boundary, not a sandbox for hostile PATH, environment, Git configuration, external diff/textconv helpers or a hostile checkout.",
+      "sources": {
+        "platform/scripts/deploy-checkpoints.py": "1f2e9ae15fc20cb01e893a6ec2af5215d6399835b69bb6a589b7a4223dc4ebba"
+      }
+    }
+  ],
+  "prior_python_comparisons": [
+    {
+      "ast_equal": true,
+      "bytes_equal": true,
+      "candidate_lines": [
+        97,
+        143
+      ],
+      "candidate_revision": "8db12ff1a5fcf814a53d64acb6d8f22cc74ab1cc",
+      "function": "require_sources",
+      "path": "modules/gateway/src/knowledge/index_request_routes.py",
+      "prior_lines": [
+        95,
+        141
+      ],
+      "prior_revision": "7849f997e5ca881e9da3e6516534920010b4424f",
+      "source_segment_sha256": "7d209297ed891cb5da8811bc2518c42418a202873851844da0544c3bdcf37762"
+    },
+    {
+      "ast_equal": true,
+      "bytes_equal": true,
+      "candidate_lines": [
+        86,
+        141
+      ],
+      "candidate_revision": "8db12ff1a5fcf814a53d64acb6d8f22cc74ab1cc",
+      "function": "_source_records",
+      "path": "modules/gateway/src/knowledge/product_explain.py",
+      "prior_lines": [
+        82,
+        137
+      ],
+      "prior_revision": "7849f997e5ca881e9da3e6516534920010b4424f",
+      "source_segment_sha256": "a060321440f9833918ca0cf00fa9c7b764da04202b787f33ddaf7ed4402e7428"
+    },
+    {
+      "ast_equal": true,
+      "bytes_equal": true,
+      "candidate_lines": [
+        208,
+        259
+      ],
+      "candidate_revision": "8db12ff1a5fcf814a53d64acb6d8f22cc74ab1cc",
+      "function": "_service_claims",
+      "path": "modules/gateway/src/knowledge/product_explain.py",
+      "prior_lines": [
+        204,
+        255
+      ],
+      "prior_revision": "7849f997e5ca881e9da3e6516534920010b4424f",
+      "source_segment_sha256": "a379f4015b53bc68f79f3f533dd2d3488995cd61cbdcf9652beb0c4ddd452f87"
+    },
+    {
+      "cursor_and_execute_block_bytes_equal": true,
+      "cursor_execute_sha256": "b05cfaa21e366256399a2fdcc23ff8d59601390dce0f7ebb1712f44f3d331be3",
+      "function": "read_guides",
+      "only_other_diff": "Returned guide gains asset_id and source_url fields.",
+      "path": "modules/gateway/src/knowledge/guide_routes.py",
+      "prior_revision": "7849f997e5ca881e9da3e6516534920010b4424f",
+      "query_construction_prefix_bytes_equal": true,
+      "query_prefix_sha256": "ab67ed113a40b7d5d3bb92dddf6e2d5deeecdc0dd6468017bcdeb2c986b4a3ff"
+    },
+    {
+      "literal_only_MAP_ROWS_verified": true,
+      "new_queries_explicitly_reviewed": true,
+      "normalized_MAP_ROWS_equal": true,
+      "path": "modules/gateway/src/knowledge/product_map.py",
+      "prior_revision": "19602101ac6f1e474e8b7844d4fb50d16c8daec2",
+      "runtime_semantics_unchanged_claimed": false
+    }
+  ],
+  "go_dependency_changes": {
+    "internal/collection/incremental_checkpoint.go": "Adds bounded CheckpointReadError stages to ReadVerifiedCheckpoint. PrepareIncrementalItems is byte-identical; no origin transformation introduced.",
+    "internal/collection/seal.go": "Adds bounded BatchDatabaseError diagnostics and wraps persist/seal failures. SQL, argument binding, prepared-batch validation and sealing flow are unchanged.",
+    "internal/worker/native_collection.go": "Story wrapper gains explicit cursor/refresh/next-window plumbing and bounded traceError calls. The fixture calls with empty cursor/refresh=false; story/tool guard, revision verification, staging, item/source/native-byte matching and origin assignment remain. No payload-derived table identifier added. Other non-story path changes are outside this occurrence conclusion."
+  },
+  "source_byte_comparison": {
+    "go_original_main_and_reviewed_merge_equal": true,
+    "original_to_initial_reviewed_python": {
+      "modules/gateway/src/knowledge/architecture_inventory.py": {
+        "bytes_equal": true,
+        "candidate_sha256": "a86a387e6c0ca8e0e9e83178b906590380d7413d0aa560f1d9cedf029f1e2dc3",
+        "original_sha256": "a86a387e6c0ca8e0e9e83178b906590380d7413d0aa560f1d9cedf029f1e2dc3"
+      },
+      "modules/gateway/src/knowledge/guide_routes.py": {
+        "bytes_equal": true,
+        "candidate_sha256": "2361299d90382e22045ea7b3640b56de9ab26cd491004eeef2d10fb2aa0ce0f5",
+        "original_sha256": "2361299d90382e22045ea7b3640b56de9ab26cd491004eeef2d10fb2aa0ce0f5"
+      },
+      "modules/gateway/src/knowledge/index_request_routes.py": {
+        "bytes_equal": true,
+        "candidate_sha256": "ba3038a68f0b16862d0c311beec71bd2e3bff017c781ee534395b7096e552097",
+        "original_sha256": "ba3038a68f0b16862d0c311beec71bd2e3bff017c781ee534395b7096e552097"
+      },
+      "modules/gateway/src/knowledge/product_explain.py": {
+        "bytes_equal": false,
+        "candidate_sha256": "2c9494b9b61d2251d9248b46080ce303a650cc32bd47a250769cec9d0718ae0c",
+        "original_sha256": "527a36af7dad0c99f70f7a7af4124cd0a9230839a778ed5fd930412f4f57aea4"
+      },
+      "modules/gateway/src/knowledge/product_map.py": {
+        "bytes_equal": true,
+        "candidate_sha256": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9",
+        "original_sha256": "c657458392fee1c5e0955166b5993e58680962752caa9854a89abd96b52aa6a9"
+      }
+    },
+    "all_nineteen_final_source_bindings_verified": true
+  },
+  "review_evidence": {
+    "root_approval_sha256": "e412b68fd849a92d14378a3d79186df935fda1fbc5b9249308adbab01bf7d930",
+    "python_review_sha256": "82aaecd04b43b6dd782324411ec09d1a79bbf9331b0695a4ddef2374ecd9a2ad",
+    "go_review_sha256": "d9ed3f9843ca16136a740b96d4ef86bbdb21f99f397e37523d7fd76dfe7e8612",
+    "independent_python_and_combined_sha256": "80d1afa401e72a7200b1e647aa526633d8e33a448ea7972179a940593bd60568",
+    "independent_go_sha256": "ecc90b4b57b0a0cfd32af2e9592afc4d13da242fd84430813b027aa27d05617b",
+    "projection_sha256": "8a15d1489a2f92ddd5472aa1dbe6139c965df773cbc2e484258399b508486fd8",
+    "invalidation_sha256": "ea7272ac20ff57af5431566a850dac58da8da89c42d5e43ef423684e61f98474",
+    "final_root_approval_sha256": "24fcfbdb09c3f2b5c743d94049c1f40d40ef1a3a6df7a4ecea37447424a9773c",
+    "checkpoint_review_sha256": "75db21021781d774b87d392c0f6f1a462f7b0868241db8730454c17dc83e0947",
+    "independent_checkpoint_review_sha256": "3056b5707e9f162e73ae3b04f96c1e38434cdec6bbb5c60bad0ea24ec3234202",
+    "final_main_function_comparison_sha256": "4e50643dd71c0e929254d379ec0d835aa1f1a43bc24a77038d9cd32e97a5d017",
+    "final_invalidation_sha256": "30a101059cdbdd781ed30708f50bfe1a97202887b557a03596a898ec21bcb1c6"
+  },
+  "validation": {
+    "existing_python_tests": {
+      "passed": 36,
+      "skipped": 0,
+      "log_sha256": "a8ca72e35f2920adb558746a42f81d765d586d66c459ee8ed9036aefeff9b98b",
+      "scope": [
+        "tests/knowledge/test_architecture_inventory.py",
+        "tests/knowledge/test_product_architecture.py",
+        "tests/knowledge/test_product_guides.py",
+        "tests/knowledge/test_product_explain_authority.py"
+      ],
+      "limit": "Tests include fakes and local PostgreSQL authority/lock checks; no cloud integration or live exploit test.",
+      "source_revision": "8db12ff1a5fcf814a53d64acb6d8f22cc74ab1cc"
+    },
+    "existing_canonical_gate_tests": {
+      "passed": 44,
+      "log_sha256": "a87d95137f791352cd5f9dce750d13d130bc328e10e91cb11f3c6d5abe999158",
+      "source_revision": "8db12ff1a5fcf814a53d64acb6d8f22cc74ab1cc"
+    },
+    "independent_python_and_combined_checks": 68,
+    "independent_go_checks": 22,
+    "go_tests_rerun": false,
+    "scoped_pending_readiness_and_browser_scan": {
+      "verification_sha256": "4ac04b33dc47b8ad88a2855d2cf40d977cb663a60a74bcd6891c29a61ed5cfd0",
+      "semgrep_version": "1.80.0",
+      "raw_results": 210,
+      "unique_unrated_findings": 203,
+      "native_high_or_critical": 0,
+      "requested_source_doc_paths_scanned": 5,
+      "test_path_excluded_by_unchanged_canonical_ignore": true,
+      "missing_plugin_informational_notices": 19,
+      "source_partial_parsing_diagnostics": 0,
+      "full_repository_scan": false
+    },
+    "retained_door_offline": {
+      "passed": 46,
+      "source_revision": "5123beeb404b2f8c004ab86e8e37afb200e70482",
+      "live_operations": false
+    }
+  },
+  "canonical_invalidation": {
+    "path": ".github/scripts/diff_security_findings.py",
+    "function": "reviewed_sarif_baseline",
+    "policy": "An exact occurrence is stable only while every bound source/dependency SHA256 matches. Missing or changed files invalidate the review.",
+    "individual_changed_and_missing_source_checks": 19,
+    "all_dependent_reviews_refused": true,
+    "unaffected_reviews_retained": true,
+    "restored_controls_passed": true,
+    "all_prior_rows_preserved": true
+  },
+  "limits": [
+    "These exact sinks have no identified SQL injection under the stated caller/provenance boundaries; this is not vulnerability remediation or repository-wide security certification.",
+    "The architecture inventory helper depends on the bound product_map caller supplying literal SQL fragments; arbitrary callers supplying SQL templates are not accepted as safe.",
+    "The Go story readback conclusion depends on the fixed local fixture and generated/sealed raw-origin provenance; it does not make arbitrary RawDataTable identifiers safe.",
+    "Scanner newness is relative to the effective baseline, not proof that this release introduced a vulnerability.",
+    "All historical rows, current other findings, scanner rules/version/config/scope/ignores and the native high/critical gate are preserved.",
+    "Original-report reevaluation and scoped local scans do not establish fresh final-source CI success or deployment acceptance.",
+    "Public evidence contains summaries and digests; private operation records remain outside the repository.",
+    "The checkpoint review trusts operator PATH/environment/Git configuration and checkout. Git external diff/textconv helpers and deliberate exclusion pathspecs remain possible; this is not a hostile-checkout sandbox.",
+    "All235 historical rows are preserved. Two unpublished provisional Product Explain rows were replaced only after final-source review; their original private artifacts remain retained.",
+    "The final scoped scan covers files changed since the original published branch source, not the complete repository; final-source CI remains required."
+  ],
+  "initial_reviewed_source_revision": "8db12ff1a5fcf814a53d64acb6d8f22cc74ab1cc",
+  "final_main_product_explain_renewal": {
+    "initial_source_revision": "8db12ff1a5fcf814a53d64acb6d8f22cc74ab1cc",
+    "final_source_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
+    "whole_functions_bytes_and_ast_equal": true,
+    "location_changes": {
+      "89": 90,
+      "212": 213
+    },
+    "final_file_sha256": "cbf7cbceccd69e59a2af9803e5f771b842d84ee0e1ecbb443da870420bab9b06",
+    "unpublished_provisional_rows_replaced": true,
+    "private_original_17_evidence_retained": true
+  },
+  "initial_immutable_report_reevaluation": {
+    "fresh_scan": false,
+    "before": {
+      "new_count": 19330,
+      "new_severities": {
+        "high": 17,
+        "low": 11,
+        "medium": 324,
+        "unrated": 18978
+      },
+      "resolved_count": 0,
+      "stable_count": 130
+    },
+    "after": {
+      "new_count": 19313,
+      "new_severities": {
+        "low": 11,
+        "medium": 324,
+        "unrated": 18978
+      },
+      "resolved_count": 0,
+      "stable_count": 147
+    },
+    "other_finding_severities_unchanged": true,
+    "basis_source_revision": "8db12ff1a5fcf814a53d64acb6d8f22cc74ab1cc"
+  },
+  "final_scoped_scan": {
+    "source_revision": "c39168abd661a2d3a8b4f6a56bdcf9f51bcb3b3a",
+    "execution_receipt_sha256": "a154cdd07d8c240f0402a5f1c72057796e6f27efc451b887c872500b8ceb64ef",
+    "sarif_sha256": "7a727af57ac137edb6162a657400421fa88ed2239f6cd9feb0f3bb87accfba14",
+    "json_sha256": "c87a79e55557545a2d77c27a443a320e0200fbf2343fd8ed92756549e7ab8ec1",
+    "semgrep_version": "1.80.0",
+    "registry_sha256": "a1f46d3146b481814c362f44c213d7b34b83f40d5197bccfa06fb7d2d47648f3",
+    "requested_paths": 35,
+    "canonical_ignore_paths": [
+      ".github/security/semgrep-baseline.sarif",
+      "modules/agent-context/tests/integration/test_guide_dependency_identity.py",
+      "modules/agent-context/tests/integration/test_product_explain.py",
+      "modules/agent-context/tests/integration/test_product_understanding_store.py",
+      "modules/agent-context/tests/unit/test_embedding_source_coverage.py",
+      "modules/agent-context/tests/unit/test_product_ingestion.py",
+      "modules/gateway/tests/budget/test_metering_binding_fence.py",
+      "modules/gateway/tests/products/test_collection_jobs.py",
+      "modules/gateway/tests/products/test_i12.py",
+      "platform/scripts/tests/test_bedrock_model_access.py",
+      "platform/scripts/tests/test_upgrade_github_release.py",
+      "platform/scripts/tests/test_upgrade_worker_door.py"
+    ],
+    "coverage_limit": "JSON lists requested ignored paths as both scanned and skipped; those12 paths are not claimed covered.23 remaining requested paths include2 partial shell parses.",
+    "partially_parsed_paths": [
+      "deploy.sh",
+      "platform/scripts/deploy-all.sh"
+    ],
+    "missing_plugin_notices": 19,
+    "raw_results": 390,
+    "unique_fingerprints": 370,
+    "before_final_metadata": {
+      "new_count": 370,
+      "resolved_count": 143,
+      "stable_count": 0,
+      "new_severities": {
+        "unrated": 365,
+        "high": 4,
+        "medium": 1
+      }
+    },
+    "after_final_metadata": {
+      "new_count": 366,
+      "resolved_count": 143,
+      "stable_count": 4,
+      "new_severities": {
+        "unrated": 365,
+        "medium": 1
+      }
+    },
+    "new_worker_door_native_high_findings": 0,
+    "full_repository_or_ci_success": false,
+    "resolved_count_limit": "The143 unscanned baseline identities are reported as resolved only by this scoped set difference; no vulnerability-resolution claim is made."
+  }
+}

@@ -65,8 +65,13 @@ describe('normalizeStageId', () => {
     expect(normalizeStageId('Requirements Analysis')).toBe('requirements-analysis');
   });
 
-  it('converts mixed case with special chars', () => {
-    expect(normalizeStageId('Intent Capture (v2)')).toBe('intent-capture-v2');
+  it('keeps known stage identities when a display annotation is present', () => {
+    expect(normalizeStageId('Intent Capture (v2)')).toBe('intent-capture');
+    expect(normalizeStageId('loop-proposal (Run A — issues created, drafts composed, awaiting gate)')).toBe('loop-proposal');
+  });
+
+  it('does not assign known approval semantics to an unknown stage', () => {
+    expect(normalizeStageId('New Stage (Run A)')).toBe('new-stage-run-a');
   });
 
   it('handles already-kebab input', () => {
@@ -278,6 +283,27 @@ describe('ensureGateComment', () => {
     expect(result.posted).toBe(false);
     expect(result.stage).toBe('intent-capture');
     expect(deps.postComment).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('handles annotated loop-proposal state with existing marker=%s', async (exists) => {
+    writeStateFile(tmpDir, 'aidlc/spaces/issue-55/aidlc-state.md', `# AIDLC State
+- **Stage**: loop-proposal (Run A — issues created, drafts composed, awaiting gate)
+- **Waiting For**: Human input (gate: loop-proposal)
+`);
+    const deps = createMockDeps({
+      cwd: tmpDir,
+      issueNumber: '55',
+      execCommand: jest.fn().mockResolvedValue(exists ? '<!-- aidlc-gate:loop-proposal -->' : ''),
+    });
+    const result = await ensureGateComment(deps);
+    expect(result).toEqual({ posted: !exists, stage: 'loop-proposal' });
+    expect(deps.postComment).toHaveBeenCalledTimes(exists ? 0 : 1);
+    if (!exists) {
+      const body = (deps.postComment as jest.Mock).mock.calls[0][0];
+      expect(body).toContain('<!-- aidlc-gate:loop-proposal -->');
+      expect(body).toContain('separate human acceptance of the exact registered engine plan');
+      expect(body).not.toContain('approval effect for this stage is not known');
+    }
   });
 
   it('posts fallback gate comment when marker is missing', async () => {

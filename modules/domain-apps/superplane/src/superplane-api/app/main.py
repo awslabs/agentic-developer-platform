@@ -24,6 +24,7 @@ from app.middleware.rate_limit import RateLimitMiddleware
 from app.routers import health
 from app.routers.accounts import router as accounts_router
 from app.routers.auth import router as auth_router
+from app.routers.capacity_requests import router as capacity_requests_router
 from app.routers.controller_management import router as controller_management_router
 from app.routers.bootstrap_observation import router as bootstrap_observation_router
 from app.routers.dedicated_readers import router as dedicated_readers_router
@@ -36,6 +37,7 @@ from app.routers.internal import router as internal_router
 from app.routers.operation_approvals import router as operation_approvals_router
 from app.routers.planning_budget import router as planning_budget_router
 from app.routers.dispatch_recovery import router as dispatch_recovery_router
+from app.routers.lifecycle_observation import router as lifecycle_observation_router
 from app.routers.provider_recovery import (
     planning_router,
     completion_router,
@@ -351,6 +353,7 @@ async def _scrubbed_validation_error(
 app.include_router(operation_approvals_router)
 app.include_router(planning_budget_router)
 app.include_router(dispatch_recovery_router)
+app.include_router(lifecycle_observation_router)
 app.include_router(provider_recovery_router)
 app.include_router(planning_router)
 app.include_router(completion_router)
@@ -369,6 +372,7 @@ app.include_router(workspaces_router)
 app.include_router(workspace_access_router)
 app.include_router(provider_connections_router)
 app.include_router(proxy_router)
+app.include_router(capacity_requests_router)
 app.include_router(cost_router)
 app.include_router(heartbeat_router)
 app.include_router(research_router)

@@ -382,6 +382,13 @@ class TestPodIpIsSuppliedForAnExplicitBind:
 class TestFlagAndPortPropagation:
     """What the pod is told, and when (AC-F2)."""
 
+    def test_explanations_default_on_without_enabling_mutation_controls(self):
+        source = _strip_comments(_read(VARIABLES_TF))
+        for variable, expected in (("agent_explanations_enabled", "true"), ("agent_control_enabled", "false")):
+            block = re.search(rf'variable "{variable}" \{{(.*?)^\}}', source, re.MULTILINE | re.DOTALL)
+            assert block is not None
+            assert re.search(rf"default\s*=\s*{expected}\b", block.group(1))
+
     def test_listener_env_requires_read_or_mutation_enablement(self, scaledjob: str):
         assert "(var.agent_control_enabled || var.agent_explanations_enabled) ?" in scaledjob
         assert ': ""' in scaledjob

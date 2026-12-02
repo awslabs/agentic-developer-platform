@@ -26,6 +26,29 @@ run "bounded_sessions" {
     error_message = "Only the authorized gateway may issue product sessions."
   }
   assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_role.product_session.assume_role_policy).Statement :
+      statement.Principal.AWS == var.gateway_role_arn && (
+        contains(statement.Action, "sts:TagSession") ? !can(statement.Condition.StringEquals["sts:SourceIdentity"]) :
+        statement.Condition.StringEquals["sts:SourceIdentity"] == "knowledge-ingestion"
+      )
+    ])
+    error_message = "Every action must retain the Gateway principal; only actions supporting source identity may test it."
+  }
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_role.product_session.assume_role_policy).Statement :
+      contains(statement.Action, "sts:SetSourceIdentity") ? (
+        !can(statement.Condition.Null) && !can(statement.Condition["ForAllValues:StringEquals"])
+        ) : (
+        statement.Condition.Null["aws:RequestTag/adp_tenant_id"] == "false" &&
+        statement.Condition.Null["aws:RequestTag/adp_product_id"] == "false" &&
+        toset(statement.Condition["ForAllValues:StringEquals"]["aws:TagKeys"]) == toset(["adp_tenant_id", "adp_product_id"])
+      )
+    ])
+    error_message = "Product tags must be required for assumption but not tested on the unsupported SetSourceIdentity action."
+  }
+  assert {
     condition     = jsondecode(aws_iam_role_policy.product_session.policy).Statement[2].Condition.StringEquals["kms:ViaService"] == "s3.us-east-1.amazonaws.com"
     error_message = "KMS access must be usable only through S3."
   }

@@ -607,3 +607,48 @@ async def test_real_observer_keeps_waiting_while_the_claim_is_still_pending(repo
         assert result.waiting == 1
         assert (await session.get(OrchestrationNode, r.node.id)).state == "running"
     fence.assert_awaited_once()
+
+
+async def test_versioned_failure_survives_spool_terminal_and_idempotent_retry(reports):
+    failure = {"version": 2, "category": "transport", "code": "accounting_unavailable", "stage": "model_request", "exit_code": 1}
+    nonce = "a" * 32
+    started = await reports.client.post(URL + "/started", headers=reports.headers, json={"ownership_nonce": nonce})
+    assert started.status_code == 200
+    document = {
+        "contract_version": 1,
+        "run_id": reports.envelope["message_id"],
+        "attempt": 1,
+        "repo": PR.repo,
+        "phase": "failed",
+        "candidate_pr": None,
+        "ownership_nonce": nonce,
+        "failure": failure,
+    }
+    stored = await reports.client.post(URL + "/spool", headers=reports.headers, json={"document": document})
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["spool_document"]["failure"] == failure
+    for _ in range(2):
+        response = await reports.client.post(URL + "/terminal", headers=reports.headers, json={"outcome": "failed", "failure": failure})
+        assert response.status_code == 200, response.text
+        assert response.json()["terminal_receipt"]["failure"] == failure
+    changed = {**failure, "code": "provider_throttled"}
+    conflict = await reports.client.post(URL + "/terminal", headers=reports.headers, json={"outcome": "failed", "failure": changed})
+    assert conflict.status_code == 409
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"retryable": True},
+        {"version": True},
+        {"version": 3},
+        {"exit_code": True},
+        {"code": "private arbitrary payload"},
+        {"stage": "merge"},
+        {"category": "policy"},
+    ],
+)
+async def test_failure_extension_cannot_carry_authority_or_unbounded_text(reports, change):
+    failure = {"version": 2, "category": "transport", "code": "provider_throttled", "stage": "model_request", "exit_code": 1, **change}
+    response = await reports.client.post(URL + "/terminal", headers=reports.headers, json={"outcome": "failed", "failure": failure})
+    assert response.status_code == 422

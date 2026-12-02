@@ -8,11 +8,24 @@ def dispatch_enabled() -> bool:
 
 
 def require_admission_enabled(
-    *, enabled: bool | None = None, lifecycle: bool = False
+    *,
+    enabled: bool | None = None,
+    lifecycle: bool = False,
+    execution_mode: str | None = None,
 ) -> None:
     from app.config import settings
     from app.services.provisioning import ProvisioningUnavailable
 
+    if execution_mode is not None:
+        if (
+            execution_mode != "issue-agent"
+            or lifecycle
+            or settings.superplane_direct_execution_enabled is not True
+        ):
+            raise ProvisioningUnavailable(
+                "original issue capacity admission is disabled"
+            )
+        return
     if enabled is False or not dispatch_enabled():
         raise ProvisioningUnavailable(
             "operation admission is disabled for adapter verification"

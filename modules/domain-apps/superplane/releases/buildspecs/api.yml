@@ -1,5 +1,8 @@
 version: 0.2
 phases:
+  install:
+    commands:
+      - if [ "${SUPERPLANE_BUILD_COMPONENT:-superplane-api}" = skypilot-api ]; then python3 -m pip install PyYAML==6.0.2; fi
   build:
     commands:
-      - bash modules/domain-apps/superplane/releases/build-image.sh superplane-api
+      - bash modules/domain-apps/superplane/releases/build-image.sh "${SUPERPLANE_BUILD_COMPONENT:-superplane-api}"

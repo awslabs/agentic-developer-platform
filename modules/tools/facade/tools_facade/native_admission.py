@@ -13,6 +13,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Literal
 from uuid import UUID
 
+from adp_tools.answer_input import gateway_answer_arguments
 from pydantic import BaseModel, ConfigDict, Field
 
 from tools_facade.encoding import canonical
@@ -136,6 +137,8 @@ class NativeFacadeHandoff:
         expected = dict(original["arguments"])
         if not original["tool"].startswith(("knowledge___", "atlassian___")):
             expected.update(execution_id=self.admission.execution_id, request_id=original["request_id"])
+        if original["tool"] == "websearch___answer":
+            expected = gateway_answer_arguments(expected)
         if (
             self.submitted
             or self._binding(decision) != self.decision_binding

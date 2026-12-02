@@ -54,6 +54,11 @@ async def receive_incident_event(session, *, source_id, payload, signature, load
             or not isinstance(event["severity"], str) or not 1 <= len(event["severity"]) <= 32
             or event["environment_ref"] != source.get("environment_ref")):
         raise HTTPException(422, detail={"code": "validation_error"})
+    return await receive_verified_incident(session, configuration, version, source, event, payload, now=now)
+
+
+async def receive_verified_incident(session, configuration, version, source, event, payload, *, now=None):
+    """Freeze an authenticated event. Authentication belongs to the ingress adapter."""
     trigger_id = source.get("trigger_id")
     receipt_key = (configuration.tenant_id, configuration.product_id, configuration.project_id,
                    "devops", trigger_id, event["event_id"])

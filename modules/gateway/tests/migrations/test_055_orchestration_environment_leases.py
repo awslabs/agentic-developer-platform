@@ -55,7 +55,6 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from src.orchestration.models import OrchestrationEnvironmentLease
-from tests.migrations.conftest_postgres import upgrade
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "alembic" / "versions"
 
@@ -548,9 +547,8 @@ class TestModelMigrationParity:
     on the first real query — so compare them directly.
     """
 
-    def _migrated_columns(self, pg_url):
-        upgrade(pg_url, "head")
-        engine = sa.create_engine(pg_url)
+    def _migrated_columns(self, pg_head_url):
+        engine = sa.create_engine(pg_head_url)
         try:
             with engine.connect() as connection:
                 columns = sa_inspect(connection).get_columns(LEASES)
@@ -558,41 +556,40 @@ class TestModelMigrationParity:
             engine.dispose()
         return {column["name"]: column for column in columns}
 
-    def test_column_names_match_the_model(self, pg_url):
-        migrated = set(self._migrated_columns(pg_url))
+    def test_column_names_match_the_model(self, pg_head_url):
+        migrated = set(self._migrated_columns(pg_head_url))
         declared = {column.name for column in OrchestrationEnvironmentLease.__table__.columns}
         assert migrated == declared, f"drift — migration-only: {sorted(migrated - declared)}, model-only: {sorted(declared - migrated)}"
 
-    def test_column_types_match_the_model(self, pg_url):
+    def test_column_types_match_the_model(self, pg_head_url):
         from sqlalchemy.dialects import postgresql
 
         dialect = postgresql.dialect()
-        migrated_columns = self._migrated_columns(pg_url)
+        migrated_columns = self._migrated_columns(pg_head_url)
         declared = {column.name: str(column.type.compile(dialect=dialect)) for column in OrchestrationEnvironmentLease.__table__.columns}
         migrated = {name: str(column["type"].compile(dialect=dialect)) for name, column in migrated_columns.items()}
         assert migrated == declared, "column types drifted between migration and model"
 
-    def test_nullability_matches_the_model(self, pg_url):
+    def test_nullability_matches_the_model(self, pg_head_url):
         """Nullability drift is the dangerous half of parity.
 
         A column the model believes optional but the database requires fails only on
         the write path that omits it — which here is `release_lease`, a path first
         exercised when a deployment finishes.
         """
-        migrated_columns = self._migrated_columns(pg_url)
+        migrated_columns = self._migrated_columns(pg_head_url)
         declared = {column.name: column.nullable for column in OrchestrationEnvironmentLease.__table__.columns}
         migrated = {name: column["nullable"] for name, column in migrated_columns.items()}
         assert migrated == declared, "nullability drifted between migration and model"
 
-    def test_index_shape_matches_the_model(self, pg_url):
+    def test_index_shape_matches_the_model(self, pg_head_url):
         """Including uniqueness, which is where a drift would be invisible and fatal.
 
         A model declaring a unique index that the migration created as non-unique
         passes every ORM-built test — `create_all` uses the model — and admits the
         double-hold on every deployed database.
         """
-        upgrade(pg_url, "head")
-        engine = sa.create_engine(pg_url)
+        engine = sa.create_engine(pg_head_url)
         try:
             with engine.connect() as connection:
                 migrated = {index["name"]: (index["unique"], list(index["column_names"])) for index in sa_inspect(connection).get_indexes(LEASES)}

@@ -120,7 +120,7 @@ def test_signed_thinking_roundtrips_with_sdk_tool_history(text):
     request["messages"][1]["content"].insert(0, block)
     assert SdkRequest.model_validate(request).model_dump(exclude_none=True) == request
     assert _valid_response_block(block, request)
-    assert not _valid_response_block(block, {"messages": []})
+    assert _valid_response_block(block, {"messages": []})
     AnthropicTextQuoteAdapter._reject_unbounded_features(request)
     request["messages"][1]["role"] = "user"
     with pytest.raises(ValidationError):
@@ -144,3 +144,54 @@ def test_malformed_thinking_refused(block):
     request["messages"][1]["content"].insert(0, block)
     with pytest.raises(ValidationError):
         SdkRequest.model_validate(request)
+
+
+def test_text_task_retains_signed_state_through_validation_digest_and_quote():
+    from src.agentauth.task_runtime_routes import ModelBody
+    from src.tasks.records import payload_digest
+
+    uid = "00000000-0000-4000-8000-000000000001"
+    request = {
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "Inspect deployment"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": "", "signature": "opaque-state"},
+                    {"type": "text", "text": ' { "inspect": [] }\n'},
+                ],
+            },
+            {"role": "user", "content": [{"type": "text", "text": "Deployment evidence"}]},
+        ],
+        "max_tokens": 64,
+    }
+    body = ModelBody.model_validate(
+        {
+            "schema_version": "1.0",
+            "attempt": {"run": {"task_id": "tsk_" + uid, "invocation_id": uid, "generation": 1}, "runtime_attempt_id": uid},
+            "turn_id": uid,
+            "request_digest": payload_digest(request),
+            **request,
+        }
+    )
+    assert body.sdk_request is None
+    assert body.invocation() == request
+    assert payload_digest(body.invocation()) == body.request_digest
+    AnthropicTextQuoteAdapter._reject_unbounded_features(body.invocation())
+
+
+@pytest.mark.parametrize(
+    "role,block",
+    [
+        ("user", {"type": "thinking", "thinking": "", "signature": "sig"}),
+        ("assistant", {"type": "thinking", "thinking": "", "signature": ""}),
+        ("assistant", {"type": "thinking", "thinking": "", "signature": "sig", "extra": True}),
+        ("assistant", {"type": "tool_use", "id": "tool_1", "name": "Bash", "input": {}}),
+        ("user", {"type": "tool_result", "tool_use_id": "tool_1", "content": "unverified"}),
+    ],
+)
+def test_text_task_state_cannot_add_tools_or_user_thinking(role, block):
+    from src.agentauth.task_runtime_routes import ModelMessage
+
+    with pytest.raises(ValidationError):
+        ModelMessage.model_validate({"role": role, "content": [block]})

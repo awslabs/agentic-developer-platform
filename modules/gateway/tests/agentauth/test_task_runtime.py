@@ -512,7 +512,9 @@ def test_six_hour_task_renews_short_credentials_without_extending_deadline(store
         service.authenticate(credential=renewed["run_credential"], pod=pod)
 
 
-@pytest.mark.parametrize("runtime", ["agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"], indirect=True)
+@pytest.mark.parametrize(
+    "runtime", ["agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer", "agent-task-flow-supervisor"], indirect=True
+)
 def test_sdk_autonomous_turns_are_explicit_bounded_and_replayed(runtime):
     from src.agentauth.task_turns import TaskTurnStore
     from src.tasks.store import TaskStoreError
@@ -545,7 +547,9 @@ def test_investigator_cannot_request_autonomous_turn(runtime):
     assert turns.list_turns(identity.task_id) == []
 
 
-@pytest.mark.parametrize("runtime", ["agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"], indirect=True)
+@pytest.mark.parametrize(
+    "runtime", ["agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer", "agent-task-flow-supervisor"], indirect=True
+)
 def test_autonomous_turn_cannot_bypass_deadline(runtime):
     from datetime import timedelta
 
@@ -579,7 +583,9 @@ def test_autonomous_turn_flag_requires_a_boolean(value):
         TurnBody.model_validate({**payload, "allow_autonomous": value})
 
 
-@pytest.mark.parametrize("runtime", ["agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"], indirect=True)
+@pytest.mark.parametrize(
+    "runtime", ["agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer", "agent-task-flow-supervisor"], indirect=True
+)
 def test_autonomous_turn_does_not_resume_waiting_for_input(runtime):
     from src.agentauth.task_turns import TaskTurnStore
     from src.tasks.records import task_partition

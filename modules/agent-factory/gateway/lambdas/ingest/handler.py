@@ -1044,10 +1044,13 @@ def handle_unified_message(message: UnifiedMessage) -> dict:
     # arrival time and SQS deduplicates by a newly minted task id.
     identity = [message.platform_data.get("org_id"), message.user_id, message.thread_id, message.message_id]
     key = "gateway-turn#" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-    fingerprint = hashlib.sha256(json.dumps([
+    fingerprint_input = [
         message.text, message.platform_data.get("intake_repository"),
         message.platform_data.get("intake_issue"), message.platform_data.get("requested_persona"),
-    ]).encode()).hexdigest()
+    ]
+    if message.platform_data.get("intake_repository_connection"):
+        fingerprint_input.append(message.platform_data["intake_repository_connection"])
+    fingerprint = hashlib.sha256(json.dumps(fingerprint_input).encode()).hexdigest()
     try:
         sessions_table.put_item(
             Item={"session_id": key, "fingerprint": fingerprint, "expires_at": int(time.time()) + 7 * 86400},
@@ -1187,7 +1190,11 @@ def _handle_unified_message(message: UnifiedMessage) -> dict:
             reasoning=f"persona pinned by client: {pinned_persona}",
         )
         if message.platform_data.get("ingress") == "gateway-api":
-            classification.repo = session.get("intake_repository") or message.platform_data.get("intake_repository") or None
+            connection = session.get("intake_repository_connection") or message.platform_data.get("intake_repository_connection") or {}
+            # GitLab planning is a conversation over gateway-resolved context.
+            # Issue publication belongs to the accepted flow's native provider.
+            classification.repo = (None if connection.get("provider") == "gitlab" else
+                                   session.get("intake_repository") or message.platform_data.get("intake_repository") or None)
         if active_threads:
             classification.thread_action = "follow_up"
             classification.follow_up_thread_id = active_threads[0]["thread_id"]
@@ -1771,6 +1778,8 @@ def get_or_create_session(session_id, connection_id, message, now):
         item["intake_repository"] = str(message.platform_data.get("intake_repository") or "")
         item["intake_issue"] = str(message.platform_data.get("intake_issue") or "")
         item["intake_product_id"] = str(message.platform_data.get("intake_product_id") or "")
+        if message.platform_data.get("intake_repository_connection"):
+            item["intake_repository_connection"] = message.platform_data["intake_repository_connection"]
     try:
         sessions_table.put_item(
             Item=item,

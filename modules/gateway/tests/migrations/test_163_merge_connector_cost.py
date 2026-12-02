@@ -22,8 +22,45 @@ def test_join_preserves_connector_and_billing_parent_histories():
     assert all(len(revision.revision) <= 32 for revision in scripts.walk_revisions())
 
 
+def _ancestors(scripts: ScriptDirectory, revision_ids) -> set[str]:
+    """Every revision reachable by walking ``down_revision`` from ``revision_ids``, inclusive.
+
+    Deliberately independent of ``ScriptDirectory.iterate_revisions`` (the
+    method under test below): it is a plain graph walk over the same
+    ``down_revision`` links alembic itself uses, so comparing its answer
+    against ``iterate_revisions`` is a real structural check, not a
+    tautology.
+    """
+    seen: set[str] = set()
+    stack = list(revision_ids)
+    while stack:
+        revision_id = stack.pop()
+        if revision_id is None or revision_id in seen:
+            continue
+        seen.add(revision_id)
+        down = scripts.get_revision(revision_id).down_revision
+        if down is None:
+            continue
+        stack.extend(down if isinstance(down, tuple) else (down,))
+    return seen
+
+
+def _missing_revisions_to_head(scripts: ScriptDirectory, previous_heads) -> set[str]:
+    """What a database currently at ``previous_heads`` still has to apply to reach head.
+
+    Computed as "every revision in the whole graph minus every ancestor of
+    ``previous_heads``" — i.e. independently of any branch-merge bookkeeping,
+    so it does not need updating by hand every time an unrelated branch gains
+    a new revision (the previous version of this test hand-enumerated that
+    "everything else" set, and a new migration on any branch silently left it
+    incomplete until the next failure).
+    """
+    all_revisions = {revision.revision for revision in scripts.walk_revisions()}
+    return all_revisions - _ancestors(scripts, previous_heads)
+
+
 @pytest.mark.parametrize(
-    "previous_heads, pending_revisions",
+    "previous_heads, must_include",
     [
         (
             ("162_merge_connector_transform",),
@@ -49,37 +86,22 @@ def test_join_preserves_connector_and_billing_parent_histories():
         ),
     ],
 )
-def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pending_revisions):
+def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, must_include):
+    """Upgrading from each historical branch state reaches head via exactly the missing revisions.
+
+    ``must_include`` pins the specific, historically-significant revisions each
+    scenario exists to guard (the connector/cost branch convergence) — that
+    pinning is deliberately kept. What is NOT hand-enumerated any more is every
+    OTHER, unrelated branch's revisions that also happen to be missing from
+    that old head set: those are derived from the graph itself via
+    ``_missing_revisions_to_head``, so a new migration on an unrelated branch
+    cannot leave this test's expectations incomplete by omission.
+    """
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    pending_revisions = pending_revisions | {
-        "155_l5_wa_profile_claims",
-        "156_merge_wa_publication_retry",
-        "157_merge_wa_finops_inquiry",
-        "158_merge_wa_transform",
-        "159_merge_wa_cost",
-        "164_merge_wa_connector",
-        "165_l5_source_retention",
-        "166_l5_wa_generation",
-        "167_connector_installation",
-        "167_l5_wa_results",
-        "168_merge_security_wa",
-        "169_merge_collection",
-        "170_l5_canonical_draft_owners",
-        "171_l5_linked_draft_owners",
-        "172_story_task_board",
-        "173_l5_execution_scope",
-        "174_l5_wa_owner_records",
-        "175_l5_setup_authority",
-        "176_l5_schedule_dispatch",
-        "177_l5_wa_periodic_evidence",
-        "178_security_manual_evidence",
-        "179_l5_knowledge_effects",
-        "180_l5_knowledge_evidence",
-        "169_atlassian_system",
-        "181_atlassian_forge",
-        "182_product_delivery_home",
-        GATEWAY_HEAD,
-    }
+    expected = _missing_revisions_to_head(scripts, previous_heads)
+    assert must_include <= expected, must_include - expected
+
     revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))
-    assert {revision.revision for revision in revisions} == pending_revisions
-    assert len(revisions) == len(pending_revisions)
+    actual = {revision.revision for revision in revisions}
+    assert actual == expected
+    assert len(revisions) == len(expected)

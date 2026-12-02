@@ -288,6 +288,60 @@ OIDC and have no ambient runner credential fallback. Run the Gateway Deploy
 workflow from `main`, then verify its build, gateway rollout, migrations,
 pricing, and smoke jobs before calling the release complete.
 
+## Smart Endpoint deployment profile
+
+`smart-endpoint-deployment.tf` supplies the separate opt-in identity selected by
+the push-only Smart Endpoint workflow. It does not widen the gateway publisher.
+The profile permits the endpoint's Terraform state and lock, two image
+repositories, one CodeBuild project, and two workload roles. Role creation
+requires operator-owned permissions boundaries: the reconciler can only connect
+as the configured database user, and the builder can only read its source,
+publish the two images, and write its build logs. The publisher cannot edit or
+remove those boundaries or change EKS access entries.
+
+Before enabling automatic publication, the platform/infra owner must bootstrap
+this profile through the existing independent automation state, retaining its
+normal inputs and adding `enable_smart_endpoint_deployment=true` and
+`smart_endpoint_rds_username` from private gateway configuration. Retain these
+inputs on subsequent plans. With the existing authorized operator identity,
+install `smart-endpoint-release-rbac.yaml` before granting the EKS release group
+access. This requires Kubernetes ValidatingAdmissionPolicy v1 support. The file
+creates the endpoint namespace and installs name-scoped update permissions;
+admission rules restrict creation (which Kubernetes RBAC cannot name-scope),
+keep the pool at one g5.xlarge, and prevent workload access to other service
+accounts, mounted secrets or host privileges. Do not replace this with
+cluster-admin access. No operator bootstrap is performed by the release job.
+The same bootstrap file installs a separate fail-closed worker policy, matched
+to `system:serviceaccount:adp-gateway:smart-endpoint-reconciler`, before the
+release group can grant Deployment patch access. It permits only changes to
+the claim annotation: Deployment configuration, labels, other annotations,
+owner references and finalizers must stay unchanged. Kubernetes-managed
+bookkeeping can still change as the API processes the annotation update.
+The policy does not match `deployments/scale`, preserving enable/disable access.
+For an existing installation, install this policy and its Deny binding before
+running the repaired worker; the worker and publisher cannot edit either guard.
+
+Create `adp-smart-endpoint-deploy-<environment>` with an exact `main` branch
+policy and admin bypass disabled. Set its `ADP_DEPLOY_ROLE_ARN` to
+`smart_endpoint_deployment_role_arn` and `ADP_DEPLOY_REGION` to the deployed
+region. The current workflow selects the `dev` environment. The release cannot
+run until these operator-owned prerequisites exist; local policy tests do not
+establish that they have been installed.
+
+The von publisher initializes replicas to zero only on creation, then sends
+configuration patches without replicas. It deliberately does not use
+`kubectl apply` for von, including on legacy objects with a last-applied
+annotation: image updates never take replica ownership from the reconciler.
+Enabled image rollouts replace the existing pod without a surge, so they do not
+wait for a second GPU that the pool forbids; this entails a serving interruption.
+Each operation claim writes a unique annotation using Kubernetes resource-version
+checks before scaling with that returned version. Therefore a replacement claim
+invalidates delayed writes even if its replica target is unchanged. The worker
+needs named deployment `patch` as well as scale access for this fence. Renewal
+loss cancels the action; finite HTTP timeouts and an overall deadline bound
+calls, while version checks protect against synchronous requests that finish
+after cancellation.
+
 ## Local validation
 
 `terraform test` in `modules/agent-factory/infra/modules/runner-iam` and
@@ -494,8 +548,9 @@ Validate with `dry_run=true` before an intended manifest rollout.
 checks before building. Its deployment job then resolves the full source SHA to
 an ECR digest, adds that digest to gateway trust, rolls and verifies every gateway
 pod, and updates the worker ScaledJob with KEDA's `gradual` strategy. Running jobs
-keep their images and trusted digests. Optional prepull and warm-pool workloads
-also receive the image. The job does not apply webhook Terraform or enable any
+keep their images and trusted digests. Optional prepull, warm-pool and model-probe
+CronJob workloads also receive the image. The probe retains its schedule,
+suspension and limits; existing Jobs are unchanged. The job does not apply webhook Terraform or enable any
 agent authority flags. Domain-owned worker images retain their own release path.
 
 Bootstrap `enable_worker_deployment=true` in this module using the operator's
@@ -510,6 +565,10 @@ it grants neither cluster administration nor IAM mutation. Bootstrap this once
 per deployment target before enabling automatic releases.
 
 Keep this RBAC manifest current when upgrading the rollout script. Writer
+promotion needs `get`/`patch` on only the existing
+`adp-agents/persona-model-invocability-probe` CronJob; it cannot create Jobs or
+read or change other CronJobs. Install the updated named Role before retrying
+a release that reports this CronJob permission missing. Writer
 discovery requires namespace-wide `get`/`list` for Deployments, ReplicaSets and
 Pods in `adp-gateway`, so an unregistered process cannot escape inspection.
 Deployment `patch` remains restricted to `bedrockgateway` and the optional

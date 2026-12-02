@@ -394,3 +394,27 @@ def test_workflows_wire_private_preflight_and_same_saved_plan():
                 assert required in text
         assert "--auto-approve" not in text
         assert "upload-artifact" not in text
+
+
+@pytest.mark.parametrize("case", ["planned", "refreshed", "missing", "not_discovered", "wrong_alb", "public_alb", "other_vpc"])
+def test_automatic_endpoint_is_bound_to_a_real_private_alb_in_the_reviewed_plan(plan, case):
+    plan["variables"]["job_endpoints"]["value"]["42"] = {"gitlab_eni_id": None}
+    interface = "eni-0123456789abcdef0"
+    rows = [
+        {"mode": "data", "address": "data.aws_network_interfaces.gitlab[0]", "values": {"ids": [interface]}},
+        {"mode": "data", "address": "data.aws_lb.gitlab", "values": {"internal": True,
+            "load_balancer_type": "application", "vpc_id": "vpc-test", "arn_suffix": "app/test/abc",
+            "subnets": ["subnet-test"], "security_groups": ["sg-test"]}},
+        {"mode": "data", "address": 'data.aws_network_interface.endpoint["42/gitlab"]', "values": {
+            "id": interface, "vpc_id": "vpc-test", "description": "ELB app/test/abc",
+            "subnet_id": "subnet-test", "security_groups": ["sg-test"]}}]
+    if case == "missing": rows.pop()
+    elif case == "not_discovered": rows[0]["values"]["ids"] = []
+    elif case == "wrong_alb": rows[-1]["values"]["description"] = "ELB app/other/abc"
+    elif case == "public_alb": rows[1]["values"]["internal"] = False
+    elif case == "other_vpc": rows[-1]["values"]["vpc_id"] = "vpc-other"
+    if case == "refreshed": plan["prior_state"] = {"values": {"root_module": {"resources": rows}}}
+    else: plan["planned_values"]["root_module"] = {"resources": rows}
+    if case in {"planned", "refreshed"}: check(plan)
+    else:
+        with pytest.raises(ValueError, match="endpoints"): check(plan)

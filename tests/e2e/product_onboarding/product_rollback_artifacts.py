@@ -36,12 +36,41 @@ qualification = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qualification)
 
 
-def read_baseline(aws, *, account, region, repository, repository_id):
+def baseline_selection(selection=None):
+    """Select a pinned receipt; an invalid override never falls back to history."""
+    if selection is None:
+        return {
+            "source_revision": BASELINE_SOURCE,
+            "run_id": BASELINE_RUN,
+            "run_attempt": BASELINE_ATTEMPT,
+        }
+    if (
+        not isinstance(selection, dict)
+        or set(selection) != {"source_revision", "run_id", "run_attempt"}
+        or not isinstance(selection["source_revision"], str)
+        or not re.fullmatch(r"[a-f0-9]{40}", selection["source_revision"])
+        or type(selection["run_id"]) is not int
+        or not 0 < selection["run_id"] < 10**20
+        or type(selection["run_attempt"]) is not int
+        or not 0 < selection["run_attempt"] < 10**6
+    ):
+        raise ValueError(
+            "Product rollback baseline must pin its source and exact workflow run/attempt"
+        )
+    return dict(selection)
+
+
+def read_baseline(aws, *, account, region, repository, repository_id, selection=None):
     """Use an untrusted signature SHA only to locate its verified, same-version receipt."""
+    selected = baseline_selection(selection)
     store = EvidenceStore(s3=aws.client("s3"))
     bucket = bucket_name(account, "dev")
     key = object_key(
-        repository_id, BASELINE_RUN, BASELINE_ATTEMPT, "release", "gateway-backend"
+        repository_id,
+        selected["run_id"],
+        selected["run_attempt"],
+        "release",
+        "gateway-backend",
     )
     response = store.s3.get_object(Bucket=bucket, Key=key, ExpectedBucketOwner=account)
     try:
@@ -74,8 +103,8 @@ def read_baseline(aws, *, account, region, repository, repository_id):
         region=region,
         repository=repository,
         repository_id=repository_id,
-        run_id=BASELINE_RUN,
-        attempt=BASELINE_ATTEMPT,
+        run_id=selected["run_id"],
+        attempt=selected["run_attempt"],
         kind="release",
         name="gateway-backend",
         workflow_path=".github/workflows/gateway-deploy.yml",
@@ -86,10 +115,10 @@ def read_baseline(aws, *, account, region, repository, repository_id):
         raise ValueError("Product baseline evidence changed between signed reads")
     release = ReleaseArtifact.model_validate_json(record[0]).model_dump(mode="json")
     if (
-        release["source_revision"] != BASELINE_SOURCE
+        release["source_revision"] != selected["source_revision"]
         or release["workflow_revision"] != revision
-        or release["run_id"] != BASELINE_RUN
-        or release["run_attempt"] != BASELINE_ATTEMPT
+        or release["run_id"] != selected["run_id"]
+        or release["run_attempt"] != selected["run_attempt"]
         or release["repository_id"] != repository_id
     ):
         raise ValueError("Product baseline is not the reviewed installed release")
@@ -126,6 +155,7 @@ def qualify_baseline(
         region=target["region"],
         repository=os.environ["GITHUB_REPOSITORY"],
         repository_id=target["repository_id"],
+        selection=cfg.get("product_rollback_baseline"),
     )
     selected = deployment_provenance.binding(cfg)
     if (

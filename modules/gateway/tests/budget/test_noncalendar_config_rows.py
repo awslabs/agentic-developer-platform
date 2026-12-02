@@ -271,8 +271,27 @@ class TestOverviewBugB:
 
         overview = await budget_service.get_organization_budget_overview(ORG_ID)
 
+        if entity_type == EntityType.NATIVE_SERVICE.value:
+            # Native allowances reserve provider work; they are not model-metered
+            # spend and have their own reporting contract. Keep the enum-wide
+            # crash gate while explicitly pinning that intended exclusion.
+            assert overview["total_budgets"] == 0
+            assert entity_type not in overview["entities"]
+            return
         assert overview["total_budgets"] == 1
         assert [row["entity_id"] for row in overview["entities"][entity_type]] == [f"id-{entity_type}"]
+
+    @pytest.mark.asyncio
+    async def test_native_allowance_does_not_hide_ordinary_calendar_budget(self, budget_service, async_session):
+        await seed_config(async_session, EntityType.NATIVE_SERVICE.value, "transform", PeriodType.MONTHLY.value, amount="200.00")
+        await seed_config(async_session, EntityType.AGENT.value, "agent-1", PeriodType.MONTHLY.value, amount="25.00")
+
+        overview = await budget_service.get_organization_budget_overview(ORG_ID)
+
+        assert overview["total_budgets"] == 1
+        assert EntityType.NATIVE_SERVICE.value not in overview["entities"]
+        assert [row["entity_id"] for row in overview["entities"][EntityType.AGENT.value]] == ["agent-1"]
+        assert overview["entities"][EntityType.AGENT.value][0]["budget_amount_usd"] == 25.00
 
     @pytest.mark.asyncio
     async def test_agent_row_appears_rather_than_being_dropped(self, budget_service, async_session):

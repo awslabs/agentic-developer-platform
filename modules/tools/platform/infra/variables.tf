@@ -280,16 +280,26 @@ variable "jira_mediator_endpoint" {
   }
 }
 
+variable "gateway_primary_verifier_role_arn" {
+  description = "Explicit same-account primary verifier for a customer installation. Empty preserves the existing ADP-Agent-<environment>-platform default. IAM admission does not bypass the facade assertion or native approval."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.gateway_primary_verifier_role_arn == "" || can(regex("^arn:aws:iam::${var.aws_account_id}:role/[A-Za-z0-9+=,.@_/-]{1,512}$", var.gateway_primary_verifier_role_arn))
+    error_message = "The primary verifier must be an exact IAM role ARN in the confirmed account."
+  }
+}
+
 variable "gateway_verifier_role_arns" {
   description = <<-EOT
-    Additional IAM role ARNs in the target account permitted to invoke this gateway
-    for read-only runtime verification (tools/list) — the environment connection
-    roles the orchestration engine assumes when it verifies an operations
-    deployment. The environment's operator connection role
+    Additional IAM role ARNs admitted to this gateway for operations verification
+    of interceptor reachability. Unasserted tools/list is rejected; successful
+    discovery uses the signed façade path. The environment's operator connection role
     (arn:aws:iam::<account>:role/ADP-Agent-<environment>-platform, see
-    BG_PLATFORM_OPERATOR_ROLE_ARNS) is always admitted. Tool invocation remains
-    reserved to the façade: the interceptor refuses any request without a façade
-    assertion, so admission here grants discovery, not execution.
+    BG_PLATFORM_OPERATOR_ROLE_ARNS) is admitted by default; an explicit primary
+    verifier replaces only that default. The interceptor refuses any request
+    without a façade assertion; this IAM admission grants neither direct tool
+    discovery nor execution, native approval, or signing-key access.
   EOT
   type        = list(string)
   default     = []

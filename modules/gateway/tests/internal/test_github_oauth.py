@@ -1,5 +1,7 @@
 """Synthetic provider observations never stand in for live user consent."""
 
+import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -60,6 +62,111 @@ async def test_observation_uses_only_fixed_github_read_and_releases_bounded_iden
     assert seen[0].headers["authorization"] == "Bearer synthetic-owner-token"
     assert "synthetic-owner-token" not in str(observed)
     assert "private_data" not in str(observed)
+
+
+@pytest.mark.asyncio
+async def test_app_client_and_binding_use_canonical_registered_app_off_event_loop(monkeypatch):
+    from src.shared.identity import oauth_setup
+
+    event_loop_thread = threading.get_ident()
+    current = {"id": "123"}
+
+    def credentials():
+        assert threading.get_ident() != event_loop_thread
+        return current["id"], "fixture-private-key"
+
+    def secret(**kwargs):
+        assert threading.get_ident() != event_loop_thread
+        assert kwargs == {"SecretId": "fixture-oauth"}
+        return {"SecretString": json.dumps({"app_id": "123", "client_id": "Iv1fixture", "client_secret": "fixture-client-secret"})}
+
+    monkeypatch.setattr(github_oauth, "get_github_app_provider", lambda: SimpleNamespace(get_credentials=credentials))
+    monkeypatch.setattr(
+        oauth_setup,
+        "get_oauth_setup",
+        lambda: SimpleNamespace(secret_store=SimpleNamespace(get_secret_value=secret), secret_name=lambda provider: "fixture-oauth"),
+    )
+    client = await github_oauth.github_app_client()
+    assert client == {"app_id": "123", "client_id": "Iv1fixture", "client_secret": "fixture-client-secret"}
+    binding = SimpleNamespace(
+        observed_resources=[{"kind": "github_app_user", "schema_version": 1, "app_id": 123, "installation_ids": [42], "account_id": "213"}],
+        provider_account_id="213",
+        observed_scopes=[],
+    )
+    assert await github_oauth.valid_app_resources(binding)
+    current["id"] = "456"
+    assert not await github_oauth.valid_app_resources(binding)
+    with pytest.raises(HTTPException) as refused:
+        await github_oauth.github_app_client()
+    assert refused.value.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "different_app",
+        "no_current_app",
+        "invalid_current_app",
+        "provider_unavailable",
+        "missing_client",
+        "empty_secret",
+        "malformed_record",
+        "malformed_json",
+    ],
+)
+async def test_configured_app_never_downgrades_to_legacy_scope_validation(monkeypatch, fault):
+    from src.shared.identity import oauth_setup
+
+    data = {"app_id": "456" if fault == "different_app" else "123", "client_id": "Iv1fixture", "client_secret": "fixture-secret"}
+    if fault == "missing_client":
+        del data["client_id"]
+    if fault == "empty_secret":
+        data["client_secret"] = ""
+
+    def credentials():
+        if fault == "provider_unavailable":
+            raise RuntimeError("fixture provider unavailable")
+        return "" if fault == "no_current_app" else "invalid" if fault == "invalid_current_app" else "123", "fixture-key"
+
+    monkeypatch.setattr(github_oauth, "get_github_app_provider", lambda: SimpleNamespace(get_credentials=credentials))
+    monkeypatch.setattr(
+        oauth_setup,
+        "get_oauth_setup",
+        lambda: SimpleNamespace(
+            secret_store=SimpleNamespace(
+                get_secret_value=lambda **kwargs: {
+                    "SecretString": "{" if fault == "malformed_json" else json.dumps([] if fault == "malformed_record" else data)
+                }
+            ),
+            secret_name=lambda provider: "fixture-oauth",
+        ),
+    )
+    with pytest.raises(HTTPException) as refused:
+        await github_oauth.github_app_client()
+    assert refused.value.status_code == 503
+    assert refused.value.detail == {"error": "github_app_setup_unavailable"}
+    assert "fixture-secret" not in str(refused.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_oauth_only_client_keeps_legacy_mode_without_resolving_platform_app(monkeypatch):
+    from src.shared.identity import oauth_setup
+
+    provider = MagicMock()
+    monkeypatch.setattr(github_oauth, "get_github_app_provider", provider)
+    monkeypatch.setattr(
+        oauth_setup,
+        "get_oauth_setup",
+        lambda: SimpleNamespace(
+            secret_store=SimpleNamespace(
+                get_secret_value=lambda **kwargs: {"SecretString": json.dumps({"client_id": "legacy", "client_secret": "fixture-secret"})}
+            ),
+            secret_name=lambda name: "fixture-oauth",
+        ),
+    )
+    assert await github_oauth.github_app_client() is None
+    provider.assert_not_called()
 
 
 @pytest.mark.asyncio

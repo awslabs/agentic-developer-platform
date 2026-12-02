@@ -1,0 +1,25 @@
+.insights-ci-report-publication:
+  variables:
+    INSIGHTS_CI_PUBLISH_ENABLED: "false"
+  after_script:
+    - |
+      publish_reports() {
+        if [ -n "${INSIGHTS_CI_REPORT_MANIFEST_PATH:-}" ]; then
+          python3 modules/insights/integrations/ci/gitlab_ci.py --manifest "$INSIGHTS_CI_REPORT_MANIFEST_PATH"
+        else
+          python3 modules/insights/integrations/ci/gitlab_ci.py "$INSIGHTS_CI_REPORT_PATH" --metadata "$INSIGHTS_CI_METADATA_PATH"
+        fi
+      }
+      if [ "$INSIGHTS_CI_PUBLISH_ENABLED" = "true" ]; then
+        if publish_reports; then
+          printf 'admitted\n' > insights-report-publication.status
+        else
+          printf 'failed\n' > insights-report-publication.status
+        fi
+      else
+        printf 'disabled\n' > insights-report-publication.status
+      fi
+  artifacts:
+    when: always
+    paths:
+      - insights-report-publication.status

@@ -58,6 +58,15 @@ async def output(batch_workload, batch_runtime, monkeypatch):  # noqa: F811 - im
             if job is None:
                 return httpx.Response(200, json={"items": []})
             pod = completed_job_pod(job)
+            hybrid = getattr(runtime.cloud, "hybrid", None)
+            if (
+                hybrid
+                and hybrid.bootstrap
+                and hybrid.bootstrap["purpose"] == "hybrid-bootstrap"
+            ):
+                from tests.controller_network_support import runtime_support
+
+                pod["spec"]["nodeName"] = runtime_support().MANAGED
             pod["metadata"].update(name="result-pod", uid="original-pod")
             if context.foreign:
                 pod["metadata"]["ownerReferences"][0]["uid"] = "foreign"

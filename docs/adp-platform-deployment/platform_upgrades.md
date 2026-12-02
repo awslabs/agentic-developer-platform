@@ -85,6 +85,23 @@ protected worker settings but no retained input snapshot must first perform a
 reviewed direct update using its original target-specific configuration. The
 release path refuses to guess those activation settings or turn them off.
 
+Full installations enable authenticated live run controls by default. Gateway
+Terraform owns `feature_agent_control_enabled` and its
+`/adp/<env>/gateway/feature-agent-control` parameter; the worker independently
+uses `agent_control_enabled`. Source and portable upgrades retain explicit
+disables and maintenance pauses. Existing legacy parameters keep their exact
+boolean value through the normal gateway import path. A missing parameter is
+created in the original gateway backend, with no manual SSM setup. Hosted
+infrastructure workflows use the same selection and retention rules.
+
+Controls are shown only to the owning user after the feature response succeeds.
+A running worker must also advertise the requested capability and have valid
+signed authority, registration and gateway-only network access. Enabling the
+setting does not admit paused workers or bypass those checks. Runtime rendering
+still defaults off if its parameter is missing; installation must apply the
+Terraform setting before deploying the gateway. Live explanations remain an
+independent setting.
+
 RC1 predates this separation and fails its account-reference check on customer
 accounts. Use the corrected release candidate and an updated launcher. Its
 release tag is retained unchanged for traceability.
@@ -132,6 +149,35 @@ platform deployment.** A full upgrade includes it even when an older deployment
 omitted its state. Agent-context remains optional and is upgraded only when
 already installed. Explicit scope flags select a partial maintenance operation;
 they do not certify that the entire platform is deployed.
+
+Full updates also discover an installed **stored-content worker Door** in its
+original `<environment>/modules/worker-door/terraform.tfstate`. This independent
+module is distinct from full Agent Context: its retained image builder does not
+select ingestion, Neptune or other Context services. Fresh installs leave an
+absent Door uninstalled. An unreadable or foreign original state, or a missing
+retained resource, stops discovery instead of being treated as absence.
+Missing replaceable bootstrap/migration Jobs can be recreated on a retry.
+
+For a selected Dev Box update that also needs newer Door code and migrations:
+
+```bash
+./deploy.sh --aws-profile customer --env dev --region us-east-1 --update \
+  --dev-box-only --dev-box-config /private/dev-box.json --include-worker-door
+```
+
+The same flag works with `--release`. It requires an existing owned Door and
+is accepted only for full updates or `--dev-box-only`; other partial scopes
+retain their existing boundary. Use the confirmed named AWS profile. The
+`worker-door` checkpoint runs after Gateway infrastructure and before Gateway
+runtime rollout. It previews the original builder with no changes, reuses or
+builds one immutable source-SHA `context-mcp` image through canonical CodeBuild,
+then runs the existing Door installer with a fresh plan and no IAM mutations.
+Migration and ready checks must pass before Gateway rollout continues. Existing
+storage, original state lineage and worker activation settings are preserved.
+Private selection, build and native-install receipts are printed for review.
+SDK failures retain a private `failure.json` with the operation, error code and
+known target resource, without request bodies or credentials.
+This step never installs missing builder prerequisites or enables workers.
 
 When factory state is missing, preflight requires existing gateway and
 webhook-ingress states and prepares an additive factory installation through
@@ -334,28 +380,26 @@ an error; only a positively identified missing function, absent from gateway
 state, is eligible for installation. A live engine outside Terraform state needs
 review and import, not replacement.
 
-Worker identity is preserved during an ordinary software upgrade. A serving
-legacy deployment can update using its existing identity after the script matches
-the observed Terraform role, service account and rollout, then verifies live
-Kubernetes admission and gateway mode. Unknown state, a changed identity or an
-existing permissions boundary cannot be treated as legacy compatibility. Fresh
-installs do not receive this exception. Gateway-only upgrades also check installed
-webhook state because authentication changes affect its workers.
+Full updates with agents selected automatically prepare the protected workers,
+drain existing jobs, update their runtimes and verify live readiness before
+starting new jobs. Default model initialization preserves existing administrator
+and user choices. There is no separate worker activation command or
+customer-authored qualification file. See the
+[internal startup stages](../security/terraform-worker-rollout.md#internal-startup-stages).
 
-The [staged worker migration](../security/terraform-worker-rollout.md#stages)
-remains separate: reconcile queued work, drain running legacy jobs, qualify the
-protected runtimes, isolate the source role and retire its administrator grants.
-Readiness settings are assertions backed by private evidence. A software upgrade
-that retains legacy mode does not perform or certify this security migration;
-release acceptance records the installed identity mode explicitly.
+An unfinished initial setup is eligible for automatic completion, including
+canonical configuration left by an earlier failed release. A deliberate
+maintenance pause on previously ready workers is preserved and reported as
+maintenance. Partial updates retain the installed worker identity; unknown
+state and unrelated identity changes stop the run for diagnosis. Gateway-only
+updates also check installed webhook state because authentication changes affect
+its workers.
 
-An already paused deployment can receive a direct maintenance update during the
-staged migration. A release requires enabled admission in its retained or
-explicitly migrated mode; final acceptance rejects KEDA pause annotations or a reported paused
-condition even when worker images and Ready conditions look correct. Resume
-rechecks current state rather than trusting the original upgrade snapshot.
-The saved-plan gate also rejects an implicit admission pause or protected-identity
-downgrade, including with `--confirm-destructive`.
+Release acceptance requires enabled worker admission. It rejects KEDA pause
+annotations or a reported paused condition even when images and Ready conditions
+look correct. Resume rechecks current state instead of trusting an earlier
+snapshot. The saved-plan gate continues to reject an unplanned pause or a
+protected-to-legacy downgrade, including with `--confirm-destructive`.
 
 The reviewed shared-caller-identity migration retires only the obsolete SSM
 `/adp/<environment>/gateway/internal-api-key` mirror. The plan gate checks its

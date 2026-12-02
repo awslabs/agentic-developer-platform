@@ -40,6 +40,7 @@ ERROR_EXIT_CODES = {
     "validation_error": 1,
     "access_denied": 3,
     "permission_denied": 3,
+    "gitlab_email_required": 2,
 }
 
 
@@ -58,7 +59,8 @@ class CliError(Exception):
         self.code = normalize_error_code(code)
         self.exit_code = ERROR_EXIT_CODES.get(self.code, exit_code)
         self.status_code = status_code
-        #: The server's own `detail["message"]`, when it sent one, kept separate from
+        #: Bounded server detail text (a string, `detail["message"]`, or validation
+        #: field messages), when supplied, kept separate from
         #: the assembled human message above. A caller that knows the operation can
         #: show it; the generic path does not, so no existing output changes.
         #:
@@ -289,12 +291,41 @@ def owner_session(binding, opener):
     return session
 
 
+def login_gateway(value):
+    """Validate an explicit human sign-in target before sending any credentials."""
+    if crew_binding() is not None:
+        raise CliError("Human sign-in requires a local ADP installation.", "authentication_required", 2)
+    parsed = urllib.parse.urlsplit(value)
+    local = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+    if (not parsed.hostname or (parsed.scheme != "https" and not (parsed.scheme == "http" and local))
+            or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path.rstrip("/") not in {"", "/api"}):
+        raise CliError("Use the selected deployment's HTTPS gateway URL.", "gateway_not_configured", 2)
+    normalized = value.rstrip("/")
+    normalized = normalized if normalized.endswith("/api") else normalized + "/api"
+    resolved = deployment()
+    if resolved and resolved.gateway_url and gateway_url() != normalized:
+        raise CliError("Sign-in URL differs from the selected deployment. Select that deployment before signing in.", "deployment_mismatch", 2)
+    return normalized
+
+
 class Api:
-    def __init__(self):
+    def __init__(self, *, gateway=None):
         self.binding = crew_binding()
-        self.base = gateway_url()
+        self.base = gateway_url() if gateway is None else login_gateway(gateway)
         self.opener = urllib.request.build_opener(NoRedirect())
         self.last_etag = None
+
+    def identity(self):
+        """The deployment this process acts against, as a value safe to store locally.
+
+        ``self.base`` is not that value on a Dev Box: in host-run mode it is the boot's
+        loopback adapter and its port is fresh every boot, so anything that recorded it
+        would see a different deployment on the next start. The owner session names the
+        real gateway, which is the same string a laptop CLI would record.
+        """
+        if self.binding:
+            return owner_session(self.binding, self.opener)["gateway_url"]
+        return self.base
 
     def request(self, method, path, body=None, *, authenticated=True, token=None, timeout=120, extra_headers=None):
         self.last_etag = None
@@ -317,7 +348,8 @@ class Api:
         if extra_headers:
             headers.update(extra_headers)
         request = urllib.request.Request(
-            base + path, data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method
+            base + path, data=body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else None,
+            headers=headers, method=method
         )
         try:
             with self.opener.open(request, timeout=timeout) as response:
@@ -353,6 +385,8 @@ class Api:
                     # carried at a length that cannot flood one, and only ever as a
                     # separate attribute a caller opts into.
                     served = detail["message"][:2000]
+                elif isinstance(detail, str):
+                    served = detail[:2000]
                 elif isinstance(detail, list):
                     # A request-validation refusal (HTTP 422) lists the fields that
                     # failed. Kept as "field: reason" so a caller can say WHICH field
@@ -373,6 +407,9 @@ class Api:
                 "validation_error": "Check the required fields and try again.",
                 "access_denied": "You are not permitted to perform this operation.",
                 "permission_denied": "You are not permitted to perform this operation.",
+                "gitlab_email_required": "GitLab needs a verified email for your ADP login. Verify an email with your sign-in provider. "
+                "For GitHub, the ADP GitHub App must allow Email addresses: Read-only. "
+                "Run adp login again, then retry adp gitlab setup.",
                 "not_found": "Check the target and your access; it may be unavailable.",
             }
             hint = code_hints.get(
@@ -735,7 +772,7 @@ def state_lock(name, busy_message, timeout=30):
     return file_lock(state_path(name).with_suffix(".lock"), busy_message, timeout)
 
 
-def save_session(result):
+def save_session(result, *, gateway=None):
     directory = private_directory(config_path().parent)
     lock = directory / "refresh.lock"
     deadline = time.monotonic() + 30
@@ -748,7 +785,9 @@ def save_session(result):
                 raise CliError("A token refresh is still running. Retry adp admin login.") from None
             time.sleep(0.1)
     try:
-        config = json.loads(config_path().read_text()) if config_path().exists() else {"gateway_url": gateway_url()}
+        config = json.loads(config_path().read_text()) if config_path().exists() else {"gateway_url": gateway or gateway_url()}
+        if gateway is not None:
+            config["gateway_url"] = login_gateway(gateway)
         config.update({key: result[key] for key in ("client_id", "user_pool_id", "region")})
         config.update(refresh_via="gateway", identity_pool_id="")
         tokens = {key: result[key] for key in ("access_token", "id_token", "refresh_token")}

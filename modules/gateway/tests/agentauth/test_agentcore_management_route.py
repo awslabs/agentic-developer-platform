@@ -22,6 +22,7 @@ async def mounted(monkeypatch):
     monkeypatch.setenv("ADP_CHAT_DATA_ENABLED", "true")
     monkeypatch.setattr(chat_history, "_is_enabled", lambda _: True)
     monkeypatch.setattr(chat_history, "current_chat_member", AsyncMock(return_value=True))
+    monkeypatch.setattr(chat_history, "tenant_member_principal", AsyncMock(return_value=SimpleNamespace(id="owner-a")))
     user = TokenContext(
         org_id="tenant-a",
         team_id="team-a",

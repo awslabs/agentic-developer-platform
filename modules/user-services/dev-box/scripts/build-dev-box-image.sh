@@ -96,7 +96,10 @@ PROJECT=$(aws ssm get-parameter --region "$AWS_REGION" --name "${SSM_PREFIX}/ima
   || usage_error "no image builder project in ${SSM_PREFIX}/image-builder-project; apply modules/user-services/dev-box/infra/platform first (scripts/deploy-dev-box.sh --env ${ENVIRONMENT} does this)"
 
 SOURCE_SHA=$(git -C "$REPO_ROOT" rev-parse HEAD)
-OVERRIDES=("name=IMAGE_REVISION,value=${IMAGE_REVISION},type=PLAINTEXT" "name=SOURCE_AMI,value=${SOURCE_AMI},type=PLAINTEXT")
+GUEST_SOURCE_SHA256=$(python3 "$SCRIPT_DIR/image_source.py" fingerprint --root "$REPO_ROOT" --source "$SOURCE_SHA") \
+  || usage_error "cannot fingerprint the committed guest build inputs"
+OVERRIDES=("name=IMAGE_REVISION,value=${IMAGE_REVISION},type=PLAINTEXT" "name=SOURCE_AMI,value=${SOURCE_AMI},type=PLAINTEXT"
+  "name=ADP_DEV_BOX_GUEST_SOURCE_SHA256,value=${GUEST_SOURCE_SHA256},type=PLAINTEXT")
 if [ -n "$PROFILE_REVISION" ] && [ "$REMOTE_INPUTS" = true ]; then
   # Inputs already in the state bucket (scripts/build-crew-bundle.sh --codebuild):
   # the manifest must name this profile and the URIs must sit under the digest
@@ -140,11 +143,24 @@ if [ "$DRY_RUN" = true ]; then
   echo "dry-run: not starting the build"
   exit 0
 fi
-STATE_BUCKET="$STATE_BUCKET" AWS_REGION="$AWS_REGION" SOURCE_SHA="$SOURCE_SHA" \
+ADP_RELEASE_BUILD=true STATE_BUCKET="$STATE_BUCKET" AWS_REGION="$AWS_REGION" SOURCE_SHA="$SOURCE_SHA" \
   bash "$REPO_ROOT/platform/scripts/codebuild-run.sh" "$PROJECT" "${OVERRIDES[@]}" || exit 1
 
 IMAGE_ID=$(aws ssm get-parameter --region "$AWS_REGION" --name "${SSM_PREFIX}/image-id" --query Parameter.Value --output text 2>/dev/null || true)
 [[ "$IMAGE_ID" =~ ^ami-[0-9a-f]{8,17}$ ]] || { echo "build-dev-box-image.sh: the build finished but ${SSM_PREFIX}/image-id holds no AMI id" >&2; exit 1; }
 PUBLISHED_SOURCE=$(aws ssm get-parameter --region "$AWS_REGION" --name "${SSM_PREFIX}/image-source-revision" --query Parameter.Value --output text 2>/dev/null || true)
 [ "$PUBLISHED_SOURCE" = "$SOURCE_SHA" ] || { echo "build-dev-box-image.sh: published image-source-revision ${PUBLISHED_SOURCE} is not this build's ${SOURCE_SHA}" >&2; exit 1; }
+IMAGE_JSON=$(aws ec2 describe-images --region "$AWS_REGION" --image-ids "$IMAGE_ID" --output json) \
+  || usage_error "cannot verify the newly published AMI"
+python3 - "$IMAGE_JSON" "$IMAGE_ID" "$ACCOUNT_ID" "$GUEST_SOURCE_SHA256" <<'PY' \
+  || usage_error "published AMI guest fingerprint differs from the selected source"
+import json, sys
+images = json.loads(sys.argv[1]).get("Images", [])
+assert len(images) == 1
+image = images[0]
+assert image.get("ImageId") == sys.argv[2] and image.get("OwnerId") == sys.argv[3]
+assert image.get("State") == "available" and image.get("Public") is False
+tags = {item["Key"]: item["Value"] for item in image.get("Tags", [])}
+assert tags.get("adp:guest-source-sha256") == sys.argv[4]
+PY
 echo "build-dev-box-image.sh: ${SSM_PREFIX}/image-id=${IMAGE_ID}"

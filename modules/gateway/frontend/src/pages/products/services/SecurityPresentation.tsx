@@ -2,7 +2,7 @@ import type { SecurityFindingLocation, SecurityResult } from '@/services/l5Servi
 import './securityWorkspace.css';
 
 export const securityCapabilityName = (capability?: string) => capability === 'threat_model' ? 'Threat modeling'
-  : capability === 'code_review' ? 'Code scanning' : 'Security assessment';
+  : capability === 'vulnerability_remediation' ? 'Code vulnerabilities (AWS Continuum)' : capability === 'code_review' ? 'Code scanning' : 'Security assessment';
 
 export const securityDate = (value?: string) => {
   if (!value) return 'Not yet recorded';
@@ -14,6 +14,7 @@ export const securityDate = (value?: string) => {
 
 export const securityResultName = (result: SecurityResult) => {
   const ref = result.native_job_ref;
+  if (result.continuum) return securityCapabilityName('vulnerability_remediation');
   if (ref && 'threat_model_job_id' in ref || result.coverage_mode === 'documents') return 'Threat modeling';
   if (result.coverage_mode === 'full_snapshot') return 'Code scanning';
   const kind = ref && 'record_type' in ref ? ref.record_type : '';
@@ -28,9 +29,9 @@ export const securityLocationLabel = (location: SecurityFindingLocation) => type
 
 export function SecurityBadge({ value }: { value: string }) {
   const normalized = value.toLowerCase();
-  const tone = ['succeeded', 'completed', 'complete', 'ready', 'supported', 'enabled'].includes(normalized) ? 'success'
+  const tone = ['succeeded', 'completed', 'complete', 'ready', 'supported', 'enabled', 'passed', 'merged'].includes(normalized) ? 'success'
     : ['critical', 'high', 'failed', 'expired'].includes(normalized) ? 'danger'
-      : ['partial', 'medium', 'degraded', 'overdue', 'suspected_stalled', 'outcome_unknown'].includes(normalized) ? 'warning'
-        : ['running', 'in_progress', 'collecting', 'queued', 'materializing', 'submitting', 'admitted'].includes(normalized) ? 'active' : 'neutral';
+      : ['partial', 'medium', 'degraded', 'overdue', 'suspected_stalled', 'outcome_unknown', 'needs attention', 'blocked'].includes(normalized) ? 'warning'
+        : ['running', 'in_progress', 'in progress', 'collecting', 'queued', 'materializing', 'submitting', 'admitted'].includes(normalized) ? 'active' : 'neutral';
   return <span className={`security-badge security-badge--${tone}`}>{value.replace(/_/g, ' ')}</span>;
 }

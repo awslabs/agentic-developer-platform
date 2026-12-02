@@ -64,7 +64,7 @@ phases:
           aws s3 cp --region "$REGION" "$CREW_BUNDLE_S3_URI" /tmp/crew-inputs/crew.tar.gz
           aws s3 cp --region "$REGION" "$CREW_MANIFEST_S3_URI" /tmp/crew-inputs/profile.json
           BUNDLE_SHA=$(sha256sum /tmp/crew-inputs/crew.tar.gz | cut -d' ' -f1)
-          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m.get("revision")==sys.argv[2], "profile manifest revision differs from PROFILE_REVISION"; assert m.get("bundle_sha256")==sys.argv[3], "bundle_sha256 does not match the downloaded bundle"' /tmp/crew-inputs/profile.json "$PROFILE_REVISION" "$BUNDLE_SHA"
+          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m.get("revision")==sys.argv[2], "profile manifest revision differs from PROFILE_REVISION"; assert m.get("bundle_sha256")==sys.argv[3], "bundle_sha256 does not match the downloaded bundle"; assert m.get("source_revision")==sys.argv[4], "bundle and image source revisions differ"' /tmp/crew-inputs/profile.json "$PROFILE_REVISION" "$BUNDLE_SHA" "$ADP_SOURCE_SHA"
           [ "$CREW_BUNDLE_S3_URI" = "s3://adp-terraform-state-${ACCOUNT_ID}/dev-box/image-inputs/${BUNDLE_SHA}/crew.tar.gz" ] \
             || { echo "CREW_BUNDLE_S3_URI is not the digest-addressed input the build instance may read" >&2; exit 2; }
           echo "crew bundle: $CREW_BUNDLE_S3_URI ($(( $(stat -c %s /tmp/crew-inputs/crew.tar.gz) / 1048576 )) MiB, sha256 $BUNDLE_SHA); the build instance fetches it from S3"
@@ -77,8 +77,21 @@ phases:
       - |
         set -euo pipefail
         source /tmp/build.env
+        # Require the complete bundle + image dependency closure even if a
+        # caller supplied a slim source archive. Never hash only present files.
+        PKR_VAR_guest_source_sha256=$(python3 "$CODEBUILD_SRC_DIR/modules/user-services/dev-box/scripts/image_source.py" fingerprint --root "$CODEBUILD_SRC_DIR")
+        [[ "$PKR_VAR_guest_source_sha256" == "${ADP_DEV_BOX_GUEST_SOURCE_SHA256:?committed guest fingerprint required}" ]] \
+          || { echo "Image source differs from the committed guest inputs" >&2; exit 2; }
+        export PKR_VAR_guest_source_sha256
         cd "$CODEBUILD_SRC_DIR/modules/user-services/dev-box/image"
-        packer build -color=false \
+        export PKR_VAR_environment="$ENVIRONMENT"
+        # Never accept an ownership tag from the operator's environment. IAM
+        # checks this STS value against the current authenticated role session.
+        PKR_VAR_build_caller=$(aws sts get-caller-identity --query UserId --output text)
+        export PKR_VAR_build_caller
+        PKR_VAR_source_root_device_name=$(aws ec2 describe-images --region "$REGION" --image-ids "$SOURCE_AMI" --query 'Images[0].RootDeviceName' --output text)
+        export PKR_VAR_source_root_device_name
+        python3 ./run_packer.py \
           -var "source_ami=$SOURCE_AMI" -var "source_revision=$ADP_SOURCE_SHA" -var "image_revision=$IMAGE_REVISION" \
           -var "region=$REGION" -var "subnet_id=$SUBNET_ID" -var "build_instance_profile=$BUILD_INSTANCE_PROFILE" \
           -var "kms_key_id=$KMS_KEY_ID" -var "security_group_id=$SECURITY_GROUP_ID" base.pkr.hcl
@@ -87,7 +100,8 @@ phases:
         SELECTED_AMI="$BASE_AMI"; SELECTED_REVISION="$IMAGE_REVISION"; SELECTED_PROFILE=""
         if [ -n "$PROFILE_REVISION" ]; then
           CREW_REVISION="${IMAGE_REVISION}-crew-${PROFILE_REVISION}"
-          packer build -color=false \
+          PKR_VAR_source_root_device_name=$(aws ec2 describe-images --region "$REGION" --image-ids "$BASE_AMI" --query 'Images[0].RootDeviceName' --output text)
+          python3 ./run_packer.py \
             -var "source_ami=$BASE_AMI" -var "source_revision=$ADP_SOURCE_SHA" -var "image_revision=$CREW_REVISION" \
             -var "profile_revision=$PROFILE_REVISION" -var "crew_bundle_s3_uri=$CREW_BUNDLE_S3_URI" -var "crew_bundle_sha256=$BUNDLE_SHA" \
             -var "crew_manifest_path=/tmp/crew-inputs/profile.json" \
@@ -102,6 +116,8 @@ phases:
     commands:
       - |
         set -euo pipefail
+        [[ "${CODEBUILD_BUILD_SUCCEEDING:-0}" == 1 ]] \
+          || { echo "Image build failed; no image pins published" >&2; exit 1; }
         source /tmp/build.env
         put() { aws ssm put-parameter --region "$REGION" --name "${SSM_PREFIX}/$1" --type String --overwrite --value "$2" >/dev/null; }
         put base-image-id "$BASE_AMI"

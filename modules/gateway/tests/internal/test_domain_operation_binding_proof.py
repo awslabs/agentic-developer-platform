@@ -1,11 +1,13 @@
 """An installed worker is not the same thing as a configured binding or a task receipt."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
 import pytest
+import yaml
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
@@ -13,6 +15,27 @@ from src.auth.agent_registry import AgentRegistryService
 from src.internal import domain_operation_binding_proof_routes as proof
 from src.internal.domain_operation_routes import DomainScope
 from src.internal.domain_operation_store import DomainBinding
+
+
+def install_controller_fixture(binding, responses):
+    # Exercise the actual app-owned template, not a lifecycle pod relabelled
+    # as a controller. Those two installations need different dependencies.
+    root = Path(__file__).resolve().parents[4]
+    document = yaml.safe_load((root / "modules/domain-apps/superplane/executor/deploy/paid-worker.yaml").read_text())
+    pod = document["spec"]["jobTargetRef"]["template"]["spec"]
+    pod["serviceAccountName"] = binding.worker_service_account
+    pod["initContainers"][0]["image"] = "example/controller@sha256:" + "b" * 64
+    worker = pod["containers"][0]
+    worker["image"] = "example/paid-worker@sha256:" + "a" * 64
+    worker["env"].append({"name": "SUPERPLANE_PAID_WORKER_MODE", "value": "native-controller"})
+    for volume in pod["volumes"]:
+        if volume["name"] == "database":
+            volume["secret"]["items"] = [{"key": key, "path": key} for key in ("domain-dsn", "execution-dsn", "ca.pem")]
+        if volume["name"] == "provider":
+            volume["secret"]["items"] = [{"key": "skypilot-token", "path": "skypilot-token"}]
+    responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["spec"] = pod
+    responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["metadata"] = document["spec"]["jobTargetRef"]["template"]["metadata"]
+    return pod
 
 
 @pytest.fixture
@@ -102,8 +125,16 @@ def installed(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_binding_proof_checks_installed_resources_registry_and_queue(installed, monkeypatch):
+@pytest.mark.parametrize("worker_mode", ["native-lifecycle", "native-controller"])
+@pytest.mark.parametrize("worker_state", ["prepared", "executable"])
+async def test_binding_proof_checks_installed_resources_registry_and_queue(installed, monkeypatch, worker_mode, worker_state):
     binding, responses, calls, runtime = installed
+    responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0]["env"][1]["value"] = worker_mode
+    if worker_mode == "native-controller":
+        install_controller_fixture(binding, responses)
+    body = proof.BindingProofRequest(domain="superplane", org_id=binding.org_id, worker_mode=worker_mode, state=worker_state)
+    if worker_state == "prepared":
+        responses["scaledjobs"]["metadata"]["annotations"] = {"autoscaling.keda.sh/paused": "true"}
     produced = Mock(return_value=binding)
     monkeypatch.setattr(proof, "producer", produced)
 
@@ -113,6 +144,13 @@ async def test_binding_proof_checks_installed_resources_registry_and_queue(insta
             return binding.adp_org_id
 
         yield SimpleNamespace(fetchval=mapped)
+
+    @asynccontextmanager
+    async def operation(_binding):
+        async def outstanding(_sql, _org):
+            return False
+
+        yield SimpleNamespace(fetchval=outstanding)
 
     role = responses["serviceaccounts"]["metadata"]["annotations"]["eks.amazonaws.com/role-arn"]
     role_id = "AROA11111111111111111"
@@ -134,12 +172,16 @@ async def test_binding_proof_checks_installed_resources_registry_and_queue(insta
     store = SimpleNamespace(table="authority-table", client=SimpleNamespace(describe_table=lambda **_: {"Table": {"TableStatus": "ACTIVE"}}))
     queue = SimpleNamespace(get_queue_attributes=lambda **_: {"Attributes": {"QueueArn": "arn:aws:sqs:us-east-1:123456789012:paid-operations"}})
     monkeypatch.setattr(proof, "domain_connect", connect)
+    monkeypatch.setattr(proof, "operation_connect", operation)
     monkeypatch.setattr(proof, "bootstrap_store", lambda: store)
     monkeypatch.setattr(proof, "runtime_for", lambda _binding: runtime)
     monkeypatch.setattr(proof, "get_agent_registry_service", lambda: registry)
     monkeypatch.setattr(proof, "aws_client", lambda _service: queue)
-    result = await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+    result = await proof.binding_proof(body, Mock())
     assert result["installed"] is True
+    assert result["worker_mode"] == worker_mode
+    assert result["state"] == worker_state
+    assert result["quiescent"] is (True if worker_state == "prepared" else None)
     assert result["worker_image_digest"] == binding.worker_image_digests[0]
     assert result["worker_role_arn"] == "arn:aws:iam::123456789012:role/paid-worker"
     assert result["operation_schema"] == binding.database_schema
@@ -156,7 +198,7 @@ async def test_binding_proof_checks_installed_resources_registry_and_queue(insta
     environment = responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0]["env"]
     environment.append({"name": "SUPERPLANE_OPERATION_SCHEMA", "value": "wrong_schema"})
     with pytest.raises(HTTPException) as mismatched_schema:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert mismatched_schema.value.status_code == 503
     assert mismatched_schema.value.detail == "paid worker installation differs from binding"
     registry._iam.get_role.assert_called_once_with(RoleName="paid-worker")
@@ -164,21 +206,21 @@ async def test_binding_proof_checks_installed_resources_registry_and_queue(insta
 
     registry._iam.get_role.return_value["Role"]["RoleId"] = "AROA22222222222222222"
     with pytest.raises(HTTPException) as replaced_role:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert replaced_role.value.status_code == 503
     assert replaced_role.value.detail == "paid worker registration unavailable"
     registry._iam.get_role.return_value["Role"]["RoleId"] = role_id
 
     registry._iam.get_role.side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "GetRole")
     with pytest.raises(HTTPException) as unavailable_role:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert unavailable_role.value.status_code == 503
     assert unavailable_role.value.detail == "paid worker registration unavailable"
     registry._iam.get_role.side_effect = None
 
     registration["credential_scopes"] = {"SS": []}
     with pytest.raises(HTTPException) as revoked:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert revoked.value.status_code == 503
 
     registration["credential_scopes"] = {"SS": [proof.EXECUTOR_SCOPE, proof.RECOVERY_SCOPE]}
@@ -188,13 +230,13 @@ async def test_binding_proof_checks_installed_resources_registry_and_queue(insta
         lambda _service: SimpleNamespace(get_queue_attributes=lambda **_: {"Attributes": {"QueueArn": "arn:aws:sqs:us-east-1:123456789012:other"}}),
     )
     with pytest.raises(HTTPException) as replaced_queue:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert replaced_queue.value.status_code == 503
 
     monkeypatch.setattr(proof, "aws_client", lambda _service: queue)
     produced.side_effect = [binding, SimpleNamespace(replaced=True)]
     with pytest.raises(HTTPException) as changed_producer:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert changed_producer.value.status_code == 403
 
 
@@ -425,3 +467,49 @@ def test_prepared_worker_refuses_invalid_or_unbounded_keda_capacity(installed, m
     job["spec"]["maxReplicaCount"] = maximum
     with pytest.raises(HTTPException):
         proof.installed_worker(binding, runtime, "prepared")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "missing-controller",
+        "credential-mount",
+        "mutable-image",
+        "root-controller",
+        "missing-provider",
+        "missing-workspace-path",
+        "controller-irsa",
+    ],
+)
+def test_controller_installation_requires_isolated_runtime_dependencies(installed, fault):
+    binding, responses, _, runtime = installed
+    pod = install_controller_fixture(binding, responses)
+    if fault == "missing-controller":
+        pod.pop("initContainers")
+    elif fault == "credential-mount":
+        pod["initContainers"][0]["volumeMounts"].append({"name": "provider", "mountPath": "/run/provider"})
+    elif fault == "mutable-image":
+        pod["initContainers"][0]["image"] = "example/controller:latest"
+    elif fault == "root-controller":
+        pod["initContainers"][0]["securityContext"]["runAsUser"] = 0
+    elif fault == "missing-provider":
+        pod["volumes"] = [value for value in pod["volumes"] if value["name"] != "provider"]
+    elif fault == "missing-workspace-path":
+        pod["containers"][0]["env"] = [value for value in pod["containers"][0]["env"] if value["name"] != "SUPERPLANE_WORKSPACE_CREDENTIALS_DIR"]
+    elif fault == "controller-irsa":
+        responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["metadata"]["annotations"].pop("eks.amazonaws.com/skip-containers")
+    if fault:
+        with pytest.raises(HTTPException) as failure:
+            proof.installed_worker(binding, runtime, worker_mode="native-controller")
+        assert failure.value.status_code == 503
+    else:
+        assert proof.installed_worker(binding, runtime, worker_mode="native-controller")[0] == "sha256:" + "a" * 64
+
+
+def test_lifecycle_shape_cannot_claim_controller_readiness(installed):
+    binding, responses, _, runtime = installed
+    responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0]["env"][1]["value"] = "native-controller"
+    with pytest.raises(HTTPException) as failure:
+        proof.installed_worker(binding, runtime, worker_mode="native-controller")
+    assert failure.value.status_code == 503

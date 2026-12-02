@@ -122,6 +122,8 @@ class RetainedQualification:
             "baseline_source_revision": baseline.get("source_revision"),
             "baseline_image_digest": baseline.get("image_digest"),
         }
+        if candidate.get("product_onboarding_enabled") is True:
+            self.binding["product_onboarding_enabled"] = "true"
         if (
             not all(isinstance(value, str) and value for value in self.binding.values())
             or not re.fullmatch(r"[a-f0-9]{40}", self.binding["source_revision"])

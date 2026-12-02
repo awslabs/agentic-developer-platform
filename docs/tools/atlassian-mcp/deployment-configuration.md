@@ -79,6 +79,15 @@ account/site observation; it does not activate tool execution or relax the
 existing policy, release, scope and write-admission checks. A known policy denial
 still prevents starting or completing consent.
 
+Jira write consent can also be prepared before activating the write adapter.
+An owner with an existing consented connection and selected site can choose
+**Request Jira write access** in Connections. Identity completion and an
+independent observation of the write scope are required before the updated
+grant is saved. A pending observation can resume without repeating consent.
+This supplies the grant needed by the adapter configuration producer; it does
+not publish write tools or change execution permissions. The protected release,
+schema, policy and per-operation approval checks still apply to every write.
+
 The runner publishes the authorization URL into its private authorization file.
 After the owner follows that URL and returns to the signed-in Connections page,
 the page completes the attempt through the authenticated gateway. The gateway

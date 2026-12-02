@@ -946,3 +946,59 @@ def test_host_activation_declares_only_the_expression_values_each_item_uses(regi
         client.transact_write_items = real
     assert len(seen) == 2
     assert store.read_run(arguments["run_id"])["status"] == "active"
+
+
+def test_same_expiry_retry_checks_live_marker_and_deployment(registry):
+    store = CrewRunStore(registry, host_role_arn="arn:aws:iam::000000000000:role/guest")
+    run_id = mint(registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="deployment", executor_scope="session")
+    arguments = dict(
+        tenant_id="tenant",
+        user_id="alice",
+        session_id="session-a",
+        lease_generation=2,
+        target_ref="i-example",
+        run_id=run_id,
+        now=NOW + 100,
+        lease_expires_at=NOW + 600,
+        deployment_id="deployment",
+    )
+    with pytest.raises(CrewRunConflictError):
+        store.renew_for_lease(**{**arguments, "deployment_id": "foreign"})
+    store.renew_for_lease(**arguments)
+    store.renew_for_lease(**arguments)
+    assert store.read_run(run_id)["lease_expires_at"] == NOW + 600
+    with pytest.raises(CrewRunConflictError, match="shorten"):
+        store.renew_for_lease(**{**arguments, "lease_expires_at": NOW + 500})
+    registry.delete_item(Key={"event_id": "crew-lease#tenant#session-a#2", "arrived_at": "crew"})
+    with pytest.raises(CrewRunConflictError):
+        store.renew_for_lease(**arguments)
+
+
+def test_renewal_cas_cannot_overwrite_a_newer_concurrent_allowance(registry, monkeypatch):
+    store = CrewRunStore(registry, host_role_arn="arn:aws:iam::000000000000:role/guest")
+    run_id = mint(registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="deployment", executor_scope="session")
+    row = store.read_run(run_id)
+    real = registry.meta.client.transact_write_items
+
+    def concurrent(**request):
+        registry.update_item(
+            Key={"event_id": run_id, "arrived_at": row["arrived_at"]},
+            UpdateExpression="SET lease_expires_at = :newer",
+            ExpressionAttributeValues={":newer": NOW + 900},
+        )
+        return real(**request)
+
+    monkeypatch.setattr(registry.meta.client, "transact_write_items", concurrent)
+    with pytest.raises(CrewRunConflictError):
+        store.renew_for_lease(
+            tenant_id="tenant",
+            user_id="alice",
+            session_id="session-a",
+            lease_generation=2,
+            target_ref="i-example",
+            run_id=run_id,
+            now=NOW + 100,
+            lease_expires_at=NOW + 600,
+            deployment_id="deployment",
+        )
+    assert store.read_run(run_id)["lease_expires_at"] == NOW + 900

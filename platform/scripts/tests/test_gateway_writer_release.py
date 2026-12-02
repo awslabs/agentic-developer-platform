@@ -492,6 +492,56 @@ def test_gitlab_reconciler_exclusion_requires_its_exact_process_and_principal(ch
     assert not cluster.patches
 
 
+def smart_endpoint_reconciler():
+    manifest = next(
+        item
+        for item in yaml.safe_load_all((ROOT / "modules/smart-gateway/endpoint/k8s/reconciler.yaml").read_text())
+        if item["kind"] == "Deployment"
+    )
+    result = deployment("smart-endpoint-reconciler", container="reconciler")
+    result["spec"] = copy.deepcopy(manifest["spec"])
+    result["spec"]["template"]["spec"]["containers"][0]["image"] = (
+        "879318057152.dkr.ecr.us-east-1.amazonaws.com/smart-endpoint-reconciler@sha256:" + "9e" * 32
+    )
+    return result
+
+
+def test_smart_endpoint_reconciler_does_not_join_gateway_application_rollout():
+    """#9704: the module's reconciler shares the namespace and configmap; it is not a gateway writer."""
+    reconciler = smart_endpoint_reconciler()
+    before = copy.deepcopy(reconciler)
+    cluster = Cluster([deployment(PRIMARY, image=NEW), reconciler], enrolled=False)
+    report = cluster.run()
+    assert report["status"] == "verified"
+    assert [item["deployment"] for item in report["pods"]] == [PRIMARY]
+    assert reconciler == before
+    assert not cluster.patches
+    assert not any("smart-endpoint-reconciler" in arg for call in cluster.calls if call[0] in {"exec", "patch"} for arg in call)
+
+
+@pytest.mark.parametrize("change", ["principal", "gateway_image", "wrapper", "extra_argument", "application", "no_command"])
+def test_smart_endpoint_reconciler_exclusion_requires_its_exact_process_and_principal(change):
+    reconciler = smart_endpoint_reconciler()
+    spec = reconciler["spec"]["template"]["spec"]
+    container = spec["containers"][0]
+    if change == "principal":
+        spec["serviceAccountName"] = "gateway-service"
+    elif change == "gateway_image":
+        container["image"] = OLD  # the gateway image running the reconciler module is not the module's own image
+    elif change == "wrapper":
+        container["command"] = ["sh", "-c", "python -m reconciler.worker"]
+    elif change == "extra_argument":
+        container["args"] = ["--unknown"]
+    elif change == "application":
+        container["command"] = ["python", "-m", "uvicorn", "src.app:create_app"]
+    else:
+        del container["command"]  # the image CMD alone is not evidence of the process (how the 2026-11-07 rollout was refused)
+    cluster = Cluster([deployment(PRIMARY, image=NEW), reconciler], enrolled=False)
+    with pytest.raises(ValueError, match="Unregistered or uncertain application writer"):
+        cluster.run()
+    assert not cluster.patches
+
+
 def recovery_pod():
     manifest = yaml.safe_load((ROOT / "modules/gateway/k8s/atlassian-mcp-recovery.yaml").read_text())
     spec = copy.deepcopy(manifest["spec"]["jobTemplate"]["spec"]["template"]["spec"])
@@ -1020,7 +1070,9 @@ def test_workflow_uses_maintained_helper_and_pinned_digest_before_release_receip
     steps = backend["steps"]
     names = [s.get("name") for s in steps]
     load = next(s for s in steps if s.get("name") == "Load maintained deployment guards")
-    assert "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/sync-gateway-writers.py" in load["run"]
+    assert "prepare-gateway-control.sh" in load["run"]
+    staging = (ROOT / "modules/gateway/scripts/prepare-gateway-control.sh").read_text()
+    assert "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/sync-gateway-writers.py" in staging
     for name in ("Converge registered auxiliary gateway writers", "Verify every active gateway writer before release evidence"):
         step = next(s for s in steps if s.get("name") == name)
         assert "@${{ steps.release.outputs.digest }}" in step["env"]["WRITER_IMAGE"]
@@ -1215,6 +1267,71 @@ def finish_hpa_startup(cluster, pod):
     pod["status"]["phase"] = "Running"
     pod["status"]["containerStatuses"][0].update(ready=True, imageID=NEW, containerID="containerd://hpa-added", state={"running": {}})
     cluster.get(PRIMARY)["status"].update(readyReplicas=2, availableReplicas=2)
+
+
+def test_trust_apply_follows_hpa_growth_after_patch_without_rewriting_replicas(monkeypatch):
+    cluster = TrustCluster()
+    cluster.timeout = 10
+    pending = []
+    cluster.after_exec = lambda c: pending.append(hpa_startup(c, init=True))
+    clock = VerificationClock(monkeypatch, lambda: finish_hpa_startup(cluster, pending[0]))
+    result = cluster.run()
+    assert result["status"] == "verified" and len(result["pods"]) == 4
+    assert clock.sleeps == [5]
+    assert cluster.get(PRIMARY)["spec"]["replicas"] == 2
+    assert all(op["op"] == "test" or op["path"].endswith("/env") for patch in cluster.patches for op in patch)
+
+
+@pytest.mark.parametrize("factory", [Cluster, TrustCluster])
+def test_writer_patch_readback_accepts_only_replica_drift(factory):
+    cluster = factory()
+
+    def scale_after_patch(dep):
+        dep["spec"]["replicas"] = 2
+        dep["metadata"]["generation"] += 1
+        dep["status"].update(observedGeneration=dep["metadata"]["generation"], updatedReplicas=2, readyReplicas=2, availableReplicas=2)
+        original = next(p for p in cluster.data["pods"] if p["metadata"]["name"] == dep["metadata"]["name"] + "-pod")
+        added = copy.deepcopy(original)
+        added["metadata"].update(name=original["metadata"]["name"] + "-scaled", uid=original["metadata"]["uid"] + "-scaled")
+        added["status"]["containerStatuses"][0]["containerID"] += "-scaled"
+        cluster.data["pods"].append(added)
+
+    cluster.after_patch = scale_after_patch
+    result = cluster.run()
+    assert result["status"] == "verified"
+    assert len(result["pods"]) == (5 if factory is Cluster else 6)
+    assert all(op["op"] == "test" or op["path"].endswith(("/env", "/image")) for patch in cluster.patches for op in patch)
+
+
+def test_hpa_does_not_hide_concurrent_configuration_changes(monkeypatch):
+    cluster = TrustCluster()
+    cluster.timeout = 10
+
+    def mutate(c):
+        pod = hpa_startup(c)
+        finish_hpa_startup(c, pod)
+        c.get(PRIMARY)["spec"]["template"]["spec"]["volumes"] = []
+
+    cluster.after_exec = mutate
+    VerificationClock(monkeypatch)
+    with pytest.raises(ValueError, match="Writer spec changed during rollout"):
+        cluster.run()
+
+
+@pytest.mark.parametrize("replicas", [0, -1, False, "2"])
+def test_trust_apply_never_attests_invalid_primary_scale(monkeypatch, replicas):
+    cluster = TrustCluster()
+    cluster.timeout = 10
+
+    def mutate(c):
+        pod = hpa_startup(c)
+        finish_hpa_startup(c, pod)
+        c.get(PRIMARY)["spec"]["replicas"] = replicas
+
+    cluster.after_exec = mutate
+    VerificationClock(monkeypatch)
+    with pytest.raises(ValueError, match="Invalid active writer replica count"):
+        cluster.run()
 
 
 def assert_verification_was_read_only(cluster):

@@ -38,6 +38,7 @@ import re
 import stat
 import sys
 import urllib.parse
+import urllib.request
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -110,6 +111,24 @@ CREATE_FAILED_STATUSES = {"failed", "error", "cancelled", "canceled"}
 CREATE_RETIRED_STATUSES = {"deleted", "deleting", "teardown"}
 CREATE_SUCCEEDED_STATUSES = {"active", "ready", "created"}
 RECOVERY_CONTEXT_KEYS = ("deployment_id", "gateway", "principal", "tenant")
+REGISTRATION_RESERVED_NAMESPACES = frozenset(
+    {
+        "adp",
+        "adp-gateway",
+        "adp-agent-factory",
+        "adp-context",
+        "adp-system",
+        "bedrockgw",
+        "kube-system",
+        "kube-public",
+        "kube-node-lease",
+        "default",
+        "arc-systems",
+        "arc-runners",
+        "kro-system",
+        "ack-system",
+    }
+)
 
 # Argument names that would put a secret in argv. Checked before argparse so the
 # error names the real problem instead of "unrecognized arguments".
@@ -222,6 +241,54 @@ class SessionApi:
                 current_recovery_context(self)
             kwargs["token"] = token
         return self._api.request(method, path, body, **kwargs)
+
+
+class IssueRunApi(Api):
+    """Use the existing local signing proxy, never the saved human session."""
+
+    def __init__(self):
+        try:
+            port = int(os.environ["SIGV4_PROXY_PORT"])
+            if not 1 <= port <= 65535 or not os.environ.get("SIGV4_PROXY_TARGET", "").startswith("https://"):
+                raise ValueError("proxy unavailable")
+            with open(os.environ["ADP_RUN_CREDENTIAL_FILE"], encoding="utf-8") as source:
+                raw = source.read(16385).strip()
+            if len(raw) > 16384:
+                raise ValueError("run credential exceeds bound")
+            claims = common._jwt_claims(raw)
+            self.run_id = claims["invocation_id"]
+            if not isinstance(self.run_id, str) or not 1 <= len(self.run_id) <= 255:
+                raise ValueError("run identity missing")
+        except (OSError, KeyError, ValueError, TypeError, IndexError, binascii.Error):
+            raise CliError("Protected issue transport is unavailable; no human login fallback is allowed.", "authentication_required", 2) from None
+        self.base = f"http://127.0.0.1:{port}"
+        self.binding = None
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), common.NoRedirect())
+        self.last_etag = None
+
+    def request(self, method, path, body=None, **kwargs):
+        admission = method == "POST" and re.fullmatch(r"/superplane/v1/workspaces/[0-9a-f-]{36}/(?:deployments|batch-jobs)(?:/preview)?", path)
+        execution = method in {"GET", "POST"} and re.fullmatch(r"/superplane/v1/workspaces/[0-9a-f-]{36}/deployments/[0-9a-f-]{36}/execution", path)
+        catalog = method == "GET" and body is None and re.fullmatch(
+            r"/superplane/v1/workspaces/[0-9a-f-]{36}/(?:deployment-profiles|batch-profiles)", path
+        )
+        capacity = (
+            method == "POST" and re.fullmatch(
+                r"/superplane/v1/workspaces/[0-9a-f-]{36}/capacity-requests(?:/preview|/[0-9a-f-]{36}/(?:allocations|workload-receipt))?", path
+            )
+        ) or (
+            method == "GET" and body is None and re.fullmatch(
+                r"/superplane/v1/workspaces/[0-9a-f-]{36}/capacity-requests/[0-9a-f-]{36}(?:/workload)?", path
+            )
+        )
+        member_kubeconfig = (
+            method == "POST"
+            and re.fullmatch(r"/superplane/v1/workspaces/[0-9a-f-]{36}/kubeconfig", path)
+            and body == {"product_run_id": self.run_id}
+        )
+        if not admission and not execution and not catalog and not capacity and not member_kubeconfig:
+            raise CliError("Protected issue transport only submits registered deployment plans.", "usage_error", 1)
+        return super().request(method, path, body, authenticated=False, timeout=kwargs.get("timeout", 120))
 
 
 def segment(value):
@@ -713,6 +780,104 @@ def replay_safe_create(api, command, path, body, *, expected_name, id_field, ope
 # --- reused: workspace -------------------------------------------------------
 
 
+def register_existing_cluster(args, api):
+    if getattr(args, "placement", "dedicated") == "management":
+        return lifecycle_helper().register_management(
+            args,
+            api,
+            mutation_guard=mutation_guard,
+            prepare_recovery=_prepare_create_recovery,
+            save_recovery=save_create_recovery,
+        )
+    if any(getattr(args, field, None) is None for field in ("credential_reference", "account", "region", "cluster", "namespace")):
+        raise CliError("Existing cluster registration requires credential-reference, account, region, cluster and namespace.", "usage_error", 1)
+    command = "superplane cluster register"
+    path = API_BASE + "/workspaces/register-existing-cluster"
+    body = {
+        "name": args.name,
+        "product_id": args.product,
+        "credential_reference_id": args.credential_reference,
+        "aws_account_id": args.account,
+        "region": args.region,
+        "cluster_name": args.cluster,
+        "namespace": args.namespace,
+    }
+    if args.project is not None:
+        body["project_id"] = args.project
+    for label, value in (("name", args.name), ("product", args.product), ("project", args.project)):
+        if value is not None and (not value.strip() or len(value) > 255):
+            raise CliError(f"--{label} must contain 1–255 characters.", "usage_error", 1)
+    try:
+        body["credential_reference_id"] = str(uuid.UUID(args.credential_reference))
+        operation_id = str(uuid.UUID(args.operation_id)) if args.operation_id else None
+    except ValueError:
+        raise CliError("Credential reference and operation id must be UUIDs.", "usage_error", 1) from None
+    if not re.fullmatch(r"[0-9]{12}", args.account):
+        raise CliError("--account must be a 12-digit AWS account number.", "usage_error", 1)
+    if not re.fullmatch(r"[a-z]{2}-[a-z]+-[1-9][0-9]*", args.region):
+        raise CliError("--region must be a commercial AWS region.", "usage_error", 1)
+    if len(args.cluster) > 100 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args.cluster):
+        raise CliError("--cluster must be a valid EKS cluster name.", "usage_error", 1)
+    if (
+        len(args.namespace) > 63
+        or not re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", args.namespace)
+        or args.namespace in REGISTRATION_RESERVED_NAMESPACES
+    ):
+        raise CliError("--namespace must be an existing, non-reserved namespace.", "usage_error", 1)
+
+    preview = mutation_guard(
+        args,
+        command,
+        {"request": {**body, "operation_id": operation_id} if operation_id else body},
+        f"Register existing cluster {args.cluster!r} without taking ownership?",
+    )
+    if preview:
+        return preview
+
+    receipt = _prepare_create_recovery(command, path, body, api=api, operation_id=operation_id)
+    operation_id = receipt["operation_id"]
+    try:
+        result = api.request("POST", path, {**body, "operation_id": operation_id}, timeout=35)
+    except CliError as exc:
+        if exc.status_code is None or exc.status_code in {408, 425, 429}:
+            raise CliError(
+                f"Registration delivery is uncertain; retry these exact inputs with operation id {operation_id}. "
+                "Do not assume the cluster was registered or select a new identity.",
+                "registration_delivery_uncertain",
+                4,
+            ) from None
+        raise CliError(
+            f"{exc} {exc.server_message + ' ' if exc.server_message else ''}"
+            f"Registration operation id {operation_id} is retained for an unchanged retry.",
+            exc.code,
+            exc.exit_code,
+            status_code=exc.status_code,
+        ) from None
+    if (
+        not isinstance(result, dict)
+        or result.get("operation_id") != operation_id
+        or result.get("name") != args.name
+        or result.get("namespace") != args.namespace
+        or result.get("registration_status") != "registered"
+        or result.get("ready_for_execution") is not True
+        or result.get("cluster_arn") != f"arn:aws:eks:{args.region}:{args.account}:cluster/{args.cluster}"
+        or result.get("product_id") != args.product
+        or result.get("credential_reference_id") != body["credential_reference_id"]
+        or not isinstance(result.get("project_id"), str)
+        or not result["project_id"]
+        or (args.project is not None and result["project_id"] != args.project)
+        or not all(looks_like_uuid(str(result.get(key, ""))) for key in ("workspace_id", "cluster_id", "cloud_account_id"))
+        or (receipt.get("resource_id") and receipt["resource_id"] != str(result["workspace_id"]))
+    ):
+        raise CliError(
+            f"Registration result was not verified. Retry identical inputs with operation id {operation_id}; do not assume the target is executable.",
+            "registration_delivery_uncertain",
+            4,
+        )
+    save_create_recovery({**receipt, "resource_id": str(result["workspace_id"]), "phase": "completed", "status": "registered"})
+    return common.envelope("ok", command, result)
+
+
 def workspace(args, api):
     if args.subcommand == "delete":
         return lifecycle_helper().workspace_delete(args, api)
@@ -898,6 +1063,54 @@ def deployment_revision(value):
     return value
 
 
+def deployment_handoff(path, *, workload_kind="serving"):
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 65536:
+                raise ValueError("handoff must be a bounded regular file")
+            raw = handle.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("handoff exceeds size limit")
+        handoff = json.loads(raw)
+        if not deployment_handoff_shape(handoff, workload_kind=workload_kind):
+            raise ValueError("unreviewed handoff")
+        return handoff
+    except (OSError, ValueError, UnicodeError):
+        raise CliError(
+            "Read a bounded planning handoff generated by the installed SkyPilot skill; no operation was submitted.",
+            "invalid_deployment_handoff",
+            1,
+        ) from None
+
+
+def deployment_handoff_shape(handoff, *, workload_kind="serving"):
+    fields = {"status", "task", "operation"}
+    if workload_kind != "batch":
+        fields |= {"model_requirements", "sizing"}
+    return (
+        isinstance(handoff, dict)
+        and set(handoff) == fields
+        and handoff["status"] == "planned-not-submitted"
+        and all(isinstance(handoff[key], dict) for key in fields - {"status"})
+    )
+
+
+def deployment_batch_options(path):
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 65536:
+                raise ValueError("batch options must be a bounded regular file")
+            raw = handle.read(65537)
+        value = json.loads(raw)
+        if len(raw) > 65536 or not isinstance(value, dict) or set(value) != {"image", "command", "args", "gpu_count", "cpu", "memory"}:
+            raise ValueError("invalid batch options")
+        return value
+    except (OSError, TypeError, ValueError, UnicodeError):
+        raise CliError("Read a bounded JSON file containing the installed profile's exact batch options.", "invalid_batch_options", 1) from None
+
+
 def deployment_preview(args, api, identifier, path, body):
     """Review the server's exact plan; requesting approval never records a decision."""
     command = "superplane deploy " + args.subcommand
@@ -906,7 +1119,8 @@ def deployment_preview(args, api, identifier, path, body):
     elif args.plan_revision is not None:
         raise CliError("--plan-revision requires --request-approval on a preview command.", "usage_error", 1)
     if args.dry_run:
-        return mutation_guard(args, command, {"workspace_id": identifier, "request": body}, "")
+        display = {**body, **({"planning": "<contents omitted>"} if "planning" in body else {})}
+        return mutation_guard(args, command, {"workspace_id": identifier, "request": display}, "")
     review = api.request("POST", path, body)
     action = "teardown" if args.subcommand == "teardown-preview" else "provision"
     approval = review.get("approval_request") if isinstance(review, dict) else None
@@ -952,65 +1166,287 @@ def deployment_preview(args, api, identifier, path, body):
     )
 
 
+def deployment_request_body(args, handoff):
+    """Build the existing native request for both standalone and capacity children."""
+    batch = getattr(args, "workload_kind", "serving") == "batch"
+    # `model_name`, not `model`: the server's field name (schemas/proxy.py).
+    # `name` is REQUIRED there with no default, so the old "generated when
+    # omitted" help was false — nothing generated it and the request was a 422.
+    body = {
+        "name": deployment_name(args.name),
+        "profile_id": args.profile_id,
+    }
+    if batch:
+        serving_fields = ("precision", "namespace", "serving_framework", "replicas", "gpu_per_replica", "tensor_parallel_size", "max_model_len")
+        if not args.batch_options_file or args.model or any(getattr(args, field, None) is not None for field in serving_fields):
+            raise CliError("Batch execution requires --batch-options-file and no serving options.", "usage_error", 1)
+        body["batch_options"] = deployment_batch_options(args.batch_options_file)
+    else:
+        if not args.model or getattr(args, "batch_options_file", None):
+            raise CliError("Serving requires --model and no batch options file.", "usage_error", 1)
+        body.update(model_name=args.model, precision=args.precision or "fp16")
+    if handoff is not None:
+        body.update(planning=handoff, product_run_id=args.product_run_id)
+    if getattr(args, "execution_mode", None) is not None:
+        if handoff is None:
+            raise CliError("--execution-mode requires the registered planning handoff.", "usage_error", 1)
+        body["execution_mode"] = args.execution_mode
+    if getattr(args, "namespace", None) is not None:
+        body["expected_namespace"] = args.namespace
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", args.profile_id):
+        raise CliError("Use a configured deployment --profile-id (lowercase letters, digits and hyphens).", "usage_error", 1)
+    # Sent only when the user asked for them, so the server's own defaults
+    # (vllm, 1 replica, 1 GPU) stay authoritative.
+    for key, value in (
+        ("serving_framework", args.serving_framework),
+        ("replicas", args.replicas),
+        ("gpu_per_replica", args.gpu_per_replica),
+        ("tensor_parallel_size", args.tensor_parallel_size),
+        ("max_model_len", args.max_model_len),
+    ):
+        if value is not None:
+            body[key] = value
+    return body
+
+
+def capacity_request_document(path):
+    """Read agent-generated requirements, not credentials or an executable script."""
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 65536:
+                raise ValueError("invalid request file")
+            raw = handle.read(65537)
+        document = json.loads(raw)
+        if len(raw) > 65536 or not isinstance(document, dict):
+            raise ValueError("expected a request object")
+        return document
+    except (OSError, ValueError, UnicodeError):
+        raise CliError("--request-file must contain a JSON request object (at most 64 KiB).", "invalid_capacity_request", 1) from None
+
+
+def capacity_child_document(args):
+    """Reuse native deployment construction; never reinterpret parent JSON."""
+    construction = (
+        "name", "model", "profile_id", "operation_id", "handoff_file", "product_run_id",
+        "execution_mode", "namespace", "precision", "serving_framework", "replicas",
+        "gpu_per_replica", "tensor_parallel_size", "max_model_len",
+    )
+    if args.request_file:
+        if any(getattr(args, key, None) is not None for key in construction):
+            raise CliError("Use either --request-file or deployment construction flags; do not mix child inputs.", "usage_error", 1)
+        return capacity_request_document(args.request_file)
+    required = ("name", "model", "profile_id", "operation_id", "handoff_file", "execution_mode")
+    missing = ["--" + key.replace("_", "-") for key in required if getattr(args, key, None) is None]
+    if missing:
+        raise CliError("Capacity child construction requires " + ", ".join(missing) + ".", "invalid_capacity_request", 1)
+    handoff = deployment_handoff(args.handoff_file)
+    return {
+        **deployment_request_body(args, handoff),
+        "operation_id": deployment_uuid(args.operation_id, "--operation-id"),
+    }
+
+
+def validate_capacity_child(document):
+    """Catch malformed child envelopes locally; the server owns full validation.
+
+    This is deliberately not a copy of CreateDeploymentRequest or its policy.
+    Construction uses the same fields as deploy; contract tests validate the
+    resulting payload with the real API model. No dry-run claims admission.
+    """
+    parent_fields = {"request_id", "node_count", "desired_nodes", "model_options", "profile_ids", "deadline_utc", "max_cost_micros"}
+    if parent_fields.intersection(document):
+        raise CliError(
+            "Capacity allocate requires a flat native deployment child, not parent requirements. "
+            "Use --name, --model, --profile-id, --operation-id and --handoff-file with --execution-mode issue-agent. "
+            "The handoff carries node count and spend limits; do not rename or flatten parent fields automatically.",
+            "invalid_capacity_request", 1,
+        )
+    required = ("name", "model_name", "profile_id", "operation_id", "product_run_id")
+    missing = [key for key in required if not isinstance(document.get(key), str) or not document[key]]
+    if missing:
+        raise CliError(
+            "Capacity child requires nonempty " + ", ".join(missing) + ". Use the deployment construction flags or a flat native child request.",
+            "invalid_capacity_request", 1,
+        )
+    if not deployment_handoff_shape(document.get("planning")):
+        raise CliError(
+            "Capacity child requires planning from the installed SkyPilot handoff. Use --handoff-file, or include that unchanged object as planning.",
+            "invalid_deployment_handoff", 1,
+        )
+    if document.get("execution_mode") != "issue-agent":
+        raise CliError("Capacity child requires execution_mode=issue-agent (or --execution-mode issue-agent).", "invalid_capacity_request", 1)
+    deployment_uuid(document["operation_id"], "operation_id")
+    deployment_name(document["name"])
+
+
+def capacity(args, api):
+    """One serving intent; native child operations retain execution ownership."""
+    workspace_id = deployment_uuid(args.workspace, "--workspace")
+    base = f"{API_BASE}/workspaces/{workspace_id}/capacity-requests"
+    command = "superplane capacity " + args.subcommand
+    if args.subcommand in {"status", "workload", "allocate", "receipt"}:
+        request_id = deployment_uuid(args.id, "--id")
+        if args.subcommand in {"status", "workload"}:
+            path = f"{base}/{request_id}/workload" if args.subcommand == "workload" else f"{base}/{request_id}"
+            result = api.request("GET", path)
+            if not isinstance(result, dict) or result.get("capacity_request_id") != request_id:
+                raise CliError("Capacity response names a different request.", "invalid_capacity_response", 4)
+            return common.envelope("ok", command, result)
+    document = capacity_child_document(args) if args.subcommand == "allocate" else capacity_request_document(args.request_file)
+    if isinstance(api, IssueRunApi):
+        if document.get("product_run_id") not in (None, api.run_id):
+            raise CliError("Capacity request belongs to another issue run.", "usage_error", 1)
+        document["product_run_id"] = api.run_id
+    if args.subcommand == "create":
+        document["approval_id"] = deployment_uuid(args.approval_id, "--approval-id")
+        document["plan_revision"] = deployment_revision(args.plan_revision)
+    if args.subcommand in {"preview", "create"}:
+        document["request_id"] = deployment_uuid(document.get("request_id", ""), "request_id")
+    elif "approval_id" in document or "plan_revision" in document:
+        raise CliError("Child approval is derived from the approved capacity request; omit approval_id and plan_revision.", "usage_error", 1)
+    if args.subcommand == "allocate":
+        validate_capacity_child(document)
+    if args.dry_run:
+        return common.envelope(
+            "ok", command,
+            {
+                "dry_run": True, "performed": "nothing", "server_validated": False,
+                "validation": "local-child-shape-only" if args.subcommand == "allocate" else "local-request-only",
+                "workspace_id": workspace_id,
+                "request": {**document, **({"planning": "<contents omitted>"} if "planning" in document else {})},
+            },
+            "Local inspection only: the server has not validated the schema, profiles, approval, credentials or capacity. "
+            "Rerun without --dry-run to request admission of this same operation.",
+        )
+    if args.subcommand != "preview":
+        guarded = mutation_guard(
+            args,
+            command,
+            {"workspace_id": workspace_id, "request": document},
+            "Submit this capacity request within its approved limits?",
+        )
+        if guarded is not None:
+            return guarded
+    if args.subcommand == "preview":
+        result = api.request("POST", f"{base}/preview", document)
+    elif args.subcommand == "create":
+        result = api.request("POST", base, document)
+    else:
+        path = f"{base}/{request_id}/allocations" if args.subcommand == "allocate" else f"{base}/{request_id}/workload-receipt"
+        result = api.request("POST", path, document)
+    expected_id = request_id if args.subcommand in {"allocate", "receipt"} else document["request_id"]
+    if not isinstance(result, dict) or result.get("capacity_request_id") != expected_id:
+        raise CliError("Capacity response names a different request.", "invalid_capacity_response", 4)
+    return common.envelope("ok", command, result)
+
+
 def deploy(args, api):
+    if args.subcommand == "execution":
+        identifier = deployment_uuid(args.workspace, "--workspace")
+        deployment_id = deployment_uuid(args.id, "--id")
+        path = f"{API_BASE}/workspaces/{identifier}/deployments/{deployment_id}/execution"
+        command = "superplane deploy execution"
+        if args.action:
+            preview = mutation_guard(
+                args, command, {"deployment_id": deployment_id, "action": args.action}, "Execute the original approved deployment action?"
+            )
+            if preview is not None:
+                return preview
+            result = api.request("POST", path, {"action": args.action})
+        else:
+            result = api.request("GET", path)
+        if not isinstance(result, dict) or result.get("deployment_id") != deployment_id:
+            raise CliError("Execution response does not match the original deployment.", "invalid_deployment_response", 4)
+        return common.envelope("ok", command, result)
     if args.subcommand == "profiles":
         return lifecycle_helper().deployment_profiles(args, api)
-    if args.subcommand != "list":
+    if args.subcommand not in {"list", "result"}:
         operation_id = deployment_uuid(args.operation_id, "--operation-id")
         if args.subcommand in {"delete", "teardown-preview"} and not looks_like_uuid(args.id):
             raise CliError("Use the deployment UUID returned by create or list.", "usage_error", 1)
         if args.subcommand in {"create", "delete"}:
             approval_id = deployment_uuid(args.approval_id, "--approval-id")
             deployment_revision(args.plan_revision)
-    identifier = workspace_id(api, getattr(args, "workspace", None))
+    handoff = None
+    if args.subcommand in {"preview", "create"}:
+        if isinstance(api, IssueRunApi):
+            if not args.handoff_file or args.product_run_id not in (None, api.run_id):
+                raise CliError("The planning handoff must belong to this authenticated issue run.", "usage_error", 1)
+            args.product_run_id = api.run_id
+            if getattr(args, "request_approval", False):
+                raise CliError("Return the preview's approval request for a human decision; this run cannot decide it.", "usage_error", 1)
+        if (args.handoff_file is None) != (args.product_run_id is None):
+            raise CliError("--handoff-file and --product-run-id must be supplied together.", "usage_error", 1)
+        if args.handoff_file is not None:
+            if not 1 <= len(args.product_run_id) <= 255:
+                raise CliError("--product-run-id must contain 1–255 characters.", "usage_error", 1)
+            handoff = deployment_handoff(args.handoff_file, workload_kind=getattr(args, "workload_kind", "serving"))
+    identifier = (
+        deployment_uuid(args.workspace, "--workspace") if isinstance(api, IssueRunApi) else workspace_id(api, getattr(args, "workspace", None))
+    )
     if looks_like_uuid(identifier):
         identifier = str(uuid.UUID(identifier))
-    base = f"{API_BASE}/workspaces/{segment(identifier)}/deployments"
+    batch = getattr(args, "workload_kind", "serving") == "batch"
+    collection = "batch-jobs" if batch else "deployments"
+    base = f"{API_BASE}/workspaces/{segment(identifier)}/{collection}"
+
+    if args.subcommand == "result":
+        deployment_id = deployment_uuid(args.id, "--id")
+        result = api.request("GET", f"{base}/{segment(deployment_id)}/result")
+        if (
+            not isinstance(result, dict)
+            or result.get("workspace_id") != identifier
+            or result.get("deployment_id") != deployment_id
+            or not isinstance(result.get("operation_id"), str)
+            or not result["operation_id"]
+            or result.get("status") not in {"retained", "not_captured"}
+            or (result["status"] == "retained") != isinstance(result.get("result"), dict)
+        ):
+            raise CliError("Serving result identity or capture state is unverified.", "invalid_deployment_result", 4)
+        return common.envelope(
+            "ok" if result["status"] == "retained" else "pending",
+            "superplane deploy result",
+            result,
+        )
 
     if args.subcommand in {"create", "preview"}:
-        # `model_name`, not `model`: the server's field name (schemas/proxy.py).
-        # `name` is REQUIRED there with no default, so the old "generated when
-        # omitted" help was false — nothing generated it and the request was a 422.
-        body = {
-            "name": deployment_name(args.name),
-            "model_name": args.model,
-            "precision": args.precision,
-            "profile_id": args.profile_id,
-        }
-        if getattr(args, "namespace", None) is not None:
-            body["expected_namespace"] = args.namespace
-        if not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", args.profile_id):
-            raise CliError("Use a configured deployment --profile-id (lowercase letters, digits and hyphens).", "usage_error", 1)
-        # Sent only when the user asked for them, so the server's own defaults
-        # (vllm, 1 replica, 1 GPU) stay authoritative.
-        for key, value in (
-            ("serving_framework", args.serving_framework),
-            ("replicas", args.replicas),
-            ("gpu_per_replica", args.gpu_per_replica),
-            ("tensor_parallel_size", args.tensor_parallel_size),
-            ("max_model_len", args.max_model_len),
-        ):
-            if value is not None:
-                body[key] = value
+        body = deployment_request_body(args, handoff)
         if args.subcommand == "preview":
             return deployment_preview(args, api, identifier, base + "/preview", {**body, "operation_id": operation_id})
         body.update(approval_id=approval_id, plan_revision=args.plan_revision)
         preview = mutation_guard(
             args,
             "superplane deploy create",
-            {"workspace_id": identifier, "deployment": {**body, "operation_id": operation_id}},
+            {
+                "workspace_id": identifier,
+                "deployment": {
+                    **body,
+                    **({"planning": "<contents omitted>"} if args.dry_run and handoff is not None else {}),
+                    "operation_id": operation_id,
+                },
+            },
             f"Create deployment {args.name!r} in workspace {identifier}?",
         )
         if preview:
             return preview
-        progress(f"Requesting deployment of {args.model} in {args.workspace or 'the selected workspace'}...")
+        progress(f"Requesting {'batch ' + args.name if batch else 'deployment of ' + args.model} in {args.workspace or 'the selected workspace'}...")
+        if isinstance(api, IssueRunApi):
+            created = api.request("POST", base, {**body, "operation_id": operation_id})
+            return common.envelope(
+                "pending",
+                "superplane deploy create",
+                created,
+                "The original operation owns execution and issue reporting. "
+                "Replay only the same operation ID and approved inputs after response loss.",
+            )
         created = replay_safe_create(
             api,
             "superplane deploy create",
             base,
             body,
             expected_name=args.name,
-            id_field="deployment_id",
+            id_field="job_id" if batch else "deployment_id",
             operation_id=operation_id,
         )
         if created["status"].lower() in CREATE_PENDING_STATUSES:
@@ -1800,6 +2236,27 @@ def redirect(verb):
 # --- parsing -----------------------------------------------------------------
 
 
+def deployment_arguments(command, *, required=True, serving_only=False):
+    """Keep construction flags aligned for native deployments and capacity children."""
+    command.add_argument("--model", help="Required for serving; for example a HuggingFace model name")
+    if not serving_only:
+        command.add_argument("--workload-kind", choices=("serving", "batch"), default="serving")
+        command.add_argument("--batch-options-file", help="Exact installed batch profile options as bounded JSON; required for batch")
+    command.add_argument("--namespace", help="Assert the workspace-owned namespace; never override placement")
+    command.add_argument("--precision", choices=("fp8", "fp16", "bf16", "awq", "int8"), help="Serving precision; defaults to fp16")
+    command.add_argument("--name", required=required, help="Deployment name (lowercase letters, digits, hyphens)")
+    command.add_argument("--operation-id", required=required, help="Request UUID; reuse unchanged from preview through submission and recovery")
+    command.add_argument("--profile-id", required=required, help="Configured serving profile with reviewed image and authentication")
+    command.add_argument("--handoff-file", help="Bounded planning handoff from the SkyPilot skill; requires --product-run-id")
+    command.add_argument("--product-run-id", help="Original Product run identity; requires --handoff-file")
+    command.add_argument("--execution-mode", choices=("issue-agent",), help="Bind the approved plan to direct execution by its original issue agent")
+    command.add_argument("--serving-framework", choices=("vllm", "sglang", "strands-decider"), help="Defaults to the server's choice")
+    command.add_argument("--replicas", type=int, help="Number of serving replicas; must fit the selected capacity")
+    command.add_argument("--gpu-per-replica", type=int, help="1-8")
+    command.add_argument("--tensor-parallel-size", type=int, help="1-8")
+    command.add_argument("--max-model-len", type=int, help="Maximum context length")
+
+
 def parser():
     root = common.Parser(
         prog="adp superplane",
@@ -1828,6 +2285,27 @@ def parser():
             help="Approve the fully specified operation without a prompt",
         )
         return command
+
+    capacity_command = commands.add_parser("capacity", help="Plan one serving request across permitted capacity sources")
+    capacity_subcommands = capacity_command.add_subparsers(dest="subcommand", required=True)
+    for action in ("preview", "create", "allocate", "receipt"):
+        capacity_action = mutation(leaf(capacity_subcommands, action))
+        capacity_action.add_argument("--workspace", required=True)
+        capacity_action.add_argument(
+            "--request-file", required=action != "allocate",
+            help="JSON request; allocate takes a flat native deployment with planning, not parent requirements",
+        )
+        if action == "allocate":
+            deployment_arguments(capacity_action, required=False, serving_only=True)
+        if action in {"allocate", "receipt"}:
+            capacity_action.add_argument("--id", required=True, help="Original capacity request UUID")
+        if action == "create":
+            capacity_action.add_argument("--approval-id", required=True)
+            capacity_action.add_argument("--plan-revision", required=True)
+    for action in ("status", "workload"):
+        capacity_action = leaf(capacity_subcommands, action)
+        capacity_action.add_argument("--workspace", required=True)
+        capacity_action.add_argument("--id", required=True)
 
     workspace_command = commands.add_parser("workspace", help="Create, list, select and describe workspaces")
     workspace_subcommands = workspace_command.add_subparsers(dest="subcommand", required=True)
@@ -1902,23 +2380,23 @@ def parser():
 
     deploy_command = commands.add_parser("deploy", help="Review, approve, create, list and tear down model deployments")
     deploy_subcommands = deploy_command.add_subparsers(dest="subcommand", required=True)
+    execution_deploy = mutation(leaf(deploy_subcommands, "execution", help="Observe or execute an original approved issue deployment"))
+    execution_deploy.add_argument("--workspace", required=True, help="Registered workspace UUID")
+    execution_deploy.add_argument("--id", required=True, help="Original deployment UUID")
+    execution_deploy.add_argument(
+        "--action",
+        choices=("launch", "down", *(f"{kind}-{i}" for kind in (
+            "wireguard-node", "wireguard-gateway", "join-node", "finalize-node", "cleanup-node"
+        ) for i in range(8))),
+        help="Omit to observe; actions remain bound to the original approval",
+    )
     for name, help_text in (
         ("preview", "Review a model deployment and optionally request approval"),
         ("create", "Submit the exact approved model deployment"),
     ):
         create_deploy = mutation(leaf(deploy_subcommands, name, help=help_text))
-        create_deploy.add_argument("--model", required=True, help="Model to serve, for example a HuggingFace name")
-        create_deploy.add_argument("--namespace", help="Assert the workspace-owned namespace; never override placement")
-        create_deploy.add_argument("--precision", default="fp16", choices=("fp8", "fp16", "bf16", "awq", "int8"))
-        create_deploy.add_argument("--name", required=True, help="Deployment name (lowercase letters, digits, hyphens)")
+        deployment_arguments(create_deploy)
         create_deploy.add_argument("--workspace")
-        create_deploy.add_argument("--operation-id", required=True, help="Request UUID; reuse unchanged from preview through submission and recovery")
-        create_deploy.add_argument("--profile-id", required=True, help="Configured serving profile with reviewed image and authentication")
-        create_deploy.add_argument("--serving-framework", choices=("vllm", "sglang"), help="Defaults to the server's choice")
-        create_deploy.add_argument("--replicas", type=int, help="The current controller supports one replica")
-        create_deploy.add_argument("--gpu-per-replica", type=int, help="1-8")
-        create_deploy.add_argument("--tensor-parallel-size", type=int, help="1-8")
-        create_deploy.add_argument("--max-model-len", type=int, help="Maximum context length")
         create_deploy.add_argument("--plan-revision", required=name == "create", help="Exact revision returned by preview")
         if name == "preview":
             create_deploy.add_argument(
@@ -1928,6 +2406,9 @@ def parser():
             create_deploy.add_argument("--approval-id", required=True, help="Approved operation request UUID")
     list_deploy = leaf(deploy_subcommands, "list", help="List deployments")
     list_deploy.add_argument("--workspace")
+    result_deploy = leaf(deploy_subcommands, "result", help="Read the authorized retained serving result")
+    result_deploy.add_argument("--workspace")
+    result_deploy.add_argument("--id", required=True, help="Original deployment UUID")
     for name, help_text in (
         ("teardown-preview", "Review teardown and optionally request approval"),
         ("delete", "Submit the exact approved deployment teardown"),
@@ -2045,7 +2526,9 @@ def parser():
 
 
 HANDLERS = {
-    "cluster": lambda args, api: lifecycle_helper().cluster_list(args, api),
+    "cluster": lambda args, api: register_existing_cluster(args, api)
+    if args.subcommand == "register"
+    else lifecycle_helper().cluster_list(args, api),
     "provider-connection": lambda args, api: lifecycle_helper().provider_connection(args, api),
     "workspace": workspace,
     "node": node,
@@ -2053,6 +2536,7 @@ HANDLERS = {
     "cost": cost,
     "events": events,
     "deploy": deploy,
+    "capacity": capacity,
     "account": account,
     "aws-onboard": aws_onboard,
     "provider": provider,
@@ -2062,6 +2546,14 @@ HANDLERS = {
 def run(args, api):
     if args.command in REDIRECTED:
         return redirect(args.command)
+    if args.command == "capacity" and (os.environ.get("ADP_AGENT_AUTHORITY_ENABLED") == "true" or os.environ.get("ADP_RUN_CREDENTIAL_FILE")):
+        return capacity(args, IssueRunApi())
+    if (
+        args.command == "deploy"
+        and args.subcommand in {"preview", "create", "execution", "profiles"}
+        and (os.environ.get("ADP_AGENT_AUTHORITY_ENABLED") == "true" or os.environ.get("ADP_RUN_CREDENTIAL_FILE"))
+    ):
+        return deploy(args, IssueRunApi())
     return HANDLERS[args.command](args, SessionApi(api))
 
 
@@ -2105,6 +2597,19 @@ def main(argv=None):
         args = parser().parse_args(argv)
         return common.emit(run(args, LazyApi()), args.json)
     except (CliError, OSError, ValueError, KeyError, TypeError) as exc:
+        if (
+            argv and argv[0] in {"deploy", "capacity"} and isinstance(exc, CliError)
+            and exc.status_code in {403, 409, 422}
+        ):
+            # The authenticated API already returns this bounded refusal. Keep
+            # it visible, as registration does, without changing retry/admission.
+            detail = " ".join((exc.server_message or "")[:2000].split())
+            detail = "".join(ch for ch in detail if ch.isprintable())
+            message = "Superplane refused this request (HTTP 403)." if exc.status_code == 403 else str(exc)
+            exc = CliError(
+                message + (f" Server reason: {detail}" if detail else ""), exc.code, exc.exit_code,
+                status_code=exc.status_code,
+            )
         return common.report_error(exc, command, as_json)
     except (KeyboardInterrupt, EOFError):
         return common.report_error(CliError(CANCELLED, "interrupted", 130), command, as_json)

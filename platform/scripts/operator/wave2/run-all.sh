@@ -73,6 +73,7 @@
 #       --evidence-dir DIR --edge-receipt PATH                # stage 2 of 2
 #   ./run-all.sh --from 40 --apply        # resume from a step
 #   ./run-all.sh --keep-fixture --apply   # skip the cleanup trap (must be explicit)
+#   --worker-deadline-seconds S           # worker Job lifetime (default 1800)
 #
 # Token env vars (values supplied by root, never by this script):
 #   W2_OWNER  W2_NONOWNER  W2_OTHER_TENANT  W2_ADMIN
@@ -95,6 +96,7 @@ EDGE_RECEIPT=""
 EDGE_ALB_ARN=""
 GATEWAY_IMAGE=""
 WORKER_IMAGE=""
+WORKER_DEADLINE_SECONDS=1800
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -110,10 +112,24 @@ while [ $# -gt 0 ]; do
     --edge-alb-arn)  EDGE_ALB_ARN="${2:?}"; shift 2 ;;
     --gateway-image) GATEWAY_IMAGE="${2:?}"; shift 2 ;;
     --worker-image) WORKER_IMAGE="${2:?}"; shift 2 ;;
+    --worker-deadline-seconds) WORKER_DEADLINE_SECONDS="${2:?}"; shift 2 ;;
     -h|--help)       sed -n '1,78p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
+
+# Kubernetes activeDeadlineSeconds is a positive int64. Reject malformed bounds
+# before creating evidence directories, calling AWS, or starting any fixture stage.
+if ! python3 - "$WORKER_DEADLINE_SECONDS" <<'PY_DEADLINE'
+import re, sys
+value = sys.argv[1]
+sys.exit(0 if re.fullmatch(r"[1-9][0-9]{0,18}", value)
+         and int(value) <= 9223372036854775807 else 1)
+PY_DEADLINE
+then
+  printf 'FAIL: --worker-deadline-seconds must be a positive decimal integer (1..9223372036854775807).\n' >&2
+  exit 2
+fi
 
 case "$STAGE" in
   gateway|worker|all) ;;
@@ -376,7 +392,7 @@ if want 10; then
   # required above); `--stage all` carries them only if a receipt from an existing edge
   # was supplied, and otherwise builds a gateway-only fixture rather than pretending.
   FIXTURE_ARGS=(--run-id "$RUN_ID" --ledger "$LEDGER" --evidence-dir "$EVIDENCE_DIR"
-                --stage "$STAGE")
+                --stage "$STAGE" --worker-deadline-seconds "$WORKER_DEADLINE_SECONDS")
   if [ -n "$EDGE_RECEIPT" ] && [ "$STAGE" != gateway ]; then
     FIXTURE_ARGS+=(--worker-job --edge-receipt "$EDGE_RECEIPT")
     if [ -n "$EDGE_ALB_ARN" ]; then

@@ -187,8 +187,12 @@ def collect(
     require(descriptor["source_pod_uid"] == descriptor["workload_binding"])
     if provenance_assumption is not None:
         from .bootstrap_diagnostic_assumption import ApprovedDiagnosticAssumption
+        from .bootstrap_diagnostic_attestation import OwnerAttestedDiagnosticHistory
 
-        require(type(provenance_assumption) is ApprovedDiagnosticAssumption)
+        require(
+            type(provenance_assumption)
+            in {ApprovedDiagnosticAssumption, OwnerAttestedDiagnosticHistory}
+        )
         provenance_assumption.bind_descriptor(descriptor)
     now = datetime.now(timezone.utc)
     pod, audit = source_pod(
@@ -200,7 +204,9 @@ def collect(
         acquired_at=datetime.fromisoformat(descriptor["source_acquired_at"]),
         now=now,
         management_region=region,
-        historical_bootstrap=context is not None,
+        # Archived installation statements establish owner context separately
+        # from the attestation's complete worker diagnostic history.
+        historical_bootstrap=context is not None and provenance_assumption is None,
         bootstrap_diagnostics=True,
         environment_history=environment_history,
         provenance_assumption=provenance_assumption,

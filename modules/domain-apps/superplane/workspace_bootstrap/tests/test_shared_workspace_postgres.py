@@ -756,3 +756,40 @@ def test_removed_shared_gate_label_refuses_instead_of_silently_bypassing_policy(
     del namespace["metadata"]["labels"][GATE_LABEL]
     with pytest.raises(BootstrapRefused, match="admission label changed"):
         authority.backend.gate.is_closed()
+
+
+@pytest.mark.parametrize(
+    "changed", [None, "policy-namespace", "policy-object", "binding-object"]
+)
+def test_server_defaulted_admission_selectors_preserve_exact_policy(
+    shared_runtime, changed
+):
+    runtime = shared_runtime
+    policy = runtime.resources.objects[
+        ("ValidatingAdmissionPolicy", None, "superplane-member-admission")
+    ]
+    binding = runtime.resources.objects[
+        ("ValidatingAdmissionPolicyBinding", None, "superplane-member-admission")
+    ]
+    # Kubernetes fills these omitted selectors on create. They select all;
+    # the binding's explicit namespace expressions still restrict membership.
+    policy["spec"]["matchConstraints"].setdefault("namespaceSelector", {})
+    policy["spec"]["matchConstraints"].setdefault("objectSelector", {})
+    binding["spec"]["matchResources"].setdefault("objectSelector", {})
+    if changed:
+        selectors = {
+            "policy-namespace": policy["spec"]["matchConstraints"]["namespaceSelector"],
+            "policy-object": policy["spec"]["matchConstraints"]["objectSelector"],
+            "binding-object": binding["spec"]["matchResources"]["objectSelector"],
+        }
+        selectors[changed]["matchLabels"] = {"unexpected": "restriction"}
+    result = runtime.run()
+    if changed:
+        assert result.refusal is not None and not runtime.resources.effects
+    else:
+        result.raise_for_failure()
+        assert result.ready
+        assert all(
+            runtime.resources.objects[key] == value
+            for key, value in runtime.preserved.items()
+        )

@@ -44,6 +44,12 @@ variable "gateway_role_name" {
   description = "Existing gateway IAM role to grant signing-key read access. The optional GitLab module owns this policy."
 }
 
+variable "flow_engine_role_name" {
+  type        = string
+  default     = ""
+  description = "Existing scheduled delivery-flow engine role. Grants native owner signing-key reads, never worker or GitLab administrator access."
+}
+
 variable "eks_oidc_provider_arn" {
   type        = string
   default     = ""
@@ -54,6 +60,31 @@ variable "reconciler_database_resource_arn" {
   type        = string
   default     = ""
   description = "Exact rds-db:connect dbuser ARN for the dedicated home reconciler."
+}
+
+# Retained ownership for installations predating the canonical host bootstrap.
+# New installations use the current permissions and names. Maintenance records
+# the proved original values instead of replacing roles/policies as a side effect.
+variable "home_reconciler_policy_name" {
+  type        = string
+  default     = ""
+  description = "Exact legacy generated inline-policy name to retain, or empty for the canonical name."
+  validation {
+    condition     = var.home_reconciler_policy_name == "" || can(regex("^terraform-[0-9]+$", var.home_reconciler_policy_name))
+    error_message = "Retain only an original Terraform-generated policy name."
+  }
+}
+
+variable "home_reconciler_runtime_reads_enabled" {
+  type        = bool
+  default     = true
+  description = "Include current Cognito/model-binding reads in the hosting policy. False retains an existing legacy base policy when runtime access has a separate owner."
+}
+
+variable "root_password_bootstrap_managed" {
+  type        = bool
+  default     = true
+  description = "Manage root-password bootstrap permissions/policy. False preserves original externally operated break-glass ownership during maintenance."
 }
 
 variable "aws_region" {
@@ -104,6 +135,12 @@ variable "route53_zone_name" {
   description = "Route53 private hosted zone name (e.g., dev.adp.internal)"
 }
 
+variable "create_private_zone" {
+  type        = bool
+  default     = false
+  description = "Create the GitLab private zone in this module when no zone exists in the target VPC. Existing installations keep their original zone owner."
+}
+
 variable "certificate_arn" {
   type        = string
   description = "ACM certificate ARN for HTTPS on the ALB (must cover gitlab_domain)"
@@ -148,6 +185,22 @@ variable "cloudfront_domain" {
   type        = string
   description = "CloudFront distribution domain. When set, GitLab's external_url becomes https://<domain>/gitlab (relative_url_root mode) and SSM /adp/<env>/gitlab/url is updated accordingly."
   default     = ""
+}
+
+variable "container_registry_enabled" {
+  type        = bool
+  default     = false
+  description = "Enable the authenticated Omnibus filesystem registry behind the existing native integration endpoint. Existing hosts use canonical registry maintenance."
+  validation {
+    condition     = !var.container_registry_enabled || (var.cloudfront_domain != "" && can(regex("^[a-z0-9]+\\.cloudfront\\.net$", var.container_registry_domain)))
+    error_message = "The managed registry requires the canonical portal and an installed native integration CloudFront hostname."
+  }
+}
+
+variable "container_registry_domain" {
+  type        = string
+  default     = ""
+  description = "Verified native integration endpoint hostname, whose /gitlab origin path forwards Docker /v2 requests to the existing GitLab nginx server."
 }
 
 variable "backup_retention_days" {
@@ -210,7 +263,7 @@ variable "runner_ca_exporter_role_name" {
   description = "Existing isolated CA export role."
   default     = ""
   validation {
-    condition     = var.runner_ca_exporter_role_name == "" || can(regex("^[A-Za-z0-9_+=,.@-]+$", var.runner_ca_exporter_role_name))
+    condition     = var.runner_ca_exporter_role_name == "" || can(regex("^[A-Za-z0-9_+=,.@-]{1,64}$", var.runner_ca_exporter_role_name))
     error_message = "Use an exact IAM role name."
   }
 }

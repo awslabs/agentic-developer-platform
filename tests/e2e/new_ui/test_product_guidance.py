@@ -93,17 +93,34 @@ def save_direct_with_installed_cli(binary, checksums, fixture, base_url, session
         input_body={"action": "save", "product": {"purpose": "Confirmed by direct edit"}}, record=record)
 
 
+def start_guidance_in_browser(page, provider, base_url, fixture):
+    """Create/resume through the served UI and retain its actual guidance response."""
+    from playwright.sync_api import expect
+
+    route = "/products/" + quote(fixture["product_id"], safe="") + "/projects/" + quote(fixture["project_id"], safe="")
+    inject_tokens_and_navigate(page, fixture["owner"], path=route)
+    open_product_section(page, "Financials")
+    page.get_by_role("button", name="Start or resume onboarding").click()
+    expect(product_session_status(page)).to_contain_text("Session ")
+    session_id = re.search(r"Session ([^ ]+) · Revision", product_session_status(page).inner_text()).group(1)
+    session = read_session(provider, base_url, fixture, session_id)
+    page.get_by_text("Optional guidance", exact=True).click()
+    expect(page.get_by_label("Ask for guidance")).to_be_visible()
+    expect(page.get_by_role("form", name="Financials")).to_be_visible()
+    page.get_by_label("Ask for guidance").fill("What is missing?")
+    page.get_by_role("button", name="Suggest next steps").click()
+    expect(page.locator("[aria-live='polite']")).not_to_be_empty()
+    return session, page.locator("[aria-live='polite']").inner_text()
+
+
 @pytest.mark.preview_on
 @pytest.mark.parametrize("starting_point", ("idea", "existing_assets", "running_product"))
 def test_guided_journeys(page, base_url, deployed_features, product_resume_provider, starting_point):
-    from playwright.sync_api import expect
-
     assert deployed_features.get("product_onboarding") is True
     record = CaseEvidence()
     record.cli_events = []
     case = "guidance_" + starting_point
     directory = private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"])
-    fixture = None
     record.phases["setup"] = "failed"
     with product_resume_provider.fixture(case, record) as fixture:
         fixture["evidence_record"] = record
@@ -112,20 +129,8 @@ def test_guided_journeys(page, base_url, deployed_features, product_resume_provi
         record.phases["setup"] = "passed"
         record.phases["call"] = "failed"
         profile = read_profile(product_resume_provider, base_url, fixture)
-        route = "/products/" + quote(fixture["product_id"], safe="") + "/projects/" + quote(fixture["project_id"], safe="")
-        inject_tokens_and_navigate(page, fixture["owner"], path=route)
-        open_product_section(page, "Financials")
-        page.get_by_role("button", name="Start or resume onboarding").click()
-        expect(product_session_status(page)).to_contain_text("Session ")
-        session_id = re.search(r"Session ([^ ]+) · Revision", product_session_status(page).inner_text()).group(1)
-        session = read_session(product_resume_provider, base_url, fixture, session_id)
-        page.get_by_text("Optional guidance", exact=True).click()
-        expect(page.get_by_label("Ask for guidance")).to_be_visible()
-        expect(page.get_by_role("form", name="Financials")).to_be_visible()
-        page.get_by_label("Ask for guidance").fill("What is missing?")
-        page.get_by_role("button", name="Suggest next steps").click()
-        expect(page.locator("[aria-live='polite']")).not_to_be_empty()
-        browser_message = page.locator("[aria-live='polite']").inner_text()
+        session, browser_message = start_guidance_in_browser(page, product_resume_provider, base_url, fixture)
+        session_id = session["id"]
         binary = os.environ["PRODUCT_RESUME_CLI_PATH"]
         checksums = json.loads(os.environ["PRODUCT_RESUME_CLI_HASHES"])
         cli_guidance = guide_with_installed_cli(binary, checksums, fixture, base_url, session, record)

@@ -17,6 +17,7 @@ build declarations and infrastructure utilities belong here as well.
 | Operation queue and runtime worker/observer roles | `domain-runtime/` |
 | Protected operation registration and Gateway runtime IAM/RBAC | `shared-operation-authority/` composed by the shared authority root |
 | Bootstrap actors and independently retained encryption | `lifecycle-foundations/` |
+| Installed management namespace credential roles and EKS access entries | `management-credentials/` |
 | Workspace network, EKS and node roles | `workspaces/` |
 | Scoped installation-owned provider role, policy shards and child-role boundary | `domain-provider/` |
 | Protected provider authority/evidence storage and Gateway grants | `provider-authority/`, composed by the existing webhook state owner |

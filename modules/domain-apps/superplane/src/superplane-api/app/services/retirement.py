@@ -29,6 +29,8 @@ class _ReviewStore:
 
 
 async def _workspace(db, org_id, workspace_id):
+    from app.services.external_ownership import workspace_has_external_cluster
+
     workspace = await db.scalar(
         select(Workspace).where(
             Workspace.id == workspace_id, Workspace.org_id == org_id
@@ -41,6 +43,8 @@ async def _workspace(db, org_id, workspace_id):
     )
     if workspace is None or principal is None or workspace.is_default:
         raise ProvisioningRefused("workspace retirement authority refused")
+    if await workspace_has_external_cluster(db, workspace, lock=True):
+        raise ProvisioningRefused("externally managed cluster cannot be retired")
     return workspace, principal
 
 

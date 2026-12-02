@@ -351,7 +351,7 @@ async def _materialize_code_review(run, attempt, source_client, archive_store, n
 async def materialize_inputs(run, attempt, source_client, *, archive_store=None, now=None):
     """Return verified, bounded source bytes and a sealed manifest; never re-pin."""
     now = now or datetime.now(UTC)
-    if run.service_id == "security" and run.input.get("capability") == "code_review":
+    if run.service_id == "security" and run.input.get("capability") in {"code_review", "vulnerability_remediation"}:
         return await _materialize_code_review(run, attempt, source_client, archive_store, now)
     admission = run.admission
     snapshots = admission["source_snapshots"]
@@ -506,7 +506,7 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
         archived = output.getvalue()
         archive_ref = await archive_store.put_archive(run.run_id, archived)
         _verify_artifact(archived, archive_ref, max_bytes + 64 * 1024 * 1024)
-    elif run.input.get("capability") == "code_review":
+    elif run.input.get("capability") in {"code_review", "vulnerability_remediation"}:
         if archive_store is None:
             raise SourceIntegrityError("code review requires a qualified archive store")
         archived = content_by_source[0]

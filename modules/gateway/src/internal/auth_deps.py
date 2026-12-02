@@ -1,7 +1,9 @@
-"""Authenticate internal callers with an edge-verified, registered IAM identity.
+"""Authenticate internal callers with an edge-verified IAM identity.
 
 A shared transport key conveys no caller or tenant authority and is never accepted.
 Ingestion callbacks authenticate independently with their asset/attempt grant.
+Dedicated Tools roles are limited to their exact operations; other IAM callers
+must be registered internal-plane agents.
 """
 
 from __future__ import annotations
@@ -22,10 +24,30 @@ logger = logging.getLogger(__name__)
 
 INTERNAL_PLANE_SCOPES = frozenset({"internal", "platform"})
 
+# Tools use dedicated workload roles, not generic internal-plane agent entries.
+# These exact transport paths still enforce their own human/run/operation proof.
+TOOLS_SERVICE_PATHS = {
+    "ADP_TOOLS_FACADE_ROLE_ARN": frozenset(
+        {
+            "/internal/v1/tools/authorize",
+            "/internal/v1/tools/native-dispatch",
+            "/internal/v1/tools/outcome",
+            "/internal/v1/tools/l5-list",
+            "/internal/v1/tools/l5-call",
+        }
+    ),
+    "ADP_TOOLS_RECONCILER_ROLE_ARN": frozenset(
+        {
+            "/internal/v1/tools/native-cleanup",
+            "/internal/v1/tools/outcome-repair",
+        }
+    ),
+}
+
 
 @dataclass(frozen=True)
 class VerifiedInternalIdentity:
-    kind: Literal["service", "agent_run", "domain_executor", "tools_assertion"]
+    kind: Literal["service", "agent_run", "domain_executor", "tools_assertion", "tools_service"]
     service_id: str | None
     tenant_id: str | None
     provenance: str
@@ -57,6 +79,20 @@ async def verify_internal_or_irsa(
             await verify_tools_credential_request(request)
             request.state.internal_identity = VerifiedInternalIdentity("tools_assertion", None, None, "tools_assertion")
             return
+
+        caller_role = parse_assumed_role_arn(caller_arn)
+        for setting, paths in TOOLS_SERVICE_PATHS.items():
+            configured_role = os.environ.get(setting)
+            if configured_role and caller_role == configured_role:
+                if any(len(request.headers.getlist(name)) != 1 for name in ("x-caller-identity", "x-adp-edge-provenance")):
+                    raise HTTPException(403, "ambiguous tools service identity")
+                if request.method != "POST" or request.url.path not in paths:
+                    raise HTTPException(403, "tools service is not authorized for this route")
+                # No generic agent TokenContext, tenant authority or registry
+                # entry is created. The Tools handler validates its exact role
+                # and the original owner's authority before performing work.
+                request.state.internal_identity = VerifiedInternalIdentity("tools_service", None, None, "configured_tools_role")
+                return
 
         # IRSA path: extract_iam_identity_from_headers validates the IAM ARN
         # and looks up the caller in the agent_registry DynamoDB table.

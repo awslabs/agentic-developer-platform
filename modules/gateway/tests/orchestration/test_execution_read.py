@@ -63,11 +63,13 @@ from src.orchestration.handoff import handoff_receipt_ref
 from src.orchestration.models import (
     NodeKind,
     OrchestrationAction,
+    OrchestrationDecision,
     OrchestrationExecution,
     OrchestrationFlow,
     OrchestrationNode,
 )
 from src.orchestration.repository import OrchestrationRepository
+from src.orchestration.run_reports import OrchestrationRunReport
 from src.orchestration.state import NodeState
 from src.shared.models.base import Base
 from src.shared.schemas.auth import TokenContext
@@ -347,6 +349,38 @@ async def test_missing_receipt_is_null_rather_than_implied_success(session, app_
 
 
 @pytest.mark.asyncio
+async def test_dispatch_correlation_digest_exposes_no_private_action_detail(session, app_with_router):
+    flow = await seed_flow(session)
+    node = await seed_node(session, flow, node_ref="story-a")
+    execution = await seed_execution(session, flow, node)
+    correlation = "private-invocation-001"
+    dispatch = await seed_action(
+        session,
+        execution,
+        operation_key="delivery-dispatch:" + "a" * 40 + ":initial",
+        kind="delivery_workflow_dispatch",
+        status=ActionStatus.SUCCEEDED,
+        receipt_ref=None,
+    )
+    dispatch.detail = {"correlation": correlation, "claim_id": CLAIM_ID}
+    unrelated = await seed_action(session, execution, operation_key="other", kind="deployment", status=ActionStatus.SUCCEEDED)
+    unrelated.detail = {"correlation": correlation}
+    await session.flush()
+
+    response = client_for(app_with_router).get(route(flow.id))
+    assert response.status_code == 200
+    actions = {action["kind"]: action for action in response.json()["executions"][0]["actions"]}
+    assert actions["delivery_workflow_dispatch"]["dispatch_correlation_sha256"] == sha256(correlation.encode()).hexdigest()
+    assert actions["delivery_workflow_dispatch"]["receipt_ref"] is None
+    assert actions["deployment"]["dispatch_correlation_sha256"] is None
+    assert correlation not in response.text and CLAIM_ID not in response.text
+
+    dispatch.detail = {"correlation": ""}
+    await session.flush()
+    assert client_for(app_with_router).get(route(flow.id)).json()["executions"][0]["actions"][1]["dispatch_correlation_sha256"] is None
+
+
+@pytest.mark.asyncio
 async def test_receipt_kinds_are_rendered_generically_for_all_four_evidence_types(session, app_with_router):
     """Review, merge, deployment and evaluation receipts use ONE shape.
 
@@ -393,6 +427,7 @@ async def test_receipt_kinds_are_rendered_generically_for_all_four_evidence_type
             "receipt_ref",
             "created_at",
             "observed_at",
+            "dispatch_correlation_sha256",
         }
 
 
@@ -1508,3 +1543,637 @@ async def test_stage_counts_include_history_outside_the_execution_page(session, 
     await session.commit()
     body = client_for(app_with_router).get(route(flow.id), params={"limit": 1, "offset": 1}).json()
     assert body["executions"][0]["stage_attempts"] == {"develop": 3, "review": 2}
+
+
+@pytest.mark.asyncio
+async def test_fixture_repair_chain_read_is_bounded_and_never_exports_claims(session, app_with_router):
+    flow = await seed_flow(session)
+    node = await seed_node(session, flow, node_ref="owned-fixture")
+    execution = await seed_execution(session, flow, node)
+    repair = await seed_action(
+        session,
+        execution,
+        operation_key=f"operations-repair-pr:17:{'a' * 40}:{'9' * 40}",
+        kind="operations_repair_pr",
+        status=ActionStatus.SUCCEEDED,
+        receipt_ref="github/aws-e/adp/pull/17",
+    )
+    repair.detail = {
+        "pull_number": 17,
+        "head": "a" * 40,
+        "base": "9" * 40,
+        "checks_verified": True,
+        "claim_id": "PRIVATE-CLAIM",
+        "mutation_role_arn": "PRIVATE-ROLE",
+        "extra": "PRIVATE-DETAIL",
+    }
+    merge = await seed_action(
+        session,
+        execution,
+        operation_key=f"operations-repair:17:{'a' * 40}",
+        kind="operations_repair_merge",
+        status=ActionStatus.SUCCEEDED,
+        receipt_ref="github/aws-e/adp/pull/17",
+    )
+    merge.created_at = NOW + timedelta(seconds=1)
+    merge.detail = {
+        "pull_number": 17,
+        "head": "a" * 40,
+        "merge_sha": "b" * 40,
+        "run_id": "native-operation-1",
+        "claim_generation": "PRIVATE-GENERATION",
+    }
+    release = await seed_action(
+        session, execution, operation_key="operations-release:1", kind="operations_native_release_dispatch", status=ActionStatus.UNKNOWN
+    )
+    release.created_at = NOW + timedelta(seconds=2)
+    release.detail = {
+        "workflow": ".github/workflows/deploy.yml",
+        "source_revision": "b" * 40,
+        "release_job": {"run_id": "500", "run_attempt": "1", "private": "PRIVATE-JOB"},
+        "shared_release": {"mutation_role_arn": "PRIVATE-ROLE"},
+        "correlation": "orch:00000000-0000-4000-8000-000000000005",
+    }
+    await session.flush()
+
+    path = f"/orchestration/flows/{flow.id}/nodes/{node.id}/operations-fixture-evidence"
+    response = client_for(app_with_router).get(path, params={"cycle": 1})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["flow_id"], body["node_id"], body["cycle"]) == (flow.id, node.id, 1)
+    assert [row["kind"] for row in body["actions"]] == ["operations_repair_pr", "operations_repair_merge", "operations_native_release_dispatch"]
+    assert body["actions"][0]["fields"] == {"pull_number": 17, "head": "a" * 40, "base": "9" * 40, "checks_verified": True}
+    assert body["actions"][0]["observed_at"] is None and body["actions"][1]["observed_at"] is None
+    import sys
+    from pathlib import Path
+
+    source_dir = Path(__file__).resolve().parents[3] / "insights/poc/devlake"
+    sys.path.insert(0, str(source_dir))
+    try:
+        from native_recovery import _one
+
+        assert _one(body["actions"], "operations_repair_pr", {"base": "9" * 40})["receipt_ref"] == "github/aws-e/adp/pull/17"
+        assert (
+            _one(body["actions"], "operations_repair_merge", {"merge_sha": "b" * 40})["fields"]["invocation_sha256"]
+            == sha256(b"native-operation-1").hexdigest()
+        )
+        with pytest.raises(ValueError, match="missing"):
+            _one(body["actions"], "operations_repair_pr", {"base": "main"})
+    finally:
+        sys.path.remove(str(source_dir))
+    assert body["actions"][1]["fields"]["invocation_sha256"] == sha256(b"native-operation-1").hexdigest()
+    assert body["actions"][2]["status"] == "unknown"
+    assert body["actions"][2]["fields"]["release_run_id"] == 500
+    assert body["actions"][2]["fields"]["release_run_attempt"] == 1
+    assert body["actions"][2]["fields"]["invocation_sha256"] == sha256(b"orch:00000000-0000-4000-8000-000000000005").hexdigest()
+    assert "PRIVATE" not in response.text and CLAIM_ID not in response.text
+    assert "claim_generation" not in response.text and "accepted_plan_version" not in response.text
+
+    denied = client_for(app_with_router, permitted=False).get(path, params={"cycle": 1})
+    assert denied.status_code == 403
+    other_flow = await seed_flow(session, org_id=ORG_B, slug="foreign-fixture")
+    foreign_node = await seed_node(session, other_flow, node_ref="foreign", org_id=ORG_B)
+    for foreign_path in (
+        f"/orchestration/flows/{other_flow.id}/nodes/{foreign_node.id}/operations-fixture-evidence",
+        f"/orchestration/flows/{flow.id}/nodes/{foreign_node.id}/operations-fixture-evidence",
+    ):
+        refused = client_for(app_with_router).get(foreign_path, params={"cycle": 1})
+        assert refused.status_code == 404
+        assert "foreign" not in refused.text
+
+
+@pytest.mark.asyncio
+async def test_fixture_evidence_rejects_incomplete_and_overflowing_history(session, app_with_router):
+    flow = await seed_flow(session)
+    node = await seed_node(session, flow, node_ref="owned-fixture")
+    execution = await seed_execution(session, flow, node)
+    path = f"/orchestration/flows/{flow.id}/nodes/{node.id}/operations-fixture-evidence"
+    assert client_for(app_with_router).get(path, params={"cycle": 2}).status_code == 404
+    action = await seed_action(
+        session, execution, operation_key="repair-pr:1", kind="operations_repair_pr", status=ActionStatus.UNKNOWN, receipt_ref="Bearer PRIVATE-TOKEN"
+    )
+    action.detail = {"head": "PRIVATE-HEAD", "checks_verified": "true", "pull_number": 0}
+    await session.flush()
+    result = client_for(app_with_router).get(path, params={"cycle": 1}).json()["actions"][0]
+    assert result["status"] == "unknown" and result["fields"] == {}
+    assert result["receipt_ref"] is None
+    for index in range(100):
+        await seed_action(session, execution, operation_key=f"repair-pr:{index + 2}", kind="operations_repair_pr")
+    assert client_for(app_with_router).get(path, params={"cycle": 1}).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_fixture_successor_requires_actual_edge_and_later_service_dispatch(session, app_with_router):
+    import json
+
+    from src.orchestration.models import OrchestrationDecision, OrchestrationEdge
+
+    flow = await seed_flow(session)
+    node = await seed_node(session, flow, node_ref="native-fixture", state=NodeState.PASSED.value)
+    successor = await seed_node(session, flow, node_ref="fixture-successor", state=NodeState.RUNNING.value)
+    await seed_execution(session, flow, node)
+    edge = OrchestrationEdge(org_id=ORG_A, flow_id=flow.id, from_node_id=node.id, to_node_id=successor.id)
+    result = OrchestrationDecision(
+        org_id=ORG_A,
+        flow_id=flow.id,
+        node_id=node.id,
+        kind="result_observed",
+        actor_id="system:operations",
+        actor_role="engine",
+        actor_kind="service",
+        to_state="passed",
+        reason=json.dumps({"attempt": 1, "claim_id": "PRIVATE-CLAIM"}),
+        created_at=NOW,
+    )
+    dispatch = OrchestrationDecision(
+        org_id=ORG_A,
+        flow_id=flow.id,
+        node_id=successor.id,
+        kind="node_dispatched",
+        actor_id="system:orchestration-dispatch",
+        actor_role="engine",
+        actor_kind="service",
+        from_state="ready",
+        to_state="running",
+        reason="PRIVATE-ASSIGNMENT",
+        created_at=NOW + timedelta(seconds=1),
+    )
+    path = f"/orchestration/flows/{flow.id}/nodes/{node.id}/operations-fixture-evidence"
+    params = {"cycle": 1, "successor_node_id": successor.id}
+    assert client_for(app_with_router).get(path, params=params).json()["successor"] is None
+    human_dispatch = OrchestrationDecision(
+        org_id=ORG_A,
+        flow_id=flow.id,
+        node_id=successor.id,
+        kind="node_dispatched",
+        actor_id="operator",
+        actor_role="owner",
+        actor_kind="human",
+        from_state="ready",
+        to_state="running",
+        reason="PRIVATE-ASSIGNMENT",
+        created_at=NOW + timedelta(seconds=1),
+    )
+    session.add_all([edge, result, human_dispatch])
+    await session.flush()
+    assert client_for(app_with_router).get(path, params=params).json()["successor"] is None
+    dispatch.created_at = NOW + timedelta(seconds=2)
+    session.add(dispatch)
+    await session.flush()
+    response = client_for(app_with_router).get(path, params=params)
+    assert response.status_code == 200, response.text
+    assert response.json()["successor"] == {"node_id": successor.id, "dispatch_decision_id": dispatch.id, "observed_after_result": True}
+    assert "PRIVATE" not in response.text
+    assert client_for(app_with_router).get(path, params={**params, "successor_node_id": node.id}).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_fixture_task_diagnosis_is_a_sanitized_observation_not_proof(session, app_with_router):
+    flow = await seed_flow(session)
+    node = await seed_node(session, flow, node_ref="native-fixture")
+    execution = await seed_execution(session, flow, node)
+    task = await seed_action(
+        session, execution, operation_key="operations-task:1:diagnose", kind="operations_task", status=ActionStatus.SUCCEEDED, observed_at=NOW
+    )
+    task.detail = {
+        "repair_cycle": 1,
+        "state": "done",
+        "diagnosis_code": "failure_code",
+        "title": "PRIVATE-TITLE",
+        "credentials": "PRIVATE-CREDENTIALS",
+    }
+    await session.flush()
+    path = f"/orchestration/flows/{flow.id}/nodes/{node.id}/operations-fixture-evidence"
+    response = client_for(app_with_router).get(path, params={"cycle": 1})
+    assert response.status_code == 200, response.text
+    assert response.json()["actions"][0]["fields"] == {"repair_cycle": 1, "stage": "diagnose", "state": "done", "diagnosis_code": "failure_code"}
+    assert "PRIVATE" not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_source", ["claim_released", "runtime_unverified"])
+async def test_fixture_native_worker_failure_and_service_continuation_are_scoped_and_redacted(session, app_with_router, exit_source, monkeypatch):
+    import json
+
+    from src.orchestration.dispatch_pass import attempt_run_id
+    from src.orchestration.models import OrchestrationDecision
+    from src.orchestration.operations_continuation_authority import report_digest
+
+    flow = await seed_flow(session)
+    node = await seed_node(session, flow, node_ref="native-fixture")
+    execution = await seed_execution(session, flow, node)
+    run_id = attempt_run_id(node.id, execution.cycle)
+    report = OrchestrationRunReport(
+        run_id=run_id,
+        credential_hash=sha256(run_id.encode()).hexdigest(),
+        org_id=ORG_A,
+        flow_id=flow.id,
+        node_id=node.id,
+        attempt=1,
+        repo="aws-e/adp",
+        persona="operations",
+        installation_id=55001,
+        provider_repository_id=42,
+        expires_at=NOW + timedelta(hours=1),
+        terminal_receipt={"outcome": "failed", "private": "PRIVATE-REPORT"},
+        dispatch_metadata={"private": "PRIVATE-CONTEXT"},
+    )
+    session.add(report)
+    failure = OrchestrationDecision(
+        org_id=ORG_A,
+        flow_id=flow.id,
+        node_id=node.id,
+        kind="result_observed",
+        actor_id="system:orchestration-results",
+        actor_role="engine",
+        actor_kind="service",
+        to_state="failed",
+        created_at=NOW,
+        reason=json.dumps(
+            {"failed_execution_id": execution.id, "attempt": 1, "run_id": run_id, "status_source": exit_source, "claim_id": "PRIVATE-CLAIM"}
+        ),
+    )
+    session.add(failure)
+    await session.flush()
+    continuation = OrchestrationDecision(
+        org_id=ORG_A,
+        flow_id=flow.id,
+        node_id=node.id,
+        kind="operations_repair_continuation",
+        actor_id="system:operations-continuation",
+        actor_role="engine",
+        actor_kind="service",
+        from_state="failed",
+        to_state="running",
+        created_at=NOW + timedelta(seconds=1),
+        reason=json.dumps(
+            {
+                "execution_id": execution.id,
+                "attempt": 1,
+                "source_run_id": run_id,
+                "source_report_digest": report_digest(report),
+                "failure_decision_id": failure.id,
+                "prior_claim_generation": 7,
+                "claim_generation": 8,
+                "claim_id": "PRIVATE-CLAIM",
+            }
+        ),
+    )
+    path = f"/orchestration/flows/{flow.id}/nodes/{node.id}/operations-fixture-evidence"
+    assert client_for(app_with_router).get(path, params={"cycle": 1}).json()["continuation"] is None
+    foreign = OrchestrationDecision(
+        org_id=ORG_A,
+        flow_id=flow.id,
+        node_id=node.id,
+        kind="operations_repair_continuation",
+        actor_id="system:operations-continuation",
+        actor_role="engine",
+        actor_kind="service",
+        from_state="failed",
+        to_state="running",
+        created_at=NOW + timedelta(milliseconds=500),
+        reason=json.dumps(dict(json.loads(continuation.reason), source_report_digest="0" * 64)),
+    )
+    session.add(foreign)
+    await session.flush()
+    assert client_for(app_with_router).get(path, params={"cycle": 1}).json()["continuation"] is None
+    session.add(continuation)
+    await session.flush()
+    response = client_for(app_with_router).get(path, params={"cycle": 1})
+    assert response.status_code == 200, response.text
+    if exit_source != "claim_released":
+        assert response.json()["continuation"] is None
+        return
+    witness = response.json()["continuation"]
+    assert witness["worker_report_sha256"] == report_digest(report)
+    assert witness["claim_generation_advanced"] is True
+    assert "PRIVATE" not in response.text and run_id not in response.text
+
+    from types import SimpleNamespace
+
+    from src.agentauth import routes as agent_routes
+
+    execution_record = {
+        "tenant_id": {"S": ORG_A},
+        "invocation_id": {"S": run_id},
+        "current_attempt": {"N": "1"},
+        "current_credential_epoch": {"N": "2"},
+        "flow_id": {"S": flow.id},
+        "orchestration_node_id": {"S": node.id},
+        "orchestration_node_attempt": {"N": "1"},
+        "workload_binding": {"S": "PRIVATE-POD"},
+    }
+    renewal_record = {
+        "tenant_id": {"S": ORG_A},
+        "invocation_id": {"S": run_id},
+        "attempt": {"N": "1"},
+        "workload_binding": {"S": "PRIVATE-POD"},
+        "credential_epoch": {"N": "2"},
+        "generation": {"N": "1"},
+        "rotation_id": {"S": "00000000-0000-4000-8000-000000000001"},
+        "token_digest": {"S": "PRIVATE-TOKEN-DIGEST"},
+    }
+    records = {f"EXEC#{run_id}": execution_record, f"REG#{run_id}#1": renewal_record}
+    observed = []
+
+    def read(partition, sort):
+        observed.append((partition, sort))
+        return records.get(sort) if partition == f"TENANT#{ORG_A}" else None
+
+    monkeypatch.setattr(agent_routes, "get_agent_runtime", lambda: SimpleNamespace(store=SimpleNamespace(_read=read)))
+    params = {"cycle": 1, "control_renewal": True}
+    response = client_for(app_with_router).get(path, params=params)
+    assert response.status_code == 200, response.text
+    assert response.json()["credential_renewal"] == {
+        "worker_report_sha256": report_digest(report),
+        "credential_epoch": 2,
+        "rotation_sha256": sha256(renewal_record["rotation_id"]["S"].encode()).hexdigest(),
+    }
+    assert observed == [(f"TENANT#{ORG_A}", f"EXEC#{run_id}"), (f"TENANT#{ORG_A}", f"REG#{run_id}#1")]
+    assert "PRIVATE" not in response.text and run_id not in response.text
+    for field, value in (
+        ("credential_epoch", {"N": "1"}),
+        ("attempt", {"N": "2"}),
+        ("workload_binding", {"S": "OTHER-POD"}),
+        ("rotation_id", {"S": "invalid"}),
+    ):
+        original = renewal_record[field]
+        renewal_record[field] = value
+        assert client_for(app_with_router).get(path, params=params).json()["credential_renewal"] is None
+        renewal_record[field] = original
+    previous = execution_record["orchestration_node_attempt"]
+    execution_record["orchestration_node_attempt"] = {"N": "2"}
+    assert client_for(app_with_router).get(path, params=params).json()["credential_renewal"] is None
+    execution_record["orchestration_node_attempt"] = previous
+    from boto3.dynamodb.types import TypeSerializer
+
+    operation_id = "00000000-0000-4000-8000-000000000008"
+    binding = {
+        "execution": {
+            "invocation_id": {"S": run_id},
+            "tenant_id": {"S": ORG_A},
+            "flow_id": {"S": flow.id},
+            "orchestration_node_id": {"S": node.id},
+            "orchestration_node_attempt": {"N": "1"},
+            "workload_binding": {"S": "PRIVATE-POD"},
+            "current_attempt": {"N": "1"},
+            "source_revision": {"S": "a" * 40},
+            "definition_revision": {"S": "d" * 40},
+            "status": {"S": "active"},
+        }
+    }
+    version = "a" * 64
+    human = "PRIVATE-HUMAN"
+    records[f"EXEC#{run_id}"].update(status={"S": "revoked"}, campaign_retirement_operation={"S": operation_id})
+    receipts = {
+        "ENROLL": {"operation_id": operation_id, "binding": binding, "version": version, "request": {"human": human}},
+        "EXIT": {
+            "operation_id": operation_id,
+            "binding": binding,
+            "expected_version": version,
+            "status": "workload_exited",
+            "tenant": ORG_A,
+            "invocation": run_id,
+            "human": human,
+        },
+        "RETIRE": {
+            "binding": binding,
+            "status": "authority_revoked",
+            "request": {"operation_id": operation_id, "expected_version": version, "tenant": ORG_A, "invocation": run_id, "human": human},
+            "recorded_at": "2026-09-18T12:00:30+00:00",
+        },
+    }
+
+    def record(kind):
+        records[f"CAMPAIGN_{kind}#{operation_id}"] = {"receipt": TypeSerializer().serialize(receipts[kind])}
+
+    for kind in receipts:
+        record(kind)
+    scoped = {**params, "worker_operation_id": operation_id}
+    response = client_for(app_with_router).get(path, params=scoped)
+    assert response.status_code == 200, response.text
+    assert response.json()["worker_exit"] == {
+        "worker_report_sha256": report_digest(report),
+        "operation_sha256": sha256(operation_id.encode()).hexdigest(),
+        "source_revision": "a" * 40,
+        "definition_revision": "d" * 40,
+        "retired_at": "2026-09-18T12:00:30+00:00",
+        "exit_sha256": sha256(json.dumps(receipts["EXIT"], sort_keys=True).encode()).hexdigest(),
+    }
+    assert "PRIVATE" not in response.text and run_id not in response.text
+    for kind, field, value in (
+        ("ENROLL", "version", "0" * 64),
+        ("EXIT", "invocation", "orch:foreign"),
+        ("EXIT", "status", "stop_requested"),
+        ("RETIRE", "status", "pending"),
+        ("RETIRE", "recorded_at", "no-timezone"),
+    ):
+        previous = receipts[kind][field]
+        receipts[kind][field] = value
+        record(kind)
+        assert client_for(app_with_router).get(path, params=scoped).json()["worker_exit"] is None
+        receipts[kind][field] = previous
+        record(kind)
+    for kind in receipts:
+        key = f"CAMPAIGN_{kind}#{operation_id}"
+        missing = records.pop(key)
+        assert client_for(app_with_router).get(path, params=scoped).json()["worker_exit"] is None
+        records[key] = missing
+    previous_operation = execution_record["campaign_retirement_operation"]
+    execution_record["campaign_retirement_operation"] = {"S": "00000000-0000-4000-8000-000000000009"}
+    assert client_for(app_with_router).get(path, params=scoped).json()["worker_exit"] is None
+    execution_record["campaign_retirement_operation"] = previous_operation
+    previous_attempt = binding["execution"]["current_attempt"]
+    binding["execution"]["current_attempt"] = {"N": "2"}
+    for kind in receipts:
+        record(kind)
+    assert client_for(app_with_router).get(path, params=scoped).json()["worker_exit"] is None
+    binding["execution"]["current_attempt"] = previous_attempt
+    for kind in receipts:
+        record(kind)
+    previous_human = receipts["EXIT"]["human"]
+    receipts["EXIT"]["human"] = "PRIVATE-FOREIGN-OWNER"
+    record("EXIT")
+    assert client_for(app_with_router).get(path, params=scoped).json()["worker_exit"] is None
+    receipts["EXIT"]["human"] = previous_human
+    record("EXIT")
+    previous = binding["execution"]["orchestration_node_id"]
+    binding["execution"]["orchestration_node_id"] = {"S": "foreign-node"}
+    for kind in receipts:
+        record(kind)
+    assert client_for(app_with_router).get(path, params=scoped).json()["worker_exit"] is None
+    binding["execution"]["orchestration_node_id"] = previous
+    for kind in receipts:
+        record(kind)
+    assert (
+        client_for(app_with_router).get(path, params={**params, "worker_operation_id": "00000000-0000-4000-8000-000000000009"}).json()["worker_exit"]
+        is None
+    )
+    assert client_for(app_with_router).get(path, params={**params, "worker_operation_id": "not-a-uuid"}).status_code == 422
+    assert client_for(app_with_router).get(path, params={"cycle": 1}).json()["worker_exit"] is None
+
+    from src.agentauth.store import AuthorityStoreError
+
+    def unavailable(partition, sort):
+        raise AuthorityStoreError("private backend failure")
+
+    monkeypatch.setattr(agent_routes, "get_agent_runtime", lambda: SimpleNamespace(store=SimpleNamespace(_read=unavailable)))
+    response = client_for(app_with_router).get(path, params=params)
+    assert response.status_code == 503
+    assert "private backend failure" not in response.text
+    response = client_for(app_with_router).get(path, params={"cycle": 1, "worker_operation_id": operation_id})
+    assert response.status_code == 503
+    assert "private backend failure" not in response.text
+
+
+def test_native_fixture_renewal_uses_worker_attempt_not_orchestration_cycle():
+    from types import SimpleNamespace
+
+    from src.orchestration.dispatch_pass import attempt_run_id
+    from src.orchestration.operations_fixture_evidence import _control_renewal
+
+    node_id = "00000000-0000-4000-8000-000000000002"
+    report = SimpleNamespace(
+        run_id=attempt_run_id(node_id, 2),
+        org_id=ORG_A,
+        flow_id="00000000-0000-4000-8000-000000000001",
+        node_id=node_id,
+        attempt=2,
+        persona="operations",
+        repo="aws-e/adp",
+        installation_id=1,
+        provider_repository_id=42,
+        dispatch_metadata={},
+        terminal_receipt={"outcome": "failed"},
+    )
+    execution = {
+        "invocation_id": {"S": report.run_id},
+        "tenant_id": {"S": ORG_A},
+        "current_attempt": {"N": "1"},
+        "current_credential_epoch": {"N": "2"},
+        "workload_binding": {"S": "PRIVATE-POD"},
+        "flow_id": {"S": report.flow_id},
+        "orchestration_node_id": {"S": node_id},
+        "orchestration_node_attempt": {"N": "2"},
+    }
+    ledger = {
+        "invocation_id": {"S": report.run_id},
+        "tenant_id": {"S": ORG_A},
+        "attempt": {"N": "1"},
+        "workload_binding": {"S": "PRIVATE-POD"},
+        "credential_epoch": {"N": "2"},
+        "generation": {"N": "1"},
+        "rotation_id": {"S": "00000000-0000-4000-8000-000000000009"},
+    }
+    observed = []
+
+    def read(partition, sort):
+        observed.append((partition, sort))
+        return {f"EXEC#{report.run_id}": execution, f"REG#{report.run_id}#1": ledger}.get(sort)
+
+    witness = _control_renewal(report, read)
+    assert witness["credential_epoch"] == 2
+    assert observed[-1] == (f"TENANT#{ORG_A}", f"REG#{report.run_id}#1")
+    assert "PRIVATE-POD" not in str(witness)
+    for field, value in (("orchestration_node_attempt", {"N": "1"}), ("current_credential_epoch", {"N": "1"})):
+        previous = execution[field]
+        execution[field] = value
+        assert _control_renewal(report, read) is None
+        execution[field] = previous
+
+
+@pytest.mark.asyncio
+async def test_human_decision_inventory_is_complete_ordered_and_redacted(session, app_with_router):
+    flow = await seed_flow(session)
+    foreign = await seed_flow(session, org_id=ORG_B, slug="foreign-inventory")
+    for index, (selected, org_id, actor, instant) in enumerate(
+        (
+            (flow, ORG_A, "human", NOW),
+            (flow, ORG_A, "service", NOW + timedelta(seconds=1)),
+            (flow, ORG_A, "human", NOW + timedelta(seconds=2)),
+            (flow, ORG_A, "human", NOW - timedelta(seconds=1)),
+            (foreign, ORG_B, "human", NOW + timedelta(seconds=1)),
+        )
+    ):
+        session.add(
+            OrchestrationDecision(
+                id=f"00000000-0000-4000-8000-{index:012d}",
+                org_id=org_id,
+                flow_id=selected.id,
+                kind="gate_approved",
+                actor_id="PRIVATE-ACTOR",
+                actor_role="PRIVATE-ROLE",
+                actor_kind=actor,
+                reason="PRIVATE-REASON",
+                created_at=instant,
+            )
+        )
+    await session.commit()
+    endpoint = f"/orchestration/flows/{flow.id}/human-decisions"
+    params = {"started_at": NOW.isoformat(), "ended_at": (NOW + timedelta(seconds=3)).isoformat()}
+    response = client_for(app_with_router).get(endpoint, params=params)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["complete"] is True
+    assert body["scope"] == "human-decision-ledger-v1"
+    assert [item["id"] for item in body["decisions"]] == ["00000000-0000-4000-8000-000000000000", "00000000-0000-4000-8000-000000000002"]
+    assert "PRIVATE" not in response.text
+    assert (
+        client_for(app_with_router)
+        .get(
+            f"/orchestration/flows/{foreign.id}/human-decisions",
+            params=params,
+        )
+        .status_code
+        == 404
+    )
+    assert client_for(app_with_router, permitted=False).get(endpoint, params=params).status_code == 403
+    for invalid in (
+        {**params, "ended_at": params["started_at"]},
+        {**params, "started_at": "2026-09-01T00:00:00Z"},
+        {**params, "started_at": "2026-09-18T12:00:00"},
+    ):
+        assert client_for(app_with_router).get(endpoint, params=invalid).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_human_decision_inventory_keeps_open_windows_incomplete(session, app_with_router):
+    flow = await seed_flow(session)
+    current = datetime.now(UTC)
+    response = client_for(app_with_router).get(
+        f"/orchestration/flows/{flow.id}/human-decisions",
+        params={"started_at": (current - timedelta(minutes=1)).isoformat(), "ended_at": (current + timedelta(days=1)).isoformat()},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["complete"] is False
+    assert response.json()["decisions"] == []
+
+
+@pytest.mark.asyncio
+async def test_human_decision_inventory_marks_excess_incomplete(session, app_with_router):
+    from src.orchestration.decision_inventory import MAX_WINDOW_DECISIONS
+
+    flow = await seed_flow(session)
+    session.add_all(
+        [
+            OrchestrationDecision(
+                id=f"00000000-0000-4000-8000-{index:012d}",
+                org_id=ORG_A,
+                flow_id=flow.id,
+                kind="gate_approved",
+                actor_id="private",
+                actor_role="operator",
+                actor_kind="human",
+                created_at=NOW,
+            )
+            for index in range(MAX_WINDOW_DECISIONS + 1)
+        ]
+    )
+    await session.commit()
+    response = client_for(app_with_router).get(
+        f"/orchestration/flows/{flow.id}/human-decisions",
+        params={"started_at": NOW.isoformat(), "ended_at": (NOW + timedelta(seconds=1)).isoformat()},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["complete"] is False
+    assert len(response.json()["decisions"]) == MAX_WINDOW_DECISIONS

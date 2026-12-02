@@ -325,6 +325,9 @@ def finalize(args):
         if result.get("FunctionError") or result.get("StatusCode") != 200:
             raise RuntimeError("Immediate pricing refresh failed; inspect Lambda logs. Schedule remains disabled.")
         refresh = json.loads(payload.read_text())
+        # The temporary response disappears on failure. Keep the source-gap
+        # evidence in the canonical log before rejecting a partial publication.
+        print(json.dumps({"immediate_refresh": refresh}), flush=True)
         if not (refresh.get("status") == "published"):
             raise AssertionError("Refresh did not publish a validated generation")
         if refresh.get("partial"):
@@ -350,7 +353,6 @@ def finalize(args):
             if not (not refresh.get("failed_sources")):
                 raise AssertionError("Transport failures must be resolved before partial finalization")
             print("WARNING: enabling scheduled retries with retained, older rates; freshness and partial-refresh alarms remain active.")
-        print(json.dumps({"immediate_refresh": refresh}))
     after = verify_seed(args)
     if not (after[0]["pricing"]["pointer_revision"] > evidence[0]["pricing"]["pointer_revision"]):
         raise AssertionError("Refresh did not publish a new generation")

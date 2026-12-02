@@ -90,7 +90,8 @@ def build(revision, region, account, bucket, receipt_path, plugin_file=None, roo
     receipt["local_only"] = plugin_file is not None
     receipt["builder_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     for path in ("bootstrap/Dockerfile", "bootstrap/requirements.lock", "bootstrap/load_credentials.py",
-                 "bootstrap/job.Dockerfile", "bootstrap/nonroot-helper.Dockerfile"):
+                 "bootstrap/job.Dockerfile", "bootstrap/nonroot-helper.Dockerfile",
+                 "ci/main.go", "ci/main_test.go", "ci/go.mod", "ci/build.py"):
         receipt["inputs"][path] = hashlib.sha256((root / path).read_bytes()).hexdigest()
     local_only = plugin_file is not None
     images = {name: (f"adp-gitlab-runner-local-{name}:{revision}" if local_only else
@@ -148,6 +149,8 @@ def build(revision, region, account, bucket, receipt_path, plugin_file=None, roo
                 image_context = bootstrap if name == "bootstrap" else context / name
                 if name != "bootstrap":
                     image_context.mkdir()
+                if name == "job":
+                    shutil.copytree(root / "ci", image_context / "ci")
                 command(["docker", "build", "--pull", "--no-cache", "--platform=linux/amd64",
                          "--build-arg", f"PYTHON_BASE={python_base}", "--label", f"org.opencontainers.image.revision={revision}",
                          "--file", str(dockerfile), "--tag", images[name],

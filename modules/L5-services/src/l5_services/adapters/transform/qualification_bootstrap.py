@@ -128,13 +128,16 @@ async def prepare(fixture, client, directory, *, allow_submit=True, clock=time.t
                 response = await client.get(root + "/configuration", follow_redirects=False)
                 response.raise_for_status()
                 configuration = response.json()
+                response = await client.post(root + "/configuration/check", follow_redirects=False)
+                response.raise_for_status()
+                readiness = response.json()
                 response = await client.get(root + "/bindings/" + quote(selected["input"]["binding_id"], safe=""),
                                             follow_redirects=False)
                 response.raise_for_status()
                 binding = response.json()
                 if (not _scoped(configuration.get("scope"), selected["scope"])
                         or configuration.get("revision") != selected["input"]["configuration_revision"]
-                        or configuration.get("state") != "ready"
+                        or readiness.get("ready") is not True
                         or (configuration.get("settings") or {}).get("enabled") is not True
                         or not _scoped(binding.get("scope"), selected["scope"])
                         or binding.get("binding_id") != selected["input"]["binding_id"]

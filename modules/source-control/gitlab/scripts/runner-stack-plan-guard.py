@@ -30,6 +30,25 @@ OWNED_TYPES = {
 }
 
 
+def discovered_endpoint(plan, group_id):
+    values = {item["address"]: item.get("values", {}) for item in
+              plan.get("prior_state", {}).get("values", {}).get("root_module", {}).get("resources", [])
+              if item.get("mode") == "data"}
+    values.update({item["address"]: item.get("values", {}) for item in
+                   plan.get("planned_values", {}).get("root_module", {}).get("resources", [])})
+    discovered = values.get("data.aws_network_interfaces.gitlab[0]", {}).get("ids", [])
+    endpoint = values.get(f'data.aws_network_interface.endpoint["{group_id}/gitlab"]', {})
+    alb = values.get("data.aws_lb.gitlab", {})
+    resolved = endpoint.get("id", "")
+    return (isinstance(resolved, str) and re.fullmatch(r"eni-[0-9a-f]{8,17}", resolved) is not None
+            and resolved in discovered and alb.get("internal") is True
+            and alb.get("load_balancer_type") == "application"
+            and bool(alb.get("vpc_id")) and endpoint.get("vpc_id") == alb["vpc_id"]
+            and bool(alb.get("arn_suffix")) and endpoint.get("description") == "ELB " + alb["arn_suffix"]
+            and endpoint.get("subnet_id") in alb.get("subnets", [])
+            and bool(set(endpoint.get("security_groups", [])) & set(alb.get("security_groups", []))))
+
+
 def check_saved_plan(plan, operation, account, region, bucket, approved_plan_sha256=None, release_lock_sha256=None):
     if approved_plan_sha256 is not None:
         digest = hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -61,8 +80,11 @@ def check_saved_plan(plan, operation, account, region, bucket, approved_plan_sha
     if operation == "apply":
         endpoints = variables["job_endpoints"]["value"]
         if not isinstance(endpoints, dict) or set(endpoints) != set(groups) or any(
-            not isinstance(value, dict) or not re.fullmatch(r"eni-[0-9a-f]{8,17}", value.get("gitlab_eni_id", ""))
-            for value in endpoints.values()
+            not isinstance(value, dict) or (
+                not discovered_endpoint(plan, group_id) if value.get("gitlab_eni_id") is None
+                else not isinstance(value["gitlab_eni_id"], str) or not re.fullmatch(r"eni-[0-9a-f]{8,17}", value["gitlab_eni_id"])
+            )
+            for group_id, value in endpoints.items()
         ):
             raise ValueError("saved plan endpoints must bind exactly the approved groups")
         if variables.get("runner_chart_archive", {}).get("value", "") != "":

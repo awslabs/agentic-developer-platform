@@ -60,10 +60,11 @@ def test_codex_recovers_from_proxy_pid_reused_by_unrelated_process(installed):
         ("ANTHROPIC_AUTH_TOKEN", "other-credential"),
         ("ANTHROPIC_BASE_URL", "https://other.example.test"),
         ("ANTHROPIC_BEDROCK_BASE_URL", "https://other.example.test"),
-        ("CLAUDE_CODE_USE_BEDROCK", "0"),
-        ("CLAUDE_CODE_SKIP_BEDROCK_AUTH", "0"),
+        ("CLAUDE_CODE_USE_BEDROCK", "1"),
+        ("CLAUDE_CODE_SKIP_BEDROCK_AUTH", "1"),
         ("CLAUDE_CODE_USE_VERTEX", "1"),
         ("CLAUDE_CODE_USE_FOUNDRY", "1"),
+        ("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "1"),
     ],
 )
 def test_claude_inherited_transport_override_fails_before_refresh(installed, key, value):
@@ -273,7 +274,7 @@ def test_bare_claude_helper_stays_with_setup_after_default_and_env_change(instal
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "dev-token"
-    assert settings["env"]["ANTHROPIC_BEDROCK_BASE_URL"] == "https://dev.example.test/api"
+    assert settings["env"]["ANTHROPIC_BASE_URL"] == "https://dev.example.test/api"
 
 
 def test_remove_actually_deletes_last_alias_private_store(installed):
@@ -323,7 +324,7 @@ print(json.dumps({{'settings': settings, 'token': token, 'args': sys.argv[1:]}})
     assert result.returncode == 0, result.stderr
     observed = json.loads(result.stdout)
     assert observed["token"] == "integration-token"
-    assert observed["settings"]["env"]["ANTHROPIC_BEDROCK_BASE_URL"] == "https://integration.example.test/api"
+    assert observed["settings"]["env"]["ANTHROPIC_BASE_URL"] == "https://integration.example.test/api"
     assert observed["settings"]["permissions"] == {"allow": ["Read"]}
     assert observed["args"][-2:] == ["--print", "hello world"]
     assert (home / ".claude/settings.json").read_bytes() == saved

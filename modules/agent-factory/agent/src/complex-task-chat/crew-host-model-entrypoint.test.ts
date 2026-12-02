@@ -51,9 +51,16 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
   const warmTools = jest.fn(async () => { expect(renderTools).toHaveBeenCalledTimes(1); expect(publishShell).not.toHaveBeenCalled(); return 200; });
   const clearQuarantine = jest.fn(async (home: string) => { expect(home).toBe('/mnt/crew'); expect(command).toEqual([]); });
   const seedSkills = jest.fn(async (home: string) => { expect(home).toBe('/mnt/crew'); expect(command).toEqual([]); });
+  // #9955: GitLab setup is two HTTPS round trips, so it must not sit between the owner's
+  // handoff and Kiro Crew's start; Kiro Crew is already launched by the time it finishes.
+  let gitlabFinishedAfterLaunch = false;
+  const gitlabSetup = jest.fn(async () => {
+    await new Promise(resolve => setTimeout(resolve, 5));
+    gitlabFinishedAfterLaunch = command.length > 0;
+  });
   const supervisor = await startCrewHostModel({ refreshAws: async (env) => {
     expect(env).toMatchObject({ AWS_CONFIG_FILE: "/run/adp-crew-aws/config", AWS_EC2_METADATA_DISABLED: "true", AWS_SHARED_CREDENTIALS_FILE: "/dev/null" });
-  }, probeBackend, warmTools, clearQuarantine, seedSkills, codexConfig: async () => undefined, guidance: async () => undefined, report: line => reported.push(line), config: () => {
+  }, probeBackend, warmTools, clearQuarantine, seedSkills, codexConfig: async () => undefined, guidance: async () => undefined, gitlabSetup, report: line => reported.push(line), config: () => {
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, publishShell, removeShell, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
@@ -86,9 +93,11 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     // #8835: the catalogue is warmed after the shim is registered and before Kiro Crew starts.
     expect(warmTools).toHaveBeenCalledTimes(1);
     expect(clearQuarantine).toHaveBeenCalledTimes(1);
+    expect(gitlabSetup).toHaveBeenCalledTimes(1);
+    expect(gitlabFinishedAfterLaunch).toBe(true);
     expect(reported.map(line => { try { return JSON.parse(line); } catch { return line; } })).toContainEqual(
       expect.objectContaining({ event: 'crew_tools_warmup', status: 200 }));
-    expect(reported.slice(1)).toEqual(['probe saw /opt/adp/crew/current/clients/node_modules/.bin/claude',
+    expect(reported.slice(1)).toEqual(['probe saw /opt/adp/crew/current/host/claude',
       'Crew host model: claude-agent-acp --version failed (ENOENT)']);
     expect(environment.AWS_ACCESS_KEY_ID).toBeUndefined();
     const invoke = () => fetch(`${supervisor.adapter.baseUrl}/v1/messages`, { method: 'POST',
@@ -283,6 +292,42 @@ test('Kiro Crew\'s environment names the adapter secret for Codex too, and the C
     expect(reported.some(line => line.includes('crew_home_codex_unconfigured'))).toBe(false);
   } finally {
     await supervisor.close();
+  }
+});
+
+test('the Crew home is signed in to GitLab with Kiro Crew\'s own environment, and a failure is advisory (#9955)', async () => {
+  const reported: string[] = [];
+  let environment: NodeJS.ProcessEnv = {};
+  const gitlabCalls: NodeJS.ProcessEnv[] = [];
+  const launch = jest.fn(() => Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess);
+  const start = (gitlabSetup: (env: NodeJS.ProcessEnv, report: (line: string) => void) => Promise<unknown>) =>
+    startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
+      verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
+      publishShell: async () => undefined, removeShell: async () => undefined, launch, warmTools: async () => 200,
+      clearQuarantine: async () => undefined, probeBackend: async () => [], refreshAws: async env => { environment = env; },
+      seedSkills: async () => undefined, codexConfig: async () => undefined, guidance: async () => undefined,
+      gitlabSetup, report: line => reported.push(line),
+      credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
+      send: jest.fn(async () => new Response(null, { status: 204 })), modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature' });
+
+  const supervisor = await start(async env => { gitlabCalls.push(env); });
+  try {
+    // The same environment Kiro Crew is launched with, so the credential lands in the home a
+    // dashboard session reads and the CLI acts as the owner for this host run.
+    expect(gitlabCalls).toEqual([environment]);
+    expect(gitlabCalls[0].HOME).toBe('/mnt/crew');
+    expect(gitlabCalls[0].ADP_CREW_RUN_ID).toBe(runId);
+    expect(reported.some(line => line.includes('crew_home_gitlab_unavailable'))).toBe(false);
+  } finally {
+    await supervisor.close();
+  }
+
+  const failing = await start(async () => { throw new Error('synthetic GitLab setup refused'); });
+  try {
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(reported.some(line => line.includes('crew_home_gitlab_unavailable') && line.includes('synthetic GitLab setup refused'))).toBe(true);
+  } finally {
+    await failing.close();
   }
 });
 

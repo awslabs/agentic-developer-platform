@@ -28,7 +28,7 @@
 #   ./install.sh --prefix /path/to/bin                  # custom install dir
 #   ./install.sh --uninstall
 #
-# Requirements: curl, jq, python3. Deliberately NOT the aws CLI — ordinary gateway users
+# Requirements: Bash, curl, jq, Python 3.11+. Deliberately NOT the aws CLI — ordinary gateway users
 # hold no AWS credentials, and the point of the gateway-routed refresh (#4846) is
 # that they need none. The previous version of this script installed the
 # deprecated bg-auth.sh and hard-required `aws`.
@@ -42,7 +42,7 @@ DEFAULT_INSTALL_DIR="${HOME}/.adp/bin"
 ADP_SCRIPT="adp"
 CORE_SCRIPT="bg-cognito-auth.sh"
 PROXY_SCRIPT="bg-gateway-proxy.py"
-CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp_context_storage.py adp-product.py adp-onboard.py adp-insights.py adp-service.py adp-gitlab.py adp_gitlab_auth.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py adp_mcp_config.py adp_skills.py adp_native_test.py adp-devbox.py adp-native-credentials.py adp_private_credentials.py native-host-requirements.txt adp-native-credential-host.py adp_native_credential_handoff.py"
+CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-login.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-smart-endpoint.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp_context_storage.py adp-product.py adp-onboard.py adp-insights.py adp-service.py adp-gitlab.py adp_gitlab_auth.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py adp_mcp_config.py adp_skills.py adp_native_test.py adp-devbox.py adp-native-credentials.py adp_private_credentials.py native-host-requirements.txt adp-native-credential-host.py adp_native_credential_handoff.py"
 
 # The auth store this install writes its gateway URL into.
 #
@@ -131,9 +131,14 @@ check_dependencies() {
     command -v curl >/dev/null 2>&1 || missing="curl"
     command -v jq >/dev/null 2>&1 || missing="${missing:+${missing} }jq"
     command -v python3 >/dev/null 2>&1 || missing="${missing:+${missing} }python3"
+    command -v bash >/dev/null 2>&1 || missing="${missing:+${missing} }bash"
     if [ -n "${missing}" ]; then
         log_error "Missing required dependencies: ${missing}"
         log_info "Install them with your package manager (e.g. 'brew install ${missing}' or 'sudo apt install ${missing}')."
+        exit 1
+    fi
+    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+        log_error "Python 3.11 or newer is required. Install it and ensure python3 on PATH selects it."
         exit 1
     fi
 }

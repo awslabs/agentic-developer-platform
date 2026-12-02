@@ -128,15 +128,14 @@ def test_get_rate_state_bootstraps_on_a_pre_044_database(pg_url, connect, reader
 # ---------------------------------------------------------------------------
 
 
-def test_a_missing_required_column_reports_missing_schema(pg_url, connect, reader):
+def test_a_missing_required_column_reports_missing_schema(pg_head_url, pg_head_connect, reader):
     """42703, the more dangerous gap: the tables exist so the query looks fine.
 
     Reached by dropping a column a later hand-patch might have missed. The reader
     must treat it exactly like a pre-044 database rather than as a hard failure,
     and must not read the remaining columns and price with a partial row.
     """
-    upgrade(pg_url, "head")
-    conn = connect(autocommit=False)
+    conn = pg_head_connect(autocommit=False)
     with conn.cursor() as cur:
         cur.execute("ALTER TABLE model_pricing_rates_v2 DROP COLUMN cache_write_policy")
     conn.commit()
@@ -150,9 +149,8 @@ def test_a_missing_required_column_reports_missing_schema(pg_url, connect, reade
         assert cur.fetchone()[0] == 1
 
 
-def test_a_missing_pointer_column_is_also_a_schema_gap(pg_url, connect, reader):
-    upgrade(pg_url, "head")
-    conn = connect(autocommit=False)
+def test_a_missing_pointer_column_is_also_a_schema_gap(pg_head_url, pg_head_connect, reader):
+    conn = pg_head_connect(autocommit=False)
     with conn.cursor() as cur:
         cur.execute("ALTER TABLE model_pricing_active DROP COLUMN consumers_enabled")
     conn.commit()
@@ -166,14 +164,13 @@ def test_a_missing_pointer_column_is_also_a_schema_gap(pg_url, connect, reader):
 # ---------------------------------------------------------------------------
 
 
-def test_the_seeded_database_serves_a_real_generation(pg_url, connect, reader):
+def test_the_seeded_database_serves_a_real_generation(pg_head_url, pg_head_connect, reader):
     """After 044+045 the reader must find rates without any manual step.
 
     This is #1017's cold-start requirement: a fresh deployment prices from the
     database, not from the bundle, before the first 06:00 refresh ever runs.
     """
-    upgrade(pg_url, "head")
-    conn = connect(autocommit=False)
+    conn = pg_head_connect(autocommit=False)
 
     state = reader.get_rate_state(conn)
 
@@ -186,15 +183,14 @@ def test_the_seeded_database_serves_a_real_generation(pg_url, connect, reader):
     assert sol, "the seed must carry the frontier standard rates"
 
 
-def test_a_disabled_pointer_serves_the_bundle_without_error(pg_url, connect, reader):
+def test_a_disabled_pointer_serves_the_bundle_without_error(pg_head_url, pg_head_connect, reader):
     """``consumers_enabled = FALSE`` is the operator's rollout gate (§4.6).
 
     It must behave like a normal fallback, not like a failure: closing the gate is
     how an operator stops consumers reading a suspect generation, and it must not
     page anyone.
     """
-    upgrade(pg_url, "head")
-    conn = connect(autocommit=False)
+    conn = pg_head_connect(autocommit=False)
     with conn.cursor() as cur:
         cur.execute("UPDATE model_pricing_active SET consumers_enabled = FALSE WHERE singleton IS TRUE")
     conn.commit()
@@ -207,7 +203,7 @@ def test_a_disabled_pointer_serves_the_bundle_without_error(pg_url, connect, rea
     assert EstimateReason.CACHE_REFRESH_FAILING not in state.reasons, "a deliberate gate is not an incident"
 
 
-def test_a_generation_still_being_built_is_invisible(pg_url, connect, reader):
+def test_a_generation_still_being_built_is_invisible(pg_head_url, pg_head_connect, reader):
     """Only ``status = 'validated'`` may be served.
 
     A generation still being written has an incomplete rate set; serving it would
@@ -218,8 +214,7 @@ def test_a_generation_still_being_built_is_invisible(pg_url, connect, reader):
     filter is defence in depth rather than the only thing standing between a
     half-written generation and live billing.
     """
-    upgrade(pg_url, "head")
-    conn = connect(autocommit=False)
+    conn = pg_head_connect(autocommit=False)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -251,7 +246,7 @@ def test_a_generation_still_being_built_is_invisible(pg_url, connect, reader):
     assert state.generation_id != building_id
 
 
-def test_a_cleared_pointer_reports_disabled_not_failed(pg_url, connect, reader):
+def test_a_cleared_pointer_reports_disabled_not_failed(pg_head_url, pg_head_connect, reader):
     """``current_generation_id = NULL`` is the other half of the rollout gate.
 
     Reachable where an empty *validated* generation is not: the immutability trigger
@@ -260,8 +255,7 @@ def test_a_cleared_pointer_reports_disabled_not_failed(pg_url, connect, reader):
     ``build_active_generation`` instead. Clearing the pointer is how an operator
     actually takes V2 out of service, and it must read as a deliberate gate.
     """
-    upgrade(pg_url, "head")
-    conn = connect(autocommit=False)
+    conn = pg_head_connect(autocommit=False)
     with conn.cursor() as cur:
         cur.execute("UPDATE model_pricing_active SET consumers_enabled = FALSE, current_generation_id = NULL WHERE singleton IS TRUE")
     conn.commit()
@@ -279,26 +273,25 @@ def test_a_cleared_pointer_reports_disabled_not_failed(pg_url, connect, reader):
 # ---------------------------------------------------------------------------
 
 
-def test_a_permission_error_is_a_query_failure_not_a_schema_gap(pg_url, connect, reader):
+def test_a_permission_error_is_a_query_failure_not_a_schema_gap(pg_head_url, pg_head_connect, reader):
     """42501 must NOT read as "no schema".
 
     Misclassified, a missing GRANT would send the fleet to bundled rates
     indefinitely while a perfectly good generation sat unread — and the logs would
     look like an ordinary pre-migration deployment.
     """
-    upgrade(pg_url, "head")
 
     import uuid
 
     from psycopg2 import sql
 
-    admin = connect(autocommit=True)
+    admin = pg_head_connect(autocommit=True)
     role = sql.Identifier(f"pricing_reader_{uuid.uuid4().hex}")
     with admin.cursor() as cur:
         cur.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(role))
         cur.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(role))
 
-    conn = connect(autocommit=False)
+    conn = pg_head_connect(autocommit=False)
     try:
         with conn.cursor() as cur:
             cur.execute(sql.SQL("SET ROLE {}").format(role))
@@ -321,14 +314,13 @@ def test_a_permission_error_is_a_query_failure_not_a_schema_gap(pg_url, connect,
             cur.execute(sql.SQL("DROP ROLE {}").format(role))
 
 
-def test_a_read_failure_retains_the_generation_it_already_had(pg_url, connect, reader):
+def test_a_read_failure_retains_the_generation_it_already_had(pg_head_url, pg_head_connect, reader):
     """Design §6: keep the newer DB rate through hours of failure, marked estimated.
 
     Renaming the table simulates an unreachable source while leaving a real
     generation already in the cache. The rate must not revert to the bundle.
     """
-    upgrade(pg_url, "head")
-    conn = connect(autocommit=False)
+    conn = pg_head_connect(autocommit=False)
 
     good = reader.get_rate_state(conn)
     assert good.from_database
@@ -351,15 +343,14 @@ def test_a_read_failure_retains_the_generation_it_already_had(pg_url, connect, r
 # ---------------------------------------------------------------------------
 
 
-def test_numeric_14_10_survives_the_round_trip(pg_url, connect, reader):
+def test_numeric_14_10_survives_the_round_trip(pg_head_url, pg_head_connect, reader):
     """The motivating precision cases, read back through psycopg2.
 
     0.0000264 quantized to scale 6 is 0.000026 — a 1.52% error on every Luna
     GovCloud cache read. The point of NUMERIC(14,10) is that this cannot happen, so
     the assertion is on the exact Decimal, not an approximate compare.
     """
-    upgrade(pg_url, "head")
-    conn = connect(autocommit=True)
+    conn = pg_head_connect(autocommit=True)
 
     with conn.cursor() as cur:
         cur.execute("SELECT current_generation_id FROM model_pricing_active WHERE singleton IS TRUE")
@@ -387,7 +378,7 @@ def test_numeric_14_10_survives_the_round_trip(pg_url, connect, reader):
     # becomes 0.000026 — a 1.52% under-charge on every such read. context_tier is
     # pinned because the long-context row is 0.0000528, and a filter that let both
     # through would pass on the wrong row half the time.
-    state = reader.get_rate_state(connect(autocommit=False))
+    state = reader.get_rate_state(pg_head_connect(autocommit=False))
     luna = {
         r.region: r
         for r in state.rows
@@ -402,34 +393,70 @@ def test_numeric_14_10_survives_the_round_trip(pg_url, connect, reader):
         assert row.input_price_per_1k_tokens == Decimal("0.000264"), region
 
 
-def test_reader_rows_match_the_snapshot_version_the_seed_recorded(pg_url, connect, reader):
+def test_reader_rows_match_the_snapshot_version_the_seed_recorded(pg_head_url, pg_head_connect, reader):
     """The generation must identify which immutable snapshot it came from.
 
     Without it there is no way to tell, after the fact, which published bundle a
     historical cost was computed against.
     """
-    upgrade(pg_url, "head")
-    conn = connect(autocommit=False)
+    conn = pg_head_connect(autocommit=False)
 
     state = reader.get_rate_state(conn)
     assert state.from_database
     versions = {row.snapshot_version for row in state.rows if row.snapshot_version}
-    assert versions == {"2026-09-12.1", "2026-09-12.2", "2026-09-24.1", "2026-09-24.2", "2026-09-28.1"}, versions
-    assert {row.snapshot_version for row in state.rows if row.model_id.startswith("openai.")} == {"2026-09-12.1", "2026-09-28.1"}
-    # Migration 070 adds Opus 5.5 while preserving older models' provenance.
-    opus55 = [row for row in state.rows if row.model_id == "anthropic.claude-opus-5-5"]
-    legacy_anthropic = [row for row in state.rows if row.model_id.startswith("anthropic.") and row.model_id != "anthropic.claude-opus-5-5"]
-    assert opus55 and legacy_anthropic
-    assert {row.snapshot_version for row in legacy_anthropic} == {"2026-09-12.2"}
-    assert {row.snapshot_version for row in opus55} == {"2026-09-24.1"}
+    # Deliberately a literal: this asserts what the SEEDS recorded in the
+    # database, which is not the same as the stamps present in the current
+    # bundle file (a later bundle can re-stamp rows it carries forward, and the
+    # file does not retain every intermediate bundle's marks). Deriving it from
+    # load_snapshot() looks tidier but is wrong -- it drops 2026-09-28.1.
+    assert versions == {
+        "2026-09-12.1",
+        "2026-09-12.2",
+        "2026-09-24.1",
+        "2026-09-24.2",
+        "2026-09-28.1",
+        "2026-11-10.1",
+        "2026-11-11.1",
+        "2026-11-11.2",
+    }, versions
+    assert {row.snapshot_version for row in state.rows if row.model_id.startswith("openai.")} == {"2026-09-12.1", "2026-09-28.1", "2026-11-11.2"}
+    # Migration 070 adds Opus 5.5, migration 188 adds Sonnet 5.5, and migration
+    # 189 adds Haiku 5.5, each under its own snapshot_version while leaving the
+    # original legacy bundle's rows untouched. Group by snapshot_version -- the
+    # actual provenance marker -- instead of excluding models by name: a
+    # by-name exclusion set has to be extended by hand every time a new
+    # anthropic model's migration lands (this exclusion grew from one name to
+    # two to three across Opus 5.5, Sonnet 5.5 and Haiku 5.5), whereas grouping
+    # by snapshot_version leaves a new migration's rows out of every existing
+    # group automatically, with no edit required until this test is
+    # deliberately extended to cover it.
+    anthropic_rows = [row for row in state.rows if row.model_id.startswith("anthropic.")]
+    rows_by_snapshot: dict[str, list] = {}
+    for row in anthropic_rows:
+        rows_by_snapshot.setdefault(row.snapshot_version, []).append(row)
+    legacy_anthropic = rows_by_snapshot.get("2026-09-12.2", [])
+    opus55 = rows_by_snapshot.get("2026-09-24.1", [])
+    sonnet55 = rows_by_snapshot.get("2026-11-10.1", [])
+    haiku55 = rows_by_snapshot.get("2026-11-11.1", [])
+    assert opus55 and legacy_anthropic and sonnet55 and haiku55
+    assert {row.model_id for row in opus55} == {"anthropic.claude-opus-5-5"}
+    assert {row.model_id for row in sonnet55} == {"anthropic.claude-sonnet-5-5"}
+    assert {row.model_id for row in haiku55} == {"anthropic.claude-haiku-5-5"}
+    assert len(sonnet55) == 49
+    assert len(haiku55) == 53
+
+    # Migration 194 publishes gpt-6.1 sol/terra under 2026-11-11.2, the first
+    # openai bundle since 2026-09-28.1.
+    gpt61 = [row for row in state.rows if row.snapshot_version == "2026-11-11.2"]
+    assert {row.model_id for row in gpt61} == {"openai.gpt-6.1-sol", "openai.gpt-6.1-terra"}
+
     kimi = [row for row in state.rows if row.model_id == "moonshotai.kimi-k3"]
     assert len(kimi) == 111
     assert {row.snapshot_version for row in kimi} == {"2026-09-24.2"}
 
 
-def test_warm_reader_honors_disable_even_when_rate_table_is_unavailable(pg_url, connect, reader):
-    upgrade(pg_url, "head")
-    conn = connect(autocommit=False)
+def test_warm_reader_honors_disable_even_when_rate_table_is_unavailable(pg_head_url, pg_head_connect, reader):
+    conn = pg_head_connect(autocommit=False)
     initial = reader.get_rate_state(conn)
     assert initial.from_database
     conn.commit()
@@ -484,15 +511,14 @@ async def test_async_missing_schema_probe_preserves_outer_transaction(pg_url):
 
 
 @pytest.mark.asyncio
-async def test_async_warm_cache_disable_and_reenable(pg_url, connect):
+async def test_async_warm_cache_disable_and_reenable(pg_head_url, pg_head_connect):
     from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
     from src.budget import pricing_v2_reader as async_reader
     from tests.migrations.conftest_postgres import to_async_url
 
-    upgrade(pg_url, "head")
-    admin = connect(autocommit=True)
-    engine = create_async_engine(to_async_url(pg_url))
+    admin = pg_head_connect(autocommit=True)
+    engine = create_async_engine(to_async_url(pg_head_url))
     async_reader.reset_for_tests()
     try:
         async with AsyncSession(engine) as session:

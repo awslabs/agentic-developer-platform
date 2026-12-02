@@ -14,6 +14,7 @@ from .credentials import (
 from .network import OwnedNetworkObservations
 from .process import AsyncBridgeStore, WorkerProcesses
 from .runtime_config import LifecycleRefused
+from superplane_bootstrap.progress import tracked_bootstrap, timed
 
 
 async def original_managed_allocation(operation, context, row):
@@ -55,6 +56,7 @@ async def original_managed_allocation(operation, context, row):
     return allocation_id_for(source)
 
 
+@tracked_bootstrap
 def bootstrap(
     operation,
     context,
@@ -106,6 +108,7 @@ def bootstrap(
         raise LifecycleRefused(
             "bootstrap registration credential differs from the admitted vault reference"
         )
+    verify = timed("authorization")(verify)
     verify()
 
     from superplane_bootstrap.adapters import (
@@ -261,6 +264,7 @@ def bootstrap(
             identity_readers=identities,
             identity_snapshot=identity_snapshot,
             eks=session.client("eks", region_name=request.region),
+            iam=session.client("iam", region_name=request.region),
             entry_client=scoped_entry_client(
                 session._superplane_source_session,
                 role_arn=session._superplane_role_arn,

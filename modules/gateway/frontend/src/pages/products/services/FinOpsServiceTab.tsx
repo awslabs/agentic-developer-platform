@@ -1,19 +1,22 @@
 import L5OwnerConsent from './L5OwnerConsent';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { productReceipt, type RecordReference } from '@/services/products';
+import { type RecordReference } from '@/services/products';
 import {
   getFinOpsBindingOperation, getFinOpsConfiguration, getFinOpsOptions, getFinOpsPublication, getFinOpsResult,
   getFinOpsRun, listFinOpsBindings, listFinOpsResults, listFinOpsRuns, matchesSecurityScope,
   saveFinOpsConfiguration, startFinOpsBinding, submitFinOpsRun, getFinOpsNativeAnswer,
   type FinOpsBinding, type FinOpsConfiguration, type FinOpsResult, type FinOpsRun, type SecurityBindingOperation,
-  type SecurityPublication, type Versioned,
+  type SecurityPublication, type Versioned, type BindingRequest, type FinOpsRunInput,
 } from '@/services/l5Services';
 
 import { ServiceJourney, ServiceSection, ServiceDisclosure, ProfileSetupSummary, CapabilitySummary, ScheduleAvailability } from './L5ServiceJourney';
 import FinOpsSetupFields from './FinOpsSetupFields';
+import FinOpsScheduleFields from './FinOpsScheduleFields';
+import useFinOpsRequestReceipt, { type FinOpsRequestReceipt } from './useFinOpsRequestReceipt';
 import { checkFinOpsConfiguration, finOpsBindingReady, finOpsReadinessAction } from '@/services/finopsReadiness';
 
 interface Props { productId: string; projectId: string; tenantId: string }
+interface ManualTrigger { trigger_id: string; kind: string; capability: string; enabled: boolean; binding_id: string; source_refs: RecordReference[] }
 const statusOf = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined;
 const errorCode = (error: unknown) => {
   const detail = (error && typeof error === 'object' ? error : {}) as { detail?: { code?: unknown } };
@@ -53,6 +56,7 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
   const [nativeAnswer, setNativeAnswer] = useState<string | null>(null);
   const [publication, setPublication] = useState<SecurityPublication | null>(null);
   const [bindingId, setBindingId] = useState('');
+  const [manualTriggerId, setManualTriggerId] = useState('');
   const [nativeReference, setNativeReference] = useState('');
   const [question, setQuestion] = useState('');
   const [start, setStart] = useState('');
@@ -62,11 +66,14 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
   const [busy, setBusy] = useState(false);
   const [revoked, setRevoked] = useState(false);
   const [stale, setStale] = useState(false);
-  const [pendingReceipt, setPendingReceipt] = useState('');
+  const requestConfiguration = configuration && scoped(configuration.value.scope, tenantId, projectId)
+    && configuration.value.scope.product_id === productId ? configuration.value : null;
+  const inquiryRequest = useFinOpsRequestReceipt<FinOpsRunInput>(requestConfiguration, 'inquiry');
+  const setupRequest = useFinOpsRequestReceipt<BindingRequest>(requestConfiguration, 'setup');
   const [refreshing, setRefreshing] = useState(true);
   const [checking, setChecking] = useState(false);
   const [check, setCheck] = useState<{ result: { ready: boolean; gaps: string[] }; scope: string;
-    configuration: Versioned<FinOpsConfiguration>; binding?: FinOpsBinding } | null>(null);
+    configuration: Versioned<FinOpsConfiguration>; binding?: FinOpsBinding; trigger?: ManualTrigger } | null>(null);
   const checkGeneration = useRef(0);
   const currentScope = `${tenantId}:${productId}:${projectId}`;
   const scopeRef = useRef(currentScope);
@@ -84,6 +91,7 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
     setConfiguration(null); setBindings([]); setOperation(null); setRuns([]); setRun(null);
     setResults([]); setResult(null); setNativeAnswer(null); setPublication(null); setChoices(''); setUnavailable([]); setCapabilities([]); setConnections([]); setRegions([]);
     setAdmissionsEnabled(undefined);
+    setManualTriggerId('');
     setRunCursor(undefined); setResultCursor(undefined); setLoadingRuns(false); setLoadingResults(false);
   }, [invalidateCheck]);
 
@@ -132,9 +140,20 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
   useEffect(() => { void refresh(); return () => { generation.current += 1; }; }, [refresh]);
 
   const selectedBinding = configuration ? bindings.find(item => item.binding_id === bindingId && finOpsBindingReady(item, configuration.value)) : undefined;
-  const currentCheck = check?.configuration === configuration && check?.binding === selectedBinding && check?.scope === currentScope ? check?.result : null;
+  const manualTriggers = (Array.isArray(configuration?.value.settings.triggers) ? configuration.value.settings.triggers as ManualTrigger[] : [])
+    .filter(trigger => trigger?.kind === 'manual' && trigger.capability === 'cost_inquiry' && trigger.enabled === true
+      && trigger.binding_id === selectedBinding?.binding_id && typeof trigger.trigger_id === 'string'
+      && Array.isArray(trigger.source_refs));
+  const selectedTrigger = manualTriggers.find(trigger => trigger.trigger_id === manualTriggerId)
+    ?? (manualTriggers.length === 1 ? manualTriggers[0] : undefined);
+  const sourceKey = (trigger: ManualTrigger) => JSON.stringify(trigger.source_refs.map(ref =>
+    [ref.tenant_id, ref.project_id, ref.source_connection_id, ref.record_type, ref.record_id, ref.record_revision]).sort());
+  const ambiguousTrigger = selectedTrigger && manualTriggers.filter(trigger => sourceKey(trigger) === sourceKey(selectedTrigger)).length !== 1;
+  const currentCheck = check?.configuration === configuration && check?.binding === selectedBinding
+    && check?.trigger === selectedTrigger && check?.scope === currentScope ? check?.result : null;
   const canSubmit = Boolean(admissionsEnabled === true && !busy && !checking && !refreshing && !stale && !revoked && configuration?.value.settings.enabled
-    && selectedBinding && currentCheck?.ready && !currentCheck.gaps.length);
+    && selectedBinding && selectedTrigger && !ambiguousTrigger && currentCheck?.ready && !currentCheck.gaps.length
+    && inquiryRequest.ready && !inquiryRequest.pending);
 
   async function checkReadiness() {
     if (!configuration || busy || refreshing || stale || revoked) return;
@@ -145,7 +164,7 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
       const result = await checkFinOpsConfiguration(productId, projectId);
       if (request !== checkGeneration.current || scopeRef.current !== currentScope) return;
       if (result.gaps.includes('finops_admissions_disabled')) setAdmissionsEnabled(false);
-      setCheck({ result, configuration, binding: selectedBinding, scope: currentScope });
+      setCheck({ result, configuration, binding: selectedBinding, trigger: selectedTrigger, scope: currentScope });
     } catch (error) {
       if (request !== checkGeneration.current || scopeRef.current !== currentScope) return;
       if (statusOf(error) === 403 || statusOf(error) === 404) { clear(); setRevoked(true); }
@@ -212,50 +231,77 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
     } finally { setBusy(false); }
   }
 
-  async function setup() {
-    if (!configuration) return;
+  async function setup(replay = false) {
+    if (!configuration || busy || stale || refreshing || revoked || !setupRequest.ready
+      || (replay ? !setupRequest.pending || setupRequest.receipt?.input.configuration_revision !== configuration.value.revision : setupRequest.pending)) return;
     const mode = configuration.value.settings.finops.agent_mode;
     let native_resource_ref: RecordReference | undefined;
-    if (mode === 'adopt') {
+    if (!replay && mode === 'adopt') {
       try {
         native_resource_ref = JSON.parse(nativeReference) as RecordReference;
         if (!native_resource_ref || !scoped(native_resource_ref, tenantId, projectId)
           || native_resource_ref.record_type !== 'finops_agent') throw new Error();
       } catch { setMessage('Adoption needs an explicit revisioned FinOps agent reference for this project.'); return; }
-    } else { setMessage('Creating a FinOps agent is not available yet. Save a setup that uses an existing agent.'); return; }
+    } else if (!replay) { setMessage('Creating a FinOps agent is not available yet. Save a setup that uses an existing agent.'); return; }
     invalidateCheck(); setBusy(true);
+    const requestScope = currentScope;
+    const requestGeneration = generation.current;
+    let original: FinOpsRequestReceipt<BindingRequest> | undefined;
     try {
-      const accepted = await startFinOpsBinding(productId, projectId, {
+      original = replay ? setupRequest.receipt! : setupRequest.prepare({
         action: 'link', configuration_revision: configuration.value.revision,
         ...(native_resource_ref ? { native_resource_ref } : {}),
       });
+      const accepted = await startFinOpsBinding(productId, projectId, original.input, original.key);
+      if (scopeRef.current !== requestScope || generation.current !== requestGeneration) return;
+      if (!accepted.value.operation_id || (original.resourceId && original.resourceId !== accepted.value.operation_id)) throw { status: 502 };
+      setupRequest.retain({ ...original, state: 'confirmed', resourceId: accepted.value.operation_id });
       setOperation(accepted.value);
       setMessage(`Setup ${accepted.value.state}; operation ${accepted.value.operation_id}. Acceptance is not completion.`);
     } catch (error) {
+      if (scopeRef.current !== requestScope || generation.current !== requestGeneration) return;
+      if (original && !replay && [400, 401, 403, 404, 409, 412, 422, 428].includes(Number(statusOf(error)))) {
+        try { setupRequest.retain({ ...original, state: 'rejected' }); } catch { /* Keep the pending request. */ }
+      }
       if (statusOf(error) === 403 || statusOf(error) === 404) { clear(); setRevoked(true); }
       setMessage(`Setup outcome is not confirmed. Refresh or read its original operation; do not start another setup automatically.${errorDetail(error)}`);
     } finally { setBusy(false); }
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!canSubmit) return;
-    if (!configuration || !bindingId || !question.trim() || !start || !end || start >= end) {
+  async function submit(replay = false) {
+    if (replay ? busy || refreshing || stale || revoked || !inquiryRequest.ready || !inquiryRequest.pending
+      || inquiryRequest.receipt?.input.configuration_revision !== configuration?.value.revision : !canSubmit) return;
+    if (!configuration) return;
+    if (!replay && (!bindingId || !selectedTrigger || !question.trim() || !start || !end || start >= end)) {
       setMessage('Select a ready binding, a question and a closed date range.'); return;
     }
     invalidateCheck();
-    const receipt = productReceipt();
-    setPendingReceipt(receipt); setBusy(true); setMessage('');
+    setBusy(true); setMessage('');
+    const requestScope = currentScope;
+    const requestGeneration = generation.current;
+    let original: FinOpsRequestReceipt<FinOpsRunInput> | undefined;
     try {
-      const accepted = await submitFinOpsRun(productId, projectId, {
+      original = replay ? inquiryRequest.receipt! : inquiryRequest.prepare({
         service_id: 'finops', capability: 'cost_inquiry', configuration_revision: configuration.value.revision,
         binding_id: bindingId, question: question.trim(),
+        sources: selectedTrigger!.source_refs,
         query: { start, end, metric: 'UnblendedCost', granularity, group_by: ['SERVICE'], currency: 'USD' },
-      }, receipt);
-      if (!scoped(accepted.value.scope, tenantId, projectId) || accepted.value.scope.product_id !== productId) throw { status: 403 };
+      });
+      const accepted = await submitFinOpsRun(productId, projectId, original.input, original.key);
+      if (scopeRef.current !== requestScope || generation.current !== requestGeneration) return;
+      if (!matchesSecurityScope(accepted.value.scope, configuration.value.scope, productId, projectId)
+        || accepted.value.scope.owner_id !== configuration.value.scope.owner_id) {
+        clear(); setRevoked(true); throw { status: 502 };
+      }
+      if (!accepted.value.run_id || (original.resourceId && original.resourceId !== accepted.value.run_id)) throw { status: 502 };
+      inquiryRequest.retain({ ...original, state: 'confirmed', resourceId: accepted.value.run_id });
       setRun(accepted);
       setMessage(`Inquiry ${accepted.value.state}; run ${accepted.value.run_id}. Accepted does not mean answered.`);
     } catch (error) {
+      if (scopeRef.current !== requestScope || generation.current !== requestGeneration) return;
+      if (original && !replay && [400, 401, 403, 404, 409, 412, 422, 428].includes(Number(statusOf(error)))) {
+        try { inquiryRequest.retain({ ...original, state: 'rejected' }); } catch { /* Keep the pending request. */ }
+      }
       if (statusOf(error) === 403 || statusOf(error) === 404) { clear(); setRevoked(true); }
       const code = errorCode(error);
       if (code === 'finops_admissions_disabled') setAdmissionsEnabled(false);
@@ -333,6 +379,7 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
       <ServiceDisclosure title="Edit FinOps setup" hint="Review or change the service settings" open={!configuration}>
       <form onSubmit={event => void save(event)}>
         <FinOpsSetupFields value={choices} onChange={setChoices} connections={connections} regions={regions} />
+        <FinOpsScheduleFields value={choices} onChange={setChoices} bindings={bindings} />
         <details><summary>Advanced settings</summary>
         <label htmlFor="finops-choices">FinOps configuration choices (JSON)</label>
         <textarea id="finops-choices" value={choices} onChange={event => setChoices(event.target.value)} rows={8} />
@@ -346,7 +393,14 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
         {configuration.value.settings.finops.agent_mode === 'adopt' && <label>Revisioned scoped FinOps agent reference (JSON)
           <textarea value={nativeReference} onChange={event => setNativeReference(event.target.value)} />
         </label>}
-        <button type="button" disabled={busy || stale || configuration.value.settings.finops.agent_mode !== 'adopt'} onClick={() => void setup()}>Start FinOps setup</button>
+        <button type="button" disabled={busy || stale || refreshing || !setupRequest.ready || setupRequest.pending || configuration.value.settings.finops.agent_mode !== 'adopt'} onClick={() => void setup()}>Start FinOps setup</button>
+        {setupRequest.error && <p role="alert">{setupRequest.error}</p>}
+        {setupRequest.receipt && <p>Original setup receipt: {setupRequest.receipt.key} ({setupRequest.receipt.state}).</p>}
+        {setupRequest.pending && <div>
+          <p>The original setup outcome is unconfirmed. Retry sends the saved request with the same receipt.</p>
+          <button type="button" disabled={busy || stale || refreshing || setupRequest.receipt?.input.configuration_revision !== configuration.value.revision}
+            onClick={() => void setup(true)}>Retry original setup request</button>
+        </div>}
         {operation && <p>Setup {operation.state}; operation {operation.operation_id}; gaps {operation.gaps.join(', ') || 'none reported'}.
           <button type="button" onClick={() => void readOperation(operation.operation_id)}>Read setup status</button>
         </p>}
@@ -366,11 +420,18 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
         <ScheduleAvailability service="finops" />
         {!configuration && <p>Complete and save Setup before starting an inquiry.</p>}
         {configuration && <>
-        <form onSubmit={event => void submit(event)}>
-          <label>Ready binding <select value={bindingId} disabled={busy || checking || refreshing} onChange={event => { invalidateCheck(); setBindingId(event.target.value); }}>
+        <form onSubmit={event => { event.preventDefault(); void submit(); }}>
+          <label>Ready binding <select value={bindingId} disabled={busy || checking || refreshing} onChange={event => { invalidateCheck(); setBindingId(event.target.value); setManualTriggerId(''); }}>
             <option value="">Choose binding</option>
             {bindings.filter(item => finOpsBindingReady(item, configuration.value)).map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
           </select></label>
+          <label>Manual inquiry trigger <select value={selectedTrigger?.trigger_id ?? ''} disabled={busy || checking || refreshing}
+            onChange={event => { invalidateCheck(); setManualTriggerId(event.target.value); }}>
+            <option value="">Choose a manual trigger</option>
+            {manualTriggers.map(trigger => <option key={trigger.trigger_id} value={trigger.trigger_id}>{trigger.trigger_id} — {trigger.source_refs.length} context sources</option>)}
+          </select></label>
+          {!manualTriggers.length && <p>Add and enable a manual inquiry trigger for this binding in Setup.</p>}
+          {ambiguousTrigger && <p>Multiple enabled manual triggers have the same context sources. Keep one enabled trigger for this source selection in Setup.</p>}
           <button type="button" disabled={busy || checking || refreshing || stale} onClick={() => void checkReadiness()}>Check FinOps readiness</button>
           {currentCheck && <div role="status"><p>FinOps readiness: {admissionsEnabled === true && currentCheck.ready && !currentCheck.gaps.length ? 'ready' : 'not ready'}; gaps: {currentCheck.gaps.join(', ') || 'none'}.</p>
             {currentCheck.gaps.map(code => <p key={code}>{finOpsReadinessAction(code)} <small>({code})</small></p>)}
@@ -386,7 +447,14 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
           </select></label>
           <button type="submit" disabled={!canSubmit}>Submit cost inquiry</button>
         </form>
-        {pendingReceipt && <p>Original inquiry receipt: {pendingReceipt}. Never resubmit automatically.</p>}
+        {inquiryRequest.error && <p role="alert">{inquiryRequest.error}</p>}
+        {inquiryRequest.receipt && <p>Original inquiry receipt: {inquiryRequest.receipt.key} ({inquiryRequest.receipt.state}). Never resubmit automatically.</p>}
+        {inquiryRequest.pending && <div>
+          <p>The original inquiry outcome is unconfirmed. Retry sends the saved question, dates and sources with the same receipt.</p>
+          {inquiryRequest.receipt?.input.configuration_revision !== configuration.value.revision && <p>The configuration changed. Keep this receipt and ask the service operator to resolve the original request before starting another inquiry.</p>}
+          <button type="button" disabled={busy || refreshing || stale || inquiryRequest.receipt?.input.configuration_revision !== configuration.value.revision}
+            onClick={() => void submit(true)}>Retry original inquiry request</button>
+        </div>}
         <h4>Inquiries</h4>
         {runs.map(item => <button type="button" key={item.run_id} onClick={() => void readRun(item.run_id)}>{item.run_id}: {item.state}</button>)}
         {runCursor && <button type="button" disabled={loadingRuns} onClick={() => void loadMoreRuns()}>Load more inquiries</button>}

@@ -124,18 +124,27 @@ _use_admin_auth() {
 check_dependencies() {
     local missing_deps=()
 
-    if ! command -v aws &> /dev/null; then
-        missing_deps+=("aws-cli")
-    fi
-
-    if ! command -v jq &> /dev/null; then
-        missing_deps+=("jq")
-    fi
+    local dependency
+    for dependency in curl jq python3; do
+        command -v "${dependency}" >/dev/null 2>&1 || missing_deps+=("${dependency}")
+    done
 
     if [ ${#missing_deps[@]} -ne 0 ]; then
-        print_error "Missing dependencies: ${missing_deps[*]}"
-        echo "Please install the missing dependencies and try again."
+        print_error "Missing dependencies: ${missing_deps[*]}" >&2
+        echo "Please install the missing dependencies and try again." >&2
         exit 1
+    fi
+    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+        print_error "Python 3.11 or newer is required. Install it and ensure python3 on PATH selects it." >&2
+        exit 1
+    fi
+}
+
+require_aws_cli() {
+    if ! command -v aws >/dev/null 2>&1; then
+        print_error "AWS CLI is required for this direct Cognito operation." >&2
+        echo "Install AWS CLI, or use 'adp login --no-browser' for gateway sign-in. Platform administrators can use 'adp admin login'." >&2
+        return 1
     fi
 }
 
@@ -528,6 +537,10 @@ refresh_tokens() {
         new_refresh_token=$(echo "${body}" | jq -r '.refresh_token // empty')
     else
         local auth_result rc=0
+        if ! require_aws_cli; then
+            _release_refresh_lock
+            return 1
+        fi
         if _use_admin_auth; then
             auth_result=$(aws cognito-idp admin-initiate-auth \
                 --auth-flow REFRESH_TOKEN_AUTH \
@@ -579,6 +592,7 @@ refresh_tokens() {
 
 # Exchange Cognito tokens for AWS credentials via Identity Pool
 exchange_for_aws_credentials() {
+    require_aws_cli || return 1
     load_config
 
     if ! load_tokens; then
@@ -665,6 +679,7 @@ write_aws_credentials() {
 
 # Login command
 cmd_login() {
+    require_aws_cli || return 1
     local gateway_url=""
     local user_pool_id=""
     local client_id=""
@@ -779,6 +794,7 @@ cmd_login() {
 # Deliberately does NOT touch the Identity Pool or ~/.aws/credentials: the
 # `token` subcommand needs only client_id + region + a valid refresh token.
 cmd_import() {
+    require_aws_cli || return 1
     local gateway_url=""
     local refresh_token=""
     local user_pool_id=""
@@ -919,8 +935,8 @@ cmd_import() {
 # endpoints. No credential is ever displayed or pasted — the browser approves,
 # the CLI polls, tokens arrive minted on the CLI-specific app client (short
 # refresh validity + rotation). This is the primary path for GitHub sign-ins;
-# `import` remains the fallback for headless machines, and `login` (password)
-# for native Cognito users.
+# --no-browser supports headless machines. `import` and raw password `login`
+# remain legacy direct-Cognito paths requiring AWS CLI.
 cmd_login_web() {
     local gateway_url=""
     local no_browser=0
@@ -1133,8 +1149,12 @@ cmd_status() {
 
     echo ""
 
-    # Check AWS credentials
-    if aws sts get-caller-identity --profile "${PROFILE_NAME}" &>/dev/null; then
+    # Gateway sessions do not use local AWS credentials.
+    if [ "${REFRESH_VIA:-}" = "gateway" ] || [ -z "${IDENTITY_POOL_ID:-}" ] || [ "${IDENTITY_POOL_ID}" = "null" ]; then
+        echo "AWS Credentials: Not needed for this gateway session"
+    elif ! command -v aws >/dev/null 2>&1; then
+        echo "AWS Credentials: Not checked (AWS CLI is not installed)"
+    elif aws sts get-caller-identity --profile "${PROFILE_NAME}" &>/dev/null; then
         echo "AWS Credentials: Valid"
         local identity
         identity=$(aws sts get-caller-identity --profile "${PROFILE_NAME}" --output json)
@@ -1169,6 +1189,9 @@ cmd_token() {
     local expiry_with_buffer=$((EXPIRES_AT - buffer))
 
     if [ "${current_time}" -ge "${expiry_with_buffer}" ]; then
+        if [ "${REFRESH_VIA:-}" != "gateway" ]; then
+            require_aws_cli || return 1
+        fi
         # Token expired or about to expire - try to refresh. --if-needed makes
         # this a no-op if a concurrent process (the Codex proxy, another Claude
         # Code call) already refreshed while we waited on the lock (Issue #4837).

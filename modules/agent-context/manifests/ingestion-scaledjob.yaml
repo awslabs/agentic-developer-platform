@@ -287,7 +287,9 @@ spec:
             mountPath: /admission
           - name: tmp
             mountPath: /tmp
-    activeDeadlineSeconds: 3900
+    # Allow the repository process's 8400s bound plus terminal reporting;
+    # admission keeps the message invisible for 9000s.
+    activeDeadlineSeconds: 8700
   pollingInterval: 10
   maxReplicaCount: 50
   successfulJobsHistoryLimit: 3

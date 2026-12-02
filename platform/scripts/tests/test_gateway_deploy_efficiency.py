@@ -92,6 +92,67 @@ def test_read_failures_do_not_turn_into_default_values():
         ssm.read_parameters('get_ssm "/expected" "default"', "test", call)
 
 
+def test_real_gateway_render_snapshots_sourced_profile_settings():
+    import yaml
+
+    workflow = yaml.safe_load((ROOT / ".github/workflows/gateway-deploy.yml").read_text())
+    render = next(
+        step["run"] for step in workflow["jobs"]["deploy-backend"]["steps"]
+        if step.get("name") == "Migrate schema then roll out new image"
+    )
+    helper_path = "platform/scripts/load-profile-connector-settings.sh"
+    assert f"--include-source {helper_path}" in render
+    helper = (ROOT / helper_path).read_text()
+    selected = {
+        "product-profile-enabled": "true",
+        "product-onboarding-enabled": "true",
+        "catalog-enabled": "true",
+        "feature-devlake-connectors": "true",
+        "devlake-collection-enabled": "false",
+        "connector-profile-discovery-url": "http://connector-api.example.svc.cluster.local:8080/v1/profile-discovery",
+        "connector-profile-discovery-consumer": "fixture-consumer",
+    }
+
+    def call(args):
+        names = [name for name in args if name.startswith("/")]
+        return {"Parameters": [
+            {"Name": name, "Value": selected[name.rsplit("/", 1)[-1]]}
+            for name in names if name.rsplit("/", 1)[-1] in selected
+        ], "InvalidParameters": [name for name in names if name.rsplit("/", 1)[-1] not in selected]}
+
+    values = ssm.read_parameters(render + "\n" + helper, "test", call)
+    assert values == {f"plain:/adp/test/gateway/{name}": value for name, value in selected.items()}
+    # Execute the real helper through the workflow's cached getter, so omitted
+    # helper inputs cannot silently disable Product setup after deployment.
+    script = ssm.shell_values(values) + helper + '''
+get_ssm() { printf '%s\\n' "${ADP_SSM_VALUES[plain:$1]-${2:-}}"; }
+load_profile_connector_settings "get_ssm" "test"
+printf '%s\\n' "$BG_PRODUCT_PROFILE_ENABLED" "$BG_PRODUCT_ONBOARDING_ENABLED" "$BG_CATALOG_ENABLED" "$FEATURE_DEVLAKE_CONNECTORS_ENABLED" "$DEVLAKE_COLLECTION_ENABLED" "$CONNECTOR_PROFILE_DISCOVERY_URL" "$CONNECTOR_PROFILE_DISCOVERY_CONSUMER"
+'''
+    result = subprocess.run(["bash", "-eu", "-c", script], check=True, text=True, capture_output=True)
+    assert result.stdout.splitlines() == list(selected.values())
+
+
+def test_unresolved_helper_environment_is_rejected_before_aws():
+    calls = []
+    with pytest.raises(ValueError, match="Unsupported parameter"):
+        ssm.read_parameters('"$settings_reader" "/adp/${unknown_environment}/gateway/setting"', "test", calls.append)
+    assert calls == []
+
+
+@pytest.mark.parametrize("setting,expected", [(None, "false"), ("", "false"), ("TRUE", "false"), ("invalid", "false"), ("false", "false"), ("true", "true")])
+def test_catalog_write_setting_requires_explicit_opt_in(setting, expected):
+    helper = (ROOT / "platform/scripts/load-profile-connector-settings.sh").read_text()
+    values = {} if setting is None else {"plain:/adp/test/gateway/catalog-enabled": setting}
+    script = ssm.shell_values(values) + helper + '''
+get_ssm() { printf '%s\\n' "${ADP_SSM_VALUES[plain:$1]-${2:-}}"; }
+load_profile_connector_settings "get_ssm" "test"
+printf '%s\\n' "$BG_CATALOG_ENABLED"
+'''
+    result = subprocess.run(["bash", "-eu", "-c", script], check=True, text=True, capture_output=True)
+    assert result.stdout.strip() == expected
+
+
 def test_shell_snapshot_preserves_values_defaults_and_has_no_code_execution(tmp_path):
     malicious = "$(touch injected) `touch injected` ' \" \\ $VAR\nsecond line"
     values = {"plain:/present": malicious, "plain:/empty": ""}

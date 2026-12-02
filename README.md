@@ -1,126 +1,177 @@
-# ADP — Agentic Developer Platform
+<h1 align="center">ADP · Agentic Developer Platform</h1>
 
-## What you can do with ADP
+<p align="center">
+  <b>AI agents that deliver software from idea to production, self-hosted on your own AWS account — from one laptop to thousands of agents.</b>
+</p>
 
-### Use any coding tool. Scale to hundreds of developers.
+<p align="center">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache%202.0-blue"></a>
+  <img alt="Runs on AWS" src="https://img.shields.io/badge/runs%20on-AWS-FF9900">
+  <img alt="Agents" src="https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex-black">
+  <a href="https://github.com/aws-e/adp/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/aws-e/adp?style=social"></a>
+</p>
 
-Connect Claude Code, Codex, or Kimi Code through one ADP gateway. Developers sign in with GitHub using short-lived, automatically refreshed credentials. As teams grow, organizations can enforce budgets and rate limits at every level.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-you-get">What you get</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#how-adp-compares">How ADP compares</a> ·
+  <a href="#roadmap">Roadmap</a>
+</p>
 
-- **Choose your coding tool with one simple setup.** Install the ADP CLI once and connect Claude Code, Codex, or Kimi Code to the same ADP gateway. Each tool has a one-time configuration step, then you can use the tool that fits your work through one ADP connection.
-- **Sign in with GitHub, without long-lived API keys.** Use GitHub sign-in instead of managing a separate model API key. ADP gives your machine short-lived credentials and refreshes them automatically, without requiring individual AWS credentials for everyday tool use.
-- **Enforce spending controls across your organization.** Set and enforce budgets and rate limits for hundreds of developers at the organization, department, team, and user levels, with usage and cost visibility at each level.
+---
 
-### Run coding agents in the cloud
+## Why ADP
 
-- **Delegate complex, long-running work from GitHub.** Mention a [cloud-hosted agent](modules/agent-factory/) in an issue or pull request. ADP runs the task without requiring you to keep a local coding session open.
-- **Use the right agent persona.** Product and PM agents shape and coordinate work; architect, developer, reviewer, and operations agents handle design, implementation, review, and deployment.
-- **Choose a Claude or Codex agent stack.** ADP supports two cloud agent stacks: one built on the Claude Agent SDK and one on the native Codex SDK. Mention `@agent-developer` or `@agent-codex-developer` to choose a stack for implementation.
-- **Watch and control live runs.** Stream agent progress in the ADP UI or CLI. For runs that support live controls, pause, resume, steer with new instructions, or abort them while they run.
+One developer with a coding agent is easy. **Five hundred developers, each running five agents, overnight, is not.** You need:
 
-### Deploy and debug across AWS accounts
+- one secure way in, with no API keys on laptops,
+- a hard budget before every model call,
+- agents that keep working when the laptop lid closes,
+- and a record of what all that spend delivered.
 
-- **Work where your application runs.** Connect development AWS accounts to ADP so agents can deploy applications and investigate runtime issues in the target account.
-- **Use the right account for each developer.** Different developers can connect different AWS accounts and select the account an agent should use for a run.
-- **Govern access with scoped IAM roles.** Define the services and resources an agent may access in each account. ADP assumes the authorized role for the run and gives the agent short-lived credentials. See [customer AWS setup](docs/adp-platform-deployment/customer-aws-setup.md).
+ADP is the open-source platform that gives you all of that on AWS. Developers keep the tools they like. Platform teams get one place to control identity, tools, spend and scale.
 
-### Invoke agents from your workflows
+<p align="center"><img src="docs/assets/stages.svg" alt="Three stages: story level, epic level, release level" width="820"></p>
 
-- **Connect CI/CD pipelines and applications.** Submit authorized agent tasks through the Task API using a registered service identity.
-- **Follow progress in real time.** Read task status and stream progress events, with cursors that let clients reconnect to retained updates.
-- **Use the results in your workflow.** Retrieve task results and artifacts to drive the next pipeline or application step.
+ADP grows with you in **three stages**. Start with Stage 1 on day one and add the others when you're ready.
 
-### Build agents for your own domain
+## What you get
 
-- **Define agents for your work.** Create personas, skills, and domain tools or workers for workflows beyond coding.
-- **Reuse ADP's foundations.** Run domain agents with the shared agent runtime, model gateway, identity, and integrations.
-- **Explore the Cyber app.** The optional [Cyber app](modules/domain-apps/cyber/) shows this approach in practice with malware analysis and URL and domain investigations. It brings its own persona, skills, workers, and sandbox infrastructure.
+### Stage 1: every developer, one secure gateway
 
-### Built as a SaaS platform
+| Capability | What it does |
+|---|---|
+| <img src="docs/assets/icons/identity.svg" width="28" alt=""> **Any coding agent, one unified login** | One `adp login` is all it takes to use Claude Code, Codex, Kimi Code, or the Claude and ChatGPT desktop apps. Sign in once with GitHub and every tool gets short-lived credentials — no API keys ever sit on a laptop. |
+| <img src="docs/assets/icons/aws-agentcore.png" width="28" alt=""> **Tools, not just models** | One MCP tool gateway (Amazon Bedrock AgentCore) gives every agent [web search and cited web answers](docs/tools/web-answer.md), a [code sandbox](docs/tools/shared-agentcore-tools.md), a [browser](docs/tools/shared-agentcore-tools.md), [code search](docs/agent-context/knowledge-layer-design.md), [GitHub](docs/tools/connections-onboarding.md) and [Jira](modules/tools/atlassian-forge/README.md) — using the same sign-in as model access, so there's one login for tools and models. |
+| <img src="docs/assets/icons/aws-ec2.svg" width="28" alt=""> **Cloud Dev Box** | A per-developer cloud desktop on EC2, pre-loaded with Claude Code, Codex and [Kiro Crew](docs/kiro-crew/), already signed in to GitHub and GitLab. It backs up its memory to S3 every few minutes, so a crash or a lost box never loses your work. |
+| <img src="docs/assets/icons/budget.svg" width="28" alt=""> **Budgets before the call** | Per-run, daily and team caps are checked *before* each Bedrock call. Each team can **bring its own AWS account**, so its usage lands on its own bill and uses its own quota. |
+| <img src="docs/assets/icons/measure.svg" width="28" alt=""> **Measure what it delivered** | Cost is joined to stories and delivery: lead time, cost per story, rework. |
 
-- **Serve many organizations from one installation.** Manage organizations, departments, teams, users, and memberships in one ADP deployment.
-- **Keep tenants separate.** Tenant-aware identity, roles, and access checks scope each organization's users and activity.
-- **Administer the platform centrally.** Onboard users, manage organization connections, and view agent activity in the admin interface.
-- **Isolate Bedrock costs by AWS account.** Teams can bring their own AWS accounts. Map a team to a verified account so its model requests are billed there and use that account's Bedrock quotas.
+### Stage 2: agents in the cloud, many stories at once
 
-## Getting started
+| Capability | What it does |
+|---|---|
+| <img src="docs/assets/icons/agent.svg" width="28" alt=""> **@mention an agent** | Tag `@agent-developer` on a GitHub issue. A persona agent (developer, architect, reviewer, ops) starts on EKS and opens a PR. Each persona runs on either harness — tag `@agent-codex-developer` instead of `@agent-developer` to run it on Codex rather than Claude Code. See the [agent catalogue](docs/agent-catalogue.md) for every persona and its exact mention string. You can pause, steer or abort it while it runs. |
+| <img src="docs/assets/icons/engine.svg" width="28" alt=""> **Delivery engine** | Turn an epic into a plan graph. A person approves the plan, and agents run its stories in parallel. **No agent ever approves its own PR.** |
+| <img src="docs/assets/icons/aws-eventbridge.svg" width="28" alt=""> **Self-healing CI** | A broken pipeline raises an event and a fix agent opens a PR. The Task API lets any app or agent start work the same way. |
+| <img src="docs/assets/icons/aws-eks.svg" width="28" alt=""> **Fleet scale** | KEDA plus EKS Auto Mode, scaling from 0 to thousands of sessions by turning settings, not by redesigning. |
 
-### Deploy ADP in your AWS account
+### Stage 3: agents that ship and operate the product
 
-From a clean checkout, choose an AWS profile and a published ADP release. Confirm the target account, then run the single deployment entry point:
+Stage 3 is under active development. Availability and setup vary by service; see the [service documentation](docs/l5-services/) for deployment requirements and verification status.
+
+| Capability | What it does |
+|---|---|
+| <img src="docs/assets/icons/product.svg" width="28" alt=""> **Describe the product once** | Code, environments (team AWS accounts), backlog and knowledge go into one Product Profile that every agent and teammate shares. |
+| <img src="docs/assets/icons/lifecycle.svg" width="28" alt=""> **Build · Release · Operate · Insights** | Integrations are being developed for <img src="docs/assets/icons/aws-security-agent.svg" width="18" alt=""> **Security Agent** (threat model, code review), <img src="docs/assets/icons/aws-well-architected-agent.svg" width="18" alt=""> **Well-Architected Agent**, <img src="docs/assets/icons/aws-devops-agent.svg" width="18" alt=""> **DevOps Agent** (release readiness, incident investigation), <img src="docs/assets/icons/aws-transform.svg" width="18" alt=""> **AWS Transform** (refactor, upgrade) and <img src="docs/assets/icons/aws-finops-agent.svg" width="18" alt=""> **FinOps Agent**. |
+| <img src="docs/assets/icons/partners.svg" width="28" alt=""> **Room for partners** | A shared adapter contract is the foundation for future provider integrations. |
+
+<p align="center"><img src="docs/assets/lifecycle.svg" alt="Profile, Build, Release, Operate, Insights with the five AWS frontier agents" width="820"></p>
+
+## Quick start
+
+### Already have ADP at work? Start coding in 2 minutes
+
+Install your coding tool first. You'll need an approved ADP account and a deployment with GitHub sign-in enabled. Replace `YOUR_ADP_DOMAIN` with your deployment's domain.
 
 ```bash
-aws sts get-caller-identity --profile YOUR_PROFILE \
-  --query '{Account:Account,Arn:Arn}' --output table
-./deploy.sh --aws-profile YOUR_PROFILE --release ADP_RELEASE
+curl -fsSL https://YOUR_ADP_DOMAIN/api/cli/install.sh -o adp-install.sh
+sh adp-install.sh --gateway-url https://YOUR_ADP_DOMAIN/api   # then open a new terminal
+adp login           # sign in with GitHub
+adp claude setup    # or: adp codex setup
+adp claude          # or: adp codex
 ```
 
-Replace the placeholders with your profile and an existing ADP release tag. `deploy.sh` installs the platform, gateway, and cloud agent stack. Follow the [deployment quickstart](docs/adp-platform-deployment/deploy-quickstart.md) for prerequisites, installation, upgrades, and verification. An AI coding agent can follow the [agent deployment guide](docs/adp-platform-deployment/deploy-with-agent.md).
+Kimi Code, the Claude desktop app and the ChatGPT desktop app all use this same ADP login — no second sign-in. Each needs a short one-time setup step (Kimi needs a separately configured adapter; the desktop apps need `adp claude-desktop setup` or the equivalent). See **Apps & CLI Setup** in your deployment for tool-specific instructions.
 
-After deployment, follow **Run coding agents in the cloud** below to add your users, connect GitHub, and run your first cloud agent. To route a team's Bedrock usage to its own AWS account, follow the [Bedrock account routing guide](docs/runbook-bedrock-routing.md).
+### Deploy ADP in your AWS account: choose your depth
 
-### Run coding agents locally through ADP
+Start small and add stages when you're ready. Each one builds on the previous one.
 
-If your organization already runs ADP, you can start here. Your coding tool runs on your machine and uses the ADP gateway for model access. The example below uses Codex: you need it installed, an approved ADP account, and a deployment with GitHub sign-in enabled. Replace `https://YOUR_ADP_DOMAIN/api` with your deployment's gateway URL.
+From a clean checkout, select a published release and confirm your target AWS account. For a fresh installation, set your real administrator email so Cognito can send the invitation:
 
-1. **Install the ADP CLI** from your deployment:
+```bash
+gh release list --repo aws-e/adp
+aws sts get-caller-identity --profile YOUR_PROFILE \
+  --query '{Account:Account,Arn:Arn}' --output table
+export ADP_BOOTSTRAP_ADMIN_EMAIL='operator@your-company.example'
+```
 
-   ```bash
-   curl -fsSL https://YOUR_ADP_DOMAIN/api/cli/install.sh -o adp-install.sh
-   sh adp-install.sh --gateway-url https://YOUR_ADP_DOMAIN/api
-   ```
+Replace `YOUR_PROFILE` and `ADP_RELEASE` in the commands below with your profile and an existing published release tag.
 
-   The installer adds `~/.adp/bin` to your shell configuration. Open a new terminal before the next step.
+| Stage | What you get | Command | Runtime GitHub App setup |
+|---|---|---|:---:|
+| **1 · Gateway** | Platform and gateway; cloud agents are skipped | `./deploy.sh --aws-profile YOUR_PROFILE --release ADP_RELEASE --skip-agents` | Configure after installation if using GitHub sign-in |
+| **2 · Cloud agents** | Platform, gateway and cloud agent stack | `./deploy.sh --aws-profile YOUR_PROFILE --release ADP_RELEASE` | Configure after installation for repository agents |
+| **3 · Release level** | Product-configured services, with availability varying by provider | Requires service-specific deployment and product configuration. See [Stage 3 documentation](docs/l5-services/) | Depends on the service |
 
-2. **Sign in with GitHub:**
+You'll need an AWS account, AWS CLI v2, Git, Python 3.12+, Terraform 1.14+, kubectl, Node.js 22+, npm, Bash 4.4+, `flock` and an authenticated GitHub CLI. Images build in AWS CodeBuild, so Docker is optional unless using local builds. On macOS, install a newer Bash and `flock` as described in the [deployment quickstart](docs/adp-platform-deployment/deploy-quickstart.md). That guide also covers optional Dev Box setup and upgrades; add `--update` when upgrading an existing installation. Prefer to let an agent do it? Point your coding agent at the [agent deployment guide](docs/adp-platform-deployment/deploy-with-agent.md).
 
-   ```bash
-   adp login
-   ```
+> **What it costs.** The deployment reference gives a rough **$170/month** idle estimate for a basic dev installation, before model usage and optional services. Validate it for your region, release and enabled components. Model calls are billed by Amazon Bedrock, to the platform account or to each team's own account. See [scopes and costs](docs/adp-platform-deployment/deployment-reference.md#choose-your-scope).
+>
+> **Clean up anytime.** Preview the removal with `./platform/scripts/undeploy.sh --aws-profile YOUR_PROFILE --dry-run`, then run it without `--dry-run`. See [remove a deployment](docs/adp-platform-deployment/deploy-quickstart.md#remove-a-deployment).
 
-   Confirm that the short code in your terminal matches the browser approval page, then sign in with GitHub and approve the connection.
+### Run your first cloud agent (about 15 minutes after Stage 2)
 
-3. **Configure Codex:**
+1. Complete the administrator invitation reported by deployment, sign in, create an organization and add your team.
+2. Open **Settings → Connections → Set up GitHub App**, complete the browser flow and connect a test repo.
+3. Open an issue and comment `@agent-developer add a greeting doc`.
+4. Watch it live in **Agent Activity**, then review the PR.
 
-   ```bash
-   adp codex setup
-   ```
+Step-by-step guide: [first run](docs/first-run.md).
 
-4. **Run Codex through ADP:**
+### Just want agents on your existing EKS cluster?
 
-   ```bash
-   adp codex
-   ```
+The [lightweight install](docs/lightweight-install.md) configures a fork for the ARC-based workflow in about 15 minutes once EKS, ARC runners, AWS permissions and GitHub App credentials are already set up.
 
-The same ADP login works across your coding tools. For Claude Code, run `adp claude setup` and `adp claude` after signing in. Kimi Code uses the same login but needs the separately configured ADP Kimi adapter. See **CLI Setup** in your deployment for tool-specific instructions. If your sign-in session expires, run `adp login` again.
+## Architecture
 
-### Run coding agents in the cloud
+<p align="center"><img src="docs/assets/architecture.svg" alt="ADP reference architecture on AWS" width="900"></p>
 
-After a full deployment including the cloud agent stack, follow the [first-run guide](docs/first-run.md) for exact clicks, commands, and success checks. Already assigned to an ADP organization with a connected repository? Start at [choose an agent](docs/first-run.md#choose-an-agent-and-trigger).
+The platform runs in **your** AWS account, using EKS, Bedrock, AgentCore and standard AWS data services. The diagram groups the main components; exact topology depends on the release and enabled modules. Team accounts hold their own Bedrock spend and quota. To go deeper, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
-1. **Sign in as the first administrator.** Retrieve the credentials from your deployment's AWS account:
+## Design principles
 
-   ```bash
-   aws secretsmanager get-secret-value \
-     --profile YOUR_PROFILE \
-     --region us-east-1 \
-     --secret-id adp/dev/gateway/test-admin-credentials \
-     --query SecretString \
-     --output text
-   ```
+- **No long-lived keys.** Every human and agent uses short-lived credentials.
+- **Spend is decided before the call,** not discovered on the bill.
+- **People approve plans and production. Agents do the rest.**
+- **Your tools, your account, your data.** ADP is open source and runs in your AWS account.
+- **Every limit is a setting.** The same architecture runs at 50 sessions or 5,000.
 
-   Replace the profile, region, and `dev` with your deployment values. Open the installer's **Frontend URL → Sign in with Email** and use the returned `username` and `password` (or your custom administrator credentials). **MFA is off by default** unless explicitly enabled by your operator.
+## How ADP compares
 
-2. **Create your ADP organization and teams; assign yourself and teammates.** Open **Organizations → + Create organization**, then **Members → + Add member**. The existing-person picker requires an ADP user; the separate **GitHub username** option supports assignment before first sign-in. ADP roles and GitHub ownership are separate; see [people and access](docs/first-run.md#organizations-teams-and-people).
-3. **Connect GitHub.** Use **Settings → Connections → Set up GitHub App**, test **Sign in with GitHub** in a separate window, then select the intended ADP **Organization** and **Install on GitHub** for your test repository. See [GitHub setup and workspace checks](docs/first-run.md#connect-github-in-this-order).
-4. **Choose a persona and model.** Start with `@agent-developer`; inspect its model with `adp models explain --persona developer --json`. [Model setup](docs/first-run.md#choose-and-check-models) explains personal mappings, platform defaults, and Bedrock readiness.
-5. **Run a small issue and inspect the result.** Use the guide's [greeting-document task](docs/first-run.md#run-and-verify-a-small-task), follow **Agent Activity**, and inspect the resulting PR. A started run alone is not success; [run-linked usage](docs/first-run.md#check-which-model-actually-ran) shows the models recorded for the task.
+| | Single coding agent | Hosted agent service | **ADP** |
+|---|:---:|:---:|:---:|
+| Bring your own tool (Claude Code, Codex) | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> |
+| No API keys on laptops | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> |
+| Budgets enforced before each call | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> |
+| Spend billed to each team's AWS account | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> |
+| Cloud agents you can pause and steer | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> |
+| Pre-signed-in cloud desktop (Claude Code, Codex, Kiro Crew) | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | Varies | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> |
+| One login for both tools and models | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | Varies | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> |
+| Epic-level planning, no self-approved PRs | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> |
+| AWS Security, DevOps and Well-Architected integrations | Varies | Varies | In development; see Stage 3 |
+| Runs in your own AWS account, open source | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/dash.svg" width="18" alt="no"> | <img src="docs/assets/icons/check.svg" width="18" alt="yes"> |
 
-## Contributing and license
+## Roadmap
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow. ADP is licensed under the [Apache License 2.0](LICENSE).
+ADP is built in the open. Some Stage 3 capabilities are still being completed. Follow along in [Issues](../../issues).
 
-## Architecture in development
+- [x] Gateway, budgets, team AWS accounts, Dev Box
+- [x] Cloud persona agents and the delivery engine
+- [ ] Learned model router (smart endpoint)
+- [ ] One-click setup for all five AWS frontier agents
+- [ ] Partner providers
 
-[Chief of Staff / ADP Assistant](docs/chief-of-staff/) contains the consolidated
-product, runtime, memory and managed Dev Box design for epic #7197, including
-remaining design decisions and required live verification.
+## Community
+
+- **Star the repo** if ADP is useful. It helps other platform teams find it.
+- Ask questions or share what you've built through [Issues](../../issues/new).
+- Found a bug or have an idea? [Open an issue](../../issues/new/choose).
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) to get involved. Look for `good first issue`.
+- Security issue? Please follow [SECURITY.md](SECURITY.md). Don't open a public issue.
+
+## License
+
+[Apache License 2.0](LICENSE)

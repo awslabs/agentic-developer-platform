@@ -29,13 +29,11 @@ def test_original_gateway_browser_cases_have_owners_and_evidence():
 
 
 def test_collect_only_wrappers_are_not_executable_producers():
-    for issue in (8250, 8252):
+    for issue in (8250, 8252, 8256, 8258):
         for spec in CASES[issue].values():
             assert spec.producers and not spec.validator
-            assert all("test_v04.py::live_" not in item and "test_v05.py::live_" not in item
-                       for item in spec.producers)
-    for issue in (8256,):
-        assert all(not spec.producers and spec.validator for spec in CASES[issue].values())
+            assert all(f"test_v{version}.py::live_" not in item
+                       for item in spec.producers for version in ("04", "05", "06", "07"))
 
 
 def test_catalog_live_surfaces_and_insights_offline_cli_api_are_distinct():

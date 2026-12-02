@@ -208,7 +208,7 @@ async def configuration_scenario(app, test_client, test_engine, db_session, db_s
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", forbidden_outbound_request)
 
-    async def authorized_connections(db, actor):
+    async def authorized_connections(db, actor, *, product_id=None):
         connection_reads.append(actor.org_id)
         return [({"connection_ref": {"kind": "credential", "id": f"{actor.org_id}-connection-{suffix}"},
                   **({"provider": typed_connections["provider"]} if typed_connections.get("provider") else {}),
@@ -378,10 +378,11 @@ async def test_transform_gateway_capability_readiness(transform_binding_scenario
         return response.json()
 
     initial = validate("Check", await client.post(path + "/check"))
+    setup_gaps = ["binding_not_ready", "trigger_not_configured"]
     assert not initial["ready"] and not initial["provider_contacted"]
     assert [item["capability"] for item in initial["readiness"]] == ["refactor"]
     assert initial["readiness"][0]["status"] == "unqualified"
-    assert initial["gaps"] == ["executor_unqualified"]
+    assert initial["gaps"] == ["executor_unqualified", *setup_gaps]
     options = validate("Options", await client.get(path + "/options"))
     assert [item["capability"] for item in options["readiness"]] == ["refactor"]
     assert "test_policy_ref_missing" not in options["unavailable_reasons"]
@@ -415,7 +416,7 @@ async def test_transform_gateway_capability_readiness(transform_binding_scenario
     assert complete.status_code == 200, complete.text
     stale = validate("Check", await client.post(path + "/check"))
     assert not stale["ready"] and not stale["provider_contacted"]
-    assert stale["gaps"] == ["executor_qualification_stale"]
+    assert stale["gaps"] == ["executor_qualification_stale", *setup_gaps]
     assert stale["readiness"] == [{"capability": "refactor", "status": "stale", "gaps": [{
         "code": "executor_qualification_stale", "field": "transform.executor_binding_ref",
         "owner": "executor", "affected_step": "execute"}]}]
@@ -436,11 +437,11 @@ async def test_transform_gateway_capability_readiness(transform_binding_scenario
 
     app.state.l5_transform_executor_qualification_reader = current
     still_blocked = validate("Check", await client.post(path + "/check"))
-    assert not still_blocked["ready"] and still_blocked["gaps"] == ["submission_unavailable"]
+    assert not still_blocked["ready"] and still_blocked["gaps"] == ["submission_unavailable", *setup_gaps]
     assert still_blocked["readiness"][0]["status"] == "unqualified"
     app.state.l5_transform_executor_qualification_reader = foreign
     ignored = validate("Check", await client.post(path + "/check"))
-    assert ignored["gaps"] == ["executor_unqualified"]
+    assert ignored["gaps"] == ["executor_unqualified", *setup_gaps]
     assert ignored["readiness"][0]["status"] == "unqualified"
     submission = await client.post(path.removesuffix("/configuration") + "/runs", json={
         "service_id": "transform", "configuration_revision": complete.json()["revision"],
@@ -1145,7 +1146,7 @@ async def test_configuration_options(configuration_scenario, monkeypatch):
     assert missing.json()["sources"] == first["references"]
     assert "connection_revision_unavailable" in missing.json()["unavailable_reasons"]
     assert missing.json()["regions"] == []
-    assert missing.json()["capabilities"] == first["capabilities"]
+    assert missing.json()["capabilities"] == [*first["capabilities"], "vulnerability_remediation"]
     original_inputs = l5_integration.GatewayConfigurationBackend.profile_inputs
 
     async def incomplete_inputs(backend, profile, product_id, project_id, service_id):
@@ -1188,6 +1189,7 @@ async def test_configuration_options(configuration_scenario, monkeypatch):
     second_options = await client.get(f'{second["path"]}/options')
     assert second_options.status_code == 200
     assert second_options.json()["connections"] == []
+    assert second_options.json()["capabilities"] == ["threat_model"]
     scenario["faults"]["sources"] = httpx.ConnectError("product-options-down")
     outage = await client.get(f'{second["path"]}/options')
     assert outage.status_code == 503 and outage.json()["detail"]["retryable"] is True

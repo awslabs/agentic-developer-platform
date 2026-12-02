@@ -3577,25 +3577,29 @@ def test_default_security_group_import_requires_separate_migration(tmp_path):
     ("version", "expected_hourly"),
     [(STANDARD_VERSION, 0.10), (EXTENDED_VERSION, 0.60)],
 )
-def test_oregon_saved_plan_prices_its_own_region_and_support_tier(
-    tmp_path, version, expected_hourly
+@pytest.mark.parametrize(
+    ("region", "reviewed_on"),
+    [("us-west-2", "2026-10-12"), ("us-east-2", "2026-11-11")],
+)
+def test_saved_plan_prices_its_own_region_and_support_tier(
+    tmp_path, version, expected_hourly, region, reviewed_on
 ):
     plan = _plan(
         _cluster(["create"], version=version),
         _vpc(["create"]),
         _node_group(instance_types=["t3.large"], max_size=2),
-        region="us-west-2",
+        region=region,
     )
     # Move the complete plan's regional identities, including its KMS key.
-    plan = json.loads(json.dumps(plan).replace("us-east-1", "us-west-2"))
-    estimate_path = tmp_path / "oregon.json"
+    plan = json.loads(json.dumps(plan).replace("us-east-1", region))
+    estimate_path = tmp_path / "regional.json"
     result = _run(
-        _write(tmp_path, plan), "--estimate", str(estimate_path), region="us-west-2"
+        _write(tmp_path, plan), "--estimate", str(estimate_path), region=region
     )
     assert result.returncode == 0, result.stdout + result.stderr
     estimate = json.loads(estimate_path.read_text())
-    assert estimate["rate_table_region"] == estimate["priced_for_region"] == "us-west-2"
-    assert estimate["rate_table_as_of"] == "2026-10-12"
+    assert estimate["rate_table_region"] == estimate["priced_for_region"] == region
+    assert estimate["rate_table_as_of"] == reviewed_on
     assert estimate["region_price_multiplier"] == 1
     assert "region_multiplier_basis" not in estimate
     components = {v["component"]: v["monthly_usd"] for v in estimate["components"]}
@@ -3608,10 +3612,13 @@ def test_oregon_saved_plan_prices_its_own_region_and_support_tier(
     assert next(
         v for k, v in components.items() if k.startswith("Node root EBS")
     ) == pytest.approx(2 * 50 * 0.08)
-    assert all(q["region"] == "us-west-2" for q in estimate["pricing_quotes"])
+    assert all(q["region"] == region for q in estimate["pricing_quotes"])
 
 
-def test_oregon_fixed_services_have_independent_regional_quotes():
+@pytest.mark.parametrize(
+    ("region", "prefix"), [("us-west-2", "USW2"), ("us-east-2", "USE2")]
+)
+def test_fixed_services_have_independent_regional_quotes(region, prefix):
     from check_workspace_plan import _estimate
 
     changes = [
@@ -3629,16 +3636,16 @@ def test_oregon_fixed_services_have_independent_regional_quotes():
             ),
         ]
     ]
-    estimate = _estimate({"resource_changes": changes}, aws_region="us-west-2")
+    estimate = _estimate({"resource_changes": changes}, aws_region=region)
     assert estimate["bounded_monthly_usd"] == pytest.approx(
         0.045 * 730 + 0.005 * 730 + 1 + 2 * 0.01 * 730
     )
     quotes = {q["usage_type"]: q for q in estimate["pricing_quotes"]}
     expected = {
-        "USW2-NatGateway-Hours": "0.0450000000",
-        "USW2-PublicIPv4:InUseAddress": "0.0050000000",
-        "us-west-2-KMS-Keys": "1.0000000000",
-        "USW2-VpcEndpoint-Hours": "0.0100000000",
+        f"{prefix}-NatGateway-Hours": "0.0450000000",
+        f"{prefix}-PublicIPv4:InUseAddress": "0.0050000000",
+        f"{region}-KMS-Keys": "1.0000000000",
+        f"{prefix}-VpcEndpoint-Hours": "0.0100000000",
     }
     assert {k: quotes[k]["usd"] for k in expected} == expected
 

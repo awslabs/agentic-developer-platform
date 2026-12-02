@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from src.agentauth.chat_authority import current_chat_member
+from src.agentauth.chat_authority import current_chat_member, tenant_member_principal
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError
 from src.agentauth.chat_event_journal import ChatEventJournal
 from src.agentauth.chat_session_cleanup import request_session_end
@@ -114,7 +114,7 @@ async def require_executor_permitted(executor: str, user: TokenContext, db: Asyn
         raise HTTPException(403, detail={"error": "executor_not_permitted"})
 
 
-async def owned_session(session_id: str, user: TokenContext, table, db: AsyncSession):
+async def _session_access(session_id: str, user: TokenContext, table, db: AsyncSession):
     human(user)
     require_store(table)
     if not SESSION.fullmatch(session_id):
@@ -122,14 +122,28 @@ async def owned_session(session_id: str, user: TokenContext, table, db: AsyncSes
     row = await run_in_threadpool(lambda: table.get_item(Key={"session_id": session_id}, ConsistentRead=True).get("Item"))
     if not owned(row, user) or row.get("session_id") != session_id or number(row.get("expires_at")) <= int(time.time()):
         raise HTTPException(404, detail={"error": "session_not_found"})
-    if not await current_chat_member(db, user.org_id, user.user_id, user.team_id or ""):
+    # Session ownership retains the authenticated login recorded by ingress.
+    # Membership is keyed by the canonical tenant member, which may have a
+    # different id. Resolve through the same authority as chat admission.
+    try:
+        member = await tenant_member_principal(db, user.org_id, user.user_id, username=user.cognito_username or "")
+    except ChatAuthorizationRefusedError:
+        raise HTTPException(404, detail={"error": "session_not_found"}) from None
+    if not await current_chat_member(db, user.org_id, member.id, user.team_id or ""):
         raise HTTPException(404, detail={"error": "session_not_found"})
+    # Intake ownership uses the login; admitted context and event journals use
+    # the tenant member, matching ChatDelivery and the runtime capability.
+    return row, (user.org_id, user.team_id or "", member.id)
+
+
+async def owned_session(session_id: str, user: TokenContext, table, db: AsyncSession):
+    row, _identity = await _session_access(session_id, user, table, db)
     return row
 
 
 async def owned_mode(session_id: str, user: TokenContext, table, db: AsyncSession):
-    await owned_session(session_id, user, table, db)
-    return user.org_id, user.team_id or "", user.user_id
+    _row, identity = await _session_access(session_id, user, table, db)
+    return identity
 
 
 @router.get("/sessions/{session_id}/events")
@@ -143,7 +157,7 @@ async def replay_events(
     cursor: Annotated[str | None, Query(pattern=r"^[a-f0-9]{32}:[0-9]{1,8}$", max_length=41)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
 ):
-    row = await owned_session(session_id, user, table, db)
+    row, identity = await _session_access(session_id, user, table, db)
     generation = number(row.get("created_at"))
     if not generation:
         raise unavailable()
@@ -151,14 +165,14 @@ async def replay_events(
         result = await run_in_threadpool(
             ChatEventJournal(mailbox.table).replay,
             session_id=session_id,
-            owner=(user.org_id, user.team_id or "", user.user_id),
+            owner=identity,
             generation=generation,
             cursor=cursor,
             limit=limit,
             now=int(time.time()),
         )
-        confirmed = await owned_session(session_id, user, table, db)
-        if number(confirmed.get("created_at")) != generation:
+        confirmed, confirmed_identity = await _session_access(session_id, user, table, db)
+        if number(confirmed.get("created_at")) != generation or confirmed_identity != identity:
             raise ChatAuthorizationRefusedError("chat replay generation changed")
         return result
     except ChatAuthorizationRefusedError:

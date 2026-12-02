@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "source_name": "owner",
+  "facts": [
+    {
+      "id": "click_builds_command_line_interfaces",
+      "terms": [
+        ["Click"],
+        ["creating", "creates", "create", "built", "builds"],
+        ["command line interfaces", "CLI", "CLIs"]
+      ]
+    }
+  ]
+}

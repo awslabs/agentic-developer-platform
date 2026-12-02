@@ -75,7 +75,8 @@ class Cloud:
             self.body = json.loads(
                 Path(args[args.index("--body") + 1][len("fileb://") :]).read_text()
             )
-            Path(args[-1]).write_text(json.dumps(self.reply))
+            reply = self.reply(self.body) if callable(self.reply) else self.reply
+            Path(args[-1]).write_text(json.dumps(reply))
             return {}
         raise AssertionError(operation)
 
@@ -205,9 +206,136 @@ def test_verify_is_bounded_and_does_not_change_access(monkeypatch):
     monkeypatch.setattr(access, "AWS", lambda region: cloud)
     assert access.main(["--verify", "--wait-seconds", "0"]) == 0
     assert operations(cloud).count("invoke-model") == len(access.runtime_models())
-    assert cloud.body["max_tokens"] == 8
+    assert cloud.body["max_tokens"] == 128
+    assert cloud.body["thinking"] == {"type": "disabled"}
     assert cloud.body["messages"] == [{"role": "user", "content": "Reply OK."}]
     assert not any(op.startswith(("put-", "create-")) for op in operations(cloud))
+
+
+@pytest.mark.parametrize("prefix", ["", "global.", "us.", "eu.", "apac."])
+def test_sonnet5_readiness_reserves_output_for_text_not_default_adaptive_thinking(
+    prefix,
+):
+    cloud = Cloud()
+    # Model the observed empty/max_tokens response when the probe leaves
+    # Sonnet 5's default adaptive thinking on. No second request is permitted.
+    cloud.reply = lambda body: (
+        {
+            "type": "message",
+            "content": [{"type": "text", "text": "OK"}],
+            "stop_reason": "end_turn",
+        }
+        if body.get("thinking") == {"type": "disabled"}
+        else {"type": "message", "content": [], "stop_reason": "max_tokens"}
+    )
+    access.verify_invocations(cloud, [prefix + "anthropic.claude-sonnet-5"])
+    assert operations(cloud) == ["invoke-model"]
+    assert cloud.body["max_tokens"] == 128
+    assert "tools" not in cloud.body and "output_config" not in cloud.body
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["anthropic.claude-3-haiku-20240307-v1:0", "global.anthropic.claude-sonnet-5-5"],
+)
+def test_sonnet5_thinking_control_is_not_sent_to_other_model_contracts(model):
+    cloud = Cloud()
+    access.verify_invocations(cloud, [model])
+    assert "thinking" not in cloud.body
+    assert cloud.body["max_tokens"] == 128
+
+
+def test_truncated_response_still_fails_once_with_sanitized_diagnostics(capsys):
+    cloud = Cloud()
+    cloud.reply = {
+        "id": "msg_fixture_123",
+        "type": "message",
+        "content": [
+            {
+                "type": "thinking",
+                "thinking": "private reasoning",
+                "signature": "private signature",
+            }
+        ],
+        "stop_reason": "max_tokens",
+        "usage": {
+            "input_tokens": 11,
+            "output_tokens": 128,
+            "private_field": "private usage",
+        },
+    }
+    with pytest.raises(
+        access.AccessError, match="no model text.*stop_reason=max_tokens"
+    ):
+        access.verify_invocations(cloud, [MODEL, "global.anthropic.claude-opus-5"])
+    assert operations(cloud) == ["invoke-model"]
+    output = capsys.readouterr().out
+    assert '"content_types": ["thinking"]' in output
+    assert '"output_tokens": 128' in output and '"input_tokens": 11' in output
+    assert '"message_id": "msg_fixture_123"' in output
+    assert "private" not in output
+
+
+def test_response_diagnostics_retain_request_identity_without_raw_content(capsys):
+    cloud = Cloud()
+    original = cloud.call
+
+    def call(*args):
+        original(*args)
+        return {
+            "ResponseMetadata": {"RequestId": "12345678-1234-1234-1234-123456789abc"},
+            "private": "hidden",
+        }
+
+    cloud.call = call
+    access.verify_invocations(cloud, [MODEL])
+    output = capsys.readouterr().out
+    assert '"request_id": "12345678-1234-1234-1234-123456789abc"' in output
+    assert "hidden" not in output
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        [],
+        {"type": "message", "content": None},
+        {"type": "message", "content": [{"type": "text", "text": 12}]},
+    ],
+)
+def test_malformed_content_never_becomes_readiness_success(reply):
+    cloud = Cloud()
+    cloud.reply = reply
+    with pytest.raises(access.AccessError, match="no model text"):
+        access.verify_invocations(cloud, [MODEL])
+    assert operations(cloud) == ["invoke-model"]
+
+
+def test_diagnostics_whitelist_rejects_unexpected_provider_values():
+    result = access.invocation_diagnostics(
+        {
+            "id": "private\nvalue",
+            "stop_reason": {"private": "value"},
+            "content": [{"type": {"private": "value"}}, {"type": "private value"}],
+            "usage": {
+                "input_tokens": True,
+                "output_tokens": -1,
+                "cache_read_input_tokens": "private",
+            },
+        },
+        {
+            "ResponseMetadata": {
+                "RequestId": "private\nrequest",
+                "HTTPHeaders": {"authorization": "private"},
+            }
+        },
+    )
+    assert result == {
+        "stop_reason": "unknown",
+        "content_types": ["unknown"],
+        "usage": {},
+        "message_id": None,
+        "request_id": None,
+    }
 
 
 def test_prepare_and_verify_blocks_rollout_on_invocation_denial(monkeypatch):
@@ -452,6 +580,46 @@ def test_deployment_entrypoints_verify_before_reporting_success():
     assert "Bedrock model access (skipped — update mode)" not in direct
 
 
+def test_devbox_update_execs_orchestrator_without_outer_wrapper_probe(tmp_path):
+    shutil.copyfile(ROOT / "deploy.sh", tmp_path / "deploy.sh")
+    scripts = tmp_path / "platform/scripts"
+    scripts.mkdir(parents=True)
+    shutil.copyfile(
+        ROOT / "platform/scripts/deploy-prerequisites.sh",
+        scripts / "deploy-prerequisites.sh",
+    )
+    calls = tmp_path / "calls"
+    (scripts / "deploy-all.sh").write_text(
+        '#!/bin/bash\nprintf "%s\\n" "$*" > "$TEST_CALLS"\n'
+    )
+    (scripts / "enable-bedrock-models.sh").write_text(
+        '#!/bin/bash\necho "unexpected outer probe" >&2\nexit 99\n'
+    )
+    config = tmp_path / "devbox.json"
+    config.write_text("{}")
+    result = subprocess.run(
+        [
+            "bash",
+            str(tmp_path / "deploy.sh"),
+            "--aws-profile",
+            "test-customer",
+            "--update",
+            "--dev-box-only",
+            "--dev-box-config",
+            str(config),
+            "--gitlab",
+            "off",
+        ],
+        env={**os.environ, "TEST_CALLS": str(calls)},
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--dev-box-only" in calls.read_text() and "--update" in calls.read_text()
+    assert "unexpected outer probe" not in result.stderr
+
+
 @pytest.mark.parametrize(
     "update,ci,destroy,expected",
     [
@@ -539,3 +707,12 @@ def test_main_wrapper_stops_when_default_model_cannot_invoke(tmp_path, failure_s
     assert log.read_text().splitlines() == ["deploy", "verify"]
     assert "Deployment Complete" not in result.stdout
     assert "model denied" in result.stderr
+
+
+def test_truncated_readiness_reply_still_fails_with_bounded_diagnostics():
+    cloud = Cloud()
+    cloud.reply = {"type": "message", "stop_reason": "max_tokens", "content": [{"type": "thinking", "thinking": "private model content"}]}
+    with pytest.raises(access.AccessError, match="stop_reason=max_tokens") as error:
+        access.verify_invocations(cloud, [MODEL])
+    assert "private model content" not in str(error.value)
+    assert operations(cloud).count("invoke-model") == 1

@@ -865,7 +865,7 @@ class TestRealPostgres:
         missing = [t for t in ALL_TABLES if t not in restored]
         assert not missing, f"re-upgrade did not restore: {missing}"
 
-    def test_is_active_default_is_boolean_true_on_the_server(self, pg_url):
+    def test_is_active_default_is_boolean_true_on_the_server(self, pg_head_url):
         """Reads the default back out of the catalogue.
 
         Asserts against what PostgreSQL actually stored, not what we sent it, so
@@ -873,10 +873,7 @@ class TestRealPostgres:
         """
         import psycopg2
 
-        from tests.migrations.conftest_postgres import upgrade
-
-        upgrade(pg_url, "head")
-        with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:
+        with psycopg2.connect(pg_head_url) as conn, conn.cursor() as cursor:
             cursor.execute(
                 "SELECT data_type, column_default FROM information_schema.columns WHERE table_name = %s AND column_name = 'is_active'",
                 (SPA,),
@@ -886,7 +883,7 @@ class TestRealPostgres:
         assert data_type == "boolean"
         assert column_default == "true", f"expected boolean true, got {column_default!r} — an integer default fails the upgrade (42804)"
 
-    def test_active_alias_index_is_partial_on_the_server(self, pg_url):
+    def test_active_alias_index_is_partial_on_the_server(self, pg_head_url):
         """The operator asked for this index to be validated on PostgreSQL.
 
         Asserts the stored `indexdef`, which is PostgreSQL's own rendering, so a
@@ -894,10 +891,7 @@ class TestRealPostgres:
         """
         import psycopg2
 
-        from tests.migrations.conftest_postgres import upgrade
-
-        upgrade(pg_url, "head")
-        with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:
+        with psycopg2.connect(pg_head_url) as conn, conn.cursor() as cursor:
             cursor.execute("SELECT indexdef FROM pg_indexes WHERE indexname = %s", (ACTIVE_ALIAS_INDEX,))
             row = cursor.fetchone()
 
@@ -907,7 +901,7 @@ class TestRealPostgres:
         assert "(org_id, alias_source, alias_id)" in indexdef, indexdef
         assert "WHERE (revoked_at IS NULL)" in indexdef, f"index is not partial, so revoked aliases will block re-registration: {indexdef}"
 
-    def test_active_alias_invariant_behaves_on_the_server(self, pg_url):
+    def test_active_alias_invariant_behaves_on_the_server(self, pg_head_url):
         """One active alias per triple; revoke frees it; tenancy and source scope it.
 
         The same behavioural contract the SQLite tests assert, re-proven on the
@@ -916,14 +910,11 @@ class TestRealPostgres:
         """
         import psycopg2
 
-        from tests.migrations.conftest_postgres import upgrade
-
-        upgrade(pg_url, "head")
         insert = (
             f"INSERT INTO {SPA} (id, canonical_service_principal_id, org_id, alias_source, alias_id, registered_by) "
             "VALUES (%s, 'sp-1', %s, %s, %s, 'admin-1')"
         )
-        conn = psycopg2.connect(pg_url)
+        conn = psycopg2.connect(pg_head_url)
         conn.autocommit = True
         try:
             with conn.cursor() as cursor:
@@ -962,14 +953,11 @@ class TestRealPostgres:
         finally:
             conn.close()
 
-    def test_unapproved_alias_source_is_refused_on_the_server(self, pg_url):
+    def test_unapproved_alias_source_is_refused_on_the_server(self, pg_head_url):
         """`oauth_client` was the value the first revision shipped."""
         import psycopg2
 
-        from tests.migrations.conftest_postgres import upgrade
-
-        upgrade(pg_url, "head")
-        conn = psycopg2.connect(pg_url)
+        conn = psycopg2.connect(pg_head_url)
         conn.autocommit = True
         try:
             with conn.cursor() as cursor:
@@ -987,14 +975,11 @@ class TestRealPostgres:
         finally:
             conn.close()
 
-    def test_every_approved_alias_source_is_accepted_on_the_server(self, pg_url):
+    def test_every_approved_alias_source_is_accepted_on_the_server(self, pg_head_url):
         """Anti-vacuity partner to the refusal test: the CHECK admits all five."""
         import psycopg2
 
-        from tests.migrations.conftest_postgres import upgrade
-
-        upgrade(pg_url, "head")
-        conn = psycopg2.connect(pg_url)
+        conn = psycopg2.connect(pg_head_url)
         conn.autocommit = True
         try:
             with conn.cursor() as cursor:
@@ -1014,15 +999,12 @@ class TestRealPostgres:
         finally:
             conn.close()
 
-    def test_timestamps_are_timezone_aware_on_the_server(self, pg_url):
+    def test_timestamps_are_timezone_aware_on_the_server(self, pg_head_url):
         """`revoked_at` decides a uniqueness question, so an ambiguous zone here is
         an ambiguous invariant."""
         import psycopg2
 
-        from tests.migrations.conftest_postgres import upgrade
-
-        upgrade(pg_url, "head")
-        with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:
+        with psycopg2.connect(pg_head_url) as conn, conn.cursor() as cursor:
             cursor.execute(
                 "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = %s AND data_type LIKE 'timestamp%%'",
                 (SPA,),

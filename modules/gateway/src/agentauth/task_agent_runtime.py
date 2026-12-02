@@ -14,6 +14,13 @@ from src.agentauth.workload import KubernetesWorkloadVerifier, WorkloadRefusedEr
 
 @lru_cache(maxsize=1)
 def get_task_agent_runtime() -> AgentRuntime:
+    # Ordinary protected workers also receive assignments through /agent/task.
+    # They do not opt into the separate Task API pod contract. Use their normal
+    # verifier whenever the deployed authority cohort is enabled.
+    if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() == "true":
+        from src.agentauth.routes import get_agent_runtime
+
+        return get_agent_runtime()
     # Routes gate new work separately. Construct after disablement too so an
     # already-bound Task pod can submit restricted stop-only settlement evidence.
     table = os.environ.get("AGENT_AUTHORITY_TABLE", "")

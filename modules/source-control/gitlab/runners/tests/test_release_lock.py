@@ -22,7 +22,7 @@ class ReleaseLockTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for directory in ("assets", "bootstrap", "templates"):
+        for directory in ("assets", "bootstrap", "templates", "image"):
             (self.root / directory).mkdir()
         (self.root / "assets" / "gitlab-runner-0.94.2.tgz").write_bytes(
             (ROOT / "assets" / "gitlab-runner-0.94.2.tgz").read_bytes())
@@ -42,6 +42,7 @@ class ReleaseLockTests(unittest.TestCase):
             (self.root / folder / filename).write_bytes((ROOT / folder / filename).read_bytes())
         (self.root / "bootstrap" / "load_credentials.py").write_bytes(
             (ROOT / "bootstrap" / "load_credentials.py").read_bytes())
+        (self.root / "image/buildkit.py").write_bytes((ROOT / "image/buildkit.py").read_bytes())
         self.lock = copy.deepcopy(self.source)
         self.lock["compatibility_reviewed"] = True
         self.lock["bootstrap_requirements_sha256"] = hashlib.sha256(requirements).hexdigest()
@@ -59,6 +60,7 @@ class ReleaseLockTests(unittest.TestCase):
             "image_id": "ami-0123456789abcdef0", "owner_id": "123456789012",
             "architecture": "x86_64", "docker_engine_version": "1.2.3",
             "bootstrap_sha256": hashlib.sha256(bootstrap).hexdigest(),
+            "buildkit_sha256": release.digest(self.root / "image/buildkit.py"),
             "images_sha256": hashlib.sha256((self.lock["job_image"] + "\n" + self.lock["helper_image"] + "\n").encode()).hexdigest(),
             "image_verifier_sha256": self.lock["image_verifier_sha256"],
         }}
@@ -152,36 +154,26 @@ class ReleaseLockTests(unittest.TestCase):
         template = self.root / "templates" / "runner.toml.tftpl"
         original = template.read_text()
         alterations = (
-            ('ServerAddress = "s3.${aws_region}.amazonaws.com"', 'ServerAddress = "s3.amazonaws.com"'),
+            ('FF_NETWORK_PER_BUILD=1', 'FF_NETWORK_PER_BUILD=0'),
+            ('ServerAddress = "${cache_host}"', 'ServerAddress = "s3.amazonaws.com"'),
             ('PathStyle = true', 'PathStyle = false'),
-            ('s3.${aws_region}.amazonaws.com:${cache_ip}', 's3.amazonaws.com:8.8.8.8'),
-            ('services_limit = 0', 'services_limit = -1'),
-            ('services_limit = 0', 'services_limit = false'),
-            ('user = "10001:10001"', 'user = "0"'),
-            ('allowed_users = ["10001:10001"]', 'allowed_users = ["*"]'),
-            ('allowed_images = ["${image}"]', 'allowed_images = ["*"]'),
+            ('${cache_host}:${cache_ip}', 'metadata:169.254.169.254'),
+            ('services_limit = 3', 'services_limit = -1'),
+            ('services_limit = 3', 'services_limit = false'),
             ('helper_image = "${helper_image}"', 'helper_image = "gitlab/gitlab-runner-helper:latest"'),
             ('privileged = false', 'privileged = true'),
             ('services_privileged = false', 'services_privileged = true'),
             ('cap_drop = ["ALL"]', 'cap_drop = []'),
             ('services_cap_drop = ["ALL"]', 'services_cap_drop = []'),
             ('security_opt = ["no-new-privileges:true"]', 'security_opt = []'),
-            ('disable_entrypoint_overwrite = true', 'disable_entrypoint_overwrite = false'),
             ('debug_trace_disabled = true', 'debug_trace_disabled = false'),
-            ('allowed_pull_policies = ["never"]', 'allowed_pull_policies = ["always"]'),
-            ('volumes = ["/builds", "/cache"]', 'volumes = ["/var/run/docker.sock:/var/run/docker.sock"]'),
-            ('services_limit = 0', 'services_limit = 0\n    allowed_services = ["*"]'),
-            ('services_limit = 0', 'services_limit = 0\n    network_mode = "host"'),
-            ('services_limit = 0', 'services_limit = 0\n    pid_mode = "host"'),
-            ('services_limit = 0', 'services_limit = 0\n    ipcmode = "host"'),
-            ('services_limit = 0', 'services_limit = 0\n    volumes = ["/var/run/docker.sock:/var/run/docker.sock"]'),
-            ('services_limit = 0', 'services_limit = 0\n    devices = ["/dev/kmsg:/dev/kmsg"]'),
-            ('services_limit = 0', 'services_limit = 0\n    extra_hosts = ["metadata:169.254.169.254"]'),
-            ('extra_hosts = ["${gitlab_host}:${gitlab_ip}", "s3.${aws_region}.amazonaws.com:${cache_ip}"]',
-             'extra_hosts = ["${gitlab_host}:${gitlab_ip}", "${registry_host}:${registry_ip}", "s3.${aws_region}.amazonaws.com:${cache_ip}"]'),
-            ('services_limit = 0', 'services_limit = 0\n    cap_add = ["NET_ADMIN"]'),
-            ('services_limit = 0', 'services_limit = 0\n    environment = ["AWS_ACCESS_KEY_ID=example"]'),
-        )
+            ('"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"', '"SYS_ADMIN"'),
+            ('/opt/adp-ci:/opt/adp-ci:ro', '/var/run/docker.sock:/var/run/docker.sock'),
+            ('dns = ["1.1.1.1"]', 'dns = ["169.254.169.253"]'),
+        ) + tuple(('services_limit = 3', 'services_limit = 3\n    ' + override) for override in (
+            'network_mode = "host"', 'pid_mode = "host"', 'ipcmode = "host"',
+            'devices = ["/dev/kmsg:/dev/kmsg"]', 'environment = ["AWS_ACCESS_KEY_ID=example"]',
+        ))
         for old, new in alterations:
             with self.subTest(override=new):
                 self.assertIn(old, original)
@@ -239,14 +231,14 @@ class ReleaseLockTests(unittest.TestCase):
         image = {"ImageId": host["image_id"], "OwnerId": host["owner_id"],
                  "Architecture": "x86_64", "State": "available", "Public": False,
                  "Tags": [{"Key": "adp:gitlab-runner:" + key + "-sha256", "Value": host[value]}
-                          for key, value in (("bootstrap", "bootstrap_sha256"), ("images", "images_sha256"),
+                          for key, value in (("bootstrap", "bootstrap_sha256"), ("buildkit", "buildkit_sha256"), ("images", "images_sha256"),
                                              ("image-verifier", "image_verifier_sha256"))]}
         transport = Mock(return_value=Mock(returncode=0, stdout=json.dumps({"Images": [image]}).encode()))
         release.verify_ami(host, "us-east-1", run=transport)
         self.assertIn(host["owner_id"], transport.call_args.args[0])
         for tags in ([], *([dict(tag, Value="0" * 64) if tag["Key"] == target else tag
                             for tag in image["Tags"]] for target in
-                           ("adp:gitlab-runner:bootstrap-sha256", "adp:gitlab-runner:images-sha256",
+                           ("adp:gitlab-runner:bootstrap-sha256", "adp:gitlab-runner:buildkit-sha256", "adp:gitlab-runner:images-sha256",
                             "adp:gitlab-runner:image-verifier-sha256"))):
             transport.return_value.stdout = json.dumps({"Images": [dict(image, Tags=tags)]}).encode()
             with self.subTest(tags=tags), self.assertRaises(release.ReleaseError):
@@ -257,3 +249,13 @@ class ReleaseLockTests(unittest.TestCase):
             transport.return_value.stdout = json.dumps({"Images": [changed]}).encode()
             with self.subTest(field=field), self.assertRaises(release.ReleaseError):
                 release.verify_ami(host, "us-east-1", run=transport)
+
+    def test_builder_source_and_socket_cannot_drift_from_the_release(self):
+        builder = self.root / "image/buildkit.py"
+        builder.write_bytes(builder.read_bytes() + b"# unexpected change")
+        with self.assertRaises(release.ReleaseError):
+            self.check()
+        builder.write_bytes((ROOT / "image/buildkit.py").read_bytes())
+        del self.lock["host_ami"]["us-east-1"]["buildkit_sha256"]
+        with self.assertRaises(release.ReleaseError):
+            self.check()

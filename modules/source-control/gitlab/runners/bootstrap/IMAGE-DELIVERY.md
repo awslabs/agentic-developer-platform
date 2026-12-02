@@ -1,8 +1,9 @@
 # Job image delivery contract
 
-The host has no registry credential, host mapping or runtime registry egress.
-The registry name in a pinned image reference identifies a locally preloaded
-Docker digest; it is not a runtime destination. The authorized S3 image builder pulls the
+The host has no baked registry credential. Public registry pulls are available
+to repository-selected images through the job firewall's HTTP/HTTPS policy.
+The fallback job image and GitLab helper still use locally preloaded, approved
+Docker digests. The authorized S3 image builder pulls the
 reviewed job image and builds the non-root helper from the pinned upstream base
 using temporary, build-only private-registry authentication. It must never
 snapshot a Docker login file, image-pull credential, instance profile or registry
@@ -35,9 +36,23 @@ script digest. Tag the private AMI with these hashes under
 hash. Bake the checked verifier to `/usr/local/libexec/adp-job-images`.
 The release checker compares the lock and AMI tags; host user-data checks the
 script bytes and the **local** Docker image digests after Docker starts, before
-opening SSH to the manager. The runner's `pull_policy = "never"` prevents
-runtime registry pulls. Missing pins or failed image inspection keep the job
+opening SSH to the manager. The runner's `pull_policy = "if-not-present"` uses
+these two preloaded images and pulls repository-selected images on each fresh,
+single-use host. The allowed policies also include `always`. Missing fallback
+pins or failed image inspection keep the job
 host closed. No registry or AMI is provisioned by this repository check.
+
+The fallback image also builds `/opt/adp-ci/adp-ci` with the checksummed Go
+toolchain in `ci/build.py`. Packer extracts that static binary and its public CA
+bundle into the host's `/opt/adp-ci`; Runner mounts the directory read-only into
+jobs. It contains no deployment credentials. Its only credential input is a job
+ID token, and AWS delivery requires current Product environment consent.
+
+The historical closed-network, fixed-image qualification is not proof of this
+contract. Before release, verify standard image pulls, dependency installation,
+browser execution, Product-scoped AWS calls, cache/artifact transfers, metadata
+and private-network denial, and return to zero idle capacity. See
+[Product CI](../../../../../docs/gitlab-product-ci.md) for the repository contract.
 
 ## Manager credential image
 

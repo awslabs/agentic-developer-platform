@@ -131,6 +131,10 @@ class StageTracker:
         """All stage results collected so far."""
         return list(self._results)
 
+    def reuse_verified(self, stage: str, publication_id: str) -> None:
+        """Record an independently verified immutable publication without overwriting its stage receipt."""
+        self._results.append(StageResult(stage=stage, status="verified", artifact_ref=publication_id))
+
     def should_skip(self, stage: str, *, artifact_prefix: str | None = None) -> bool:
         """Check if this stage is already verified at the current SHA."""
         if artifact_prefix is not None:

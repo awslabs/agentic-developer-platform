@@ -4,21 +4,20 @@
 through the real `tick_handler._run()`, because the properties that matter most are
 properties of the *wiring*, not of the pass:
 
-- the render happens inside the tick's transaction and the GitHub write strictly
-  after its commit, which is what makes AC3's isolation structural;
+- the render happens after engine work is committed and queued, and the GitHub
+  write follows the separate projection outbox commit;
 - a projection failure — of any kind, including an unforeseen one — cannot roll back
   the tick's durable work, change a node's state, or dispatch an agent;
 - the counters reach the summary the operator actually reads.
 
-`test_projection_failure_does_not_discard_engine_work` is the load-bearing one. Remove
-the `try` around the pass call in `_run()` and it fails, because the exception reaches
-the outer handler that rolls back and re-raises — discarding correct transitions
-because a display feature broke.
+Interruption tests verify that display work cannot discard recovery or prevent
+queue publication, even when execution stops without an ordinary exception.
 """
 
 from __future__ import annotations
 
 import ast
+import asyncio
 import inspect
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,6 +35,7 @@ from src.orchestration.models import (
     NodeKind,
     NodeState,
     OrchestrationAcceptedPlan,
+    OrchestrationCompletionCursor,
     OrchestrationDecision,
     OrchestrationFlow,
     OrchestrationNode,
@@ -73,6 +73,7 @@ async def session_factory(monkeypatch):
 
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(OrchestrationCompletionCursor.__table__.insert().values(id=1))
 
     factory = async_sessionmaker(eng, class_=AsyncSession, expire_on_commit=False)
     monkeypatch.setattr("src.orchestration.tick_handler.get_session_factory", lambda: factory)
@@ -232,10 +233,8 @@ async def test_the_write_happens_after_the_commit(session_factory, provider, mon
 async def test_projection_failure_does_not_discard_engine_work(session_factory, provider, monkeypatch):
     """An unforeseen raise in the pass must not roll back the tick's transitions.
 
-    The pass call sits last inside `_run()`'s try, whose `except` rolls back and
-    re-raises. Without the guard around it, a bug in a *display* feature throws away
-    correct forward motion — which is exactly what AC3 forbids. Remove the try in
-    `_run()` and this test fails.
+    Projection owns a separate transaction after engine work has committed and
+    been queued. Its ordinary failures are reported without failing later work.
     """
     ids = await _seed(session_factory, states=[NodeState.READY.value])
 
@@ -280,6 +279,82 @@ async def test_failed_outbox_insert_does_not_rollback_dispatch_or_flush_tracker(
     assert provider.writes == []
     async with session_factory() as session:
         assert (await session.scalars(select(OrchestrationFlow))).one().title == "Committed dispatch state"
+        assert (await session.scalars(select(OrchestrationTrackerPublication))).all() == []
+
+
+@pytest.mark.parametrize("interrupted_phase", ["render", "stage", "commit"])
+async def test_projection_interruption_preserves_recovery_and_queued_dispatch(session_factory, provider, monkeypatch, interrupted_phase):
+    """Termination during display work must leave the retry durable and already queued."""
+    from src.orchestration.dispatch_pass import DispatchPassReport
+    from src.orchestration.models import OrchestrationTrackerPublication
+
+    node_ids = await _seed(session_factory, states=[NodeState.RUNNING.value])
+    order = []
+
+    async def recover(session):
+        await session.execute(update(OrchestrationFlow).values(title="Recovered work"))
+        return 1
+
+    async def dispatch(session):
+        await session.execute(update(OrchestrationNode).values(attempts=2))
+        return DispatchPassReport()
+
+    async def prepare(session, report):
+        assert not session.in_transaction(), "dispatch must commit before preparation"
+        order.append("prepare")
+
+    def publish(report):
+        order.append("publish")
+
+    async def commands(report):
+        order.append("commands")
+
+    original_render = tick_handler_module.run_tracker_projection_pass
+    original_stage = tick_handler_module.stage_tracker_publications
+    original_commit = AsyncSession.commit
+    staged = False
+
+    async def render(session):
+        order.append("render")
+        if interrupted_phase == "render":
+            raise asyncio.CancelledError("scheduler terminated during render")
+        return await original_render(session)
+
+    async def stage(session, report):
+        nonlocal staged
+        await original_stage(session, report)
+        assert report.pending
+        staged = True
+        if interrupted_phase == "stage":
+            raise asyncio.CancelledError("scheduler terminated during outbox staging")
+
+    async def commit(session):
+        if staged and interrupted_phase == "commit":
+            raise RuntimeError("projection commit failed")
+        await original_commit(session)
+
+    monkeypatch.setattr("src.orchestration.developer_recovery.recover_failed_developers", recover)
+    monkeypatch.setattr(tick_handler_module, "run_dispatch_pass", dispatch)
+    monkeypatch.setattr(tick_handler_module, "prepare_pending", prepare)
+    monkeypatch.setattr(tick_handler_module, "publish_pending", publish)
+    monkeypatch.setattr(tick_handler_module, "flush_engine_commands", commands)
+    monkeypatch.setattr(tick_handler_module, "run_tracker_projection_pass", render)
+    monkeypatch.setattr(tick_handler_module, "stage_tracker_publications", stage)
+    monkeypatch.setattr(AsyncSession, "commit", commit)
+
+    if interrupted_phase == "commit":
+        report = await tick_handler_module._run()
+        assert report.tracker_projection_report.errors == 1
+    else:
+        with pytest.raises(asyncio.CancelledError):
+            await tick_handler_module._run()
+
+    assert order == ["prepare", "publish", "commands", "render"]
+    assert provider.writes == []
+    async with session_factory() as session:
+        node = await session.get(OrchestrationNode, node_ids[0])
+        assert (node.state, node.attempts) == (NodeState.RUNNING.value, 2)
+        assert (await session.scalars(select(OrchestrationFlow))).one().title == "Recovered work"
         assert (await session.scalars(select(OrchestrationTrackerPublication))).all() == []
 
 
@@ -840,3 +915,74 @@ async def test_the_tick_never_projects_an_unapproved_flow(session_factory, provi
     # A refusal is not a failure: an unapproved flow is an ordinary state, and
     # reddening it would page someone for every draft in the system.
     assert projection.success is True
+
+
+@pytest.mark.parametrize("failure_phase", ["import", "run"])
+async def test_completion_service_runs_only_after_commit_and_cannot_undo_engine_state(session_factory, provider, monkeypatch, failure_phase):
+    import builtins
+
+    from src.orchestration import devlake_completion_pass
+
+    ids = await _seed(session_factory, states=[NodeState.RUNNING.value])
+    committed = []
+    original_commit = AsyncSession.commit
+
+    async def record_commit(session):
+        await original_commit(session)
+        committed.append(True)
+
+    async def failed_completion(factory):
+        assert factory is session_factory
+        assert committed
+        raise RuntimeError("post-verdict transport unavailable")
+
+    monkeypatch.setattr(AsyncSession, "commit", record_commit)
+    if failure_phase == "import":
+        original_import = builtins.__import__
+
+        def failed_import(name, *args, **kwargs):
+            if name == "devlake_completion_pass":
+                assert committed
+                raise ImportError("post-verdict module unavailable")
+            return original_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", failed_import)
+    else:
+        monkeypatch.setattr(devlake_completion_pass, "run_completion_pass", failed_completion)
+    report = await tick_handler_module._run()
+    assert report.completion_report == {"completed": 0, "errors": 1}
+    assert set(ids) == set((await _states(session_factory)).keys())
+
+
+async def test_gitlab_outbox_preserves_identical_numbers_on_different_instances(session_factory):
+    from src.orchestration.models import OrchestrationTrackerPublication
+    from src.orchestration.tracker_outbox import stage_tracker_publications
+    from src.orchestration.tracker_projection import PendingTrackerProjection, TrackerProjectionReport
+
+    await _seed(session_factory, states=[NodeState.PASSED.value])
+    async with session_factory() as session:
+        flow = (await session.scalars(select(OrchestrationFlow))).one()
+        report = TrackerProjectionReport(
+            pending=[
+                PendingTrackerProjection(
+                    org_id=ORG,
+                    flow_id=flow.id,
+                    repo="tenant/product/repo",
+                    repository_id=5,
+                    epic_ref="epic",
+                    installation_id=None,
+                    issue_number=9,
+                    body_region="progress",
+                    version=1,
+                    watermark=1,
+                    provider="gitlab",
+                    provider_instance=instance,
+                )
+                for instance in ("https://first.example.test", "https://second.example.test")
+            ]
+        )
+        await stage_tracker_publications(session, report)
+        rows = (await session.scalars(select(OrchestrationTrackerPublication))).all()
+        assert len(rows) == 2 and len({row.id for row in rows}) == 2
+        assert {row.provider_instance for row in rows} == {"https://first.example.test", "https://second.example.test"}
+        assert all(row.provider == "gitlab" and row.installation_id is None for row in rows)

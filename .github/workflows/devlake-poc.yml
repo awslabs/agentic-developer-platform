@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install isolated PostgreSQL test dependencies
-        run: python -m pip install pgserver==0.1.4 'psycopg[binary]==3.3.6'
+        run: python -m pip install pgserver==0.1.4 'psycopg[binary]==3.3.6' PyYAML==6.0.3 -r modules/insights/schemas/requirements.txt -r modules/insights/emitter/requirements.txt
       - name: Verify pinned schemas, IAM connection factory and SQL isolation
         run: python modules/insights/poc/devlake/scripts/check_collection_contracts.py
       - name: Verify native DevLake pipeline normalization
@@ -51,6 +51,26 @@ jobs:
           modules/connectors/devlake/scripts/test-normalization.sh
       - name: Verify migration and optional-installation contracts
         run: python -m unittest discover -s modules/insights/tests/devlake_poc -p 'test_s02*.py' -v
+      - name: Verify shared-data cleanup observations against isolated PostgreSQL
+        run: python -m unittest modules.insights.tests.devlake_poc.test_shared_state_source -v
+      - name: Verify retained-result access through cleanup and closure
+        run: python -m unittest modules.insights.tests.devlake_poc.test_retained_read_source modules.insights.tests.devlake_poc.test_closure_campaign -v
+      - name: Verify disabled-replica observations through cleanup and closure
+        run: python -m unittest modules.insights.tests.devlake_poc.test_disabled_mode_source -v
+      - name: Verify accepted cost forecasts, period attribution and operating-batch integration
+        run: python -m unittest modules.insights.tests.devlake_poc.test_cost_estimate_source modules.insights.tests.devlake_poc.test_cost_calculation modules.insights.tests.devlake_poc.test_attributed_billing_source modules.insights.tests.devlake_poc.test_operating_batch_source modules.insights.tests.devlake_poc.test_operating_criterion_source -v
+      - name: Verify pinned resource histories and refusal of unearned job peaks
+        run: python -m unittest modules.insights.tests.devlake_poc.test_worker_resource_source modules.insights.tests.devlake_poc.test_worker_cpu_source -v
+      - name: Verify protected finalizer execution provenance and restart
+        run: python -m unittest modules.insights.tests.devlake_poc.test_finalizer_execution_source -v
+      - name: Verify optional-resource deletion execution provenance and restart
+        run: python -m unittest modules.insights.tests.devlake_poc.test_optional_removal_execution -v
+      - name: Verify unrelated registry tags survive cleanup and restart
+        run: python -m unittest modules.insights.tests.devlake_poc.test_registry_preservation_source -v
+      - name: Verify bounded private ledger updates and cleanup recovery
+        run: python -m unittest modules.insights.tests.devlake_poc.test_finalizer_ledger_transport -v
+      - name: Verify optional-resource removal recovery and retained-resource contracts
+        run: python -m unittest modules.insights.tests.devlake_poc.test_optional_resource_cleanup modules.insights.tests.devlake_poc.test_optional_retention_cleanup -v
 
   verify:
     name: DevLake POC / verify
@@ -73,6 +93,10 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - name: Check reviewed shared-CLI predecessor before candidate verification
         run: python3 modules/insights/poc/devlake/scripts/verify_poc.py --preflight-only
       - name: Verify declared clean-workspace builds and offline publication contracts
@@ -83,6 +107,14 @@ jobs:
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: verify
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER: github-oidc
+      ADP_DEVLAKE_SOURCE_BASE_ROLE: ${{ vars.ADP_DEVLAKE_SOURCE_BASE_ROLE }}
+      ADP_DEVLAKE_SOURCE_ROLES: ${{ secrets.ADP_DEVLAKE_SOURCE_ROLES }}
+      ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
     runs-on: arc-runner-org
     environment: adp-devlake-publisher
     timeout-minutes: 60
@@ -111,6 +143,15 @@ jobs:
           GOBIN="$RUNNER_TEMP/devlake/bin" go install -ldflags '-X main.version=1.42.0' github.com/anchore/syft/cmd/syft@v1.42.0
           GOBIN="$RUNNER_TEMP/devlake/bin" go install -ldflags '-X github.com/zricethezav/gitleaks/v8/version.Version=8.30.0' github.com/zricethezav/gitleaks/v8@v8.30.0
           echo "$RUNNER_TEMP/devlake/bin" >> "$GITHUB_PATH"
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_SOURCE_BASE_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - name: Verify all required checks before preparing publication evidence
         env:
           COMPONENT: ${{ inputs.component }}
@@ -160,10 +201,24 @@ jobs:
             --repository "$repository" --repository-uri "$uri" \
             --connection-label "$CONNECTION_LABEL" \
             --receipt "$RUNNER_TEMP/devlake/publication-receipt.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devlake-s09-publication-${{ inputs.component }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/devlake/publication-receipt.json
+          if-no-files-found: error
+          retention-days: 7
 
   finalize-on-publish-failure:
     if: always() && needs.publish.result == 'failure' && github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: publish
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER: github-oidc
+      ADP_DEVLAKE_SOURCE_BASE_ROLE: ${{ vars.ADP_DEVLAKE_SOURCE_BASE_ROLE }}
+      ADP_DEVLAKE_SOURCE_ROLES: ${{ secrets.ADP_DEVLAKE_SOURCE_ROLES }}
+      ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
     runs-on: arc-runner-org
     environment: adp-devlake-finalizer
     timeout-minutes: 15
@@ -172,8 +227,18 @@ jobs:
         with:
           ref: ${{ vars.ADP_DEVLAKE_FINALIZER_REVISION }}
           persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_SOURCE_BASE_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - name: Fence failed publication and reconcile registered images
         env:
+          ADP_DEVLAKE_RECORD_EXECUTION: 'true'
           ADP_DEVLAKE_PILOT_ID: ${{ vars.ADP_DEVLAKE_PILOT_ID }}
           ADP_DEVLAKE_LEDGER_TABLE: ${{ vars.ADP_DEVLAKE_LEDGER_TABLE }}
           ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}

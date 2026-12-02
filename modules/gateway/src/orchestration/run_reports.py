@@ -52,7 +52,9 @@ class OrchestrationRunReport(Base):
     attempt: Mapped[int] = mapped_column(Integer, nullable=False)
     persona: Mapped[str] = mapped_column(String(64), nullable=False)
     repo: Mapped[str] = mapped_column(String(255), nullable=False)
-    installation_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    provider: Mapped[str] = mapped_column(String(16), nullable=False, default="github", server_default="github")
+    provider_instance: Mapped[str] = mapped_column(String(512), nullable=False, default="https://github.com", server_default="https://github.com")
+    installation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     provider_repository_id: Mapped[int | None] = mapped_column(BigInteger)
     dispatch_metadata: Mapped[dict] = mapped_column(JSON_DOC, nullable=False)
     candidate_pr: Mapped[dict | None] = mapped_column(JSON_DOC)
@@ -157,14 +159,9 @@ def validate_spool_document(row: OrchestrationRunReport, document: object) -> di
     elif extra:
         raise RunReportError("report_spool_scope_mismatch")
     if "failure" in document:
-        failure = document["failure"]
-        if (
-            not isinstance(failure, dict)
-            or set(failure) != {"category", "exit_code"}
-            or failure.get("category") not in FAILURE_CATEGORIES
-            or type(failure.get("exit_code")) is not int
-            or not -255 <= failure["exit_code"] <= 255
-        ):
+        from adp_platform_common.worker_failure import valid_failure
+
+        if not valid_failure(document["failure"]):
             raise RunReportError("report_spool_scope_mismatch")
     return document
 
@@ -206,7 +203,9 @@ async def prepare_run_report(session: AsyncSession, envelope: dict) -> Orchestra
         attempt=node.attempts,
         persona=envelope["persona"],
         repo=source["repo"],
-        installation_id=int(source["installation_id"]),
+        installation_id=int(source["installation_id"]) if source.get("provider", "github") == "github" else None,
+        provider=source.get("provider", "github"),
+        provider_instance=source.get("instance", "https://github.com"),
         provider_repository_id=source.get("provider_repository_id"),
         dispatch_metadata=metadata,
         expires_at=utcnow() + timedelta(days=15),

@@ -204,9 +204,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m venv /tmp/superplane-skypilot-schema
-          /tmp/superplane-skypilot-schema/bin/pip install 'skypilot==0.12.0' pytest pytest-socket
+          /tmp/superplane-skypilot-schema/bin/pip install 'skypilot==0.14.3' pytest pytest-socket 'pgserver==0.1.4' psycopg2-binary
+          /tmp/superplane-skypilot-schema/bin/python -c "import sky; assert sky.__version__ == '0.14.3'"
           /tmp/superplane-skypilot-schema/bin/python -m pytest \
-            -c /dev/null --noconftest --disable-socket -q \
+            -c /dev/null --noconftest --disable-socket --allow-unix-socket -q \
             modules/domain-apps/superplane/tests/_skypilot_task_schema_check.py
 
       - name: Lint the domain module
@@ -649,6 +650,8 @@ jobs:
       - name: Verify Superplane worker packaging
         if: ${{ matrix.component == 'worker' }}
         run: |
+          # Match the existing agent-worker runtime dependency used by the CSR helper.
+          python3 -m pip install 'cryptography>=44.0'
           python3 -m pytest \
             modules/domain-apps/superplane/tests/acceptance/test_worker_image_assets.py \
             modules/domain-apps/superplane/agent/tests -q

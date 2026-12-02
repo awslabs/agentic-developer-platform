@@ -168,8 +168,8 @@ jobs:
                 'intent-capture': 'Approve the problem and scope so the next planned inception stage can begin.',
                 'reverse-engineering': 'Approve the current-system assessment so requirements can be prepared.',
                 'requirements-analysis': 'Approve the requirements so delivery planning can begin.',
-                'delivery-planning': 'Approve the delivery plan so story issues and execution drafts can be prepared; execution still requires the loop-proposal gate.',
-                'loop-proposal': 'Approve the reviewed execution scope and target environment, allowing delivery-loop issues to be created and construction/deployment to start, subject to existing checks.',
+                'delivery-planning': 'Approve the delivery plan so story issues and an inert engine draft can be prepared; execution still requires separate human engine-plan acceptance.',
+                'loop-proposal': 'Approve the reviewed authoring artifacts and handoff; execution requires separate human acceptance of the exact registered engine plan.',
               };
               const effect = approvalEffects[gateStage];
               const nudgeBody = [
@@ -178,7 +178,7 @@ jobs:
                 `**Decision needed:** ${gateStage.replace(/-/g, ' ')} has been waiting since ${sinceDate}.`,
                 `[Review the current gate and its artifact revision](${latestGateComment.html_url}). Check the proposed outcome and unresolved conditions before replying.`,
                 gateStage === 'loop-proposal'
-                  ? 'Confirm the execution scope and target environment. Skipping this final gate does not authorize construction.' : '',
+                  ? 'Review the proposed policy and target environment. This gate approves authoring handoff; execution requires separate acceptance of the registered plan. Skipping does not authorize construction.' : '',
                 '',
                 effect ? `- \`@agent-aidlc approve\` — ${effect}`
                   : 'Ask for the approval scope in feedback before approving this stage.',

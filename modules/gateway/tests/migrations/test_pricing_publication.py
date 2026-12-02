@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from pricing_policy.refresh import canonical_content_hash
-from tests.migrations.conftest_postgres import upgrade
 
 pytest.importorskip("psycopg2")
 import psycopg2
@@ -22,9 +21,8 @@ spec.loader.exec_module(adapter)
 
 
 @pytest.fixture
-def database(pg_url):
-    upgrade(pg_url, "head")
-    with psycopg2.connect(pg_url) as connection:
+def database(pg_head_url):
+    with psycopg2.connect(pg_head_url) as connection:
         yield connection
 
 

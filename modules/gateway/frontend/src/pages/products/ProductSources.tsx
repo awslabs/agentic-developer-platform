@@ -2,6 +2,7 @@ import JiraContextSources, { type JiraConnectionListState } from './JiraContextS
 import ProductWorkflowPicker from './ProductWorkflowPicker';
 import { Button } from '@/components/ui';
 import ProductConnectionSetup from './ProductConnectionSetup';
+import type { EnvironmentChoice } from './ProductEnvironmentChoice';
 import { isConnectionService } from '@/services/productConnectionSetup';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -9,7 +10,8 @@ import { LineIcon } from '@/components/ui/LineIcon';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import { bindProductSource, confirmRepository, getProduct, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, verifySourceBinding, type ProductProfile, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
 
-type Props = { productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced'; projectName?: string; children?: ReactNode; profile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'> };
+export type SourceIntent = 'github' | 'managed_gitlab' | 'aws';
+type Props = { intent?: SourceIntent; environmentSelection?: EnvironmentChoice | null; onBusyChange?: (busy: boolean) => void; productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced'; projectName?: string; children?: ReactNode; profile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'> };
 
 const connectionKey = (source: ProductSource) => `connection:${source.connection_ref.kind}:${source.connection_ref.id}`;
 const resourceKey = (resource: SourceResource) => `resource:${resource.kind}:${resource.namespace}:${resource.native_id}`;
@@ -47,9 +49,9 @@ function providerLabel(provider: string) {
 
 const sourceLabel = (source: ProductSource) => /^\d+$/.test(source.label) ? `${providerLabel(source.provider)} connection` : source.label;
 
-export default function ProductSources({ productId, projectId, onSaved, section, profile, projectName, children }: Props) {
+export default function ProductSources({ productId, projectId, onSaved, section, profile, projectName, children, intent, onBusyChange, environmentSelection }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedService = searchParams.get('connection_setup');
+  const requestedService = intent ? null : searchParams.get('connection_setup');
   const scope = `${productId}:${projectId}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -74,11 +76,14 @@ export default function ProductSources({ productId, projectId, onSaved, section,
   const [busy, setBusy] = useState(false);
   const [environmentName, setEnvironmentName] = useState('');
   const [environmentClass, setEnvironmentClass] = useState<'development' | 'test' | 'staging' | 'production' | 'other'>('development');
+  const chosenEnvironment = environmentSelection === undefined ? { name: environmentName, environment_class: environmentClass } : environmentSelection;
   const [repositoryName, setRepositoryName] = useState('');
   const [documentPaths, setDocumentPaths] = useState<Record<string, string>>({});
   const [repositoryVisibility, setRepositoryVisibility] = useState<'private' | 'public' | 'internal'>('private');
   const [repositoryPreview, setRepositoryPreview] = useState<{ id: string; sessionId: string; revision: number; plan: RepositoryPlan; protections: Record<string, unknown>; receipt: string } | null>(null);
   const pending = useRef<{ resource: SourceResource; source: ProductSource; revision: number; receipt: string; environmentName: string; environmentClass: string } | null>(null);
+  const working = busy || !!pending.current;
+  useEffect(() => { onBusyChange?.(working); }, [working, onBusyChange]);
   const verification = useRef<{ bindingId: string; revision: number; receipt: string } | null>(null);
 
   useEffect(() => {
@@ -108,16 +113,17 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     setRepositoryPreview(null);
     setDocumentPaths({});
     try {
-      const [page, saved] = await Promise.all([listProductSources(productId, projectId), listSourceBindings(productId, projectId)]);
+      const [page, saved] = await Promise.all([intent === 'managed_gitlab' ? inspectProductSource(productId, projectId, { kind: 'managed_gitlab', id: productId }) : listProductSources(productId, projectId), listSourceBindings(productId, projectId)]);
       if (scopeRef.current !== scope || loadVersion.current !== version) return;
       setSources(page.items);
-      setNextCursor(page.next_cursor);
+      setNextCursor('next_cursor' in page ? page.next_cursor as string | null : null);
       setBindings(saved.items);
+      if (intent === 'managed_gitlab') setSelected(page.items[0] ?? null);
       setCoverage('ready');
     } catch {
       if (scopeRef.current === scope && loadVersion.current === version) setCoverage('unavailable');
     }
-  }, [productId, projectId, scope]);
+  }, [productId, projectId, scope, intent]);
 
   useEffect(() => {
     pending.current = null;
@@ -143,7 +149,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
   }
 
   async function inspect(source: ProductSource) {
-    if (busy || inspecting) return;
+    if (busy || inspecting || pending.current) return;
     const version = loadVersion.current;
     setSelected(null);
     setPipelineRepository(null);
@@ -203,7 +209,8 @@ export default function ProductSources({ productId, projectId, onSaved, section,
 
   async function choose(source: ProductSource, resource: SourceResource) {
     if (busy || pending.current || !source.resources?.some((item) => item.kind === resource.kind && item.native_id === resource.native_id
-      && item.namespace === resource.namespace && item.source_revision === resource.source_revision)) return;
+      && item.namespace === resource.namespace && item.source_revision === resource.source_revision)
+      || (resource.kind === 'environment' && !chosenEnvironment?.name.trim())) return;
     const version = loadVersion.current;
     setBusy(true);
     setFeedbackFor(resourceKey(resource));
@@ -211,7 +218,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     try {
       const current = await getProduct(productId, projectId);
       if (scopeRef.current !== scope || loadVersion.current !== version || current.project_id !== projectId) return;
-      const write = { resource, source, revision: current.revision, receipt: productReceipt(), environmentName: environmentName.trim(), environmentClass };
+      const write = { resource, source, revision: current.revision, receipt: productReceipt(), environmentName: chosenEnvironment?.name.trim() ?? '', environmentClass: chosenEnvironment?.environment_class ?? 'other' };
       pending.current = write;
       await submit(write);
     } catch {
@@ -264,10 +271,11 @@ export default function ProductSources({ productId, projectId, onSaved, section,
       const linked = readback.items.find(binding => binding.id === saved.id && binding.project_id === projectId);
       if (linked) {
         pending.current = null;
-        setMessage(connectorProviders.has(source.provider) && linked?.status !== 'healthy'
+        setMessage(intent ? `Added ${resource.kind === 'environment' ? 'AWS account' : 'repository'} to this product.${linked.status !== 'healthy' && source.provider === 'gitlab' ? ' Verify access below to make it available in Profile.' : ''}` : connectorProviders.has(source.provider) && linked?.status !== 'healthy'
           ? `Linked ${resource.kind} to this project. Verify its native scope before using it in Profile.`
           : `Linked ${resource.kind === 'pipeline' ? 'workflow' : resource.kind} to this project.`);
         onSaved();
+        if (intent === 'managed_gitlab' && linked.status !== 'healthy') await verify(linked, true);
       } else {
         setMessage('Source write outcome is unknown. Check the saved Project before retrying the same selection.');
       }
@@ -282,12 +290,12 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     }
   }
 
-  async function verify(binding: SourceBinding) {
-    if (busy || !binding.selection || !connectorProviders.has(binding.selection.provider)) return;
+  async function verify(binding: SourceBinding, afterBinding = false) {
+    if ((busy && !afterBinding) || !binding.selection || !connectorProviders.has(binding.selection.provider)) return;
     const version = loadVersion.current;
     setBusy(true);
-    setFeedbackFor(`binding:${binding.id}`);
-    setMessage('Verifying the selected native scope…');
+    setFeedbackFor(intent ? null : `binding:${binding.id}`);
+    setMessage(intent ? 'Checking repository access…' : 'Verifying the selected native scope…');
     try {
       const request = verification.current?.bindingId === binding.id
         ? verification.current
@@ -307,7 +315,8 @@ export default function ProductSources({ productId, projectId, onSaved, section,
         && current.selection.connection_ref?.id === binding.selection.connection_ref.id
         && current.selection.namespace === binding.selection.namespace) {
         verification.current = null;
-        setMessage('Native scope verified. Its Profile source is ready.');
+        if (intent) setFeedbackFor(null);
+        setMessage(intent ? 'Repository added to the product. Access verified.' : 'Native scope verified. Its Profile source is ready.');
         onSaved();
       } else {
         if (!current?.selection || ['revoked', 'restricted', 'unlinked'].includes(current.status)) verification.current = null;
@@ -322,7 +331,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     }
   }
 
-  const accepts = (kind: string) => !section || (section === 'basic' ? ['repository', 'tracker', 'document', 'tracker_team', 'communication_channel'] : ['environment', 'pipeline', 'ci_job', 'support', 'quality_project', 'deployment_application', 'incident_service']).includes(kind);
+  const accepts = (kind: string) => intent ? kind === (intent === 'aws' ? 'environment' : 'repository') : !section || (section === 'basic' ? ['repository', 'tracker', 'document', 'tracker_team', 'communication_channel'] : ['environment', 'pipeline', 'ci_job', 'support', 'quality_project', 'deployment_application', 'incident_service']).includes(kind);
   const hasAdapter = (kind: string) => sources.some((source) => source.capabilities.includes(kind));
 
   async function prepareRepository(source: ProductSource, resource: SourceResource) {
@@ -388,6 +397,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     && !['unlinked', 'restricted', 'revoked'].includes(binding.status)
     && binding.selection?.connection_ref?.kind === source.connection_ref.kind
     && binding.selection.connection_ref.id === source.connection_ref.id).length;
+  const visibleSources = sources.filter(source => !intent || (intent === 'managed_gitlab' ? source.connection_ref.kind === 'managed_gitlab' && source.connection_ref.id === productId : source.provider === intent && (intent !== 'github' || source.connection_ref.kind === 'github_installation')));
   const availableResources = (selected?.resources ?? []).filter(resource => accepts(resource.kind) || (section === 'advanced' && resource.kind === 'repository'));
   const filteredResources = availableResources.filter(resource => `${resource.full_name ?? ''} ${resource.name} ${resource.native_id}`.toLocaleLowerCase().includes(resourceQuery.trim().toLocaleLowerCase()));
   const currentResourcePage = Math.min(resourcePage, Math.max(0, Math.ceil(filteredResources.length / 10) - 1));
@@ -399,7 +409,8 @@ export default function ProductSources({ productId, projectId, onSaved, section,
       {pending.current && !busy && <button type="button" onClick={() => { setMessage('Checking source selection…'); void submit(pending.current!); }}>Check source selection</button>}
     </div> : null;
 
-  return <section aria-label="Project sources" className="blueprint-card product-card product-sources space-y-3">
+  return <section aria-label="Project sources" className={`${intent ? 'product-source-picker' : 'blueprint-card product-card'} product-sources space-y-3`}>
+    {!intent && <>
     <h2 className="text-xl font-semibold">{section === 'advanced' ? 'Environments & delivery' : 'Connections'}</h2>
     {projectName && <p className="product-muted">Repositories, workflows, environments and Jira sources for <strong>{projectName}</strong>. Change the Project above to view another project.</p>}
     <button ref={addConnectionButton} type="button" className="product-primary" onClick={() => setAddingConnection(true)}>Add connection</button>
@@ -411,45 +422,50 @@ export default function ProductSources({ productId, projectId, onSaved, section,
         void load();
         window.setTimeout(() => addConnectionButton.current?.focus(), 0);
       }} />}
+    </>}
     {pipelineRepository && selected && <ProductWorkflowPicker key={`${scope}:${connectionKey(selected)}:${pipelineRepository.native_id}`}
       productId={productId} projectId={projectId} connection={selected} repository={pipelineRepository} busy={busy} pending={!!pending.current}
       feedback={feedback(feedbackFor)} isLinked={resource => isLinked(selected, resource)} onLink={(source, resource) => void choose(source, resource)}
       onClose={() => { setPipelineRepository(null); setFeedbackFor(null); window.setTimeout(() => workflowButton.current?.focus(), 0); }} />}
-    <h3 className="font-semibold">Existing connections</h3>
-    <p>Browse a connection, then link the sources this project uses.</p>
+    {!intent && <><h3 className="font-semibold">Existing connections</h3><p>Browse a connection, then link the sources this project uses.</p></>}
     {feedback(null)}
-    {coverage === 'loading' && <p role="status">Checking authorized connections…</p>}
+    {coverage === 'loading' && <p role="status">{intent ? (intent === 'aws' ? 'Loading AWS accounts…' : 'Loading repositories…') : 'Checking authorized connections…'}</p>}
     {coverage === 'unavailable' && <p role="alert">Sources unavailable. Retry or check your connections; Product saving remains available.</p>}
-    {coverage === 'ready' && !sources.length && !nextCursor && (section === 'advanced' || (jiraList.status === 'ready' && !jiraList.count)) && <p>No connected sources yet. Use Add connection to connect your first service.</p>}
-    {coverage === 'ready' && sources.map((source) => <div className="product-connection" key={`${source.connection_ref.kind}:${source.connection_ref.id}`}>
-      <button type="button" disabled={busy || inspecting !== null} aria-label={`Browse ${sourceLabel(source)}`} aria-busy={inspecting === connectionKey(source)} aria-expanded={selected?.connection_ref.kind === source.connection_ref.kind && selected.connection_ref.id === source.connection_ref.id}
+    {!intent && coverage === 'ready' && !sources.length && !nextCursor && (section === 'advanced' || (jiraList.status === 'ready' && !jiraList.count)) && <p>No connected sources yet. Use Add connection to connect your first service.</p>}
+    {intent && coverage === 'ready' && !visibleSources.length && !nextCursor && <p>{intent === 'managed_gitlab' ? 'No repositories available in this Product’s GitLab space yet.' : intent === 'github' ? 'Connect GitHub to choose repositories from your organization.' : 'Connect an AWS account, then choose how this product uses it.'}</p>}
+    {coverage === 'ready' && visibleSources.map((source) => <div className="product-connection" key={`${source.connection_ref.kind}:${source.connection_ref.id}`}>
+      {intent !== 'managed_gitlab' && <button type="button" disabled={busy || !!pending.current || inspecting !== null} aria-label={`Browse ${sourceLabel(source)}`} aria-busy={inspecting === connectionKey(source)} aria-expanded={selected?.connection_ref.kind === source.connection_ref.kind && selected.connection_ref.id === source.connection_ref.id}
         onClick={() => void inspect(source)}>
         <span className="product-connection-identity">
           <span className="product-provider-icon"><ProviderIcon provider={source.provider} /></span>
           <span className="product-connection-copy"><span>{sourceLabel(source)}</span><span className="product-provider-label">{providerLabel(source.provider)}{/^\d+$/.test(source.label) ? ` · Account ${source.label}` : ''}{linkedCount(source) > 0 ? ` · ${linkedCount(source)} linked` : ''}</span></span>
         </span>
         <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">Browse<LineIcon className="h-4 w-4 shrink-0"><path d="m9 5 7 7-7 7" /></LineIcon></span>
-      </button>
+      </button>}
       {feedback(connectionKey(source))}
       {selected && connectionKey(selected) === connectionKey(source) && <div aria-label="Source coverage" className="product-source-results">
-        <h4 className="font-semibold">Sources in {sourceLabel(selected)}</h4>
+        <h4 className="font-semibold">{intent ? (intent === 'aws' ? 'AWS account' : 'Available repositories') : `Sources in ${sourceLabel(selected)}`}</h4>
+        {intent === 'managed_gitlab' && !availableResources.length && <p>No repositories found. Create one in this Product’s GitLab space, then refresh this list.</p>}
         {selected.coverage === 'partial' && <p className="product-muted">Showing the sources this connection can currently access.</p>}
         {(selected.coverage === 'unavailable' || selected.coverage === 'denied') && <p role="alert">Connection metadata unavailable. Verify or reconnect before selecting; Product saving remains available.</p>}
-        {availableResources.length > 0 && <label>Search {selected.resource_cursor ? 'loaded ' : ''}sources<input type="search" placeholder="Source name" disabled={busy || !!pending.current} value={resourceQuery} onChange={event => { setResourceQuery(event.target.value); setResourcePage(0); }} /></label>}
+        {availableResources.length > 0 && (!intent || availableResources.length > 8 || selected.resource_cursor) && <label>Search {selected.resource_cursor ? 'loaded ' : ''}{intent ? (intent === 'aws' ? 'accounts' : 'repositories') : 'sources'}<input type="search" placeholder={intent === 'aws' ? 'Account name' : intent ? 'Organization or repository' : 'Source name'} disabled={busy || !!pending.current} value={resourceQuery} onChange={event => { setResourceQuery(event.target.value); setResourcePage(0); }} /></label>}
         {availableResources.length > 0 && !filteredResources.length && <p>No loaded sources match your search.{selected.resource_cursor && ' Load more sources to continue searching.'}</p>}
         {visibleResources.map((resource) => <div role="group" aria-label={`${resource.kind}: ${resource.full_name || resource.name}`} className="product-source-resource" key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
-          <div className="product-resource-heading"><strong>{resource.full_name || resource.name}</strong><span className="product-muted">{resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind}</span></div>
-          {resource.verified_environment && <p>Verified account {resource.verified_environment.account_id} · role {resource.verified_environment.role_ref} · regions {resource.verified_environment.regions.join(', ')}</p>}
-          {resource.kind === 'environment' && <>
+          <div className="product-resource-heading"><strong>{resource.full_name || resource.name}</strong>{!intent && <span className="product-muted">{resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind}</span>}</div>
+          {!intent && resource.verified_environment && <p>Verified account {resource.verified_environment.account_id} · role {resource.verified_environment.role_ref} · regions {resource.verified_environment.regions.join(', ')}</p>}
+          {resource.kind === 'environment' && environmentSelection === undefined && <>
             <label>Environment name <input value={environmentName} onChange={(event) => setEnvironmentName(event.target.value)} /></label>
-            <label>Environment class <select value={environmentClass} onChange={(event) => setEnvironmentClass(event.target.value as typeof environmentClass)}>
-              {(['development', 'test', 'staging', 'production', 'other'] as const).map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+            <label>{intent ? 'Environment type' : 'Environment class'} <select value={environmentClass} onChange={(event) => setEnvironmentClass(event.target.value as typeof environmentClass)}>
+              {(['development', 'test', 'staging', 'production', 'other'] as const).map((kind) => <option key={kind} value={kind}>{intent ? ({ development: 'Dev', test: 'Test', staging: 'Staging', production: 'Prod', other: 'Other' })[kind] : kind}</option>)}
             </select></label>
           </>}
-          {accepts(resource.kind) && <button type="button" disabled={busy || !!pending.current || isLinked(selected, resource) || (resource.kind === 'environment' && !environmentName.trim())} onClick={() => void choose(selected, resource)}>{isLinked(selected, resource) ? 'Linked' : `Link ${resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind} to project`}</button>}
-          {resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
+          {resource.kind === 'environment' && environmentSelection !== undefined && !isLinked(selected, resource) && <p className="product-muted">
+            {chosenEnvironment?.name.trim() ? `Environment: ${chosenEnvironment.name.trim()}` : 'Choose an environment above to add this account to the product.'}
+          </p>}
+          {accepts(resource.kind) && <button type="button" disabled={busy || !!pending.current || isLinked(selected, resource) || (resource.kind === 'environment' && !chosenEnvironment?.name.trim())} onClick={() => void choose(selected, resource)}>{isLinked(selected, resource) ? (intent ? 'Added' : 'Linked') : intent ? 'Add to product' : `Link ${resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind} to project`}</button>}
+          {!intent && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
             <button type="button" disabled={busy || !!pending.current} onClick={event => { workflowButton.current = event.currentTarget; inspectPipelines(resource); }}>Browse workflows</button>}
-          {section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
+          {!intent && section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
             <details><summary>Create a repository from this template</summary>
               <label>New repository name<input value={repositoryName} onChange={event => { setRepositoryName(event.target.value); setRepositoryPreview(null); }} /></label>
               <label>Visibility<select value={repositoryVisibility} onChange={event => { setRepositoryVisibility(event.target.value as typeof repositoryVisibility); setRepositoryPreview(null); }}>
@@ -457,7 +473,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
               </select></label>
               <button type="button" disabled={busy || !!pending.current || !repositoryName.trim()} onClick={() => void prepareRepository(selected, resource)}>Preview repository</button>
             </details>}
-          {section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
+          {!intent && section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
             <details><summary>Connect a financial document</summary>
               <p>Choose a JSON financial plan in this repository. Review its suggested amount and date in Budget & spend → Financial planning.</p>
               <label>Document path in {resource.name}<input placeholder="plans/financials.json" maxLength={400}
@@ -476,9 +492,9 @@ export default function ProductSources({ productId, projectId, onSaved, section,
         {selected.resource_cursor && <button type="button" disabled={busy} onClick={() => void moreResources()}>More resources</button>}
       </div>}
     </div>)}
-    {coverage === 'ready' && nextCursor && <button type="button" disabled={busy} onClick={() => void moreConnections()}>More connections</button>}
-    {coverage === 'ready' && nextCursor && <p>Other connections may have additional adapters; load them to check coverage.</p>}
-    {section !== 'advanced' && !addingConnection && <JiraContextSources key={`${scope}:${jiraRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} list onListChange={setJiraList} />}
+    {coverage === 'ready' && nextCursor && <button type="button" disabled={busy || (!!intent && !!pending.current)} onClick={() => void moreConnections()}>{intent === 'github' ? 'More GitHub organizations' : intent === 'aws' ? 'More AWS accounts' : 'More connections'}</button>}
+    {!intent && coverage === 'ready' && nextCursor && <p>Other connections may have additional adapters; load them to check coverage.</p>}
+    {!intent && section !== 'advanced' && !addingConnection && <JiraContextSources key={`${scope}:${jiraRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} list onListChange={setJiraList} />}
     {section === 'advanced' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && !hasAdapter('ci_job') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
     {section === 'advanced' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && !hasAdapter('incident_service') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
     {repositoryPreview && <div aria-label="Repository creation preview">
@@ -488,19 +504,22 @@ export default function ProductSources({ productId, projectId, onSaved, section,
       <pre>{JSON.stringify(repositoryPreview.protections, null, 2)}</pre>
       <button type="button" disabled={busy} onClick={() => void createRepository()}>Confirm and create this repository</button>
     </div>}
-    {bindings.length > 0 && <details><summary>Linked source details</summary>{bindings.map(binding => <div key={binding.id}>
+    {!intent && bindings.length > 0 && <details><summary>Linked source details</summary>{bindings.map(binding => <div key={binding.id}>
       <p>{binding.selection ? `${binding.selection.kind}: ${binding.selection.native_id}` : 'Restricted source'} · {binding.status}</p>
       {binding.selection && connectorProviders.has(binding.selection.provider) && binding.status !== 'healthy' &&
         <button type="button" disabled={busy} onClick={() => void verify(binding)}>Verify {binding.selection.provider} native scope</button>}
       {feedback(`binding:${binding.id}`)}
     </div>)}</details>}
 
-    {profile && <div aria-label="Delivery home">
+    {!intent && profile && <div aria-label="Delivery home">
       <p><strong>Delivery home repository:</strong> {profile.delivery_home_repository?.repository ?? 'Not set'}{profile.delivery_home_implied && ' (implied)'}</p>
       <p>Changing the home moves future epics, not existing ones.</p>
     </div>}
 
+    {intent && bindings.filter(binding => binding.selection && visibleSources.some(source => binding.selection?.connection_ref?.kind === source.connection_ref.kind && binding.selection?.connection_ref?.id === source.connection_ref.id) && binding.status !== 'healthy' && connectorProviders.has(binding.selection.provider)).map(binding => <div key={binding.id}>
+      <Button variant="secondary" disabled={working} onClick={() => void verify(binding)}>Verify repository access</Button>{feedback(`binding:${binding.id}`)}
+    </div>)}
     {children}
-    <button type="button" onClick={() => void load()}>Refresh sources</button>
+    <button type="button" disabled={!!intent && (working || inspecting !== null)} onClick={() => void load()}>{intent ? (intent === 'aws' ? 'Refresh accounts' : 'Refresh repositories') : 'Refresh sources'}</button>
   </section>;
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
@@ -94,6 +95,177 @@ async def catalog_command(db, authority: IngestionAuthority, command: str, args:
         # A new attempt must re-verify its own outputs. A previous asset's SHA
         # or telemetry cannot grant authority or suppress this attempt's work.
         return False
+    if command == "checkpoint_stage":
+        from dataclasses import replace
+
+        from adp_platform_common.understanding import ArtifactReference
+        from pydantic import ValidationError
+
+        from src.knowledge import product_storage
+        from src.knowledge.understanding_admission import verified_objects
+
+        stage = args.get("stage")
+        if not authority.product_id or stage not in {"scip_structural", "deepwiki"}:
+            raise deny()
+        if args.get("producer") != {"scip_structural": "structure", "deepwiki": "documentation"}[stage]:
+            raise deny()
+        if not re.fullmatch(r"[a-f0-9]{64}", str(args.get("source_hash") or "")):
+            raise deny()
+        plan = await db.scalar(
+            text("""SELECT metadata->'context_plan' FROM knowledge_assets
+            WHERE id=CAST(:asset AS uuid) AND tenant_id=:tenant AND product_id=:product
+              AND ingestion_attempt_id=CAST(:attempt AS uuid) AND status!='removed'"""),
+            {
+                "asset": authority.asset_id,
+                "tenant": authority.tenant_id,
+                "product": authority.product_id,
+                "attempt": authority.attempt_id,
+            },
+        )
+        if (
+            not plan
+            or any(
+                plan.get(key) != args.get(key)
+                for key in (
+                    "binding_generation",
+                    "source_revision",
+                    "configuration_revision",
+                )
+            )
+            or plan.get("configuration", {}).get("engines", {}).get(args["producer"]) != args.get("producer_version")
+        ):
+            raise deny()
+        implementation = args.get("implementation_sha256")
+        if implementation is not None and (stage != "deepwiki" or not re.fullmatch(r"[a-f0-9]{64}", str(implementation))):
+            raise deny()
+        dependencies = args.get("dependencies", {})
+        if stage == "scip_structural" and dependencies != {}:
+            raise deny()
+        if stage == "deepwiki":
+            if not isinstance(dependencies, dict) or set(dependencies) - {"structure"}:
+                raise deny()
+            # This checkpoint precedes model generation even on a cache miss.
+            # Refuse absent publication storage before spending on a guide.
+            await product_storage.load_storage(db, authority.tenant_id, authority.product_id)
+            structure = None
+            if plan["configuration"]["capabilities"]["structure"] or plan["configuration"]["capabilities"]["impact"]:
+                structure = await db.scalar(
+                    text("""SELECT id FROM understanding_publications
+                    WHERE tenant_id=:tenant AND product_id=:product AND asset_id=CAST(:asset AS uuid)
+                      AND state='current'
+                      AND binding_generation=:generation AND source_revision=:revision AND source_hash=:hash
+                      AND producer='structure' AND producer_version=:version
+                      AND configuration_revision=:configuration"""),
+                    {
+                        "tenant": authority.tenant_id,
+                        "product": authority.product_id,
+                        "asset": authority.asset_id,
+                        "generation": args["binding_generation"],
+                        "revision": args["source_revision"],
+                        "hash": args["source_hash"],
+                        "version": plan["configuration"]["engines"]["structure"],
+                        "configuration": args["configuration_revision"],
+                    },
+                )
+            if dependencies != ({"structure": str(structure)} if structure else {}):
+                return None
+        row = (
+            (
+                await db.execute(
+                    text("""SELECT id, attempt_id, artifact_manifest FROM understanding_publications
+            WHERE tenant_id=:tenant AND product_id=:product AND asset_id=CAST(:asset AS uuid)
+              AND state='current'
+              AND binding_generation=:generation AND source_revision=:revision AND source_hash=:hash
+              AND producer=:producer AND producer_version=:version AND configuration_revision=:configuration"""),
+                    {
+                        "tenant": authority.tenant_id,
+                        "product": authority.product_id,
+                        "asset": authority.asset_id,
+                        "generation": args.get("binding_generation"),
+                        "revision": args.get("source_revision"),
+                        "hash": args.get("source_hash"),
+                        "producer": args["producer"],
+                        "version": args.get("producer_version"),
+                        "configuration": args.get("configuration_revision"),
+                    },
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return None
+        if stage == "deepwiki":
+            previous = await db.scalar(
+                text("""SELECT metrics FROM index_run_stages
+                WHERE run_id=CAST(:run AS uuid) AND metrics->>'publication_id'=:publication
+                  AND stage='deepwiki' AND status='verified'
+                ORDER BY verified_at DESC LIMIT 1"""),
+                {"run": str(uuid.uuid5(uuid.UUID(str(row["attempt_id"])), authority.asset_id)), "publication": str(row["id"])},
+            )
+            if previous is None:
+                if str(row["attempt_id"]) != authority.attempt_id:
+                    return None
+                recorded = await db.scalar(
+                    text("""SELECT COUNT(*) > 0 AND BOOL_AND(
+                        payload ? 'dependencies' AND payload->'dependencies'=CAST(:dependencies AS jsonb)
+                        AND payload->>'implementation_sha256' IS NOT DISTINCT FROM CAST(:implementation AS text))
+                    FROM understanding_records WHERE publication_id=CAST(:publication AS uuid) AND kind='item'"""),
+                    {"publication": str(row["id"]), "dependencies": json.dumps(dependencies), "implementation": implementation},
+                )
+                if not recorded:
+                    return None
+            elif (
+                previous.get("implementation_sha256") != implementation
+                or previous.get("publication_id") != str(row["id"])
+                or ({"structure": previous["structure_publication_id"]} if previous.get("structure_publication_id") else {}) != dependencies
+            ):
+                return None
+        try:
+            artifacts = [ArtifactReference.model_validate(value) for value in row["artifact_manifest"]]
+        except (ValidationError, TypeError):
+            raise deny() from None
+        storage = await product_storage.load_storage(db, authority.tenant_id, authority.product_id)
+        for artifact in artifacts:
+            origin = re.search(r"/attempts/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/", artifact.object_key)
+            if origin is None:
+                raise deny()
+            artifact_authority = replace(authority, attempt_id=origin.group(1))
+            await asyncio.to_thread(verified_objects, artifact_authority, storage, [artifact])
+        await db.execute(
+            text("UPDATE understanding_publications SET attempt_id=CAST(:attempt AS uuid),updated_at=NOW() WHERE id=CAST(:id AS uuid)"),
+            {"id": str(row["id"]), "attempt": authority.attempt_id},
+        )
+        stage_id = str(uuid.uuid5(uuid.UUID(run_id), stage))
+        await db.execute(
+            text("""INSERT INTO index_run_stages
+            (id,run_id,repo,stage,status,attempts,started_at,completed_at,verified_at,artifact_ref,metrics)
+            SELECT CAST(:stage_id AS uuid), id, :repo, :stage, 'verified', 1, NOW(), NOW(), NOW(),
+                   :publication, CAST(:metrics AS jsonb)
+            FROM index_runs WHERE id=CAST(:run AS uuid) AND status IN ('running','incomplete')
+            ON CONFLICT (id) DO UPDATE SET status='verified',completed_at=NOW(),verified_at=NOW(),
+                artifact_ref=EXCLUDED.artifact_ref,metrics=EXCLUDED.metrics,error=NULL"""),
+            {
+                "stage_id": stage_id,
+                "repo": authority.tracking_source,
+                "stage": stage,
+                "publication": str(row["id"]),
+                "run": run_id,
+                "metrics": json.dumps(
+                    {
+                        "source_revision": args["source_revision"],
+                        "source_hash": args["source_hash"],
+                        "producer_version": args["producer_version"],
+                        "configuration_revision": args["configuration_revision"],
+                        "binding_generation": args["binding_generation"],
+                        "publication_id": str(row["id"]),
+                        **({"implementation_sha256": implementation} if implementation is not None else {}),
+                        **({"structure_publication_id": dependencies["structure"]} if dependencies else {}),
+                    }
+                ),
+            },
+        )
+        return {"publication_id": str(row["id"]), "artifacts": [artifact.model_dump() for artifact in artifacts]}
     if command in {"start_stage", "skip_stage"}:
         stage = args.get("stage")
         if stage not in STAGES:

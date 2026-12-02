@@ -455,6 +455,68 @@ async def test_bounded_observer_uses_native_recovery_but_cannot_obtain_paid_leas
     assert (await paid.post("/lease", {"operation_id": "original-operation"}, credential=credential)).status_code == 403
 
 
+async def test_guarded_observer_can_follow_five_expired_deliveries_once(paid, monkeypatch):
+    from itertools import count
+    from uuid import UUID
+
+    from harness_jobs.leases import acquire
+
+    # Keep the sixth invocation ordered after its five predecessors so a
+    # snapshot that accidentally collapses their shared DISPATCH sort key fails.
+    invocations = count(1)
+    monkeypatch.setattr(dispatch_module, "uuid4", lambda: UUID(int=next(invocations), version=4))
+
+    async with paid.connect() as connection:
+        await acquire(connection, operation_id="original-operation", holder="dead-run#1", attempt_id="dead-run#1")
+        await connection.execute("UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 second'")
+        lease = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+        version = await connection.fetchval("SELECT version FROM harness_operations")
+    paid.body["mode"] = "recovery"
+    clock = datetime.now(UTC)
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock
+
+    monkeypatch.setattr(dispatch_module, "datetime", Later)
+    for _ in range(5):
+        response = await paid.post("/dispatch", paid.body, role="producer")
+        assert response.status_code == 200, response.text
+        clock = datetime.fromisoformat(response.json()["not_after"].replace("Z", "+00:00")) + timedelta(seconds=1)
+
+    def snapshot():
+        return {(v["pk"]["S"], v["sk"]["S"]): v for v in paid.store.client.scan(TableName=paid.store.table)["Items"]}
+
+    before = snapshot()
+    mappings = {k: v for k, v in before.items() if k[1].startswith("DOMAIN_OPERATION#")}
+    assert len(mappings) == 5
+    assert sum(k[1] == "DISPATCH" for k in before) == 5
+    assert (await paid.post("/dispatch", paid.body, role="producer")).status_code == 403
+    # Remove only the test's mock queue copies, modeling their normal retention
+    # expiry while the launcher stayed paused; all real protected rows remain.
+    paid.sqs.purge_queue(QueueUrl=paid.queue)
+    paid.body.update(expected_version=version, expected_fence=lease["fence_token"])
+    dispatched, credential = await start(paid)
+    duplicate = await paid.post("/dispatch", paid.body, role="producer")
+    assert duplicate.json() == dispatched
+    unguarded = {k: v for k, v in paid.body.items() if k not in {"expected_version", "expected_fence"}}
+    assert (await paid.post("/dispatch", unguarded, role="producer")).status_code == 403
+    assert (await paid.post("/recovery/scope", credential=credential)).status_code == 200
+    assert (await paid.post("/lease", {"operation_id": "original-operation"}, credential=credential)).status_code == 403
+    after = snapshot()
+    assert {k: after[k] for k in before} == before
+    assert len([k for k in after if k[1].startswith("DOMAIN_OPERATION#")]) == 6
+    assert sum(k[1] == "DISPATCH" for k in after) == 6
+    async with paid.connect() as connection:
+        assert dict(await connection.fetchrow("SELECT * FROM harness_operation_leases")) == lease
+        assert await connection.fetchval("SELECT reservation_state FROM harness_approval_consumption") == "confirmed"
+        assert await connection.fetchval("SELECT state FROM operation_budget_reservations") == "confirmed"
+    clock = datetime.fromisoformat(dispatched["not_after"].replace("Z", "+00:00")) + timedelta(seconds=1)
+    assert (await paid.post("/dispatch", paid.body, role="producer")).status_code == 403
+    assert snapshot() == after
+
+
 async def test_recovery_scope_claim_subject_and_fence_are_current_paid_run(paid):
     from harness_jobs.identity import ResolvedPrincipal
     from harness_jobs.leases import acquire, fence_expired_lease

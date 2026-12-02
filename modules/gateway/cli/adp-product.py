@@ -49,7 +49,7 @@ def parser():
             command.add_argument("--limit", type=int, default=50)
         if name == "sources":
             command.add_argument("--connection-id")
-            command.add_argument("--connection-kind", choices=("github_installation", "credential"))
+            command.add_argument("--connection-kind", choices=("github_installation", "credential", "managed_gitlab"))
             command.add_argument("--resource-cursor")
         if name == "source-bind":
             command.add_argument("--input", required=True)

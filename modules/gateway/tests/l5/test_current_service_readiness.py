@@ -458,7 +458,8 @@ async def test_service_link_history_must_prove_every_intervening_revision(readin
 
 
 @pytest.mark.asyncio
-async def test_repository_revision_must_match_current_product_observation(readiness):
+@pytest.mark.parametrize("connection_kind", ["installation", "credential", "managed_gitlab"])
+async def test_repository_revision_must_match_current_product_observation(readiness, connection_kind):
     readiness.binding.readiness = []
     current_sha, stale_sha = "a" * 40, "b" * 40
     repository = {**DOCUMENT, "record_type": "repository", "record_id": "example-repository", "record_revision": stale_sha}
@@ -476,8 +477,10 @@ async def test_repository_revision_must_match_current_product_observation(readin
         id="example-source-binding",
         project_id=PROJECT,
         kind="repository",
-        provider="github",
-        installation_id="example-document-source",
+        provider="github" if connection_kind == "installation" else "gitlab",
+        installation_id="example-document-source" if connection_kind == "installation" else None,
+        credential_id="example-document-source" if connection_kind == "credential" else None,
+        managed_gitlab_product_id="example-document-source" if connection_kind == "managed_gitlab" else None,
         namespace="example/repository",
         native_id="example-repository",
         status="healthy",

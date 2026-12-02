@@ -1,0 +1,36 @@
+version: 0.2
+
+# Same isolated, nonpublishing gateway PR project/role used by Gateway CI.
+# All model, provider, DynamoDB and S3 operations use fixtures. Docker runs the
+# actual enrolled detached check; no image is pushed and no service is deployed.
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+      nodejs: 24
+  build:
+    commands:
+      - |
+        set -euo pipefail
+        cd modules/agent-factory/codex-harness
+        # The host executor intentionally uses /usr/bin/docker. CodeBuild's
+        # Amazon Linux image installs Docker into /usr/local/bin instead.
+        # Provide the expected executable without replacing an existing one,
+        # then preflight it with the same isolated environment as the test.
+        if [ ! -e /usr/bin/docker ]; then
+          ln -s "$(command -v docker)" /usr/bin/docker
+        fi
+        python3 test/run-isolated.py -- /usr/bin/docker info --format '{{.ServerVersion}} {{.KernelVersion}} {{.Architecture}} {{.OSType}}'
+        python3 test/run-isolated.py -- npm ci --include=dev --ignore-scripts
+        python3 test/run-isolated.py -- npm --prefix ../task-agents/investigator ci --include=dev --ignore-scripts
+        python3 test/run-isolated.py -- npm --prefix ../task-agents/investigator run build
+        python3 test/run-isolated.py -- npm --prefix ../agent ci --omit=dev --ignore-scripts
+        python3 test/run-isolated.py -- npm run build
+        BOARD_FIXTURE_ENV=$(mktemp -d /tmp/adp-board-fixtures.XXXXXX)
+        python3 test/run-isolated.py -- python3 -m venv "$BOARD_FIXTURE_ENV"
+        python3 test/run-isolated.py -- "$BOARD_FIXTURE_ENV/bin/python" -m pip install -e "../../gateway[dev]" "../../../libs/python/adp-common"
+        /usr/bin/docker pull public.ecr.aws/docker/library/alpine@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0
+        /usr/bin/docker build --network=none --pull=false --build-arg BASE_IMAGE=public.ecr.aws/docker/library/alpine@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0 -t adp-task-board-validation:ci test/fixtures/detached-checks
+        TASK_BOARD_VALIDATION_IMAGE=$(/usr/bin/docker image inspect --format='{{.Id}}' adp-task-board-validation:ci)
+        test -n "$TASK_BOARD_VALIDATION_IMAGE"
+        python3 test/run-isolated.py -- env ADP_CODEX_DETACHED_IMAGE="$TASK_BOARD_VALIDATION_IMAGE" AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=testing AWS_DEFAULT_REGION=us-east-1 "$BOARD_FIXTURE_ENV/bin/python" -m pytest 'integration/test_gateway_runtime.py::test_real_gateway_worker_sdk_completion[tools_developer_board]' 'integration/test_gateway_runtime.py::test_real_gateway_worker_sdk_completion[tools_developer_board_legacy]' 'integration/test_gateway_runtime.py::test_real_gateway_worker_sdk_completion[tools_developer_docker_missing]' -q

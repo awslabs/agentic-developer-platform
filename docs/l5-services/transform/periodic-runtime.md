@@ -16,6 +16,14 @@ Repair can call only its own schedule admission endpoint, and cannot obtain
 provider credentials. The existing Transform broker policy retains its exact
 selected package, region and time limit.
 
+Manual and scheduled admission require the capabilities to remain selected on
+the current Product and the configuration's inherited Product revision to remain
+current. Product edits return `profile_revision_stale`; deselection also returns
+`capability_not_selected`, before source resolution, capture or provider work.
+Refresh the configuration and review its resulting consent before retrying.
+Verified successful L5 configuration handoffs, including another service's link,
+do not invalidate these inputs. Setup metadata remains accessible for recovery.
+
 Duplicate occurrences retain the first source and run identity. Admission replay
 rechecks current authority and does not capture sources or dispatch another run.
 Schedule admission creates no Context/Insights contribution, PR, merge or deploy;

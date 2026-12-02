@@ -1,3 +1,10 @@
+override_data {
+  target = data.terraform_remote_state.qualification_owner[0]
+  values = { outputs = { group_tenant_bindings = {
+    "40" = { tenant_id = "retained-product", path = "tenant-product" },
+    "41" = { tenant_id = "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/a", path = "tenant-parent" }
+  } } }
+}
 mock_provider "kubernetes" {}
 mock_provider "helm" {}
 mock_provider "external" {
@@ -23,7 +30,7 @@ override_resource {
 override_resource {
   target          = aws_vpc_endpoint.cache
   override_during = plan
-  values          = { id = "vpce-0123456789abcdef0", network_interface_ids = ["eni-0123456789abcdef0"] }
+  values          = { id = "vpce-0123456789abcdef0", network_interface_ids = ["eni-0123456789abcdef0"], dns_entry = [{ dns_name = "*.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com", hosted_zone_id = "ZEXAMPLE" }] }
 }
 override_data {
   target = data.aws_network_interface.endpoint["42/cache"]
@@ -103,6 +110,8 @@ override_data {
 }
 
 variables {
+  qualification_parent = { group_id = "41", tenant_id = "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/a" }
+
   host_ami_id      = "ami-0123456789abcdef0"
   job_image_digest = "registry.example.test/job@sha256:${sha256("synthetic offline fixture")}"
   job_endpoints = {
@@ -112,7 +121,7 @@ variables {
   aws_region          = "us-east-1"
   gitlab_private_zone = "example.test"
   platform_state = {
-    bucket = "example-state"
+    bucket = "adp-terraform-state-123456789012"
     key    = "test/platform/terraform.tfstate"
     region = "us-east-1"
   }
@@ -299,7 +308,7 @@ run "reject_other_platform_state" {
   command = plan
   variables {
     platform_state = {
-      bucket = "example-state"
+      bucket = "adp-terraform-state-123456789012"
       key    = "test/modules/gitlab/terraform.tfstate"
       region = "us-east-1"
     }
@@ -415,8 +424,8 @@ run "qualified_network_only" {
       aws_launch_template.job["42"].metadata_options[0].http_tokens == "required" &&
       aws_launch_template.job["42"].metadata_options[0].http_put_response_hop_limit == 1 &&
       aws_launch_template.job["42"].metadata_options[0].http_protocol_ipv6 == "disabled" &&
-      strcontains(yamldecode(helm_release.manager["42"].values[0]).runners.config, "extra_hosts = [\"gitlab.example.test:10.0.0.10\", \"s3.us-east-1.amazonaws.com:10.0.0.14\"]") &&
-      yamldecode(helm_release.manager["42"].values[0]).hostAliases == [{ ip = "10.0.0.14", hostnames = ["s3.us-east-1.amazonaws.com"] }]
+      strcontains(yamldecode(helm_release.manager["42"].values[0]).runners.config, "extra_hosts = [\"gitlab.example.test:10.0.0.10\", \"bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com:10.0.0.14\"]") &&
+      yamldecode(helm_release.manager["42"].values[0]).hostAliases == [{ ip = "10.0.0.14", hostnames = ["bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com"] }]
     )
     error_message = "Cache DNS must stay client-scoped while private endpoint policy, job routes and host-only IMDSv2 remain restricted."
   }
@@ -594,6 +603,61 @@ run "reject_foreign_deployment_principal" {
   expect_failures = [aws_eks_access_entry.deployment]
 }
 
+run "fixture_namespace_access_preserves_product_and_stays_in_original_owner" {
+  command = plan
+  variables {
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = false
+    deployment_role_arn          = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+    qualification_deployment_access = {
+      run_id          = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+      parent_group_id = "41"
+      group_ids       = ["43", "44"]
+    }
+  }
+  assert {
+    condition = (
+      length(aws_eks_access_entry.deployment) == 1 &&
+      aws_eks_access_policy_association.deployment[0].access_scope[0].type == "namespace" &&
+      aws_eks_access_policy_association.deployment[0].access_scope[0].namespaces == toset(["gitlab-runner-42", "gitlab-runner-43", "gitlab-runner-44"]) &&
+      length(helm_release.manager) == 0
+    )
+    error_message = "Fixture access must add only its two namespaces to the existing product association without activation."
+  }
+}
+
+run "fixture_access_cannot_include_owned_product" {
+  command = plan
+  variables {
+    deployment_role_arn = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+    qualification_deployment_access = {
+      run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f", parent_group_id = "41", group_ids = ["42", "43"]
+    }
+  }
+  expect_failures = [terraform_data.qualification_deployment_access]
+}
+
+run "fixture_access_cannot_include_parent_or_wildcard" {
+  command = plan
+  variables {
+    qualification_deployment_access = {
+      run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f", parent_group_id = "41", group_ids = ["41", "*"]
+    }
+  }
+  expect_failures = [var.qualification_deployment_access]
+}
+
+run "fixture_backend_cannot_extend_product_access" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    qualification_deployment_access = {
+      run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f", parent_group_id = "41", group_ids = ["43", "44"]
+    }
+  }
+  expect_failures = [terraform_data.qualification_deployment_access]
+}
+
 run "qualification_has_independent_shared_resources" {
   command = plan
   variables {
@@ -623,6 +687,39 @@ run "qualification_cannot_own_shared_eks_entry" {
   expect_failures = [terraform_data.qualification_scope]
 }
 
+run "qualification_requires_a_bound_retained_parent" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    qualification_parent = null
+  }
+  expect_failures = [terraform_data.qualification_scope]
+}
+
+run "qualification_cannot_substitute_parent_tenant" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    qualification_parent = { group_id = "41", tenant_id = "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/b" }
+  }
+  expect_failures = [terraform_data.qualification_scope]
+}
+
+run "qualification_cannot_own_any_group_in_the_original_state" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+  }
+  override_data {
+    target = data.terraform_remote_state.qualification_owner[0]
+    values = { outputs = { group_tenant_bindings = {
+      "41" = { tenant_id = "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/a", path = "tenant-parent" },
+      "42" = { tenant_id = "retained-product", path = "tenant-product" }
+    } } }
+  }
+  expect_failures = [terraform_data.qualification_scope]
+}
+
 run "root_volume_inherits_the_reviewed_ami_snapshot_size" {
   command = plan
   assert {
@@ -646,4 +743,24 @@ run "larger_reviewed_ami_sets_its_own_root_device_and_size" {
     )
     error_message = "Read root metadata from the exact reviewed AMI; never select an image or shrink its snapshot."
   }
+}
+
+run "discover_current_shared_alb_interface_without_stale_input" {
+  command = plan
+  variables {
+    job_endpoints = { "42" = {} }
+  }
+  override_data {
+    target = data.aws_network_interfaces.gitlab[0]
+    values = { ids = ["eni-00000000000000043", "eni-00000000000000042"] }
+  }
+  assert {
+    condition     = local.endpoint_interfaces["42/gitlab"] == "eni-00000000000000042" && aws_vpc_security_group_egress_rule.job_https["42/gitlab"].cidr_ipv4 == "10.0.0.10/32"
+    error_message = "Automatic discovery must keep the qualified ALB interface and a single HTTPS /32 destination."
+  }
+}
+
+override_data {
+  target = data.aws_ssm_parameter.gateway_url
+  values = { value = "https://gateway.example.test" }
 }

@@ -14,15 +14,30 @@ name: Agent Worker Image Build
 on:
   pull_request:
     paths:
+      - 'libs/python/adp-common/src/adp_platform_common/task_validation.py'
+      - 'libs/python/adp-common/src/adp_platform_common/worker_failure.py'
+      - 'libs/python/adp-common/src/adp_platform_common/__init__.py'
       - 'contracts/**'
       - 'modules/agent-factory/agent/**'
       - 'modules/gateway/src/admin/persona_models/request-shape-manifest.json'
       - 'modules/agent-factory/agent-worker-image/**'
+      - 'modules/gateway/cli/adp'
+      - 'modules/gateway/cli/adp-superplane.py'
+      - 'modules/gateway/cli/adp_common.py'
+      - 'modules/gateway/cli/adp_deployments.py'
+      - 'modules/domain-apps/superplane/agent/skills/**'
+      - 'modules/domain-apps/superplane/agent/personas/**'
+      - 'modules/domain-apps/superplane/agent/package-manifest.json'
+      - 'modules/domain-apps/superplane/releases/worker_package.py'
+      - 'platform/scripts/publish-shared-image.sh'
+      - 'modules/agent-factory/gateway/scripts/stage-security-bundles.sh'
       - 'modules/agent-factory/codex-reviewer/**'
       - 'modules/agent-factory/codex-harness/**'
       - 'modules/agent-factory/task-agents/investigator/**'
+      - 'modules/agent-factory/task-agents/cyber/**'
       - 'modules/tools/task-sdk/**'
       - 'tests/task-api/test_model_message_seam.py'
+      - 'tests/task-api/test_supervisor_sdk_host.py'
       - 'modules/agent-factory/rules/**'
       - 'modules/agent-factory/skills/**'
       - 'codebuild/bs-agent-runtime.yml'
@@ -41,15 +56,30 @@ on:
       - '!**/*.rst'
   push:
     paths:
+      - 'libs/python/adp-common/src/adp_platform_common/task_validation.py'
+      - 'libs/python/adp-common/src/adp_platform_common/worker_failure.py'
+      - 'libs/python/adp-common/src/adp_platform_common/__init__.py'
       - 'contracts/**'
       - 'modules/agent-factory/agent/**'
       - 'modules/gateway/src/admin/persona_models/request-shape-manifest.json'
       - 'modules/agent-factory/agent-worker-image/**'
+      - 'modules/gateway/cli/adp'
+      - 'modules/gateway/cli/adp-superplane.py'
+      - 'modules/gateway/cli/adp_common.py'
+      - 'modules/gateway/cli/adp_deployments.py'
+      - 'modules/domain-apps/superplane/agent/skills/**'
+      - 'modules/domain-apps/superplane/agent/personas/**'
+      - 'modules/domain-apps/superplane/agent/package-manifest.json'
+      - 'modules/domain-apps/superplane/releases/worker_package.py'
+      - 'platform/scripts/publish-shared-image.sh'
+      - 'modules/agent-factory/gateway/scripts/stage-security-bundles.sh'
       - 'modules/agent-factory/codex-reviewer/**'
       - 'modules/agent-factory/codex-harness/**'
       - 'modules/agent-factory/task-agents/investigator/**'
+      - 'modules/agent-factory/task-agents/cyber/**'
       - 'modules/tools/task-sdk/**'
       - 'tests/task-api/test_model_message_seam.py'
+      - 'tests/task-api/test_supervisor_sdk_host.py'
       - 'modules/agent-factory/rules/**'
       - 'modules/agent-factory/skills/**'
       - 'codebuild/bs-agent-runtime.yml'
@@ -100,6 +130,33 @@ env:
   CODEBUILD_PROJECT: adp-dev-agent-runtime
 
 jobs:
+  flow-authoring-tests:
+    name: Hosted flow authoring contract
+    runs-on: arc-runner-org
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: pip install pytest pytest-timeout 'pydantic>=2,<3' 'boto3>=1.34' 'requests>=2.31' 'PyJWT[crypto]>=2.9'
+      - name: Validate customer-repository authoring and registration completion
+        run: >-
+          python -m pytest
+          modules/agent-factory/agent-worker-image/tests/test_flow_authoring.py
+          modules/agent-factory/agent-worker-image/tests/test_flow_context.py
+          modules/agent-factory/agent-worker-image/tests/test_gitlab_aidlc.py
+          modules/agent-factory/agent-worker-image/tests/test_gitlab_checkout.py
+          modules/agent-factory/agent-worker-image/tests/test_repository_initialization.py
+          modules/agent-factory/agent-worker-image/tests/test_gitlab_flow_entrypoint.py
+          modules/agent-factory/agent-worker-image/tests/test_engine_registration.py
+          modules/agent-factory/agent-worker-image/tests/test_engine_registration_amendment.py
+          modules/agent-factory/agent-worker-image/tests/test_entrypoint_handoff.py
+          modules/agent-factory/agent-worker-image/tests/test_entrypoint_pr_binding.py
+          -q
+
   installation-boundary-tests:
     name: GitHub Installation Boundary Tests
     runs-on: arc-runner-org
@@ -121,6 +178,7 @@ jobs:
             src/utils/installation-redirect.test.ts \
             src/utils/ghPost.test.ts \
             src/agent-worker-installation-resolution.test.ts \
+            src/gitlab-aidlc-entry.test.ts \
             src/invocability-probe/native-runner.test.ts \
             src/invocability-probe/gateway-client.test.ts
 
@@ -173,6 +231,7 @@ jobs:
             src/invocability-probe/manifest-parity.test.ts \
             src/invocability-probe/body-debug.test.ts \
             src/invocability-probe/runner.test.ts \
+            src/invocability-probe/single-claude.test.ts \
             src/invocability-probe/capture-proxy.test.ts
       - name: Preserve generated bodies on drift
         if: failure()
@@ -195,6 +254,8 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: modules/agent-factory/codex-reviewer/package-lock.json
+      - name: Test packaged Superplane CLI
+        run: python3 -m unittest discover -s modules/agent-factory/agent-worker-image/tests -p 'test_superplane_cli*.py'
       - name: Test worker rollout ordering
         run: python3 -m unittest discover -s platform/scripts/tests -p test_worker_image_rollout.py
       - name: Build and test Codex adapter
@@ -237,6 +298,14 @@ jobs:
       - name: Build and test the investigator task agent
         working-directory: modules/agent-factory/task-agents/investigator
         run: npm ci --include=dev && npm test
+      - name: Build and test the standard supervisor SDK runtime
+        working-directory: modules/agent-factory/task-agents/cyber
+        run: |
+          npm ci --include=dev
+          npm run build
+          npm test
+          ADP_TASK_INCLUDE_CYBER=false npm run build
+          node --test test/supervisor.test.mjs
       - name: Verify pinned Codex binary against the Task start protocol
         run: |
           set -euo pipefail
@@ -259,6 +328,8 @@ jobs:
         run: pip install -e './modules/gateway[dev]' requests
       - name: Verify actual child to gateway model HTTP contract
         run: pytest -q tests/task-api/test_model_message_seam.py
+      - name: Verify packaged supervisor through Task host finalization
+        run: pytest -q tests/task-api/test_supervisor_sdk_host.py
 
   model-readiness:
     name: Verify Runtime Model Readiness
@@ -279,7 +350,7 @@ jobs:
         run: bash platform/scripts/enable-bedrock-models.sh --verify
 
   build:
-    needs: [model-readiness, installation-boundary-tests, invocability-manifest-drift, codex-tests, task-investigator-tests]
+    needs: [model-readiness, installation-boundary-tests, invocability-manifest-drift, codex-tests, task-investigator-tests, flow-authoring-tests]
     name: Build Agent Runtime Image
     if: github.ref == 'refs/heads/main' && (github.event_name != 'pull_request')
     runs-on: arc-runner-org
@@ -347,6 +418,7 @@ jobs:
             "name=ACCOUNT_ID,value=${{ env.ACCOUNT_ID }}"
             "name=REGISTRY,value=${{ env.ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com"
             "name=IMAGE_TAG,value=${{ github.sha }}"
+            "name=SUPERPLANE_DOMAIN_ASSETS,value=true"
 
       - name: Export outputs
         id: build_outputs

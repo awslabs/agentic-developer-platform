@@ -15,6 +15,7 @@ from src.crew.host_routes import host_run_route
 from src.crew.host_tools import current_host_target
 from src.internal.assume_role_routes import AssumeRoleRequestBody, assume_bound_role, get_secrets_manager
 from src.internal.credential_binding import BindingResult
+from src.products.aws_environments import NEXT_ACTIONS, connection_reason
 from src.proxy.routes import get_token_context, set_agent_run_id_from_header
 from src.shared.database import get_session_factory
 from src.shared.models.onboarding import TenantMembership
@@ -63,6 +64,7 @@ async def owner_connections(db, owner):
                     UserCredential.user_id == owner.user_id,
                     UserCredential.team_id.is_(None),
                     UserCredential.domain_app_id.is_(None),
+                    UserCredential.product_id.is_(None),
                     UserCredential.service == "aws",
                     UserCredential.credential_type == "aws_role",
                 )
@@ -101,14 +103,33 @@ async def host_aws_credentials(
     async with get_session_factory()() as db:
         connections = await owner_connections(db, owner)
         if body.operation == "list":
-            available = []
+            # #10061: a refused connection is REPORTED, not dropped. The `continue` that
+            # stood here is the single line that most directly produced "desktop agents have
+            # no reliable way to get at the Product's AWS account": every distinct cause --
+            # consent not given, verification stale, a bootstrap connection -- arrived at the
+            # box as the same empty array, indistinguishable from having no account at all.
+            #
+            # `connections` keeps exactly its old contents, so `adp-cred sync` still writes a
+            # profile only for a connection that can actually be assumed. The reasons travel
+            # in a separate `unavailable` key, which an older adp-cred ignores.
+            available, unavailable = [], []
             for credential in connections:
-                try:
-                    usable(credential)
-                except HTTPException:
+                reason = connection_reason(credential)
+                if reason is None:
+                    available.append({"id": credential.id, "label": credential.label, "account_id": (credential.scopes or {}).get("account_id")})
                     continue
-                available.append({"id": credential.id, "label": credential.label, "account_id": credential.scopes["account_id"]})
-            return JSONResponse({"connections": available}, headers=NO_STORE)
+                code, detail = reason
+                unavailable.append(
+                    {
+                        "id": credential.id,
+                        "label": credential.label,
+                        "account_id": (credential.scopes or {}).get("account_id"),
+                        "reason": code,
+                        "reason_detail": detail,
+                        "next_action": NEXT_ACTIONS.get(code),
+                    }
+                )
+            return JSONResponse({"connections": available, "unavailable": unavailable}, headers=NO_STORE)
 
         selected = [
             c for c in connections if (body.connection_id is None or c.id == body.connection_id) and (body.label is None or c.label == body.label)

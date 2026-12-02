@@ -21,7 +21,15 @@ variable "image_uri" {
 variable "api_execution_arn" { type = string }
 variable "rest_api_id" { type = string }
 variable "stage_name" { type = string }
-variable "tools_parent_resource_id" { type = string }
+variable "manage_api_route" {
+  type        = bool
+  default     = true
+  description = "Standalone ownership of the API resource, method and integration. Set false only after reviewing the state handoff to the canonical gateway OpenAPI owner; never apply a handoff plan that deletes its route."
+}
+variable "tools_parent_resource_id" {
+  type    = string
+  default = ""
+}
 variable "authority_endpoint" { type = string }
 variable "worker_role_arns" { type = set(string) }
 variable "cluster_name" { type = string }

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.org/insights/pipeline-history-v1.json",
+  "title": "Pipeline history dataset manifest 1.0",
+  "type": "object",
+  "required": ["schema_version", "source_schema_version", "mapping_version", "tenant_id", "project_id", "cell_id", "window", "observed_at", "sources", "generation", "batches", "row_count", "objects"],
+  "properties": {
+    "schema_version": {"const": "pipeline-history/1.0"},
+    "source_schema_version": {"const": "devlake-observation/1.0"},
+    "mapping_version": {"type": "string", "minLength": 1},
+    "tenant_id": {"type": "string", "minLength": 1},
+    "project_id": {"type": "string", "minLength": 1},
+    "cell_id": {"type": "string", "minLength": 1},
+    "window": {"type": "object", "required": ["start", "end"], "properties": {"start": {"type": "string", "format": "date-time"}, "end": {"type": "string", "format": "date-time"}}, "additionalProperties": false},
+    "observed_at": {"type": "string", "format": "date-time"},
+    "sources": {"type": "array", "minItems": 1, "items": {"type": "string"}, "uniqueItems": true},
+    "source_bindings": {"type": "object", "minProperties": 1, "maxProperties": 20, "additionalProperties": {"type": "object", "required": ["id", "generation", "revision"], "properties": {"id": {"type": "string", "minLength": 1}, "generation": {"type": "integer", "minimum": 1}, "revision": {"type": "integer", "minimum": 1}}, "additionalProperties": false}},
+    "generation": {"type": "integer", "minimum": 1},
+    "batches": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["batch_id", "manifest_sha256", "item_sha256"], "properties": {"batch_id": {"type": "string", "format": "uuid"}, "manifest_sha256": {"$ref": "#/$defs/digest"}, "item_sha256": {"type": "array", "items": {"$ref": "#/$defs/digest"}, "uniqueItems": true}}, "additionalProperties": false}},
+    "row_count": {"type": "integer", "minimum": 0},
+    "objects": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["name", "sha256", "size", "row_count"], "properties": {"name": {"const": "pipelines.parquet"}, "sha256": {"$ref": "#/$defs/digest"}, "size": {"type": "integer", "minimum": 1}, "row_count": {"type": "integer", "minimum": 0}}, "additionalProperties": false}}
+  },
+  "$defs": {"digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+  "additionalProperties": false
+}

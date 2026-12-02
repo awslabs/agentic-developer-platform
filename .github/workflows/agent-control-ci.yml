@@ -29,7 +29,13 @@ name: Agent Control CI
 # than the thing it verifies.
 
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      source_sha:
+        description: 'Full source SHA for a manually dispatched reusable-workflow caller'
+        required: false
+        type: string
+        default: ''
   pull_request:
     paths:
       - '.github/actions/upload-ci-evidence-s3/**'
@@ -421,7 +427,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: modules/gateway
-        run: pip install -e '.[dev]' -e '../L5-services[dev]'
+        run: pip install -e '.[dev]' -e '../L5-services[dev]' -e '../../libs/python/adp-common[l5-consumers]'
 
       - name: Lint control modules
         working-directory: modules/gateway
@@ -725,7 +731,50 @@ jobs:
 
       - name: Install dependencies
         working-directory: modules/gateway
-        run: pip install -e '.[dev]' -e '../L5-services[dev]'
+        run: pip install -e '.[dev]' -e '../L5-services[dev]' -e '../../libs/python/adp-common[l5-consumers]'
+
+      - name: Verify dispatch and wave uniqueness with real PostgreSQL locks
+        if: matrix.shard == 1
+        working-directory: modules/gateway
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          import pgserver
+          from tests.migrations.conftest_postgres import to_async_url
+
+          tests = [
+              'tests/agentauth/test_graph_dispatch.py::test_overlapping_requests_commit_only_one_node_attempt',
+              'tests/agentauth/test_graph_dispatch.py::test_distinct_overlapping_requests_cannot_start_two_developers',
+              'tests/agentauth/test_graph_dispatch.py::test_cancellation_holding_flow_lock_prevents_dispatch',
+              'tests/agentauth/test_wave_dispatch.py::test_concurrent_materialization_and_wave_launch_are_unique',
+          ]
+          report = Path('ci-results/authority/postgres-lock-results.xml')
+          report.parent.mkdir(parents=True, exist_ok=True)
+          # Use a private temporary server, never a supplied deployment database.
+          keep = {'PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'LD_LIBRARY_PATH'}
+          env = {key: value for key, value in os.environ.items() if key in keep}
+          env['AWS_EC2_METADATA_DISABLED'] = 'true'
+          env['PYTHONPATH'] = os.pathsep.join(str(path.resolve()) for path in (
+              Path('.'), Path('../L5-services/src'), Path('../../libs/python/adp-common/src'),
+          ))
+          with tempfile.TemporaryDirectory(prefix='adp-graph-locks-') as directory:
+              server = pgserver.get_server(str(Path(directory) / 'data'))
+              try:
+                  env['ADP_GRAPH_TEST_DATABASE_URL'] = to_async_url(server.get_uri())
+                  subprocess.run([sys.executable, '-m', 'pytest', *tests, '-q', '--timeout=120',
+                                  f'--junitxml={report}'], env=env, check=True)
+              finally:
+                  server.cleanup()
+          cases = ET.parse(report).getroot().findall('.//testcase')
+          if len(cases) != len(tests) or any(case.find(tag) is not None for case in cases for tag in ('skipped', 'failure', 'error')):
+              raise SystemExit('All four PostgreSQL lock tests must execute successfully; skips do not qualify.')
+          PY
 
       - name: Setup Node for chat ports
         uses: actions/setup-node@v7

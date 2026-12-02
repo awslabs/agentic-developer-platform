@@ -188,6 +188,7 @@ async def get_catalogue(
     current_user: Annotated[TokenContext, Depends(get_persona_model_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     persona_key: Annotated[str | None, Query(description="Filter by persona key for model catalogue.")] = None,
+    require_evidence: Annotated[bool, Query(description="Require fresh destination and SDK evidence for protected agent execution.")] = False,
 ) -> PersonaCatalogueResponse | ModelCatalogueResponse:
     """Read the persona or model catalogue.
 
@@ -244,7 +245,7 @@ async def get_catalogue(
         # No explicit organization policy means the versioned platform
         # baseline.  Service restrictions are supplied separately above.
         tenant_allowed_patterns=None,
-        require_evidence=not mapping_enabled(),
+        require_evidence=require_evidence or not mapping_enabled(),
     )
 
     return ModelCatalogueResponse(

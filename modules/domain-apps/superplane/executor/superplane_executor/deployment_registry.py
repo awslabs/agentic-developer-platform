@@ -18,42 +18,69 @@ REGISTRY_TABLE = "controller_deployment_operations"
 
 
 async def registration_values(
-    connection, *, operation_id, org_id, workspace_id, deployment_id
+    domain_connection,
+    *,
+    operation_connection,
+    operation_id,
+    org_id,
+    workspace_id,
+    deployment_id,
 ):
-    row = await connection.fetchrow(
-        "SELECT o.*,a.approval_id,a.max_resource_units,a.max_runtime_seconds,a.max_cost_micros "
+    row = await operation_connection.fetchrow(
+        "SELECT o.*,a.approval_id,a.reservation_id,a.max_resource_units,a.max_runtime_seconds,a.max_cost_micros "
         "FROM harness_operations o JOIN harness_approval_consumption a ON a.operation_id=o.operation_id "
         "AND a.org_id=o.org_id AND a.workspace_id=o.workspace_id AND a.plan_digest=o.plan_digest "
-        "JOIN operation_budget_reservations r ON r.reservation_id=a.reservation_id "
-        "AND r.org_id=o.org_id AND r.workspace_id=o.workspace_id AND r.job_id=o.job_id "
-        "AND r.attempt_id=o.attempt_id AND r.max_resource_units=a.max_resource_units "
-        "AND r.max_runtime_seconds=a.max_runtime_seconds AND r.max_cost_micros=a.max_cost_micros "
         "WHERE o.operation_id=$1 AND o.org_id=$2 AND o.workspace_id=$3 "
-        "AND a.reservation_state IN ('confirmed','retained','released') "
-        "AND r.state IN ('confirmed','retained','released')",
+        "AND a.reservation_state IN ('confirmed','retained','released')",
         operation_id,
         org_id,
         workspace_id,
     )
-    intent = await connection.fetchrow(
+    if row is None or not await domain_connection.fetchval(
+        "SELECT 1 FROM operation_budget_reservations WHERE reservation_id=$1 "
+        "AND org_id=$2 AND workspace_id=$3 AND job_id=$4 AND attempt_id=$5 "
+        "AND max_resource_units=$6 AND max_runtime_seconds=$7 AND max_cost_micros=$8 "
+        "AND state IN ('confirmed','retained','released')",
+        row["reservation_id"],
+        org_id,
+        workspace_id,
+        row["job_id"],
+        row["attempt_id"],
+        row["max_resource_units"],
+        row["max_runtime_seconds"],
+        row["max_cost_micros"],
+    ):
+        raise OperationRefused("controller deployment paid reservation is unavailable")
+    request = decode_payload(row["request_payload"])
+    from .registered_target import is_registered_request
+
+    registered = is_registered_request(request)
+    intent = await domain_connection.fetchrow(
         "SELECT d.*,w.namespace_name,c.eks_cluster_arn,c.endpoint,c.id::text AS target_cluster_id,"
         "a.account_identifier AS provider_account_id FROM deployments d "
         "JOIN workspaces w ON w.id=d.workspace_id AND w.org_id=d.org_id "
         "JOIN clusters c ON c.id=w.cluster_id AND c.org_id=w.org_id AND c.id=d.cluster_id "
         "JOIN cloud_accounts a ON a.id=w.aws_account_id AND a.org_id=w.org_id "
         "WHERE d.id::text=$1 AND d.org_id::text=$2 AND d.workspace_id::text=$3 "
-        "AND w.status IN ('Ready','active') AND c.status IN ('Ready','Active') "
-        "AND a.provider='aws' AND a.status='Active'",
+        "AND ((w.status IN ('Ready','active') AND c.status IN ('Ready','Active') AND a.status='Active') "
+        "OR ($4 AND w.status='registered' AND c.status='registered' "
+        "AND a.status IN ('registered','Active'))) AND a.provider='aws'",
         deployment_id,
         org_id,
         workspace_id,
+        registered,
     )
     if row is None or intent is None:
         raise OperationRefused(
             "controller deployment paid admission or canonical intent is unavailable"
         )
+    if registered:
+        from .registered_target import require_current
+
+        await require_current(
+            domain_connection, request, org_id=org_id, workspace_id=workspace_id
+        )
     try:
-        request = decode_payload(row["request_payload"])
         parameters = request.parameters
         target = json.loads(intent["operation_target_json"])
         document = json.loads(intent["operation_request_json"])
@@ -94,6 +121,10 @@ async def registration_values(
             )
         ):
             raise ValueError("paid intent changed")
+        if document.get("execution_mode") != parameters.get(
+            "registered_execution_mode"
+        ):
+            raise ValueError("execution owner changed")
         workload = target["controller_plan"]["workload"]
         if workload["kind"] != intent["workload_kind"]:
             raise ValueError("workload lifecycle changed")
@@ -111,7 +142,15 @@ async def registration_values(
             ):
                 raise ValueError("serving request changed")
         elif (
-            set(document) != BATCH_FIELDS | {"name", "profile_id", "kind"}
+            set(document)
+            != BATCH_FIELDS
+            | {"name", "profile_id", "kind"}
+            | ({"planning", "product_run_id"} if registered else set())
+            | (
+                {"execution_mode"}
+                if "registered_execution_mode" in parameters
+                else set()
+            )
             or document["kind"] != "batch"
             or any(
                 document[key]
@@ -122,7 +161,12 @@ async def registration_values(
                 )
                 for key in BATCH_FIELDS
             )
-            or intent["desired_replicas"] != 1
+            or intent["desired_replicas"]
+            != (
+                target["controller_plan"].get("batch_parallelism", 1)
+                if "registered_hybrid" in parameters
+                else 1
+            )
             or intent["gpu_per_replica"] != workload["gpu_count"]
             or any(intent[key] is not None for key in model_fields)
         ):
@@ -140,16 +184,18 @@ async def registration_values(
             from .cleanup_binding import source_for, validate, validated_graph
 
             source = await source_for(
-                connection,
+                domain_connection,
+                operation_connection=operation_connection,
                 org_id=org_id,
                 workspace_id=workspace_id,
                 deployment_id=deployment_id,
                 source_id=source_id,
             )
             await validate(
-                connection,
+                domain_connection,
                 source,
                 request,
+                operation_connection=operation_connection,
                 approval_id=row["approval_id"],
                 require_binding=True,
             )
@@ -163,7 +209,12 @@ async def registration_values(
                     workspace_id=workspace_id,
                     request_id=request.idempotency_key,
                     source_operation_id=source_id,
-                    cleanup_graph=await validated_graph(connection, source, request),
+                    cleanup_graph=await validated_graph(
+                        domain_connection,
+                        source,
+                        request,
+                        operation_connection=operation_connection,
+                    ),
                 )
                 != request
             ):
@@ -189,14 +240,18 @@ async def registration_values(
     }
 
 
-async def register_deployment_operation(connection, **identity):
+async def register_deployment_operation(
+    domain_connection, *, operation_connection, **identity
+):
     """Caller holds canonical workspace/intent locks and owns this transaction.
 
     Admission has already committed through the shared facade. An orphan outbox
     row cannot dispatch until this exact immutable registration also commits.
     """
-    values = await registration_values(connection, **identity)
-    await connection.execute(
+    values = await registration_values(
+        domain_connection, operation_connection=operation_connection, **identity
+    )
+    await domain_connection.execute(
         "INSERT INTO controller_deployment_operations ("
         + ",".join(values)
         + ") VALUES ("
@@ -204,7 +259,7 @@ async def register_deployment_operation(connection, **identity):
         + ") ON CONFLICT DO NOTHING",
         *values.values(),
     )
-    row = await connection.fetchrow(
+    row = await domain_connection.fetchrow(
         "SELECT * FROM controller_deployment_operations WHERE operation_id=$1",
         identity["operation_id"],
     )
@@ -215,9 +270,11 @@ async def register_deployment_operation(connection, **identity):
     return dict(row)
 
 
-async def validate_deployment_operation(connection, operation):
+async def validate_deployment_operation(
+    domain_connection, operation, *, operation_connection
+):
     lease = operation.grant.lease
-    row = await connection.fetchrow(
+    row = await domain_connection.fetchrow(
         "SELECT * FROM controller_deployment_operations WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3",
         lease.operation_id,
         lease.org_id,
@@ -226,7 +283,8 @@ async def validate_deployment_operation(connection, operation):
     if row is None:
         raise OperationRefused("controller deployment operation is not registered")
     values = await registration_values(
-        connection,
+        domain_connection,
+        operation_connection=operation_connection,
         operation_id=lease.operation_id,
         org_id=lease.org_id,
         workspace_id=lease.workspace_id,
@@ -239,7 +297,9 @@ async def validate_deployment_operation(connection, operation):
     return dict(row)
 
 
-async def require_deployment_registration(connection, operation):
+async def require_deployment_registration(
+    domain_connection, operation, *, operation_connection
+):
     """V2 production tasks require the workload registry; retain historical V1 reads."""
     parameters = operation.request.parameters
     if "controller_deployment_id" not in parameters:
@@ -251,4 +311,6 @@ async def require_deployment_registration(connection, operation):
         raise OperationRefused(
             "controller workload has no original deployment registration"
         )
-    return await validate_deployment_operation(connection, operation)
+    return await validate_deployment_operation(
+        domain_connection, operation, operation_connection=operation_connection
+    )

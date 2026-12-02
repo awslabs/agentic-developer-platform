@@ -6,6 +6,7 @@ Handles all proxy requests across OpenAI, Anthropic, and Bedrock API formats.
 import asyncio
 import contextvars
 import json
+import re
 import threading
 import time
 import uuid
@@ -14,8 +15,14 @@ from contextlib import aclosing, suppress
 from decimal import Decimal
 from typing import Any
 
+import httpx
 from botocore.exceptions import ClientError
+from sqlalchemy import select
 
+from src.admin.persona_models.registry import adaptive_thinking_model_ids
+from src.admin.persona_models.self_routes import _resolve_caller, get_persona_model_current_user
+from src.admin.smart_endpoint.state import current_state
+from src.auth.dependencies import _stamp_trusted_alias_source
 from src.budget.enforcement_service import reconcile_budget_reservation
 from src.budget.pricing_decisions import price_completed_usage
 from src.proxy.bedrock_enforcement import RoutingDecision, resolve_routing_decision
@@ -39,19 +46,136 @@ from src.proxy.schemas import (
     OpenAIChatCompletionRequest,
     OpenAIChatCompletionResponse,
 )
+from src.proxy.smart_endpoint_choice import CHOICE_SCHEMA, TIER_ALIASES
 from src.proxy.stream_handler import StreamHandler
 from src.shared.accounting_health import METERING_UNCONFIRMED, METERING_WRITE_FAILURES, record_health_event
+from src.shared.config import get_settings
 from src.shared.database import get_accounting_session_factory as get_session_factory
+from src.shared.database import get_session_factory as get_request_session_factory
 from src.shared.exceptions import BedrockGatewayError
 from src.shared.interfaces.pool import IPoolService
 from src.shared.interfaces.proxy import IProxyService
 from src.shared.logging import get_logger
 from src.shared.metrics import emit_error_count, emit_request_metrics
+from src.shared.models.smart_endpoint import SmartEndpointPreference
 from src.shared.schemas.auth import TokenContext
 from src.usage.persistence import persist_usage_with_retry, usage_write_error_details
 from src.usage.service import UsageService
 
 logger = get_logger(__name__)
+
+# Claude Code wraps per-turn housekeeping -- environment info, the deferred-tool
+# and skills catalogues, today's date, attribution rules -- in these tags on
+# (observed live, #9710-latency) every single turn, ahead of the caller's own
+# text. A real logged request from this exact gateway had 8 of these blocks
+# totaling 10,930 characters before the 296-character task the caller actually
+# typed. Classification only ever looks at the first 4000 characters of the
+# joined user text, so a caller's real task was never reaching the classifier
+# at all -- it was scoring Claude Code's own boilerplate on every call, which
+# is why every real session landed on the same tier regardless of task
+# difficulty while hand-built requests with no wrapper classified correctly.
+# Stripping these before truncating fixes that without guessing at a better
+# truncation length; `<system-reminder>` content is never a caller's own
+# words to begin with (see the project's own operating rule that recalled
+# memories arriving in these blocks are background context, not instructions).
+_SYSTEM_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+
+
+def strip_system_reminders(text: str) -> str:
+    """Remove `<system-reminder>...</system-reminder>` spans, trimming what's left."""
+    return _SYSTEM_REMINDER_RE.sub("", text).strip()
+
+
+async def resolve_model_family_from_classification(context: TokenContext, model_id: str, *, body: dict[str, Any] | None = None) -> str:
+    """Classify only an admitted caller; keep the requested model on any failure."""
+    try:
+        async with get_request_session_factory()() as db:
+            state = await current_state(db)
+            if state.observed != "enabled":
+                return model_id
+            caller_context = await get_persona_model_current_user(_stamp_trusted_alias_source(context), db)
+            principal_kind, _, principal_id = await _resolve_caller(db, caller_context)
+            preference = await db.scalar(
+                select(SmartEndpointPreference).where(
+                    SmartEndpointPreference.org_id == context.org_id,
+                    SmartEndpointPreference.principal_kind == principal_kind,
+                    SmartEndpointPreference.principal_id == principal_id,
+                    SmartEndpointPreference.persona_key == "claude-code",
+                )
+            )
+            if preference is not None and not preference.enabled:
+                return model_id
+
+        user_text = []
+        for message in (body or {}).get("messages", []):
+            if message.get("role") != "user":
+                continue
+            content = message.get("content", "")
+            if isinstance(content, str):
+                user_text.append(content)
+            elif isinstance(content, list):
+                user_text.extend(part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
+        state_text = strip_system_reminders("\n".join(user_text))[:4000]
+        if not state_text:
+            return model_id
+
+        settings = get_settings()
+        async with asyncio.timeout(settings.smart_endpoint_von_timeout_seconds):
+            async with httpx.AsyncClient(timeout=settings.smart_endpoint_von_timeout_seconds) as client:
+                response = await client.post(
+                    settings.smart_endpoint_von_url,
+                    json={"state": state_text, "questions": {"route": CHOICE_SCHEMA}},
+                )
+                response.raise_for_status()
+        return TIER_ALIASES.get(response.json()["answers"]["route"]["choice"], model_id)
+    except Exception:
+        logger.warning("Smart Endpoint classification unavailable; retaining requested model", exc_info=True)
+        return model_id
+
+
+# Resolved Bedrock IDs for the only tiers TIER_ALIASES can swap a caller onto
+# that use the newer "adaptive" extended-thinking shape (thinking.type ==
+# "adaptive" + output_config.effort) instead of the legacy
+# thinking.type == "enabled"/"disabled" + budget_tokens shape every other
+# model in DEFAULT_MODEL_ALIASES still uses. Derived from the model registry's
+# per-model `thinking_shape` field (registry/models.json), not hand-maintained
+# here: a Claude-5-generation haiku (global.anthropic.claude-haiku-5-5) is now
+# ACTIVE on Bedrock, so "there is no Claude-5-generation haiku" is no longer
+# true in general -- it is simply not yet in this registry (no model is added
+# by this change) and TIER_ALIASES still points haiku at a legacy-generation
+# model (haiku45) today. A caller's own client builds its thinking block for
+# whatever model it originally addressed, before classification can swap that
+# model out from under it, so a haiku->sonnet5 swap can leave a legacy-shaped
+# thinking block attached to a request now bound for a model that rejects it.
+ADAPTIVE_THINKING_MODEL_IDS = adaptive_thinking_model_ids()
+
+
+def drop_incompatible_legacy_thinking(body: dict[str, Any], bedrock_model_id: str) -> dict[str, Any]:
+    """Drop a legacy-shaped `thinking` block a tier swap left incompatible with its new model.
+
+    Confirmed live in integration-test (#9710-latency): classification swapped
+    an explicit `claude-haiku-4-5` request to `claude-sonnet-5` for a hard task;
+    Claude Code had built the request's `thinking: {"type": "enabled", ...}`
+    block for haiku, and Bedrock 502'd with "'thinking.type.enabled' is not
+    supported for this model. Use 'thinking.type.adaptive' and
+    'output_config.effort' to control thinking behavior." Von choosing a better
+    model must not turn into a failed call over a parameter the caller had no
+    reason to get right for a model it never asked for. This degrades to no
+    extended thinking rather than guessing a budget_tokens->effort conversion
+    this codebase has no established mapping for -- the same choice
+    FormatTranslator already makes for thinking content blocks when thinking
+    toggles off between turns (anthropic_to_bedrock).
+
+    Leaves the body untouched for every other model and for any `thinking`
+    shape other than the legacy "enabled" type, including a caller that
+    already built an "adaptive" block correctly for one of these models.
+    """
+    thinking = body.get("thinking")
+    if bedrock_model_id in ADAPTIVE_THINKING_MODEL_IDS and isinstance(thinking, dict) and thinking.get("type") == "enabled":
+        body = dict(body)
+        body.pop("thinking", None)
+    return body
+
 
 # Pricing has its own bounded read/fallback. Only subsequent best-effort DB and
 # reservation work shares this budget, so a blocked write cannot withhold the
@@ -421,12 +545,17 @@ class ProxyService(IProxyService):
 
         pricing_capture = pricing_capture or PricingCapture(request_id or str(uuid.uuid4()), request.model)
 
-        # Resolve model
-        bedrock_model_id = self._model_resolver.resolve_model(request.model)
+        # Claude Code's Anthropic and Bedrock transports use the same admitted
+        # caller's Smart Endpoint preference and model-access checks.
+        classified_model_id = await resolve_model_family_from_classification(
+            context, request.model, body=request.model_dump(mode="json", exclude_none=True)
+        )
+        bedrock_model_id = self._model_resolver.resolve_model(classified_model_id)
         self._model_resolver.check_model_access(bedrock_model_id, context)
 
         # Convert to Bedrock format
         bedrock_request = self._translator.anthropic_to_bedrock(request, anthropic_version, anthropic_beta)
+        bedrock_request = BedrockInvokeRequest(**drop_incompatible_legacy_thinking(bedrock_request.model_dump(exclude_none=True), bedrock_model_id))
 
         if request.stream:
             return self._stream_anthropic_response(bedrock_request, bedrock_model_id, request.model, context, pricing_capture=pricing_capture)
@@ -470,8 +599,10 @@ class ProxyService(IProxyService):
         pricing_capture = pricing_capture or PricingCapture(request_id or str(uuid.uuid4()), model_id)
 
         # Resolve model (in case it's an alias)
-        bedrock_model_id = self._model_resolver.resolve_model(model_id)
+        classified_model_id = await resolve_model_family_from_classification(context, model_id, body=body)
+        bedrock_model_id = self._model_resolver.resolve_model(classified_model_id)
         self._model_resolver.check_model_access(bedrock_model_id, context)
+        body = drop_incompatible_legacy_thinking(body, bedrock_model_id)
 
         # Create Bedrock request from body
         bedrock_request = BedrockInvokeRequest(**body)

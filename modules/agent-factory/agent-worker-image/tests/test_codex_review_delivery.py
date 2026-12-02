@@ -231,3 +231,18 @@ def test_explicit_review_only_does_not_require_merge(monkeypatch):
 def test_malformed_delivery_result_cannot_succeed(output):
     with pytest.raises(finalizer.ReviewDeliveryBlocked, match="no verifiable delivery result"):
         finalizer.require_delivery_success(output, {"source_ref": {"pr": 42}})
+
+
+@pytest.mark.parametrize('retryable,phase,owner,expected', [
+    (True, 'review', 'a' * 32, True),
+    (False, 'review', 'a' * 32, False),
+    (True, 'executing', 'a' * 32, False),
+    (True, 'review', 'b' * 32, False),
+])
+def test_only_owned_durable_review_and_transient_error_defer_delivery(monkeypatch, retryable, phase, owner, expected):
+    from lib import run_report, status_gateway_client
+    monkeypatch.setattr(run_report, '_assignment', {'ownership_nonce': 'a' * 32, 'reviewer_owned_delivery': True})
+    monkeypatch.setattr(run_report, 'read_spool', lambda: {'phase': phase, 'ownership_nonce': owner})
+    error = status_gateway_client.StatusGatewayError('unavailable', retryable=retryable)
+    assert finalizer.pending_review_delivery(error) is expected
+    assert finalizer.pending_review_delivery(RuntimeError('invalid lineage')) is False

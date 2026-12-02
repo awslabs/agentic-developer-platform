@@ -78,6 +78,27 @@ async def test_prepare_replay_and_domain_isolation(target):
         await connection.fetchval(f"SELECT version FROM {table}")
 
 
+async def test_different_credential_family_cannot_rotate_existing_roles(target):
+    connection, request, passwords = target
+    await prepare(connection, request, passwords)
+    query = (
+        "SELECT oid,rolname,rolpassword FROM pg_authid "
+        "WHERE rolname=ANY($1::text[]) ORDER BY rolname"
+    )
+    before = await connection.fetch(query, request["runtime_roles"])
+    another_family = dict(request, marker="adp-harness-installation-v1:" + "b" * 64)
+    replacements = {role: uuid.uuid4().hex * 2 for role in passwords}
+    with pytest.raises(ValueError, match="ownership"):
+        await prepare(connection, another_family, replacements)
+    assert await connection.fetch(query, request["runtime_roles"]) == before
+    assert (
+        await connection.fetchval(
+            f'SELECT version FROM "{request["schema"]}".harness_jobs_schema_version'
+        )
+        == SCHEMA_VERSION
+    )
+
+
 @pytest.mark.parametrize("collision", ["role", "schema"])
 async def test_unmarked_resource_refuses_without_partial_changes(target, collision):
     connection, request, passwords = target

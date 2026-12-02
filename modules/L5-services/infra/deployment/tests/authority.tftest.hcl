@@ -34,10 +34,10 @@ run "bounded_release_authority" {
       Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = [
         "l5-worker", "l5-devops-worker", "l5-transform-worker", "l5-well-architected-worker", "l5-finops-worker",
         "l5-repair", "l5-devops-repair", "l5-transform-repair", "l5-well-architected-repair", "l5-finops-repair",
-        "adp-dev-l5-devops-native", "adp-dev-l5-devops-readback"
+        "adp-dev-l5-devops-native", "adp-dev-l5-devops-readback", "l5-devops-alarms"
       ] } }
     }
-    error_message = "Release registration must admit exactly the five worker and repair identities and the two DevOps event identities in the selected table, without wildcard keys."
+    error_message = "Release registration must admit exactly the five worker and repair identities and the three DevOps event identities in the selected table, without wildcard keys."
   }
 
   assert {
@@ -185,9 +185,19 @@ run "bounded_release_authority" {
       !anytrue([for a in s.Action : contains(concat(local.iam_actions, local.lambda_calls), a)]) || s.Resource != "*"
       ]) && alltrue([
       for s in jsondecode(aws_iam_policy.deployment.policy).Statement :
-      !contains(s.Action, "iam:PassRole") || try(s.Condition.StringEquals["iam:PassedToService"] == "lambda.amazonaws.com", false)
+      !contains(s.Action, "iam:PassRole") || try(
+        s.Condition == { StringEqualsIfExists = { "iam:PassedToService" = "lambda.amazonaws.com" } }
+      && s.Resource == local.roles, false)
     ])
     error_message = "Compact boundaries must preserve scoped IAM/Lambda access and the Lambda-only role handoff."
+  }
+
+  assert {
+    condition = one([for g in local.worker_grants : g if g.Resource == [local.alarm_failures]]) == {
+      Effect    = "Allow", Action = ["sqs:SendMessage"], Resource = [local.alarm_failures],
+      Condition = { ArnEquals = { "aws:PrincipalArn" = "arn:aws:iam::000000000000:role/adp-dev-l5-devops-alarms" } }
+    } && one([for g in local.deployment_grants : g if g.Sid == "AlarmDeliveryFailures"]).Resource == [local.alarm_function]
+    error_message = "Only the alarm receiver may send failed deliveries, and only its function gets async destination configuration."
   }
 
   assert {

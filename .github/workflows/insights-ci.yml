@@ -6,6 +6,7 @@ on:
       - 'docs/engineering-insights/architecture.md'
       - 'docs/engineering-insights/lineage-schema.md'
       - 'docs/engineering-insights/README.md'
+      - 'doc/engineering-insights/native-lineage-export.md'
       - 'docs/engineering-insights/agentic-engineering-insights-overview.md'
       - 'docs/engineering-insights/issue-authoring.md'
       - 'docs/engineering-insights/examples/**'
@@ -19,6 +20,7 @@ on:
       - '.github/ISSUE_TEMPLATE/developer-task.md'
       - '.github/ISSUE_TEMPLATE/engineering-epic.md'
       - '.github/workflows/insights-ci.yml'
+      - '.github/workflows/insights-deploy.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,19 +28,118 @@ concurrency:
   group: ${{ github.workflow }}-insights-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  build-images:
+    runs-on: arc-runner-org
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Prepare tracked image contexts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 modules/insights/scripts/prepare-smoke-source.py "$RUNNER_TEMP/insights-smoke.zip"
+      - name: Install the local software VM executor
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage
+          qemu-system-x86_64 --version
+      - name: Build and cold-start actual Insights images without cloud operations
+        run: |
+          set -euo pipefail
+          python3 modules/insights/ci/smoke-vm.py "$RUNNER_TEMP/insights-smoke.zip"
   verify:
     runs-on: arc-runner-org
     timeout-minutes: 20
+    env:
+      PYTHONPATH: .
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install native registry test dependencies
+        run: python3 -m pip install -r modules/insights/emitter/requirements.txt -r modules/insights/schemas/requirements.txt pytest==9.0.3
       - name: Run isolated Insights contract tests
-        run: python3 -m unittest discover -s modules/insights/tests -p 'test_*.py'
+        run: python3 modules/insights/scripts/publish_ci_evidence.py run-tests "$RUNNER_TEMP/insights-tests.json"
+      - name: Require discovered, passing CI publisher scenarios
+        run: python3 modules/insights/scripts/check-required-ci-publishers.py "$RUNNER_TEMP/insights-tests.json"
+      - name: Require discovered, passing history scenarios
+        run: python3 modules/insights/scripts/check-required-history-tests.py "$RUNNER_TEMP/insights-tests.json"
+      - name: Run required native lineage emitter scenarios
+        run: |
+          python3 -m pytest modules/insights/tests/test_lineage_export.py -q -o addopts= \
+            --junitxml="$RUNNER_TEMP/insights-lineage-tests.xml"
+          python3 - "$RUNNER_TEMP/insights-lineage-tests.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          suite = ET.parse(sys.argv[1]).getroot()
+          if suite.tag != 'testsuite':
+              suite = suite.find('testsuite')
+          if suite is None or int(suite.get('tests', 0)) < 6 or any(
+              suite.findall('.//testcase/skipped')
+          ):
+              raise SystemExit('required lineage scenarios missing or skipped')
+          PY
+      - name: Retain actual Insights CI test report
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: insights-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insights-tests.json
+          if-no-files-found: warn
+      - name: Retain native lineage JUnit report
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: insights-lineage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insights-lineage-tests.xml
+          if-no-files-found: warn
+      - name: Prepare retained JUnit publication metadata when authorized
+        if: always() && github.event_name == 'workflow_dispatch' && vars.INSIGHTS_CI_PUBLISH_ENABLED == 'true'
+        env:
+          INSIGHTS_CI_TENANT_ID: ${{ vars.INSIGHTS_CI_TENANT_ID }}
+          INSIGHTS_CI_PROJECT_ID: ${{ vars.INSIGHTS_CI_PROJECT_ID }}
+          INSIGHTS_CI_SOURCE_CONNECTION_ID: ${{ vars.INSIGHTS_CI_SOURCE_CONNECTION_ID }}
+          INSIGHTS_CI_POLICY_REVISION: ${{ vars.INSIGHTS_CI_POLICY_REVISION }}
+        run: python3 modules/insights/integrations/ci/github_actions.py --prepare-junit "$RUNNER_TEMP/insights-lineage-tests.xml" --metadata "$RUNNER_TEMP/insights-lineage-metadata.json"
+      - name: Admit retained JUnit report when authorized
+        if: always() && github.event_name == 'workflow_dispatch' && vars.INSIGHTS_CI_PUBLISH_ENABLED == 'true'
+        uses: ./modules/insights/integrations/ci/github-action
+        with:
+          report: ${{ runner.temp }}/insights-lineage-tests.xml
+          metadata: ${{ runner.temp }}/insights-lineage-metadata.json
+        env:
+          INSIGHTS_CI_ADMISSION_URL: ${{ vars.INSIGHTS_CI_ADMISSION_URL }}
+          INSIGHTS_CI_TENANT_ID: ${{ vars.INSIGHTS_CI_TENANT_ID }}
+          INSIGHTS_CI_PROJECT_ID: ${{ vars.INSIGHTS_CI_PROJECT_ID }}
+          INSIGHTS_CI_PRODUCT_ID: ${{ vars.INSIGHTS_CI_PRODUCT_ID }}
+          INSIGHTS_CI_SOURCE_CONNECTION_ID: ${{ vars.INSIGHTS_CI_SOURCE_CONNECTION_ID }}
+          INSIGHTS_CI_TOKEN: ${{ secrets.INSIGHTS_CI_TOKEN }}
+      - name: Admit actual Insights CI results when authorized
+        if: always() && github.event_name == 'workflow_dispatch' && vars.INSIGHTS_CI_PUBLISH_ENABLED == 'true'
+        env:
+          INSIGHTS_CI_ADMISSION_URL: ${{ vars.INSIGHTS_CI_ADMISSION_URL }}
+          INSIGHTS_CI_TENANT_ID: ${{ vars.INSIGHTS_CI_TENANT_ID }}
+          INSIGHTS_CI_PROJECT_ID: ${{ vars.INSIGHTS_CI_PROJECT_ID }}
+          INSIGHTS_CI_PRODUCT_ID: ${{ vars.INSIGHTS_CI_PRODUCT_ID }}
+          INSIGHTS_CI_SOURCE_CONNECTION_ID: ${{ vars.INSIGHTS_CI_SOURCE_CONNECTION_ID }}
+          INSIGHTS_CI_POLICY_REVISION: ${{ vars.INSIGHTS_CI_POLICY_REVISION }}
+          INSIGHTS_CI_TOKEN: ${{ secrets.INSIGHTS_CI_TOKEN }}
+        run: python3 modules/insights/scripts/publish_ci_evidence.py publish "$RUNNER_TEMP/insights-tests.json"
       - name: Check deploy entrypoint when present
         run: |
           if [ -f modules/insights/deploy.sh ]; then bash -n modules/insights/deploy.sh; fi
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.9.8'
+          terraform_wrapper: false
       - name: Validate Insights infrastructure without backend or AWS access
         working-directory: modules/insights/platform
         run: |
@@ -46,6 +147,16 @@ jobs:
           terraform init -backend=false -input=false
           terraform validate
           terraform test
+          python3 tests/check-replica-plan.py
+      - name: Validate Insights bootstrap permissions without cloud access
+        run: |
+          set -euo pipefail
+          for module in modules/insights/bootstrap modules/insights/bootstrap/release-read; do
+            terraform -chdir="$module" fmt -check -recursive
+            terraform -chdir="$module" init -backend=false -input=false
+            terraform -chdir="$module" validate
+            terraform -chdir="$module" test -no-color
+          done
   validate-lineage:
     runs-on: arc-runner-org
     timeout-minutes: 10

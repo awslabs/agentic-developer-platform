@@ -75,6 +75,8 @@ from src.admin.schemas import (
     CognitoTeamResponse,
     CognitoUserListResponse,
     CognitoUserResponse,
+    DevBoxPolicyResponse,
+    DevBoxPolicyUpdateRequest,
     LogQueryResponse,
     OrganizationListResponse,
     OrganizationResponse,
@@ -334,6 +336,8 @@ async def update_budget_config(
     """
     if entity_type == "project":
         raise HTTPException(422, detail="Manage Project budgets through /v1/projects/{project_id}/budget.")
+    if entity_type == "native_service":
+        raise HTTPException(422, detail="Manage native allowances through the dedicated Product service budget route.")
     await access.check_permission(current_user, Permission.BUDGET_UPDATE, target_org_id=org_id)
     mark_admin_effects()
     result = await service.update_budget_config(org_id, entity_type, entity_id, request)
@@ -632,6 +636,50 @@ async def delete_ratelimit(
         target_id=f"{entity_type}/{entity_id}",
         org_id=org_id,
     )
+
+
+# Dev Box Policy Endpoints (Issue #10301)
+#
+# `dev_box_policies.budget_usd` and its storage/hours siblings were seed-only: `cloud_desktop/
+# seed.py` writes a $250 default per org and nothing ever exposed it for an admin to raise. An
+# org that simply used its Dev Box for a few weeks hit that unraised default and got a 403 with
+# no path to fix it short of a direct database edit. These mirror the budget/ratelimit config
+# endpoints above so an admin can see and raise the cap from the org dashboard instead.
+
+
+@router.get("/organizations/{org_id}/dev-box-policy", response_model=DevBoxPolicyResponse | None)
+async def get_dev_box_policy(
+    org_id: str,
+    service: Annotated[AdminService, Depends(get_admin_service)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+) -> DevBoxPolicyResponse | None:
+    """Get the Dev Box capacity/budget policy for an organization."""
+    await access.check_permission(current_user, Permission.BUDGET_READ, target_org_id=org_id)
+    return await service.get_dev_box_policy(org_id)
+
+
+@router.put("/organizations/{org_id}/dev-box-policy", response_model=DevBoxPolicyResponse)
+async def update_dev_box_policy(
+    org_id: str,
+    request: DevBoxPolicyUpdateRequest,
+    service: Annotated[AdminService, Depends(get_admin_service)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+) -> DevBoxPolicyResponse:
+    """Raise an organization's Dev Box caps (storage, running hours, budget)."""
+    await access.check_permission(current_user, Permission.BUDGET_UPDATE, target_org_id=org_id)
+    mark_admin_effects()
+    result = await service.update_dev_box_policy(org_id, request)
+    await write_admin_audit(
+        service.db,
+        actor=current_user,
+        action="update_dev_box_policy",
+        target_type="dev_box_policy",
+        target_id=org_id,
+        org_id=org_id,
+    )
+    return result
 
 
 # Pool Management Endpoints

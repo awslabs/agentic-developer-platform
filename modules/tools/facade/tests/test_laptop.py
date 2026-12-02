@@ -375,7 +375,9 @@ def test_real_facade_authorizer_calls_versioned_plane_before_provider(monkeypatc
 
 
 @pytest.mark.parametrize("unknown", [False, True])
-def test_facade_reports_original_result_and_cleanup_without_payload_or_second_dispatch(monkeypatch, unknown):
+@pytest.mark.parametrize("tool", ["websearch___search", "atlassian___get_jira_issue"])
+def test_facade_reports_original_result_and_cleanup_without_payload_or_second_dispatch(monkeypatch, unknown, tool):
+    call = {**CALL, "tool": tool}
     decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
     decision["receipt_id"] = "00000000-0000-4000-8000-000000000088"
     outcomes = []
@@ -412,7 +414,7 @@ def test_facade_reports_original_result_and_cleanup_without_payload_or_second_di
     monkeypatch.setattr(GatewayAuthorizer, "record_outcome", report)
     provider = Provider()
     client = TestClient(create_app(agentcore=provider))
-    first = client.post("/agent/tools/call", json=CALL, headers=BEARER)
+    first = client.post("/agent/tools/call", json=call, headers=BEARER)
     assert first.status_code == (202 if unknown else 200)
     assert outcomes[0]["result_status"] == ("unknown" if unknown else "confirmed")
     assert outcomes[0]["request_id"] == CALL["request_id"]
@@ -421,11 +423,11 @@ def test_facade_reports_original_result_and_cleanup_without_payload_or_second_di
     assert outcomes[0]["tenant_id"] == "tenant-one" and outcomes[0]["user_id"] == "person-one"
     assert "example" not in json.dumps(outcomes)
     close = client.post(f'/agent/tools/executions/{first.json()["execution_id"]}/close',
-        params={"tool": CALL["tool"]}, headers=BEARER)
+        params={"tool": tool}, headers=BEARER)
     assert close.status_code == (202 if unknown else 200)
     assert outcomes[-1]["cleanup_status"] == ("unknown" if unknown else "confirmed")
     assert len(provider.calls) == 1
-    foreign = client.post("/agent/tools/call", json=CALL, headers={"Authorization": "Bearer foreign"})
+    foreign = client.post("/agent/tools/call", json=call, headers={"Authorization": "Bearer foreign"})
     assert foreign.status_code == 403 and len(provider.calls) == 1
 
 
@@ -1123,7 +1125,8 @@ def test_legacy_adapter_claim_is_signed_only_with_owned_connection(monkeypatch, 
     assert signed[-1].get("binding") is None
 
 
-def test_jira_write_lost_report_recovers_without_second_provider_effect(monkeypatch):
+@pytest.mark.parametrize("close_before_recovery", [False, True])
+def test_jira_write_lost_report_recovers_without_second_provider_effect(monkeypatch, close_before_recovery):
     release = {"contract_version": "1.0", "source_revision": "a" * 40, "image_digest": "sha256:" + "b" * 64,
                "group": "tool-connectors", "group_generation": 1, "backend_generation": 1}
     monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
@@ -1147,6 +1150,14 @@ def test_jira_write_lost_report_recovers_without_second_provider_effect(monkeypa
         delivered.append(payload)
         return {"status": "recorded"}
 
+    async def close(self, tool, headers, execution_id):
+        assert tool == call["tool"]
+        return decision
+
+    async def recover(self, tool, headers, **kwargs):
+        assert tool == call["tool"]
+        return decision
+
     class Provider(FakeAgentCore):
         async def invoke(self, tool, arguments, authority):
             self.calls.append((tool, arguments, authority))
@@ -1154,6 +1165,8 @@ def test_jira_write_lost_report_recovers_without_second_provider_effect(monkeypa
 
     monkeypatch.setattr(GatewayAuthorizer, "authorize_call", authorize)
     monkeypatch.setattr(GatewayAuthorizer, "record_outcome", report)
+    monkeypatch.setattr(GatewayAuthorizer, "close", close)
+    monkeypatch.setattr(GatewayAuthorizer, "recover", recover)
     provider = Provider()
     first = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=call, headers=BEARER)
     assert first.status_code == 200 and first.json()["status"] == "confirmed"
@@ -1163,15 +1176,23 @@ def test_jira_write_lost_report_recovers_without_second_provider_effect(monkeypa
     operation = store.lookup(UUID(first.json()["execution_id"]),
                              UUID(call["request_id"]), call["tool"], server.Decision.model_validate(decision))
     assert operation["write_report_status"]["S"] == "pending"
+    close_path = f'/agent/tools/executions/{first.json()["execution_id"]}/close?tool={call["tool"]}'
+    if close_before_recovery:
+        pending = TestClient(create_app(agentcore=provider)).post(close_path, headers=BEARER)
+        assert pending.status_code == 202 and pending.json()["cleanup_status"] == "unknown"
     available = True
-    again = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=call, headers=BEARER)
+    path = "/agent/tools/operations/recover" if close_before_recovery else "/agent/tools/call"
+    again = TestClient(create_app(agentcore=provider)).post(path, json=call, headers=BEARER)
     assert again.status_code == 200 and again.json()["report_status"] == "recorded"
     assert len(delivered) == 1 and delivered[0]["result_status"] == "confirmed"
     assert len(provider.calls) == 1
     changed = TestClient(create_app(agentcore=provider)).post(
-        "/agent/tools/call", json={**call, "arguments": {**arguments, "fields": {"summary": "changed"}}},
+        path, json={**call, "arguments": {**arguments, "fields": {"summary": "changed"}}},
         headers=BEARER)
-    assert changed.status_code == 409 and len(provider.calls) == 1
+    assert changed.status_code == (404 if close_before_recovery else 409) and len(provider.calls) == 1
+    closed = TestClient(create_app(agentcore=provider)).post(close_path, headers=BEARER)
+    assert closed.status_code == 200 and closed.json()["cleanup_status"] == "confirmed"
+    assert len(provider.calls) == 1
 
 
 def test_l5_authorizer_signs_gateway_route_and_discards_forged_authority(monkeypatch):

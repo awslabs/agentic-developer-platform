@@ -1,4 +1,5 @@
 import { useCrewCheckpoints, type CrewCheckpoint } from '@/hooks/useCrewCheckpoints';
+import { checkpointHealthSentence, type CrewCheckpointHealth } from '@/hooks/useDevBox';
 
 const ARCHIVE_CAP_BYTES = 512 * 1_048_576;
 
@@ -18,16 +19,21 @@ function captureTime(row: CrewCheckpoint) {
     : 'Capture time unavailable';
 }
 
-export default function ContextBackups() {
-  const { loading, unavailable, checkpoints, failedCapture, selectedId } = useCrewCheckpoints();
+export default function ContextBackups({ health = null }: { health?: CrewCheckpointHealth | null }) {
+  const disabled = health?.state === 'disabled';
+  const { loading, unavailable, checkpoints, failedCapture, selectedId } = useCrewCheckpoints(!disabled);
+  // The capture fails open, so a refused or stale capture is reported nowhere else the owner
+  // looks. It is the controller's verdict about THIS box, independent of the list below.
+  const healthSentence = checkpointHealthSentence(health);
   const newestVerifiedSize = checkpoints[0]?.archive_size;
   return <section aria-label="Context backups" className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
     <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Context backups</h2>
-    <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+    {!disabled && <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
       Captured every 15 minutes while the box runs and before every stop; a Replace restores the marked backup.
       Crew home only (~5 MB), no disk secrets; restores in seconds on any machine.
-    </p>
-    {loading ? <p role="status" className="mt-3 text-sm">Checking context backups…</p>
+    </p>}
+    {healthSentence && <p role="alert" data-testid="checkpoint-health" className="mt-3 text-sm text-amber-700">{healthSentence}</p>}
+    {disabled ? null : loading ? <p role="status" className="mt-3 text-sm">Checking context backups…</p>
       : unavailable ? <p role="alert" className="mt-3 text-sm text-amber-700">Backup status unavailable.</p>
         : <>
           {failedCapture && <p role="alert" className="mt-3 text-sm text-amber-700">

@@ -153,6 +153,11 @@ def _stage_archive(s3, bucket, key, path, reference):
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") not in {"PreconditionFailed", "412"}:
                 raise
+    _verify_staged_archive(s3, bucket, key, reference)
+
+
+def _verify_staged_archive(s3, bucket, key, reference):
+    """Read bounded current bytes without creating or replacing native input."""
     head = s3.head_object(Bucket=bucket, Key=key)
     if (head.get("ContentLength") != reference["bytes"]
             or (head.get("Metadata") or {}).get("sha256") != reference["sha256"]):
@@ -179,6 +184,9 @@ def _stage_archive(s3, bucket, key, path, reference):
             raise SourceIntegrityError("staged archive content changed")
     finally:
         body.close()
+    current = s3.head_object(Bucket=bucket, Key=key)
+    if any(current.get(field) != head.get(field) for field in ("VersionId", "ETag", "ContentLength")):
+        raise SourceIntegrityError("staged archive changed during verification")
 
 
 class CodeReviewAdapter:

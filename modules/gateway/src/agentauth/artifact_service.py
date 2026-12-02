@@ -18,7 +18,8 @@ from src.agentauth.review_upload import REVIEW_RESULT_KIND, ReviewUploadRefusedE
 from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_transport
 from src.agentauth.run_services import live_context
 from src.agentauth.store import AuthorityStoreError
-from src.orchestration.reviewer_checks import ReviewChecksRequest, protected_review_checks
+from src.orchestration.reviewer_checks import ReviewChecksRequest, ReviewMergeRequest, protected_review_checks
+from src.orchestration.reviewer_merge import handle_review_merge
 
 MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 _KINDS = {
@@ -132,6 +133,8 @@ async def _observe_review_result(request: Request, runtime: AgentRuntime, contex
         return verified[key]
 
     try:
+        from src.orchestration.github_review_publication import ReviewPublicationUnavailable
+
         return await observe_review_upload(
             record,
             execution,
@@ -142,6 +145,8 @@ async def _observe_review_result(request: Request, runtime: AgentRuntime, contex
         )
     except ReviewUploadRefusedError as refused:
         return {"recorded": False, "refusal": refused.code, "detail": refused.detail}
+    except ReviewPublicationUnavailable:
+        raise HTTPException(503, "review publication temporarily unavailable") from None
     except (KeyError, TypeError, ValueError):
         # No engine assignment on the execution row, or not a reviewer persona:
         # not a dispatched reviewer, and indistinguishable from a run that does
@@ -176,3 +181,8 @@ def _verify_stored_artifact(key: str, *, record, runtime, storage) -> bool:
 @router.post("/review-checks")
 async def reviewer_checks(body: ReviewChecksRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)):
     return await protected_review_checks(body, request, runtime)
+
+
+@router.post("/review-merge")
+async def reviewer_merge(body: ReviewMergeRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)):
+    return await handle_review_merge(body, request, runtime=runtime)

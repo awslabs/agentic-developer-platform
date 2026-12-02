@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Permission } from '@/types';
 import { useFeatures } from '@/hooks/useFeatures';
+import { GITLAB_PATH, handleGitlabSsoClick } from '@/services/gitlabSso';
 import { LineIcon } from '@/components/ui/LineIcon';
 
 interface NavItem {
@@ -16,6 +17,7 @@ const iconPaths: Record<string, string> = {
   '📊': 'M4 20v-7h4v7M10 20V4h4v16M16 20v-10h4v10',
   '🔄': 'M20 7v5h-5M4 17v-5h5M5.5 9A7 7 0 0 1 18 7l2 5M4 12l2 5a7 7 0 0 0 12.5-2',
   '📈': 'M3 19h18M4 15l5-5 4 3 7-8M16 5h4v4',
+  '🧭': 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M16 8l-2 6-6 2 2-6z',
   '🏢': 'M4 20V5h11v15M15 10h5v10M3 20h18M7 8h2M11 8h2M7 12h2M11 12h2M7 16h2M11 16h2',
   '👥': 'M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6M22 20v-2a4 4 0 0 0-3-3.87M16 4.13a3 3 0 0 1 0 5.74',
   '📝': 'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h7',
@@ -157,6 +159,20 @@ export function Navigation() {
     navItems.push({ to: '/settings/dev-box', label: 'Dev Box', icon: '🖥️' });
   }
 
+  // My conversations (#9027). Hidden by 7c0325383 for the core release and restored by
+  // #10192: every conversation across harnesses, newest first. Claude Code and Codex
+  // sessions reach it through the Dev Box checkpoint index, so the page is only as current
+  // as the owner's last verified capture (#10181). Same `features.chat` gate as its route's
+  // FeatureGate, so the sidebar and the route cannot disagree.
+  //
+  // Agent Chat (/chat) stays hidden deliberately: this restores the HISTORY view the owner
+  // asked for, not the deferred decision about starting a chat from the navigation.
+  if (features.chat) {
+    navItems.push({ to: '/my-conversations', label: 'My conversations', icon: '💬' });
+  }
+
+  navItems.push({ to: '/settings/tools', label: 'My Tools', icon: '⚙️' });
+
   // Connections page — link external services (Issue #465)
   if (features.connections) {
     navItems.push({ to: '/settings/connections', label: 'Connections', icon: '🔗' });
@@ -195,6 +211,10 @@ export function Navigation() {
     navItems.push({ to: '/admin/tools', label: 'Tool access', icon: '⚙️' });
   }
 
+  if (isPlatformAdmin()) {
+    navItems.push({ to: '/admin/smart-endpoint', label: 'Smart Endpoint', icon: '🧭' });
+  }
+
   // Legacy Tenant Org Links menu, controlled per deployment.
   if (features.tenant_org_links && isPlatformAdmin()) {
     navItems.push({ to: '/admin/tenant-links', label: 'Tenant Org Links', icon: '🏢' });
@@ -224,6 +244,26 @@ export function Navigation() {
           <span>{item.label}</span>
         </NavLink>
       ))}
+      {/* External: GitLab SSO (Issue #3775, Wave 2; restored by #9977).
+          `/gitlab/` is a server path with an authenticated handoff, not a client
+          route: /api/auth/gitlab-sso mints an RS256 JWT and 302s to GitLab's JWT
+          callback. A plain <a href> cannot carry the Bearer token (sessionStorage),
+          so the click handler does the fetch and follows the redirect, falling back
+          to plain /gitlab/ navigation on any failure. The handler lives in
+          services/gitlabSso.ts because both navigation surfaces need it (#5123).
+          Feature-gated: fail-closed behind FEATURE_GITLAB_ENABLED (Issue #3773). */}
+      {features.gitlab && (
+        <a
+          href={GITLAB_PATH}
+          onClick={handleGitlabSsoClick}
+          className="blueprint-nav-link flex items-center gap-3 px-3 py-2 rounded-md transition-colors"
+        >
+          <span className="text-xl" aria-hidden="true">
+            🦊
+          </span>
+          <span>GitLab</span>
+        </a>
+      )}
     </nav>
   );
 }

@@ -1,6 +1,7 @@
 """Content-addressed readback of a verified resource association, not native readiness."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
+from dataclasses import dataclass
 
 from l5_services.adapters.devops.spaces import SpaceSelection
 from l5_services.devops.resource_scope import ResourceSelection, policy_digest
@@ -10,7 +11,17 @@ class PolicyUnavailable(ValueError):
     pass
 
 
-def access_policy_document(binding, receipt, *, now, admitted_at=None):
+@dataclass(frozen=True)
+class ResourceReadback:
+    """Internal receipt from current provider reads, never a client input."""
+    observation_digest: str
+    binding_id: str
+    generation: int
+    verified_at: datetime
+    valid_until: datetime
+
+
+def access_policy_document(binding, receipt, *, now, admitted_at=None, readback=None):
     """An old reference never resolves to a changed or incomplete observation."""
     try:
         selection = SpaceSelection(**receipt.selection)
@@ -23,8 +34,13 @@ def access_policy_document(binding, receipt, *, now, admitted_at=None):
         # Existing native work retains the observation that was fresh at its
         # admission. This does not refresh the proof or authorize a new run.
         evaluated_at = now if admitted_at is None else admitted_at
-        if (expiry.tzinfo is None or checked.tzinfo is None or evaluated_at.tzinfo is None
-                or not checked <= evaluated_at < expiry or evaluated_at > now):
+        fresh = (isinstance(readback, ResourceReadback)
+                 and readback.observation_digest == policy_digest(observed)
+                 and readback.binding_id == binding.binding_id and readback.generation == binding.generation
+                 and readback.verified_at.tzinfo is not None and readback.valid_until.tzinfo is not None
+                 and readback.verified_at <= now < readback.valid_until <= readback.verified_at + timedelta(minutes=5))
+        if (expiry.tzinfo is None or checked.tzinfo is None or evaluated_at.tzinfo is None or checked >= expiry
+                or (not fresh and (not checked <= evaluated_at < expiry or evaluated_at > now))):
             raise PolicyUnavailable("access_policy_expired")
         if (
             binding.service_id != "devops" or binding.state != "ready"

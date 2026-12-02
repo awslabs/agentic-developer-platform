@@ -13,7 +13,7 @@ func PlanPersistedIncremental(ctx context.Context, writer, sealedReader *sql.DB,
 	source Source, generation int64, authority Authority, generationReader GenerationReader,
 	current Reconciled, nextCursor string, fullEnumeration bool, start, end time.Time,
 ) (DeltaPlan, CheckpointUpdate, error) {
-	if len(sources) < 2 || !validEvidenceSources(sources) || writer == nil || sealedReader == nil {
+	if !validEvidenceSources(sources) || writer == nil || sealedReader == nil {
 		return DeltaPlan{}, CheckpointUpdate{}, ErrIncomplete
 	}
 	selected := false
@@ -26,7 +26,7 @@ func PlanPersistedIncremental(ctx context.Context, writer, sealedReader *sql.DB,
 	if err := checkFence(ctx, source, generation, authority, generationReader); err != nil {
 		return DeltaPlan{}, CheckpointUpdate{}, err
 	}
-	previousCursor, err := ReadSourceCheckpoint(ctx, writer, source)
+	previousCursor, err := ReadVerifiedCheckpoint(ctx, writer, sealedReader, source)
 	if err != nil {
 		return DeltaPlan{}, CheckpointUpdate{}, err
 	}
@@ -57,6 +57,52 @@ func PlanPersistedIncremental(ctx context.Context, writer, sealedReader *sql.DB,
 	}
 	return plan, CheckpointUpdate{SourceKey: SourceCheckpointKey(source),
 		ExpectedCursor: previousCursor, NextCursor: plan.ProposedCursor}, nil
+}
+
+// CheckpointReadError reports only a fixed validation stage. Database errors,
+// source identities and cursor contents never enter collector diagnostics.
+type CheckpointReadError struct{ stage string }
+
+func (e *CheckpointReadError) Error() string { return e.DiagnosticStage() }
+func (e *CheckpointReadError) Unwrap() error { return ErrIncomplete }
+func (e *CheckpointReadError) DiagnosticStage() string {
+	if e.stage == "" {
+		return "checkpoint"
+	}
+	return "checkpoint_" + e.stage
+}
+
+func ReadVerifiedCheckpoint(ctx context.Context, writer, sealedReader *sql.DB, source Source) (*string, error) {
+	if writer == nil || sealedReader == nil || source.CellID == "" {
+		return nil, &CheckpointReadError{stage: "context"}
+	}
+	var cursor, batchID string
+	err := writer.QueryRowContext(ctx,
+		"SELECT cursor_value, batch_id::text FROM devlake_meta.collection_checkpoints WHERE cell_id = $1 AND source_key = $2",
+		source.CellID, SourceCheckpointKey(source)).Scan(&cursor, &batchID)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, &CheckpointReadError{stage: "query"}
+	}
+	if cursor == "" || !batchIDPattern.MatchString(batchID) {
+		return nil, &CheckpointReadError{stage: "reference"}
+	}
+	sealed, readErr := LoadSealedBatch(ctx, sealedReader, source.CellID, batchID)
+	if readErr != nil {
+		return nil, &CheckpointReadError{stage: "sealed_batch"}
+	}
+	if !containsSourceKey(sealed.SourceKeys, SourceCheckpointKey(source)) {
+		found := false
+		for _, item := range sealed.Items {
+			found = found || belongsToSources(item.Key, []Source{source})
+		}
+		if !found {
+			return nil, &CheckpointReadError{stage: "source"}
+		}
+	}
+	return &cursor, nil
 }
 
 func PrepareIncrementalItems(plan DeltaPlan, upserts []BatchItem, policyVersion, fieldMapVersion, schemaVersion string) ([]BatchItem, error) {

@@ -19,6 +19,7 @@ from src.shared.database import get_session_factory
 
 from .review_ingest import ingest_review_result
 from .reviewer_checks import review_checks
+from .reviewer_merge import review_merge
 
 router = APIRouter(prefix="/internal/v1/agent/report", dependencies=[Depends(require_agent_transport)])
 
@@ -109,6 +110,7 @@ async def record_shared_review(session, *, credential, content, storage):
 
 @router.post("/review-result")
 async def upload_shared_review(body: SharedReviewUpload, request: Request, storage=Depends(shared_review_storage)):
+    from .github_review_publication import ReviewPublicationUnavailable
     from .run_reports import RunReportError
 
     credential = request.headers.get("X-Adp-Report-Credential", "")
@@ -119,7 +121,10 @@ async def upload_shared_review(body: SharedReviewUpload, request: Request, stora
         return receipt
     except RunReportError as error:
         raise HTTPException(503 if error.retryable else 404, "report unavailable" if error.retryable else "not found") from None
+    except ReviewPublicationUnavailable:
+        raise HTTPException(503, "review publication temporarily unavailable") from None
 
 
 # Same authenticated report transport; the route cannot select a repository/run.
 router.add_api_route("/review-checks", review_checks, methods=["POST"])
+router.add_api_route("/review-merge", review_merge, methods=["POST"])

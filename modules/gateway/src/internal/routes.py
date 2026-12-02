@@ -44,6 +44,7 @@ from src.auth.magic_link import (
 )
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.credential_binding_metrics import observe_identity_binding
+from src.internal.insights_usage_export import router as insights_usage_export_router
 from src.internal.service_authorization import require_service_operation, service_tenant
 from src.internal.tools_authorize import router as tools_authorize_router
 from src.knowledge.github_app_service import (
@@ -1172,3 +1173,4 @@ async def github_installation_token(
 
 
 router.include_router(tools_authorize_router)
+router.include_router(insights_usage_export_router)

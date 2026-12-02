@@ -62,6 +62,13 @@ describe('Navigation', () => {
     });
   });
 
+  it('shows My Tools to an ordinary member independently of credential management', () => {
+    mockUseFeatures.mockReturnValue({ credentials: false, connections: false });
+    renderNavigation();
+    expect(screen.getByRole('link', { name: 'My Tools' })).toHaveAttribute('href', '/settings/tools');
+    expect(screen.queryByRole('link', { name: 'Tool access' })).not.toBeInTheDocument();
+  });
+
   it('shows tool access only to a principal with the dedicated permission', () => {
     renderNavigation();
     expect(screen.queryByText('Tool access')).not.toBeInTheDocument();
@@ -98,10 +105,12 @@ describe('Navigation', () => {
 
   describe('Release navigation', () => {
     it.each([false, true])('hides deferred destinations even with their flags set to %s', (enabled) => {
-      mockUseFeatures.mockReturnValue({ chat: enabled, gitlab: enabled, indexing: enabled, superplane: enabled });
+      // #9977 removed GitLab from this list and #10192 removed My conversations; both are
+      // gated on their own flags now and covered separately. Agent Chat stays deferred.
+      mockUseFeatures.mockReturnValue({ chat: enabled, indexing: enabled, superplane: enabled });
       mockUsePermissions.mockReturnValue(permissions({ isPlatformAdmin: () => true }));
       renderNavigation();
-      for (const label of ['Agent Chat', 'My conversations', 'GitLab', 'Indexing Status', 'Superplane']) {
+      for (const label of ['Agent Chat', 'Indexing Status', 'Superplane']) {
         expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument();
       }
       expect(screen.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
@@ -242,5 +251,58 @@ describe('Dev Box is the single entry (#8864)', () => {
     expect(screen.queryByText('Crew Dashboard')).not.toBeInTheDocument();
     expect(screen.queryByText('Runtime')).not.toBeInTheDocument();
     expect(screen.getByText('Dev Box').closest('a')).toHaveAttribute('href', '/settings/dev-box');
+  });
+});
+
+describe('Smart Endpoint navigation', () => {
+  it('shows the Smart Endpoint admin page only to platform admins', () => {
+    mockUsePermissions.mockReturnValue(permissions({ isPlatformAdmin: () => true }));
+    renderNavigation();
+    expect(screen.getByRole('link', { name: 'Smart Endpoint' })).toHaveAttribute('href', '/admin/smart-endpoint');
+  });
+
+  describe('GitLab link (feature-gated, Issue #3773; restored by #9977)', () => {
+    it('does NOT render when features.gitlab is false (fail-closed default)', () => {
+      renderNavigation();
+      expect(screen.queryByText('GitLab')).not.toBeInTheDocument();
+    });
+
+    it('renders as a plain anchor to the launch page when features.gitlab is true', () => {
+      mockUseFeatures.mockReturnValue({ gitlab: true });
+      renderNavigation();
+      const link = screen.getByRole('link', { name: /GitLab/ });
+      // A plain <a>, not a NavLink: /gitlab/ is a server path reached through an
+      // authenticated handoff, and the href is the launch page so a failed handoff
+      // lands somewhere that can resume ADP authentication rather than a dead end.
+      expect(link).toHaveAttribute('href', '/gitlab-launch');
+    });
+  });
+
+  describe('My conversations (#9027; restored by #10192)', () => {
+    it('is hidden when the chat feature is off', () => {
+      mockUseFeatures.mockReturnValue({ chat: false });
+      renderNavigation();
+      expect(screen.queryByRole('link', { name: /My conversations/ })).not.toBeInTheDocument();
+    });
+
+    it('links to the history page for any authenticated user when chat is on', () => {
+      mockUseFeatures.mockReturnValue({ chat: true });
+      renderNavigation();
+      // No permission predicate: a MEMBER resolves to no permissions on the ID-token path,
+      // so gating this would hide it from the people it is for.
+      expect(screen.getByRole('link', { name: /My conversations/ })).toHaveAttribute('href', '/my-conversations');
+      // Starting a chat stays deferred; only the history view came back.
+      expect(screen.queryByRole('link', { name: 'Agent Chat' })).not.toBeInTheDocument();
+    });
+  });
+
+  it.each(['member', 'org admin', 'dept admin'])('hides Smart Endpoint from a %s', role => {
+    mockUsePermissions.mockReturnValue(permissions({
+      isOrgAdmin: () => role === 'org admin',
+      isDeptAdmin: () => role === 'dept admin',
+      hasPermission: () => true,
+    }));
+    renderNavigation();
+    expect(screen.queryByRole('link', { name: 'Smart Endpoint' })).not.toBeInTheDocument();
   });
 });

@@ -102,10 +102,10 @@ jobs:
           git merge-base --is-ancestor HEAD FETCH_HEAD
 
       - name: Establish trusted deployment identity
-        uses: ./.github/actions/trusted-deployment
+        uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          profile: superplane-infra
+          environment: ${{ inputs.environment || 'dev' }}
 
       - name: Install required CLI tools
         run: |

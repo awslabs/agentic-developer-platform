@@ -24,23 +24,46 @@ def configure(native):
     return env, lock
 
 
-def test_exact_public_policy_is_saved_while_worker_stays_paused(native):
+@pytest.mark.parametrize("resolver", [None, "172.20.0.10"])
+def test_exact_public_policy_is_active_from_render_and_matches_later_activation(
+    native,
+    resolver,
+):
+    """Was: the ordinary render saved the reviewed recipe in an annotation only
+    and stayed paused (egress == []) until a separate `lifecycle_worker.activate()`
+    run promoted it. Nothing in any pipeline ever called that second phase (no
+    CI/CD caller anywhere, confirmed by grep; the live cluster's own
+    field-manager history showed `superplane-installer` applying this exact
+    deny-all/annotation-only shape repeatedly over weeks and never once
+    setting egress) -- so every native paid-worker pod lost network access to
+    the gateway a few seconds after starting, for as long as this policy has
+    existed. `native_egress.rules(env)` already runs `native_egress.validate`
+    upstream, so the review the two-phase design wanted before granting
+    packets already happened; render it directly instead of gating it behind
+    a phase nothing reaches. The annotation is kept only for
+    `policy_creator_recovery.py`'s existing recipe-identity checks."""
     env, lock = configure(native)
+    network_env = {**env, **({"cluster_dns_ip": resolver} if resolver else {})}
     paid_worker.validate(env, lock)
     docs = [{"metadata": {"labels": {LABEL: "owned"}}}]
-    paid_worker.project(env, lock, docs)
+    paid_worker.project(network_env, lock, docs)
     policy = next(doc for doc in docs[1:] if doc["kind"] == "NetworkPolicy")
-    assert policy["spec"]["egress"] == []
     approved = json.loads(
         policy["metadata"]["annotations"]["adp.aws-e.io/activation-egress"]
     )
-    installer = SimpleNamespace(env=env, lock=lock, docs=docs[1:])
+    assert policy["spec"]["egress"] == approved == native_egress.rules(network_env)
+    installer = SimpleNamespace(
+        env=env, network_environment=network_env, lock=lock, docs=docs[1:]
+    )
     active = next(
         doc
         for doc in lifecycle_worker.worker_documents(installer, active=True)
         if doc["kind"] == "NetworkPolicy"
     )
-    assert active["spec"]["egress"] == approved == native_egress.rules(env)
+    assert active["spec"]["egress"] == approved == native_egress.rules(network_env)
+    if resolver:
+        assert {"ipBlock": {"cidr": resolver + "/32"}} in approved[-1]["to"]
+        assert "cluster_dns_ip" not in env
     internet = approved[0]
     assert internet["ports"] == [{"protocol": "TCP", "port": 443}]
     excludes = [
@@ -161,3 +184,52 @@ def test_live_probe_uses_reviewed_worker_placement_and_no_credentials(native):
     ]
     installer.wait_job.assert_called_once_with(job)
     assert result["recipe_sha256"] == proof["recipe_sha256"]
+
+
+def test_controller_public_transport_adds_only_selected_workspace_and_skypilot(native):
+    env, lock = native
+    env["paid_worker"]["egress"] = {
+        "mode": "public-https",
+        "database": {"cidr": "10.0.1.3/32", "port": 5432},
+        "workspace": {
+            "endpoint": "https://target.example.test",
+            "ipv4_addresses": ["10.0.2.4"],
+        },
+    }
+    paid_worker.validate(env, lock)
+    rules = native_egress.rules(env)
+    assert {
+        "to": [{"ipBlock": {"cidr": "10.0.2.4/32"}}],
+        "ports": [{"protocol": "TCP", "port": 443}],
+    } in rules
+    assert {
+        "to": [
+            {
+                "namespaceSelector": {
+                    "matchLabels": {
+                        "kubernetes.io/metadata.name": env["skypilot_namespace"]
+                    }
+                },
+                "podSelector": {
+                    "matchLabels": {"app.kubernetes.io/name": "skypilot-api"}
+                },
+            }
+        ],
+        "ports": [{"protocol": "TCP", "port": 46581}],
+    } in rules
+    for invalid in (
+        "169.254.169.254",
+        "0.0.0.0",
+        "10.0.0.0/8",
+        "127.0.0.1",
+        "203.0.113.1",
+    ):
+        env["paid_worker"]["egress"]["workspace"]["ipv4_addresses"] = [invalid]
+        with pytest.raises(Refusal):
+            native_egress.rules(env)
+    env["paid_worker"]["egress"]["workspace"]["ipv4_addresses"] = ["10.0.2.4"]
+    env["paid_worker"]["egress"]["workspace"]["endpoint"] = env["paid_worker"][
+        "management_api_server"
+    ]
+    with pytest.raises(Refusal):
+        native_egress.rules(env)

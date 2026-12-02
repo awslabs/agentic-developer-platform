@@ -90,11 +90,11 @@ class TokenContext(BaseModel):
     # `users.id`. Attribution only — never an authorization input. If this is
     # ever read as authz, a sub-agent can act as the human who triggered it.
     #
-    # WRITTEN BY THE BUDGET MIDDLEWARE, not by token validation: the value comes
-    # off the server-resolved run row (src/budget/run_binding.py), which is only
-    # available once the budget layer has verified the binding. Read only by
-    # budget/attribution paths (the entity hierarchy and the chat-log write
-    # sites, which feed the settled ledger).
+    # Written after server-side run verification by budget middleware, or before
+    # admission by model-identity middleware for a registered EC2 host whose
+    # current instance, generation and canonical human owner have been verified.
+    # Never populated by token validation. Read only by budget/attribution paths
+    # (the entity hierarchy and usage writes, which feed the settled ledger).
     #
     # NOT settable from any request header by any caller, internal-plane or
     # otherwise — there is deliberately no header for it. Empty means "not
@@ -184,7 +184,8 @@ class TokenContext(BaseModel):
     # Server-owned paid-effect quote verifier. Never parsed from HTTP/JSON.
     _native_test_effect_quote_guard: object | None = PrivateAttr(default=None)
     # Set after protected pod/grant verification, or authenticated shared-run
-    # assignment and accepted policy verification in the model middleware.
+    # assignment and accepted policy verification in the model middleware, or
+    # the registered EC2 host's current instance/generation and human owner proof.
     # Neither model parsing nor headers can supply a pydantic private attribute.
     _protected_run_binding: "RunBinding | None" = PrivateAttr(default=None)
     # Issue #4898: the graph node this request's model spend is attributable to,
@@ -222,6 +223,7 @@ class TokenContext(BaseModel):
     # a persona or service principal onto their own usage rows.
     _persona_usage_attribution: "PersonaUsageAttribution | None" = PrivateAttr(default=None)
     _budget_observation_scope: str | None = PrivateAttr(default=None)
+    _budget_observation_bounded: bool = PrivateAttr(default=False)
     _budget_enforcement_enabled: bool = PrivateAttr(default=True)
     _budget_provider_started: bool = PrivateAttr(default=False)
     _budget_request_timestamp: datetime = PrivateAttr(default_factory=lambda: datetime.now(UTC))

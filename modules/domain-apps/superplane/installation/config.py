@@ -98,6 +98,44 @@ def cluster_dns_address(env: dict):
         ) from None
 
 
+def skypilot_ssh_peers(env: dict) -> list[dict]:
+    """Explicit SSH destinations for SkyPilot's native node bootstrap."""
+    values = env.get("skypilot_ssh_cidrs", [])
+    require(isinstance(values, list), "skypilot_ssh_cidrs must be a list")
+    blocked = [
+        ipaddress.ip_network(cidr)
+        for cidr in (
+            "169.254.0.0/16",
+            "127.0.0.0/8",
+            "0.0.0.0/8",
+            "224.0.0.0/4",
+            "240.0.0.0/4",
+        )
+    ]
+    peers = []
+    for value in values:
+        try:
+            require(
+                isinstance(value, str), "skypilot_ssh_cidrs must contain IPv4 CIDRs"
+            )
+            network = ipaddress.ip_network(value, strict=True)
+        except ValueError:
+            raise Refusal(
+                "skypilot_ssh_cidrs must contain canonical IPv4 CIDRs"
+            ) from None
+        require(network.version == 4, "skypilot_ssh_cidrs must contain IPv4 CIDRs")
+        require(
+            not any(network.subnet_of(item) for item in blocked),
+            "skypilot_ssh_cidrs contains a prohibited destination",
+        )
+        block = {"cidr": str(network)}
+        excluded = [str(item) for item in blocked if item.subnet_of(network)]
+        if excluded:
+            block["except"] = excluded
+        peers.append({"ipBlock": block})
+    return peers
+
+
 def verify_cluster_dns(env: dict, cluster: dict) -> str | None:
     """Discover the native resolver; older explicit inputs remain assertions."""
     requested = cluster_dns_address(env)
@@ -200,6 +238,7 @@ def validate(
         "region",
         "namespace",
         "skypilot_namespace",
+        "skypilot_request_state",
         "cluster",
         "workspace_cluster",
         "workspace_namespace",
@@ -219,12 +258,16 @@ def validate(
         "image_build_ownership",
         "gateway_namespace",
         "cluster_dns_ip",
+        "skypilot_ssh_cidrs",
         "execution",
         "controller_profiles",
         "credential_controller",
+        "management_workspace",
         "dedicated_readers",
         "api_adapters",
         "require_distinct_approver",
+        "direct_execution",
+        "nebius_connection",
         "paid_worker",
         "lifecycle_foundations",
         "api_producer_role",
@@ -236,6 +279,13 @@ def validate(
         set(env) <= allowed,
         "Unknown environment fields; secrets belong in Secrets Manager",
     )
+    if env.get("nebius_connection") is not None:
+        from .nebius_connection import connection
+
+        connection(env["nebius_connection"])
+    from .skypilot_state import validate as validate_skypilot_state
+
+    validate_skypilot_state(env)
     from .deployment_recovery import validate as validate_deployment_recovery
 
     validate_deployment_recovery(env)
@@ -247,11 +297,16 @@ def validate(
     validate_lifecycle_observation(env)
     deployment_identity(env)
     cluster_dns_address(env)
+    skypilot_ssh_peers(env)
     from .api_adapters import validate as validate_api_adapters
 
     require(
         type(env.get("require_distinct_approver", False)) is bool,
         "require_distinct_approver must be a boolean",
+    )
+    require(
+        type(env.get("direct_execution", False)) is bool,
+        "direct_execution must be a boolean",
     )
     validate_api_adapters(env)
     from .paid_worker import validate as validate_paid_worker
@@ -459,8 +514,8 @@ def validate(
         # #6048 advances it to 038 for explicit cluster grant scopes.
         # #6127 advances it to 043 for current workspace grant-change evidence.
         require(
-            head == "058_interrupted_planning",
-            "release schema must include credential-reference, replay-safe create, and workspace operation state",
+            head == "065_capacity_requests",
+            "release schema must include credential-reference, replay-safe create, workspace operation state, and capacity authorization",
         )
         sources = lock.get("image_sources", {})
         base = load(MODULE / "releases/superplane.lock.yaml")
@@ -476,6 +531,40 @@ def validate(
             )
             source = sources.get(component, {})
             if component == "skypilot-api":
+                from .image_provenance import (
+                    SKYPILOT_BUILD_CONTRACT,
+                    SKYPILOT_EXISTING_CONTRACT,
+                    ImageProvenance,
+                )
+                from .skypilot_state import validate as validate_state
+
+                validate_state(env)
+                if source.get("build_contract") == SKYPILOT_EXISTING_CONTRACT:
+                    registry = (
+                        f"{env['account_id']}.dkr.ecr.{env['region']}.amazonaws.com"
+                    )
+                    require(
+                        source.get("registry") == registry
+                        and source.get("repository") == "adp-superplane-skypilot"
+                        and source.get("existing_base")
+                        == registry
+                        + "/adp-superplane-skypilot@"
+                        + base["images"][component]
+                        and not env.get("skypilot_request_state"),
+                        "Existing SkyPilot derivative must preserve the reviewed installed base and storage contract",
+                    )
+                    ImageProvenance.from_source(component, source)
+                    continue
+                if source.get("build_contract") == SKYPILOT_BUILD_CONTRACT:
+                    require(
+                        env.get("skypilot_request_state")
+                        and source.get("registry")
+                        == f"{env['account_id']}.dkr.ecr.{env['region']}.amazonaws.com"
+                        and source.get("repository") == "adp-superplane-skypilot",
+                        "Candidate SkyPilot needs protected provenance and retained request state",
+                    )
+                    ImageProvenance.from_source(component, source)
+                    continue
                 require(
                     value == base["images"][component]
                     and source.get("registry")

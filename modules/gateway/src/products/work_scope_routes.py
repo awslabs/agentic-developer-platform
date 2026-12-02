@@ -44,3 +44,28 @@ async def select_session_project(
     except ProjectScopeError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {"product_id": result.product_id, "project_id": result.project_id}
+
+
+@router.get("/chat/sessions/{session_id}/project", dependencies=[Depends(chat_history.no_store)])
+async def read_session_project(
+    session_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    actor: Annotated[TokenContext, Depends(get_current_user)],
+    table=Depends(chat_history.store),
+):
+    await chat_history.owned_session(session_id, actor, table, db)
+    member = await current_owner(db, actor)
+    binding = await db.get(ProjectRun, (actor.org_id, session_id))
+    if binding is None or binding.owner_user_id != member.id:
+        raise HTTPException(404, "Session Project is unavailable.")
+    try:
+        await authorize_project_selection(
+            db,
+            user_id=member.id,
+            tenant_id=actor.org_id,
+            product_id=binding.product_id,
+            project_id=binding.project_id,
+        )
+    except ProjectScopeError:
+        raise HTTPException(404, "Session Project is unavailable.") from None
+    return {"product_id": binding.product_id, "project_id": binding.project_id}

@@ -10,8 +10,28 @@ from hashlib import sha256
 from l5_services.adapters.transform.cleanup import cleanup_resources, snapshot_resources, termination
 from l5_services.adapters.transform.provider_runner import MAX_PAYLOAD_BYTES
 from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
-from l5_services.adapters.transform.pod_isolation import input_sources, pod_manifest, validate_pod
+from l5_services.adapters.transform.provider_diagnostics import validate_local_child_outcomes, validate_provider_stop
+from l5_services.adapters.transform.ndjson import TransformProtocolError
+from l5_services.adapters.transform.pod_isolation import input_sources, pod_manifest, validate_node, validate_pod
 from l5_services.workers.execution import AuthorityRevoked
+
+
+def _provider_logs_pending(pod):
+    status = pod.get("status")
+    if not isinstance(status, dict) or status.get("phase") != "Pending":
+        return False
+    containers = status.get("containerStatuses")
+    if (not isinstance(containers, list) or len(containers) != 1
+            or not isinstance(containers[0], dict) or containers[0].get("name") != "provider"):
+        return False
+    container = containers[0]
+    state = container.get("state")
+    return (isinstance(state, dict) and set(state) == {"waiting"}
+            and isinstance(state["waiting"], dict)
+            and state["waiting"].get("reason") in {"ContainerCreating", "PodInitializing"}
+            and type(container.get("restartCount")) is int and container["restartCount"] == 0
+            and container.get("lastState", {}) == {} and container.get("containerID", "") == ""
+            and container.get("ready") is False and container.get("started", False) is False)
 
 
 class TransformPodControl:
@@ -66,7 +86,7 @@ class TransformPodControl:
     def _request(self, method, path, **kwargs):
         return self.api.request(method, path, timeout_seconds=2, **kwargs)
 
-    def _validate_pod(self, pod, intent, authority):
+    def _validate_pod(self, pod, intent, authority, node):
         if self.provider_image is None:
             return
         if not isinstance(pod, dict):
@@ -91,19 +111,17 @@ class TransformPodControl:
             image=self.provider_image, container="provider",
             command=["python", "-m", "l5_services.adapters.transform.provider_runner"],
             sources=sources, deadline=deadline, environment=self._provider_environment())
-        validate_pod(pod, expected)
+        validate_pod(pod, expected, node=node)
 
     def _read(self, intent, authority, *, validate_isolation=True):
         owner = self._owner(intent, authority)
-        node = self._request("GET", "/api/v1/nodes/" + self.node_name)
-        if (not isinstance(node, dict) or node.get("metadata", {}).get("uid") != self.node_uid
-                or node.get("metadata", {}).get("labels", {}).get("adp.dev/transform-isolation") != "v1"):
-            raise AuthorityRevoked("Transform executor node qualification changed")
+        node = validate_node(self._request("GET", "/api/v1/nodes/" + self.node_name),
+                             name=self.node_name, uid=self.node_uid)
         path = f"/api/v1/namespaces/{self.namespace}/pods/{intent['executor_name']}"
         pod = self._request("GET", path)
         authority.assert_current()
         if pod is None:
-            return None, path
+            return None, path, node
         metadata = pod.get("metadata", {}) if isinstance(pod, dict) else {}
         if (metadata.get("name") != intent["executor_name"]
                 or metadata.get("namespace") != self.namespace
@@ -113,23 +131,23 @@ class TransformPodControl:
                 or pod.get("spec", {}).get("nodeName") not in {None, self.node_name}):
             raise AuthorityRevoked("Transform Pod identity or qualified node changed")
         if validate_isolation:
-            self._validate_pod(pod, intent, authority)
-        return pod, path
+            self._validate_pod(pod, intent, authority, node)
+        return pod, path, node
 
     async def read_provider(self, *, intent, authority):
         retained = await self._retained(intent, authority)
         if retained is not None:
             return {key: value for key, value in retained.items()
                     if key not in {"patch", "candidate_files", "candidate_modes"}}
-        pod, _ = await asyncio.wait_for(asyncio.to_thread(self._read, intent, authority), timeout=5)
+        pod, _, node = await asyncio.wait_for(asyncio.to_thread(self._read, intent, authority), timeout=5)
         if pod is None:
             return None
-        observed = await self._observation(pod, intent, authority)
+        observed = await self._observation(pod, intent, authority, node)
         if observed is not None and observed["readback"]["state"] in {"failed", "stopped"}:
             terminal = termination(pod, "provider", self.provider_image)
             if terminal is not None:
                 labels = {"adp.dev/transform-work": self._owner(intent, authority)}
-                cleanup = await snapshot_resources(self.api, self.namespace, pod, labels, authority)
+                cleanup = await snapshot_resources(self.api, self.namespace, pod, labels, authority, node=node)
                 await self.artifacts.save_checkpoint(name=intent["executor_name"],
                     value={"observation": observed, "termination": terminal, "cleanup": cleanup}, authority=authority)
                 observed = await self._retained(intent, authority)
@@ -153,17 +171,18 @@ class TransformPodControl:
         if receipt.get("executor_uid") != checkpoint["cleanup"]["uid"]:
             raise AuthorityRevoked("Transform retained provider UID differs from cleanup evidence")
         await cleanup_resources(self.api, snapshot=checkpoint["cleanup"], namespace=self.namespace,
-            name=intent["executor_name"], labels={"adp.dev/transform-work": owner}, authority=authority)
+            name=intent["executor_name"], labels={"adp.dev/transform-work": owner}, authority=authority,
+            node_name=self.node_name, node_uid=self.node_uid)
         return receipt
 
     async def completed_observation(self, *, intent, authority):
         retained = await self._retained(intent, authority)
         if retained is not None:
             return retained if retained["readback"]["state"] == "completed" else None
-        pod, _ = await asyncio.to_thread(self._read, intent, authority)
+        pod, _, node = await asyncio.to_thread(self._read, intent, authority)
         if pod is None:
             return None
-        receipt = await self._observation(pod, intent, authority)
+        receipt = await self._observation(pod, intent, authority, node)
         if receipt is None or receipt["readback"]["state"] != "completed":
             return None
         terminal = termination(pod, "provider", self.provider_image)
@@ -180,16 +199,21 @@ class TransformPodControl:
         reference = {key: reference[key] for key in (
             "tenant_id", "project_id", "artifact_id", "version", "sha256", "bytes", "media_type")}
         labels = {"adp.dev/transform-work": self._owner(intent, authority)}
-        cleanup = await snapshot_resources(self.api, self.namespace, pod, labels, authority)
+        cleanup = await snapshot_resources(self.api, self.namespace, pod, labels, authority, node=node)
         await self.artifacts.save_checkpoint(name=intent["executor_name"],
             value={"observation": receipt, "termination": terminal, "cleanup": cleanup,
                    "original_patch": reference}, authority=authority)
         return await self._retained(intent, authority)
 
-    async def _observation(self, pod, intent, authority):
+    async def _observation(self, pod, intent, authority, node):
         if self.provider_image is None:
             return None
-        self._validate_pod(pod, intent, authority)
+        self._validate_pod(pod, intent, authority, node)
+        # A validated API status can prove this original container has never
+        # started. Do not request nonexistent logs or reinterpret HTTP errors.
+        if _provider_logs_pending(pod):
+            authority.assert_current()
+            return None
         path = f"/api/v1/namespaces/{self.namespace}/pods/{intent['executor_name']}/log"
         raw = await asyncio.to_thread(self._request, "GET", path,
                                       params={"container": "provider", "limitBytes": MAX_PAYLOAD_BYTES},
@@ -202,6 +226,9 @@ class TransformPodControl:
         if not isinstance(raw, str) or len(raw.encode()) >= MAX_PAYLOAD_BYTES:
             raise ValueError("Transform provider observation exceeds its bound")
         observed = None
+        stopped_before_session = False
+        diagnostic = None
+        child_outcomes = None
         for line in raw.splitlines():
             receipt = json.loads(line)
             if (not isinstance(receipt, dict) or receipt.get("kind") != "transform-provider-observation-v1"
@@ -209,6 +236,24 @@ class TransformPodControl:
                         "executor_name", "tenant_id", "product_id", "project_id", "run_id", "attempt_token",
                         "input_hash", "executor_binding_ref", "image_digest", "binary_sha256", "definition_revision"))):
                 raise ValueError("Transform provider observation differs from the sealed work")
+            if stopped_before_session:
+                raise ValueError("Transform provider emitted output after its pre-session stop")
+            if "local_child_outcomes" in receipt:
+                child_outcomes = validate_local_child_outcomes(receipt["local_child_outcomes"])
+            if receipt.get("readback") is None:
+                if observed is not None or any(key in receipt for key in ("patch", "candidate_files", "candidate_modes")):
+                    raise ValueError("Transform provider conversation identity changed")
+                stopped_before_session = True
+                if receipt.get("provider_stop") is not None:
+                    diagnostic = validate_provider_stop(receipt["provider_stop"])
+                    trace = receipt.get("capability_trace")
+                    frames = trace.get("frames") if isinstance(trace, dict) else None
+                    if (diagnostic["session_observed"] or not isinstance(frames, list) or not frames
+                            or frames[-1] != {"type": "provider_stop", **diagnostic}
+                            or any(not isinstance(frame, dict) or frame.get("type") in {
+                                "session_started", "resume_status"} for frame in frames)):
+                        raise ValueError("Transform provider pre-session stop differs from its trace")
+                continue
             from l5_services.adapters.transform.qualification import NativeReadback
 
             readback = NativeReadback.model_validate(receipt["readback"])
@@ -218,9 +263,18 @@ class TransformPodControl:
                         or observed["readback"]["state"] != "running")):
                 raise ValueError("Transform provider conversation identity changed")
             observed = receipt
-        current, _ = await asyncio.to_thread(self._read, intent, authority)
+        current, _, _ = await asyncio.to_thread(self._read, intent, authority)
         if current is None or current["metadata"]["uid"] != pod["metadata"]["uid"]:
             raise AuthorityRevoked("Transform Pod changed during observation")
+        if stopped_before_session:
+            detail = (f"{diagnostic['category']} (frame SHA256 {diagnostic['frame_sha256']})"
+                      if diagnostic is not None else "diagnostic unavailable")
+            if child_outcomes is not None:
+                # Validated bounded values only; neither a zero local exit nor
+                # an ADP signal settles the native outcome or authorizes retry.
+                detail += "; local child outcomes " + json.dumps(child_outcomes, sort_keys=True, separators=(",", ":"))
+            raise TransformProtocolError("Transform provider stopped before a native session was observed: "
+                                         + detail + "; native outcome remains unknown")
         if observed is not None:
             observed["executor_uid"] = pod["metadata"]["uid"]
         return observed
@@ -245,7 +299,7 @@ class TransformPodControl:
         if retained is not None:
             return {key: value for key, value in retained.items()
                     if key not in {"patch", "candidate_files", "candidate_modes"}}
-        pod, path = await asyncio.to_thread(self._read, intent, authority)
+        pod, path, node = await asyncio.to_thread(self._read, intent, authority)
         if pod is not None:
             return await self.read_provider(intent=intent, authority=authority)
         files = await self.source.read_sealed_source(manifest=manifest, authority=authority)
@@ -299,15 +353,15 @@ class TransformPodControl:
             sources=sources, deadline=deadline, environment=self._provider_environment())
         authority.assert_current()
         created = await asyncio.to_thread(self._request, "POST", path.rsplit("/", 1)[0], body=body)
-        validate_pod(created, body)
-        self._validate_pod(created, intent, authority)
+        validate_pod(created, body, node=node)
+        self._validate_pod(created, intent, authority, node)
         authority.assert_current()
         return await self.read_provider(intent=intent, authority=authority)
 
     async def request_stop(self, *, intent, native_job_ref, authority):
         def stop():
             # Isolation drift must not prevent termination of the exact owned UID.
-            pod, path = self._read(intent, authority, validate_isolation=False)
+            pod, path, _ = self._read(intent, authority, validate_isolation=False)
             if (pod is None or not isinstance(native_job_ref, dict)
                     or native_job_ref.get("executor_uid") != pod["metadata"]["uid"]
                     or native_job_ref.get("executor_name") != intent["executor_name"]):

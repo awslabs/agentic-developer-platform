@@ -160,27 +160,28 @@ async def test_partial_client_construction_closes_first_client(local_clients, mo
 
 @pytest.mark.asyncio
 async def test_reader_deadline_closes_stalled_body_without_blocking_other_requests():
+    loop = asyncio.get_running_loop()
     reading = threading.Event()
     released = threading.Event()
     finished = threading.Event()
+    allow_close = threading.Event()
     close_finished = threading.Event()
     client_closed = asyncio.Event()
-
-    close_started = threading.Event()
+    close_started = asyncio.Event()
 
     class StalledBody:
         def __iter__(self):
             try:
                 yield {"chunk": {"bytes": b'{"type":"message_start"}'}}
                 reading.set()
-                released.wait(2)
+                released.wait(5)
                 return
             finally:
                 finished.set()
 
         def close(self):
-            close_started.set()
-            time.sleep(0.22)
+            loop.call_soon_threadsafe(close_started.set)
+            allow_close.wait(5)
             released.set()
             close_finished.set()
 
@@ -192,17 +193,28 @@ async def test_reader_deadline_closes_stalled_body_without_blocking_other_reques
     )
     proxy = ProxyService.__new__(ProxyService)
     generator = proxy._invoke_bedrock_stream(client, "local-model", BedrockInvokeRequest(max_tokens=10, messages=[]), operation_timeout=0.06)
-    assert json.loads(await anext(generator))["type"] == "message_start"
-    reader_task = asyncio.create_task(anext(generator))
-    assert await asyncio.to_thread(close_started.wait, 0.2)
-    ticker = asyncio.create_task(asyncio.sleep(0.03))
-    await asyncio.wait_for(ticker, 0.12)
-    assert not close_finished.is_set()
-    with pytest.raises(Exception):
-        await asyncio.wait_for(reader_task, 1)
-    assert await asyncio.to_thread(close_finished.wait, 0.5)
-    assert await asyncio.to_thread(finished.wait, 0.5)
-    await asyncio.wait_for(client_closed.wait(), 0.5)
+    reader_task = None
+    try:
+        assert json.loads(await anext(generator))["type"] == "message_start"
+        reader_task = asyncio.create_task(anext(generator))
+        await asyncio.wait_for(close_started.wait(), 5)
+        ticker = asyncio.create_task(asyncio.sleep(0))
+        await asyncio.wait_for(ticker, 5)
+        assert not close_finished.is_set()
+        with pytest.raises(BedrockInvocationError) as failure:
+            await asyncio.wait_for(reader_task, 1)
+        assert isinstance(failure.value.__cause__, TimeoutError)
+    finally:
+        allow_close.set()
+        released.set()
+        if reader_task is not None:
+            if not reader_task.done():
+                reader_task.cancel()
+            await asyncio.gather(reader_task, return_exceptions=True)
+        await generator.aclose()
+    assert await asyncio.to_thread(close_finished.wait, 5)
+    assert await asyncio.to_thread(finished.wait, 5)
+    await asyncio.wait_for(client_closed.wait(), 5)
     assert reading.is_set()
     client.invoke_model_with_response_stream.assert_awaited_once()
     client.aclose.assert_awaited_once()

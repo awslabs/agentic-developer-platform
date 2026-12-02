@@ -96,8 +96,8 @@ def instances(state):
             yield address, resource['type'], item['attributes']
 
 
-def protected(state, retain_vpc=False):
-    """Keep credential containers, versions and decryptability in Terraform state."""
+def protected(state, retain_vpc=False, *, backend_bucket=None):
+    """Keep credentials, decryptability and the exact backend policy in state."""
     rows = list(instances(state))
     keep = set()
     keys = set()
@@ -106,6 +106,10 @@ def protected(state, retain_vpc=False):
         if kind == 'aws_ecr_registry_scanning_configuration':
             keep.add(addr)
         if retain_vpc and kind in ('aws_vpc', 'aws_default_security_group'):
+            keep.add(addr)
+        # The backend survives module teardown; its policy must survive at its
+        # original state address too. Other bucket policies remain deletable.
+        if backend_bucket and kind == 'aws_s3_bucket_policy' and attrs.get('bucket') == backend_bucket:
             keep.add(addr)
         if kind == 'aws_secretsmanager_secret':
             name = attrs.get('name', '')
@@ -203,12 +207,13 @@ class Run:
         self.directory.chmod(0o700)
         self.states = {}
         self.superplane_auxiliary_states = {}
+        self.independent_states = {}
         self.prepared = {}
         self.lambda_cleaned = set()
         self.sequence = time.time_ns()
 
     def active(self, state):
-        return {a for a, _, _ in instances(state)} - protected(state, self.retain_vpc)
+        return {a for a, _, _ in instances(state)} - protected(state, self.retain_vpc, backend_bucket=self.bucket)
 
     def state_backend(self, phase):
         if phase == 'tools':
@@ -235,6 +240,28 @@ class Run:
         except (ValueError, KeyError, TypeError) as error:
             raise TeardownError(str(error)) from error
         write_json(self.directory / 'superplane-auxiliary-inventory.json', self.superplane_auxiliary_states)
+        self.load_independent_states()
+
+    def load_independent_states(self):
+        # The Smart Endpoint has its own Terraform owner and namespaced runtime.
+        # Do not remove its gateway database or EKS before its owner retires it.
+        key = f'{self.environment}/modules/smart-gateway-endpoint/terraform.tfstate'
+        target = self.directory / 'smart-gateway-endpoint-discovered.tfstate'
+        result = aws('s3api', 'get-object', '--bucket', self.bucket, '--key', key,
+                     '--expected-bucket-owner', self.account, str(target), absent=('NoSuchKey',))
+        self.independent_states = {}
+        if result is not None:
+            target.chmod(0o600)
+            state = json.loads(target.read_text())
+            if not isinstance(state, dict) or not isinstance(state.get('resources'), list):
+                raise TeardownError('Invalid independent module state: ' + key)
+            count = len(list(instances(state)))
+            if count:
+                self.independent_states[key] = {
+                    'lineage': state.get('lineage'), 'resource_count': count,
+                    'state_file': str(target), 'dependency_phases': ['gateway', 'platform'],
+                }
+        write_json(self.directory / 'independent-module-inventory.json', self.independent_states)
 
     @staticmethod
     def superplane_inventory():
@@ -273,6 +300,14 @@ class Run:
                     raise TeardownError('Backend still contains tracked resources in ' + item['Key'])
 
     def check_selection(self, phases):
+        independent = [key for key, item in self.independent_states.items()
+                       if set(item['dependency_phases']).intersection(phases)]
+        if independent:
+            raise TeardownError('Independent module resources require the selected core phases. '
+                                'Retire their runtime and use their original Terraform owners before core teardown; '
+                                'do not discard state. Private inventory: '
+                                + str(self.directory / 'independent-module-inventory.json') + '. State keys: '
+                                + ', '.join(sorted(independent)))
         blockers = self.superplane_inventory().blockers(self.superplane_auxiliary_states, phases)
         if blockers:
             raise TeardownError(
@@ -568,7 +603,7 @@ class Run:
 
     def plan(self, phase, label, targets=None):
         state = json.loads(self.tf(phase, 'state', 'pull'))
-        keep = protected(state, self.retain_vpc)
+        keep = protected(state, self.retain_vpc, backend_bucket=self.bucket)
         selected = [a for a, _, _ in instances(state) if a not in keep] if targets is None else targets
         if not selected:
             return None, []
@@ -667,7 +702,7 @@ class Run:
             raise TeardownError('Secret identity differs from deletion receipt: ' + address)
         fixture = {'resources': [{'mode': 'managed', 'type': 'aws_secretsmanager_secret',
                    'name': 'candidate', 'instances': [{'attributes': {'name': secret['Name']}}]}]}
-        if protected(fixture):
+        if protected(fixture, backend_bucket=self.bucket):
             raise TeardownError('Refusing to purge retained credential: ' + address)
         aws('secretsmanager', 'delete-secret', '--secret-id', arn, '--force-delete-without-recovery',
             absent=('ResourceNotFoundException',))
@@ -1052,7 +1087,7 @@ class Run:
         self.apply(phase, plan)
         after = json.loads(self.tf(phase, 'state', 'pull'))
         write_json(self.directory / f'{phase}-{self.sequence}-after.tfstate', after)
-        remaining = {a for a, _, _ in instances(after)} - protected(after, self.retain_vpc)
+        remaining = self.active(after)
         if remaining:
             raise TeardownError(f'{phase}: unexpected resources remain: ' + ', '.join(sorted(remaining)))
         self.runtime_logs(phase, delete=True)

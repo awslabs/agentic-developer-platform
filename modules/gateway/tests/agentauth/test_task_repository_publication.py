@@ -11,10 +11,13 @@ import pytest
 from src.admin.installations import resolver
 from src.agentauth import task_repository_publication as publication
 from src.agentauth.github_operations import OperationRefusedError
+from src.agentauth.task_repository_scope import Entry, object_sha, tree_sha
 from tests.agentauth.test_task_repository_policy import BINDING
 
 TASK = "tsk_11111111-1111-4111-8111-111111111111"
-SOURCE, BASE, TREE, LOCAL, REMOTE = (c * 40 for c in "abcde")
+SOURCE, LOCAL, REMOTE = (c * 40 for c in "ade")
+OLD, NEW = (Entry("100644", object_sha("blob", content), len(content)) for content in (b"old", b"new"))
+BASE, TREE = (tree_sha({"main.txt": entry}) for entry in (OLD, NEW))
 MANIFEST = {
     "schema_version": "1.0",
     "provider": "github",
@@ -54,12 +57,23 @@ def scope(monkeypatch):
             return httpx.Response(200, json={"sha": SOURCE, "tree": {"sha": state.base_tree}})
         if path == "/repos/org/repo/compare/" + SOURCE + "..." + SOURCE:
             return httpx.Response(200, json={"status": "identical"})
+        if method == "GET" and path in {"/repos/org/repo/git/trees/" + BASE, "/repos/org/repo/git/trees/" + TREE}:
+            digest = path.rsplit("/", 1)[1]
+            entry = OLD if digest == BASE else NEW
+            return httpx.Response(
+                200,
+                json={
+                    "sha": digest,
+                    "truncated": False,
+                    "tree": [{"path": "main.txt", "mode": entry.mode, "sha": entry.sha, "type": "blob", "size": entry.size}],
+                },
+            )
         if path == "/repos/org/repo/git/blobs" and method == "POST":
             assert base64.b64decode(data["content"]) == b"new"
-            return httpx.Response(201, json={"sha": "f" * 40})
+            return httpx.Response(201, json={"sha": NEW.sha})
         if path == "/repos/org/repo/git/trees" and method == "POST":
             assert data["base_tree"] == BASE
-            assert data["tree"] == [{"path": "main.txt", "mode": "100644", "type": "blob", "sha": "f" * 40}]
+            assert data["tree"] == [{"path": "main.txt", "mode": "100644", "type": "blob", "sha": NEW.sha}]
             return httpx.Response(201, json={"sha": state.tree})
         if path == "/repos/org/repo/git/commits" and method == "POST":
             assert data["parents"] == [SOURCE] and data["tree"] == TREE

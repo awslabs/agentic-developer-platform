@@ -41,14 +41,16 @@ def rendered(tmp_path_factory):
     (control / "adp-gateway-control/render-capacity.py").write_bytes(
         (ROOT / "platform/scripts/render-gateway-capacity.py").read_bytes()
     )
+    for helper in ("l5-archive-config.py", "l5-transform-config.py", "live-explanation-config.py"):
+        (control / "adp-gateway-control" / helper).write_bytes((ROOT / "modules/gateway/scripts" / helper).read_bytes())
     capacity = tmp_path_factory.mktemp("gateway-capacity-bundle")
     aws = control / "aws"
-    aws.write_text('#!/bin/sh\necho "ParameterNotFound" >&2\nexit 255\n')
+    aws.write_text('#!/bin/sh\necho "An error occurred (ParameterNotFound) when calling GetParameter" >&2\nexit 255\n')
     aws.chmod(0o755)
     result = subprocess.run(
         ["bash", "-c", "set -euo pipefail\naws() { return 1; }\ndeclare -A ADP_SSM_VALUES=()\n" + block],
         cwd=ROOT,
-        env=dict(os.environ, ENVIRONMENT="test", RELEASE_IMAGE=IMAGE, RENDERED_DEPLOYMENT=str(manifest),
+        env=dict(os.environ, ENVIRONMENT="test", AWS_REGION="us-east-1", RELEASE_IMAGE=IMAGE, RENDERED_DEPLOYMENT=str(manifest),
                  CAPACITY_BUNDLE=str(capacity), RUNNER_TEMP=str(control), GITHUB_OUTPUT=os.devnull,
                  PATH=f"{control}:{os.environ['PATH']}"),
         text=True,
@@ -298,9 +300,10 @@ def test_workflow_uses_maintained_helper_after_migration_before_readiness():
     assert '"$RENDERED_DEPLOYMENT" | kubectl apply' not in run
     assert "kubectl set image deployment/bedrockgateway" not in run
     guard = workflow_step("Load maintained deployment guards")
+    assert "prepare-gateway-control.sh" in guard
     assert (
         'git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/apply-gateway-deployment.py"'
-        in guard
+        in (ROOT / "modules/gateway/scripts/prepare-gateway-control.sh").read_text()
     )
 
 

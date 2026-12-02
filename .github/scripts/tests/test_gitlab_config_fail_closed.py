@@ -17,7 +17,13 @@ if [ "$1" = "$FAILED_SERVICE" ]; then
   echo "AccessDenied: test permission missing" >&2
   exit 23
 fi
-if [ "$1" = secretsmanager ]; then echo private-test-placeholder; else echo config-placeholder; fi
+if [[ "$*" == *"/gitlab/test-project-id"* ]]; then
+  echo 101
+elif [ "$1" = secretsmanager ]; then
+  echo private-test-placeholder
+else
+  echo config-placeholder
+fi
 ''')
     aws.chmod(0o700)
     output = tmp_path / 'github-env'
@@ -30,6 +36,7 @@ if [ "$1" = secretsmanager ]; then echo private-test-placeholder; else echo conf
         assert result.returncode == 0
         assert '::add-mask::private-test-placeholder' in result.stdout
         assert 'WEBHOOK_ENDPOINT=config-placeholder' in output.read_text()
+        assert 'GITLAB_PROJECT_ID=101' in output.read_text()
     else:
         assert result.returncode != 0
         assert 'AccessDenied' in result.stderr

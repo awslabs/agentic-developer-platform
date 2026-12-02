@@ -139,6 +139,21 @@ before starting the timed soak. That exercise is part of the required fault
 qualification, not a prerequisite requiring its own completed deployment. Keep
 its real mutations in the campaign ledger and never claim CI proves this live path.
 
+The native worker interruption has a separate, private human-owner consent
+(`native_worker_consent_ref`), distinct from the GitHub workflow fixture consent.
+The operations owner runs `native_worker_interruption.py` outside the protected
+campaign workflow with a fresh human session in
+`ADP_DEVLAKE_FIXTURE_HUMAN_AUTHORIZATION`, the protected source and fixture
+configs, the pinned manifest and a persistent private `--journal` path. The
+source config pins `worker_operation_id`; replay uses that same operation ID.
+The CLI checks the live worker's node, attempt, repository, source, definition
+and renewed credential epoch before enrolling and requesting an exact-pod stop.
+It saves intent before each effect but no token or binding. The campaign workflow
+never borrows the human session: its pre-soak read independently requires the
+same worker's protected exit and retirement ledger receipts, tied to the worker
+report, or refuses to start the timed run. Neither the CLI result nor a GitHub
+workflow cancellation is itself a passing recovery verdict.
+
 The operations workflow runs the same required predicates consumed by its later
 machine evaluation. It cannot publish a successful generic delivery receipt while
 those predicates fail. This keeps ordinary application/fixture/report repairs

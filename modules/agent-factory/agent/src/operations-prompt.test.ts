@@ -6,6 +6,7 @@ import { loadHumanCommunication } from './human-communication';
 import { loadCodingGuidelines } from './coding-guidelines';
 import { developerCheckpointGuidance } from './developer-checkpoints';
 import { developerRecoveryContext } from './developer-recovery';
+import { repositoryContextPrompt } from './repository-context';
 import { reviewCyclePrompt } from './review-cycle-input';
 import { MEDIATED_GITHUB_PROMPT } from './mediated-github-config';
 import { wrapUntrusted } from './utils/trust-boundary';
@@ -55,8 +56,8 @@ describe('hosted operations delivery instructions', () => {
       rules, KNOWLEDGE_LAYER_ENABLED: false, KNOWLEDGE_LAYER_PROMPT: '',
       MEDIATED_GITHUB_ENABLED: mediated, MEDIATED_GITHUB_PROMPT,
       issue: { number: 42, title: 'Drive a delivery wave', body: 'Review and accept both stories.' },
-      ISSUE_NUMBER: '42', mainIssueInfo: '', memoryCtx: '', commentsContext: '', beadsPrimeContext: '',
-      wrapUntrusted, developerCheckpointGuidance, developerRecoveryContext, reviewCyclePrompt, process: { env: {} },
+      ISSUE_NUMBER: '42', REPO_OWNER: 'example', REPO_NAME: 'repository', mainIssueInfo: '', memoryCtx: '', commentsContext: '', beadsPrimeContext: '',
+      wrapUntrusted, developerCheckpointGuidance, developerRecoveryContext, repositoryContextPrompt, reviewCyclePrompt, process: { env: {} },
     });
   }
 

@@ -84,6 +84,66 @@ def valid(name, value):
 
 
 class DevopsContractChecks(unittest.TestCase):
+    def test_remediation_runtime_enforces_public_configuration_contract(self):
+        from copy import deepcopy
+        from l5_services.devops.remediation_contract import RemediationSettings
+
+        base = {"enabled": True, "repository_alias": "demo", "delivery_mode": "auto_merge",
+                "source_ref": record(kind="repository_commit") | {"record_revision": "a" * 40},
+                "recovery": {"resource_ref": record(), "alarm_arn": "example-alarm",
+                             "pipeline_jobs": ["deploy", "verify-recovery"],
+                             "protected_files": {".gitlab-ci.yml": "b" * 64}}}
+        for path, value, expected in (
+            ((), None, True),
+            (("enabled",), "true", False),
+            (("unexpected",), True, False),
+            (("repository_alias",), "../repo", False),
+            (("source_ref", "record_revision"), "main", False),
+            (("source_ref", "record_type"), "document", False),
+            (("recovery",), None, False),
+            (("recovery", "pipeline_jobs"), ["deploy", "deploy"], False),
+            (("recovery", "protected_files"), {"../ci.yml": "b" * 64}, False),
+            (("recovery", "protected_files"), {"ci.yml": "bad"}, False),
+            (("recovery", "github_workflow"), None, False),
+            (("recovery", "github_workflow"), "deploy.yml", True),
+        ):
+            with self.subTest(path=path, value=value):
+                selected = deepcopy(base)
+                target = selected
+                for key in path[:-1]:
+                    target = target[key]
+                if path:
+                    target[path[-1]] = value
+                self.assertEqual(valid("DevopsRemediationSettings", selected), expected)
+                if expected:
+                    RemediationSettings.model_validate(selected)
+                else:
+                    with self.assertRaises(ValueError):
+                        RemediationSettings.model_validate(selected)
+        base.pop("recovery")
+        with self.assertRaises(ValueError):
+            RemediationSettings.model_validate(base)
+        base["delivery_mode"] = "pull_request"
+        RemediationSettings.model_validate(base)
+
+    def test_automatic_remediation_requires_pinned_source_and_recovery_contract(self):
+        selected = {"enabled": True, "repository_alias": "demo", "delivery_mode": "pull_request",
+                    "source_ref": record(kind="repository_commit") | {"record_revision": "a" * 40}}
+        settings = configuration()
+        settings["devops"]["remediation"] = selected
+        self.assertTrue(valid("ConfigurationInput", settings))
+        selected["delivery_mode"] = "auto_merge"
+        self.assertFalse(valid("ConfigurationInput", settings))
+        selected["recovery"] = {"resource_ref": record(), "alarm_arn": "example-alarm",
+                                "pipeline_jobs": ["deploy", "verify-recovery"],
+                                "protected_files": {".gitlab-ci.yml": "b" * 64}}
+        self.assertTrue(valid("ConfigurationInput", settings))
+        selected["recovery"]["pipeline_jobs"] = ["deploy", "deploy"]
+        self.assertFalse(valid("ConfigurationInput", settings))
+        selected["recovery"]["pipeline_jobs"] = ["deploy", "verify-recovery"]
+        selected["source_ref"]["record_revision"] = "main"
+        self.assertFalse(valid("ConfigurationInput", settings))
+
     def test_manual_investigation_limits_need_no_budget_reference(self):
         limits = {"deadline_seconds": 3600, "max_provider_attempts": 1,
                   "max_polls": 60, "concurrency": 1, "max_cost": "300", "currency": "USD"}

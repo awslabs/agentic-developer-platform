@@ -133,7 +133,9 @@ async def list_project_activity(
     # Bound cross-store work even for a sparse filter. Empty pages retain a cursor.
     for start in range(0, min(len(rows), 100), 8):
         batch = rows[start : min(start + 8, 100)]
-        found = await asyncio.gather(*(run_in_threadpool(service.get_invocation, row.run_id, tenant_id=actor.org_id) for row in batch))
+        found = await asyncio.gather(
+            *(run_in_threadpool(service.get_invocation, row.run_id, tenant_id=actor.org_id, activity_only=True) for row in batch)
+        )
         for row, item in zip(batch, found, strict=True):
             consumed += 1
             if (

@@ -464,6 +464,17 @@ unresolved provider intent. Include the current version, a new review key and
 its closure digest and the exact runtime amendment. The selected human's decision
 reconfirms only the unchanged retained budget; it does not edit the old approval.
 
+If that decision expires before recovery consumes it, the reservation remains
+confirmed. A new review can receive a fresh selected-human decision only when its
+closure, operation version, original approval, humans, plan and runtime terms
+match the expired decision named by the reservation. The new review must be
+created after that decision expires. An unknown confirmation, revoked decision,
+overlapping window or changed terms refuses renewal. Competing decisions serialize
+on the reservation; only one can replace its confirmation provenance. This path
+preserves both tickets, the budget limits and all execution history. It neither
+renews automatically nor dispatches work; normal owner proof, current admission
+and explicit resume remain required.
+
 If the original admission already allowed 10800 seconds, this review uses the
 distinct `bootstrap-runtime-reauthorization-v1` term for a fresh 10800-second
 window. It requires the same settled closure and a new current human decision;

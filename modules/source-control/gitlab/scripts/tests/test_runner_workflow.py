@@ -314,30 +314,108 @@ def test_wrong_or_failed_product_pipeline_cannot_pass(tmp_path,change):
     if change=='branch':assert not posts
 
 
-def observations(c):
+@pytest.mark.parametrize("access", [30, 40])
+def test_activation_records_role_observed_from_current_product_membership(monkeypatch, tmp_path, access):
+    config, _ = fixture()
+    p = config["product"]
+    (tmp_path / "release_lock").write_text("{}")
+    registrar = runtime.registrar_module()
+    tenant_key = runtime.hashlib.sha256(p["tenant_id"].encode()).hexdigest()[:24]
+    parent_path = f"tenant-{tenant_key}"
+    product_path = f"product-{p['product_id']}"
+    owner = {"id": config["admin_user_id"], "access_level": 50}
+    member = {"id": config["developer_user_id"], "access_level": access}
+    admin = AsyncMock()
+    admin.owner_id = config["admin_user_id"]
+    admin.__aenter__.return_value = admin
+    resources = {
+        f"groups/{p['group_id']}": {"id": p["group_id"], "path": parent_path, "full_path": parent_path,
+            "description": f"ADP tenant {tenant_key}", "parent_id": None},
+        f"groups/{p['product_group_id']}": {"id": p["product_group_id"], "parent_id": p["group_id"], "path": product_path,
+            "full_path": f"{parent_path}/{product_path}", "description": f"ADP product {p['product_id']}"},
+        f"projects/{p['project_id']}": {"id": p["project_id"], "namespace": {"id": p["product_group_id"], "kind": "group"},
+            "path": "smoke", "path_with_namespace": f"{parent_path}/{product_path}/smoke", "visibility": "private",
+            "builds_access_level": "enabled", "shared_runners_enabled": False, "group_runners_enabled": True},
+        f"users/{member['id']}": {"id": member["id"], "state": "active", "is_admin": False, "bot": False},
+    }
+
+    async def request(method, path, **kwargs):
+        assert method == "GET"
+        return copy.deepcopy(resources[path])
+
+    async def pages(path):
+        if path == f"projects/{p['project_id']}/members/all": return copy.deepcopy([owner, member])
+        if path == f"projects/{p['project_id']}/runners": return [{"id": 7, "runner_type": "group_type"}]
+        assert path in {f"groups/{p['group_id']}/members", f"groups/{p['group_id']}/members/all"}
+        return [owner]
+
+    admin.request.side_effect = request
+    admin.pages.side_effect = pages
+    monkeypatch.setitem(sys.modules, "src.gitlab.admin_client", SimpleNamespace(GitlabAdmin=Mock(return_value=admin)))
+    record = {"phase": "finished", "operation_id": p["operation_id"], "group_id": p["group_id"], "new_runner_id": 7}
+    monkeypatch.setattr(registrar, "AwsRunnerStore", Mock(return_value=SimpleNamespace(read_record=lambda: record)))
+    monkeypatch.setattr(runtime, "registrar_module", lambda: registrar)
+    integration = SimpleNamespace(refresh_finished_manager=AsyncMock(), drained=AsyncMock(return_value=True),
+                                  registration={"system_id": "manager-1"}, manager_history={})
+    monkeypatch.setattr(runtime, "InlineIntegration", Mock(return_value=integration))
+    expected = observations(config, access)
+    monkeypatch.setattr(runtime, "observe_infrastructure", lambda *_: {key: expected[key]
+        for key in ("same-vpc-private-asg", "qualified-image-lock")})
+    monkeypatch.setattr(runtime, "pipeline", AsyncMock(return_value=(expected["legal-pipeline-ran"], {"pipeline_id": 100})))
+    session = Mock()
+    session.client.return_value.get_secret_value.return_value = {"SecretString": "glpat-synthetic-test-only"}
+    actual, _ = asyncio.run(runtime.activate(config, tmp_path, session, {}))
+    assert actual == expected
+    assert actual["project-ci-enabled"]["developer_access"] == member["access_level"]
+    assert all(call.args[0] == "GET" for call in admin.request.call_args_list)
+    runtime.pipeline.assert_awaited_once_with(config, admin, 7, tmp_path)
+
+
+def observations(c, access=30):
     p=c['product'];return {
         'eks-manager-ready':{'group_id':p['group_id'],'ready_replicas':1,'live_managers':1},
         'same-vpc-private-asg':{'vpc_id':c['vpc_id'],'asg_arn':c['asg_arn'],'public_ip':False},
         'qualified-image-lock':{'release_lock_sha256':c['release_lock_sha256'],'ami_id':c['ami_id']},
-        'project-ci-enabled':{'project_id':p['project_id'],'enabled':True,'shared_runners':False,'developer_user_id':c['developer_user_id'],'developer_access':30},
+        'project-ci-enabled':{'project_id':p['project_id'],'enabled':True,'shared_runners':False,'developer_user_id':c['developer_user_id'],'developer_access':access},
         'adp-project-runner-assignment':{'project_id':p['project_id'],'group_id':p['group_id'],'assigned':True},
         'legal-pipeline-ran':{'project_id':p['project_id'],'commit':c['smoke']['commit'],'status':'success','artifact_verified':True},
         'idle-scale-to-zero':{'asg_arn':c['asg_arn'],'desired_capacity':0,'instances':0,'active_jobs':0}}
 
 
-def test_each_live_observation_is_written_once_and_read_back_at_exact_version():
+@pytest.mark.parametrize("access", [30, 40])
+def test_each_live_observation_is_written_once_and_read_back_at_exact_version(access):
     c,e=fixture();s3=Mock();saved={}
     s3.get_bucket_versioning.return_value={'Status':'Enabled'}
     def put(**kw):
         assert kw['IfNoneMatch']=='*' and kw['ServerSideEncryption']=='AES256';saved[kw['Key']]=kw['Body'];return {'VersionId':'version1'}
     s3.put_object.side_effect=put;s3.get_object.side_effect=lambda **kw:{'VersionId':'version1','Body':io.BytesIO(saved[kw['Key']])}
-    receipt=runtime.publish(c,e,s3,observations(c),{'pipeline_id':100})
+    receipt=runtime.publish(c,e,s3,observations(c,access),{'pipeline_id':100})
     assert len(saved)==7 and set(delivery.verify(receipt,e,c['account_id'],c['source_revision']))==delivery.LIVE_CHECKS
     for check in receipt['checks']:
         bad=copy.deepcopy(receipt);bad['checks'][check]['verdict']='incomplete'
         with pytest.raises(ValueError):delivery.verify(bad,e,c['account_id'],c['source_revision'])
     bad=copy.deepcopy(receipt);bad['workflow_run_id']+=1
     with pytest.raises(ValueError):delivery.verify(bad,e,c['account_id'],c['source_revision'])
+    check = receipt['checks']['project-ci-enabled']
+    assert json.loads(saved['gitlab-runners/repos/456/runs/123/attempts/1/project-ci-enabled.json'])['observed']['developer_access'] == access
+    for invalid in [0, 20, 50, 60, None, True, False, 30.0, 40.0, '30', '40']:
+        bad = copy.deepcopy(receipt)
+        bad['checks']['project-ci-enabled']['observed']['developer_access'] = invalid
+        with pytest.raises(ValueError): delivery.verify(bad,e,c['account_id'],c['source_revision'])
+    for field, value in [('developer_user_id', c['admin_user_id']), ('developer_user_id', float(c['developer_user_id'])),
+                         ('project_id', 99), ('enabled', 1), ('shared_runners', True)]:
+        bad = copy.deepcopy(receipt)
+        bad['checks']['project-ci-enabled']['observed'][field] = value
+        with pytest.raises(ValueError): delivery.verify(bad,e,c['account_id'],c['source_revision'])
+    for invalid in [None, [], 'observed', 40, {}, {**check['observed'], 'extra': True}]:
+        bad = copy.deepcopy(receipt)
+        bad['checks']['project-ci-enabled']['observed'] = invalid
+        with pytest.raises(ValueError): delivery.verify(bad,e,c['account_id'],c['source_revision'])
+    for invalid in [check['evidence_ref'].replace('/attempts/1/', '/attempts/2/'),
+                    check['evidence_ref'].replace('?versionId=version1', '?versionId=null')]:
+        bad = copy.deepcopy(receipt)
+        bad['checks']['project-ci-enabled']['evidence_ref'] = invalid
+        with pytest.raises(ValueError): delivery.verify(bad,e,c['account_id'],c['source_revision'])
 
 
 @pytest.mark.parametrize("resource,actions,accepted", [
@@ -468,3 +546,66 @@ def test_connector_guard_uses_real_refreshed_data_representation():
     assert runtime.reviewed_connector_change(config, plan, resource)
     node["values"]["id"] = "sg-0123456789abcdef9"
     assert not runtime.reviewed_connector_change(config, plan, resource)
+
+
+def endpoint_plan():
+    config, plan, resource = connector_plan()
+    resource.update(type="aws_vpc_security_group_egress_rule",
+                    address='aws_vpc_security_group_egress_rule.job_https["42/gitlab"]')
+    before = resource["change"]["before"]
+    before.update(from_port=443, to_port=443, referenced_security_group_id=None, cidr_ipv4="10.0.0.10/32")
+    resource["change"]["after"] = {**before, "cidr_ipv4": "10.0.0.20/32"}
+    plan["planned_values"]["root_module"]["resources"] += [
+        {"address": 'aws_security_group.job["42"]', "values": {
+            "id": before["security_group_id"], "vpc_id": config["vpc_id"]}},
+        {"address": "data.aws_lb.gitlab", "values": {
+            "arn_suffix": "app/example/abcdef", "internal": True, "load_balancer_type": "application",
+            "vpc_id": config["vpc_id"], "subnets": ["subnet-example"], "security_groups": ["sg-alb"]}},
+        {"address": 'data.aws_network_interface.endpoint["42/gitlab"]', "values": {
+            "id": "eni-0123456789abcdef0", "private_ip": "10.0.0.20", "vpc_id": config["vpc_id"],
+            "description": "ELB app/example/abcdef", "subnet_id": "subnet-example", "security_groups": ["sg-alb"]}}]
+    return config, plan, resource
+
+
+@pytest.mark.parametrize("refreshed_data", [False, True])
+def test_reviewed_endpoint_refresh_keeps_one_exact_private_alb_https_destination(refreshed_data):
+    config, plan, resource = endpoint_plan()
+    if refreshed_data:
+        resources = plan["planned_values"]["root_module"]["resources"]
+        data = resources[-2:]
+        del resources[-2:]
+        for item in data: item["mode"] = "data"
+        plan["prior_state"] = {"values": {"root_module": {"resources": data}}}
+    assert runtime.reviewed_endpoint_change(config, plan, resource)
+    assert runtime.activation_plan(config, plan)["manager_activation_enabled"]
+
+
+@pytest.mark.parametrize("case", ["create", "replace", "other_group", "cache", "other_rule", "other_job_sg",
+    "open_cidr", "public_ip", "other_eni", "other_alb", "public_alb", "other_vpc", "other_subnet", "other_alb_sg",
+    "port", "protocol", "ipv6", "prefix_list", "unknown"])
+def test_endpoint_refresh_rejects_unrelated_or_broader_network_changes(case):
+    config, plan, resource = endpoint_plan()
+    change = resource["change"]; after = change["after"]
+    job, alb, endpoint = [item["values"] for item in plan["planned_values"]["root_module"]["resources"][-3:]]
+    if case == "create": change["actions"] = ["create"]
+    elif case == "replace": change["actions"] = ["delete", "create"]
+    elif case == "other_group": resource["address"] = 'aws_vpc_security_group_egress_rule.job_https["99/gitlab"]'
+    elif case == "cache": resource["address"] = 'aws_vpc_security_group_egress_rule.job_https["42/cache"]'
+    elif case == "other_rule": after["id"] = "sgr-0123456789abcdef9"
+    elif case == "other_job_sg": job["id"] = "sg-0123456789abcdef9"
+    elif case == "open_cidr": after["cidr_ipv4"] = "10.0.0.0/8"
+    elif case == "public_ip": endpoint["private_ip"] = "8.8.8.8"; after["cidr_ipv4"] = "8.8.8.8/32"
+    elif case == "other_eni": endpoint["id"] = "*"
+    elif case == "other_alb": endpoint["description"] = "ELB app/other/abcdef"
+    elif case == "public_alb": alb["internal"] = False
+    elif case == "other_vpc": endpoint["vpc_id"] = "vpc-0123456789abcdef9"
+    elif case == "other_subnet": endpoint["subnet_id"] = "subnet-other"
+    elif case == "other_alb_sg": endpoint["security_groups"] = ["sg-other"]
+    elif case == "port": after["to_port"] = 65535
+    elif case == "protocol": after["ip_protocol"] = "-1"
+    elif case == "ipv6": after["cidr_ipv6"] = "::/0"
+    elif case == "prefix_list": after["prefix_list_id"] = "pl-0123456789abcdef0"
+    elif case == "unknown": change["after_unknown"] = {"cidr_ipv4": True}
+    assert not runtime.reviewed_endpoint_change(config, plan, resource)
+    with pytest.raises(ValueError, match="runner_activation_requires_reconciled_foundation"):
+        runtime.activation_plan(config, plan)

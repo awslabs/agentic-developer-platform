@@ -112,7 +112,9 @@ class Issuer:
             and identity["UserId"].split(":", 1)[0] == self.config["role_id"],
             "Reader role was replaced",
         )
-        eks = self.source.client("eks")
+        eks = self.source.client(
+            "eks", region_name=selected.get("region", self.config["region"])
+        )
         cluster = eks.describe_cluster(name=selected["cluster_name"])["cluster"]
         require(
             cluster["status"] == "ACTIVE"
@@ -161,10 +163,11 @@ class Issuer:
         selected_config.api_key_prefix["authorization"] = "Bearer"
         if token is None:
             self.aws_identity(selected)
-            sts = self.source.client("sts")
+            region = selected.get("region", self.config["region"])
+            sts = self.source.client("sts", region_name=region)
             signer = RequestSigner(
                 sts.meta.service_model.service_id,
-                self.config["region"],
+                region,
                 "sts",
                 "v4",
                 self.source.get_credentials(),
@@ -179,7 +182,7 @@ class Issuer:
                     "headers": {"x-k8s-aws-id": selected["cluster_name"]},
                     "context": {},
                 },
-                region_name=self.config["region"],
+                region_name=region,
                 expires_in=60,
                 operation_name="",
             )

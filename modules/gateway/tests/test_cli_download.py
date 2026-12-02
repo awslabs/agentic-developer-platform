@@ -50,6 +50,7 @@ SERVEABLE = [
     ("adp_mcp_config.py", "text/x-python"),
     ("adp_skills.py", "text/x-python"),
     ("adp-flow.py", "text/x-python"),
+    ("adp-smart-endpoint.py", "text/x-python"),
     ("adp_native_test.py", "text/x-python"),
     (COMMAND_MANIFEST, "application/json"),
     ("adp-product.py", "text/x-python"),
@@ -136,6 +137,7 @@ class TestCliScriptDownload:
             # and paths only — no secret to expose on an unauthenticated route.
             "adp_deployments.py",
             "adp-admin.py",
+            "adp-login.py",
             "adp-bedrock.py",
             "adp-aws.py",
             # Issue #5184: added in the same PR that ships the helper, so the
@@ -147,6 +149,7 @@ class TestCliScriptDownload:
             # point of the story, so publishing it exposes nothing.
             "adp-superplane.py",
             "adp-models.py",
+            "adp-smart-endpoint.py",
             # Issue #8000: `adp devbox ssh` / `ssh-config`. Carries no secret — it
             # exchanges the existing `adp login` session for a short-lived,
             # single-instance grant at call time.

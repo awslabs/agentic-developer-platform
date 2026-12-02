@@ -163,10 +163,21 @@ def test_projected_identity_and_namespace_boundary(
             (group, resource, verb)
             for group, resource in (
                 ("", "pods"),
+                ("", "services"),
+                ("", "endpoints"),
+                ("apps", "deployments"),
+                ("apps", "replicasets"),
                 ("batch", "jobs"),
                 ("superplane.ai", "superplanenodes"),
             )
             for verb in ("create", "patch", "delete")
+        }
+        expected_writes |= {
+            ("", "secrets", "create"),
+            ("", "secrets", "delete"),
+            ("", "services/proxy", "create"),
+            ("", "pods/exec", "create"),
+            ("", "pods/portforward", "create"),
         }
         assert set(write_reviews) == (expected_writes if scope == "mutator" else set())
         pod_creates = [

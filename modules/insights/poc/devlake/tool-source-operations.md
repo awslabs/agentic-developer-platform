@@ -42,6 +42,14 @@ before making the fixed GraphQL query. OAuth reader credentials use `Bearer <tok
    provider broker's read-only identity. Pin actual compatible images, API and
    plugin versions in the private qualification record; never use `latest`,
    host networking or host mounts (including the Jenkins Docker socket).
+   For an existing GitLab or SaaS scope whose consent permits preservation,
+   include `preservation` in that binding before registration: `url` is its
+   approved native scope endpoint, `namespace` is the selected native namespace,
+   and `response_sha256` is the SHA-256 of the raw response from its independent
+   qualification read. This pins the retained scope's baseline in the same
+   immutable intent; do not repin it after cleanup to conceal a change. Use the
+   existing provider reader's fixed team query for Linear. Bindings without this
+   approved baseline remain supported but cannot earn verified preservation.
 3. **Resume only the same run.** In the protected operator workflow, set
    `ADP_DEVLAKE_TOOL_KUBECONFIG` to the explicitly approved private path and run
    `python3 modules/insights/poc/devlake/tool_sources.py --config <private-config> --capacity <private-measurement> --manifests <private-manifests> --setup`.
@@ -71,5 +79,17 @@ before making the fixed GraphQL query. OAuth reader credentials use `Bearer <tok
    approved owned-source operation. Record the final read/retention receipt or
    explicit unavailable status for each source. The operator owns live SCN-06
    verification and independent cleanup readback.
+   The finalized infrastructure source reconciles configured disposable-tool
+   bindings with independently observed absence of the entire owned inventory.
+   For external preservation, supply `tool_source_readers` in its private source
+   configuration, keyed by each binding's `reader_ref`; each entry contains
+   `authorization` and `allowed_hosts` using the existing provider reader format.
+   The observer reads the ledger-pinned endpoint and requires the native scope,
+   namespace and response digest to match the registered baseline. It records
+   only binding/readback hashes and disposition, never credentials or native
+   response bodies. Missing readers, denied or missing sources, changed data and
+   unapproved retention stay `unverified_sources` and prevent S14/S08 cleanup
+   from passing; a failed read is never evidence of deletion. No external
+   provider mutation or additional approval gate is introduced.
 
 Offline fixtures: `python3 -m unittest modules.insights.tests.devlake_poc.test_s14_tool_sources modules.insights.tests.devlake_poc.test_s09_cleanup`.

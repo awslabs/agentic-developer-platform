@@ -11,6 +11,7 @@ from l5_services.configuration_readiness import assess_readiness, effective_moni
 from sqlalchemy import select
 
 from src.auth.l5_delegation import issue_l5_work_delegation
+from src.l5_readiness import profile_input_gaps
 from src.l5_service_identity import worker_id
 from src.products.l5_admission_capture import GatewayAdmissionSourceClient
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
@@ -34,6 +35,10 @@ class FinOpsAuthority:
         ):
             raise HTTPException(404, detail={"code": "not_found"})
         store, setup = await backend.binding_authority(configuration.product_id, configuration.project_id, "finops")
+        profile = await backend.profile(configuration.product_id, configuration.project_id)
+        gaps = await profile_input_gaps(backend.db, configuration, version, "finops", profile)
+        if gaps:
+            raise HTTPException(409, detail={"code": gaps[0], "gaps": gaps})
         binding = await store.binding(run_input.get("binding_id"))
         record = binding_readback(binding)
         settings = version.settings
@@ -152,7 +157,9 @@ class FinOpsAuthority:
             "max_files": 1000,
         }
         source_client = (
-            GatewayAdmissionSourceClient(backend.db, actor, grant.id, verified, backend.admission_operation, backend.admission_key)
+            GatewayAdmissionSourceClient(
+                backend.db, actor, grant.id, verified, backend.admission_operation, backend.admission_key, service_id="finops"
+            )
             if sources
             else None
         )

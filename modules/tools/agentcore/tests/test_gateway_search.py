@@ -139,3 +139,31 @@ def test_provider_error_stays_unknown_and_does_not_repeat_search(store):
     assert original["status"] == "unknown" and original["potential_query_count"] == 1
     assert GatewaySearch(store.client).search(ARGS, CLAIMS, provider, lambda: (CLAIMS, ARGS)) == original
     assert calls == [{"query": "example"}]
+
+
+def test_answer_and_search_cannot_share_a_request_identity(store):
+    def provider(query, *, before_search):
+        before_search()
+        return {"status": "completed", "answer": "Cited answer", "sources": [{"url": "https://example.org"}]}
+
+    answer = store.answer(ARGS, CLAIMS, provider, lambda: (CLAIMS, ARGS))
+    assert answer["status"] == "confirmed"
+    with pytest.raises(HTTPException) as conflict:
+        store.search(ARGS, CLAIMS, provider, lambda: (CLAIMS, ARGS))
+    assert conflict.value.status_code == 409
+    assert store.operation_get({"execution_id": EXECUTION_ID, "request_id": REQUEST_ID}, CLAIMS) == answer
+
+
+def test_definitive_answer_failure_is_durable_and_not_reinvoked(store):
+    calls = []
+
+    def provider(query, *, before_search):
+        before_search()
+        calls.append(query)
+        return {"status": "failed", "error": {"code": "provider_rejected", "message": "Domain refused"}}
+
+    failed = store.answer(ARGS, CLAIMS, provider, lambda: (CLAIMS, ARGS))
+    assert failed["status"] == "failed" and "artifact" in failed
+    assert store.answer(ARGS, CLAIMS, provider, lambda: (CLAIMS, ARGS)) == failed
+    assert store.operation_get({"execution_id": EXECUTION_ID, "request_id": REQUEST_ID}, CLAIMS) == failed
+    assert len(calls) == 1

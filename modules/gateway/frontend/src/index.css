@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @source "../../../domain-apps/superplane/ui";
 
+/* ADP owns its appearance. OS dark mode must not override the light Blueprint
+   shell; an explicit app .dark scope still enables the existing dark styles. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-primary-50: #f0f9ff;
   --color-primary-100: #e0f2fe;
@@ -19,9 +23,9 @@
   line-height: 1.5;
   font-weight: 400;
 
-  color-scheme: light dark;
-  color: rgba(255, 255, 255, 0.87);
-  background-color: #242424;
+  color-scheme: light;
+  color: #213547;
+  background-color: #ffffff;
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -39,12 +43,11 @@ body {
   min-height: 100vh;
 }
 
-/* Light mode overrides */
-@media (prefers-color-scheme: light) {
-  :root {
-    color: #213547;
-    background-color: #ffffff;
-  }
+/* Keep native controls and body-portalled dialogs on the selected app theme. */
+:root.dark {
+  color-scheme: dark;
+  color: rgba(255, 255, 255, 0.87);
+  background-color: #242424;
 }
 
 /* Custom scrollbar */
@@ -196,7 +199,7 @@ body {
 .blueprint-header :is(.dark\:text-gray-300, .dark\:text-gray-400) { color: #52667a; }
 .blueprint-header .dark\:hover\:bg-gray-700:hover { background-color: #ebf1f8; }
 
-@media (prefers-color-scheme: dark) {
+.dark {
   .blueprint-main .dark\:bg-green-900 { background-color: #e6f5ee; }
   .blueprint-main .dark\:text-green-100 { color: #17664c; }
   .blueprint-main .dark\:bg-amber-900 { background-color: #fff2d9; }

@@ -20,7 +20,7 @@ from l5_services.models.event import semantic_key
 
 from src import l5_security_schedule
 from src.l5_service_identity import worker_id
-from src.products.models import ProductProjectBinding
+from src.products.models import Product, ProductProjectBinding, Project
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
 TENANT, PRODUCT, PROJECT, CONFIG = "tenant-a", "product-a", "project-a", "config-a"
@@ -89,7 +89,7 @@ def _settings(**overrides):
         "visibility": "only_me",
         "region": "us-east-1",
         "connection_ref": deepcopy(CONNECTION),
-        "profile_ref": deepcopy(DOCUMENT),
+        "profile_ref": {**DOCUMENT, "record_type": "profile", "record_id": PRODUCT, "record_revision": "1"},
         "limits": {
             "deadline_seconds": 3600,
             "max_provider_attempts": 1,
@@ -221,6 +221,10 @@ class SelectionDatabase:
     def __init__(self, configuration, version, bindings, credential, consents, relationship):
         self.configuration, self.version, self.bindings = configuration, version, bindings
         self.credential, self.consents, self.relationship = credential, consents, relationship
+        self.product = Namespace(revision=1, archived_at=None)
+        self.project = Namespace(
+            archived_at=None, configuration={"selected_capabilities": [{"capability": value, "ownership_mode": "managed"} for value in CAPABILITIES]}
+        )
         self.flushes = 0
 
     async def get(self, model, key, **_):
@@ -232,7 +236,15 @@ class SelectionDatabase:
             return next((item for item in self.bindings if (item.tenant_id, item.binding_id) == key), None)
         if model is UserCredential:
             return self.credential if key == self.credential.id else None
+        if model is Product:
+            return self.product if key == (TENANT, PRODUCT) else None
+        if model is Project:
+            return self.project if key == (TENANT, PROJECT) else None
         raise AssertionError(f"unexpected read of {model}")
+
+    async def execute(self, statement):
+        # No L5 handoff history can justify a changed Product in this fixture.
+        return Namespace(all=lambda: [])
 
     async def scalars(self, statement):
         rows = {Binding: self.bindings, CredentialServiceDelegation: self.consents}[statement.column_descriptions[0]["entity"]]
@@ -367,7 +379,8 @@ def _install_provider(monkeypatch, client):
 async def test_each_capability_uses_its_own_binding_and_its_own_owner_consent(monkeypatch):
     """Two bindings with one consent each: neither grant may mask the other."""
     consents = [_consent("consent-threat", binding_id="binding-threat"), _consent("consent-code", binding_id="binding-code")]
-    environment = _environment(monkeypatch, consents=consents)
+    settings = _settings(exclusions=["modules", "ARCHITECTURE.md"])
+    environment = _environment(monkeypatch, consents=consents, settings=settings)
     backend = Namespace(db=environment.db, actor=environment.actor)
 
     _, _, binding, _, parent, verified = await l5_security_schedule.current_selection(backend, _threat_tick())
@@ -375,10 +388,12 @@ async def test_each_capability_uses_its_own_binding_and_its_own_owner_consent(mo
     assert (verified["delegation_id"], verified["binding_generation"]) == ("consent-threat", 4)
     assert verified["source_refs"] == [DOCUMENT] and verified["trigger"]["capability"] == "threat_model"
     assert verified["causal_origin"] == "schedule" and verified["binding_id"] == "binding-threat"
+    assert verified["exclusions"] == []
 
     _, _, review, _, review_parent, review_verified = await l5_security_schedule.current_selection(backend, _review_tick())
     assert (review.binding_id, review_parent.id) == ("binding-code", "consent-code")
     assert review_verified["source_refs"] == [COMMIT] and review_verified["binding_id"] == "binding-code"
+    assert review_verified["exclusions"] == settings["exclusions"] == ["modules", "ARCHITECTURE.md"]
     assert environment.requested == [("consent-threat", "product:read"), ("consent-code", "product:read")]
 
 
@@ -456,6 +471,42 @@ async def test_a_disabled_trigger_is_not_a_consent_problem(monkeypatch):
     with pytest.raises(HTTPException) as denied:
         await l5_security_schedule.current_selection(Namespace(db=environment.db, actor=environment.actor), _threat_tick())
     assert (denied.value.status_code, denied.value.detail["code"]) == (409, "configuration_disabled")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change,code", [("revision", "profile_revision_stale"), ("selection", "capability_not_selected"), ("archive", "not_found")])
+async def test_product_changes_block_schedule_before_any_native_read(monkeypatch, change, code):
+    environment = _environment(monkeypatch, consents=[_consent("consent-threat", binding_id="binding-threat")])
+    if change == "revision":
+        environment.db.product.revision = 2
+    elif change == "selection":
+        environment.db.project.configuration["selected_capabilities"][1]["ownership_mode"] = "not_applicable"
+    else:
+        environment.db.project.archived_at = datetime.now(UTC)
+    client = RecordingSecurityAgent()
+    _install_provider(monkeypatch, client)
+    with pytest.raises(HTTPException) as denied:
+        await l5_security_schedule.schedule_authority(Namespace(db=environment.db, actor=environment.actor), _threat_tick())
+    assert denied.value.detail["code"] == code
+    assert client.calls == [] and environment.db.flushes == 0
+
+
+@pytest.mark.asyncio
+async def test_product_edit_during_native_read_blocks_child_delegation(monkeypatch):
+    environment = _environment(monkeypatch, consents=[_consent("consent-threat", binding_id="binding-threat")])
+    client = RecordingSecurityAgent()
+    read = client.batch_get_agent_spaces
+
+    def change_product(**parameters):
+        environment.db.product.revision = 2
+        return read(**parameters)
+
+    client.batch_get_agent_spaces = change_product
+    _install_provider(monkeypatch, client)
+    with pytest.raises(HTTPException) as denied:
+        await l5_security_schedule.schedule_authority(Namespace(db=environment.db, actor=environment.actor), _threat_tick())
+    assert denied.value.detail["code"] == "profile_revision_stale"
+    assert client.names == ["batch_get_agent_spaces", "list_threat_models", "batch_get_threat_models"]
 
 
 @pytest.mark.asyncio

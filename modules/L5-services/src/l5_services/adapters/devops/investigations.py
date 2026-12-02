@@ -166,6 +166,9 @@ class InvestigationAdapter:
         selected = [item for item in executions if item.get("executionId") == native_job_ref["record_id"]]
         if len(selected) != 1:
             raise ValueError("accepted native investigation execution unavailable")
+        from l5_services.devops.mitigation import collect_mitigations
+
+        mitigations = await collect_mitigations(client, task, executions, _pages)
         records = await _pages(client.list_journal_records, "records", agentSpaceId=task["agentSpaceId"],
                                executionId=native_job_ref["record_id"])
         record_ids = set()
@@ -198,6 +201,7 @@ class InvestigationAdapter:
         observation = self._observation(native_job_ref, task)
         result = {"kind": "devops_investigation", "native_job_ref": native_job_ref,
                   "task": task, "execution": selected[0], "journal_records": records,
+                  "mitigation_executions": mitigations,
                   "operational_recommendations": recommendations,
                   "observed_at": observation.observation["observed_at"],
                   "costs": [{"kind": "unknown", "currency": "USD"}],

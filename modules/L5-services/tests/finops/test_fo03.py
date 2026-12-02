@@ -416,6 +416,7 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
     from l5_services.run_access import RunStore
     from l5_services import run_access
     from l5_services.workers import execution
+    from src.shared.schemas.auth import TokenContext
 
     clock_now = [NOW]
 
@@ -454,7 +455,8 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
                 "provider_identity": {"account_id": "000000000000", "region": "us-east-1",
                                       "role_arn": "arn:aws:iam::000000000000:role/Example"},
                 "billing_scope": {"scope_generation": 3, "scope_digest": "a" * 64},
-                "profile_ref": {**connection_ref, "record_type": "product", "record_id": "product-example"},
+                "profile_ref": {**connection_ref, "record_type": "product", "record_id": "product-example",
+                                "record_revision": "1"},
                 "trigger": {"trigger_id": "manual-example", "kind": "manual", "enabled": True,
                             "capability": "cost_inquiry", "binding_id": "binding-example"},
                 "adapter_revision": "fixture-only", "visibility": "only_me", "classification": "internal",
@@ -464,6 +466,7 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
                            "concurrency": 1, "max_cost": "1.00", "currency": "USD",
                            "policy_ref": {"record_type": "policy", "tenant_id": scope["tenant_id"],
                                           "project_id": scope["project_id"], "record_id": "budget-example"}}}
+    settings = {"enabled": True, "capabilities": ["cost_inquiry"], "profile_ref": verified["profile_ref"]}
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     try:
@@ -474,7 +477,7 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
                                       current_revision=1, handoff_state="linked"))
             session.add(ConfigurationVersion(tenant_id=scope["tenant_id"],
                                              configuration_id="configuration-example", revision=1,
-                                             settings={"enabled": True}, inherited_fields=[], gaps=[],
+                                             settings=settings, inherited_fields=[], gaps=[],
                                              state="ready", hash="f" * 64))
             await session.commit()
 
@@ -488,7 +491,14 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
 
         async def current(*args):
             return (SimpleNamespace(owner_id="owner-example", handoff_state="linked"),
-                    SimpleNamespace(state="ready", gaps=[], settings={"enabled": True}))
+                    SimpleNamespace(state="ready", gaps=[], settings=settings))
+
+        async def profile(product_id, project_id):
+            assert (product_id, project_id) == (scope["product_id"], scope["project_id"])
+            return {"tenant_id": scope["tenant_id"], "product_id": product_id,
+                    "project_id": project_id, "revision": 1,
+                    "configuration": {"selected_capabilities": [
+                        {"capability": "finops", "ownership_mode": "managed"}]}}
 
         async def authority(*args):
             return verified, None
@@ -507,10 +517,13 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
             assert failure.value.detail == {"code": "native_unqualified"}
 
         async with sessions() as session:
-            backend = GatewayConfigurationBackend(session, SimpleNamespace(
-                org_id=scope["tenant_id"], user_id="owner-example", account_type="human"),
+            backend = GatewayConfigurationBackend(session, TokenContext(
+                org_id=scope["tenant_id"], user_id="owner-example", account_type="human",
+                team_id="team-example", department_id="department-example",
+                expires_at=NOW + timedelta(hours=1)),
                 publish=publish, finops_authority=authority)
             backend.current = current
+            backend.profile = profile
             backend._require_devops_budget = budget_guard
             app = FastAPI()
             app.include_router(create_router(lambda: backend))

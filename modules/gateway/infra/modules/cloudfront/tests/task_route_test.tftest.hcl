@@ -14,6 +14,10 @@ run "default_preserves_alb" {
     condition     = aws_cloudfront_distribution.frontend.ordered_cache_behavior[0].path_pattern == "/api/*"
     error_message = "Default behavior must continue using ALB without a Task override."
   }
+  assert {
+    condition     = !aws_cloudfront_distribution.frontend.ordered_cache_behavior[0].compress && aws_cloudfront_distribution.frontend.default_cache_behavior[0].compress
+    error_message = "API strong ETags and event streams must remain uncompressed while static assets retain compression."
+  }
 }
 
 run "task_route_only" {
@@ -31,6 +35,10 @@ run "task_route_only" {
   assert {
     condition     = aws_cloudfront_distribution.frontend.ordered_cache_behavior[1].path_pattern == "/api/*" && aws_cloudfront_distribution.frontend.ordered_cache_behavior[1].target_origin_id == "adp-dev-api-origin"
     error_message = "Task child streams and other APIs must retain ALB routing."
+  }
+  assert {
+    condition     = !aws_cloudfront_distribution.frontend.ordered_cache_behavior[1].compress && aws_cloudfront_distribution.frontend.default_cache_behavior[0].compress
+    error_message = "The ALB API behavior must preserve strong revision tokens and Task streams without changing static compression."
   }
   assert {
     condition     = !contains([for b in aws_cloudfront_distribution.frontend.ordered_cache_behavior : b.path_pattern], "/auth/github/*")
@@ -81,6 +89,10 @@ run "task_and_broker_share_rest_origin_with_vpc_streams" {
   assert {
     condition     = aws_cloudfront_distribution.frontend.ordered_cache_behavior[0].path_pattern == "/api/v1/tasks" && aws_cloudfront_distribution.frontend.ordered_cache_behavior[1].target_origin_id == "adp-dev-vpc-api-origin"
     error_message = "Task admission must use REST while child streams keep the VPC origin."
+  }
+  assert {
+    condition     = !aws_cloudfront_distribution.frontend.ordered_cache_behavior[1].compress && aws_cloudfront_distribution.frontend.default_cache_behavior[0].compress
+    error_message = "The VPC API behavior must preserve strong revision tokens and Task streams without changing static compression."
   }
   assert {
     condition     = contains([for b in aws_cloudfront_distribution.frontend.ordered_cache_behavior : b.path_pattern], "/auth/github/*") && length([for o in aws_cloudfront_distribution.frontend.origin : o if o.origin_id == "adp-dev-broker-origin"]) == 1

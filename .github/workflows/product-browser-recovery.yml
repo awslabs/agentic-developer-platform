@@ -27,7 +27,7 @@ on:
       suite_id:
         description: Original browser suite namespace; legacy retains unnamespaced runs
         type: choice
-        options: [legacy, issue-8250, issue-8252, issue-8258, issue-8268]
+        options: [legacy, issue-8250, issue-8252, issue-8258, issue-8268, pass-1-baseline, pass-2-baseline, pass-1-issue-8273, pass-2-issue-8273]
         default: legacy
 
 permissions:
@@ -71,7 +71,7 @@ jobs:
           [[ "$PRODUCT_RELEASE_WORKFLOW_REVISION" =~ ^[a-f0-9]{40}$ ]]
           [[ "$PRODUCT_RELEASE_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           [[ "$PRODUCT_RELEASE_ATTEMPT" =~ ^[1-9][0-9]{0,5}$ ]]
-          [[ -z "$PRODUCT_SUITE_ID" || "$PRODUCT_SUITE_ID" =~ ^issue-(8250|8252|8258|8268)$ ]]
+          [[ -z "$PRODUCT_SUITE_ID" || "$PRODUCT_SUITE_ID" =~ ^(issue-(8250|8252|8258|8268)|pass-[12]-(baseline|issue-8273))$ ]]
           git merge-base --is-ancestor "$PRODUCT_EXPECTED_REVISION" HEAD
           git merge-base --is-ancestor "$PRODUCT_RELEASE_WORKFLOW_REVISION" HEAD
       - uses: ./.github/actions/trusted-checks
@@ -85,7 +85,9 @@ jobs:
           python-version: '3.12'
           cache: pip
       - name: Install recovery dependencies
-        run: pip install ./modules/gateway pytest playwright requests 'PyJWT[crypto]'
+        # Match the catalog acceptance toolchain; newer drivers require libatomic
+        # before the API-only recovery process can initialize Playwright.
+        run: pip install ./modules/gateway pytest 'playwright==1.63.0' requests 'PyJWT[crypto]'
       - name: Reconcile original ownership and retain cleanup receipt
         run: |
           set -euo pipefail

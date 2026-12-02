@@ -1,13 +1,16 @@
 """Owner API grants cross real setup, child derivation and work verification."""
 
+import io
 import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException, Request
+from l5_services.adapters.transform.provider_job import NDJSON_BINARY_SHA256, NDJSON_INTERFACE
 from l5_services.api.configuration import view
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.binding import Binding
@@ -32,6 +35,54 @@ from tests.products import test_l5_owner_delegation as consent_fixtures
 
 consent_fixture = consent_fixtures.consent_fixture
 l5_owner = consent_fixtures.l5_owner
+
+
+def _transform_qualification(fixture, monkeypatch):
+    """Retain immutable qualification evidence while faking only S3 transport."""
+    settings = fixture["configurations"]["transform"][1].settings["transform"]
+    reference = fixture["reference"]
+    record = {
+        "scope": {"tenant_id": reference["tenant_id"], "product_id": fixture["product_id"], "project_id": fixture["project_id"]},
+        "executor_binding_ref": settings["executor_binding_ref"],
+        "definition_ref": settings["definition_ref"],
+        "provider_identity": {
+            "account_id": fixture["credential"].scopes["account_id"],
+            "role_arn": fixture["credential"].scopes["role_arn"],
+            "region": settings["region"],
+        },
+        "expires_at": (datetime.now(UTC) + timedelta(hours=2)).isoformat(),
+        "transform_qualification": {
+            "schema_version": "1.0",
+            "interface": NDJSON_INTERFACE,
+            "cli_version": "3.19.0",
+            "binary_sha256": NDJSON_BINARY_SHA256,
+            "image_digest": "sha256:" + "a" * 64,
+            "definition_revision": settings["definition_ref"]["record_revision"],
+            "region_qualification": "qualified",
+            "executor_qualification": "qualified",
+            **{
+                operation: {"status": "supported", "reason": "Offline fixture", "receipt_sha256": "b" * 64}
+                for operation in ("tool_isolation", "submit", "read", "resume", "cancel")
+            },
+        },
+        "transform_test_policy": {
+            "test_policy_ref": settings["test_policy_ref"],
+            "image_digest": "sha256:" + "a" * 64,
+            "bundle_sha256": "b" * 64,
+            "lock_sha256": "c" * 64,
+            "oracle_version": "pytest-v1",
+            "commands": [{"argv": ["pytest", "-q"], "cwd": ".", "environment": {}, "timeout_seconds": 120, "minimum_test_count": 1}],
+        },
+    }
+    contents = json.dumps([record], sort_keys=True).encode()
+    catalog = {"bucket": "example-qualification", "key": "transform/catalog.json", "version": "catalog-a", "sha256": sha256(contents).hexdigest()}
+
+    def get_object(**request):
+        assert request == {"Bucket": catalog["bucket"], "Key": catalog["key"], "VersionId": catalog["version"]}
+        return {"VersionId": catalog["version"], "Body": io.BytesIO(contents)}
+
+    monkeypatch.setenv("L5_TRANSFORM_QUALIFICATION_REF", json.dumps(catalog))
+    monkeypatch.setattr("src.l5_backend_transform._s3", lambda: SimpleNamespace(get_object=get_object))
 
 
 async def _wa_resources(db, owner, fixture, monkeypatch):
@@ -178,6 +229,7 @@ async def work_fixture(consent_fixture, db_session, l5_owner, monkeypatch):
                 "billing_scope": {"view_ref": "arn:aws:billing::123456789012:billingview/selected-view"},
             }
         version.settings, version.state, version.gaps = settings, "ready", []
+    _transform_qualification(fixture, monkeypatch)
     await db_session.commit()
     return fixture
 
@@ -240,6 +292,11 @@ async def test_owner_api_grant_reaches_setup_authorizer_and_revocation(test_clie
     policy = json.loads(permit.session_policy)
     assert policy["Statement"] and permit.binding_generation == grant.binding_generation == 1
     assert permit.setup_verified["authorization"]["delegation_id"] == grant.id
+    if service == "transform":
+        readback = permit.setup_verified["transform_binding_readback"]
+        assert readback["native_resource_ref"] == version.settings["transform"]["definition_ref"]
+        assert readback["readiness"][0]["kind"] == "retained_transform_qualification"
+        assert readback["readiness"][0]["provider_contacted"] is False
     revoked = await test_client.delete(path + "/delegations/" + grant.id, headers={"If-Match": '"1"'})
     assert revoked.status_code == 200
     with pytest.raises(HTTPException) as denied:
@@ -530,9 +587,12 @@ async def test_owner_grant_crosses_mounted_broker_with_real_work_verifier(test_c
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["source_revoked", "source_snapshot", "definition", "region", "qualification", "attempt"])
-async def test_transform_owner_grant_cannot_widen_durable_work(test_client, db_session, work_fixture, l5_owner, change):
+@pytest.mark.parametrize("configuration_state", ["ready", "needs_input"])
+@pytest.mark.parametrize("change", ["source_revoked", "source_snapshot", "definition", "region", "executor", "qualification", "attempt"])
+async def test_transform_owner_grant_cannot_widen_durable_work(test_client, db_session, work_fixture, l5_owner, change, configuration_state):
     selected = await _derived_run(test_client, db_session, work_fixture, l5_owner, "transform")
+    version = work_fixture["configurations"]["transform"][1]
+    version.state, version.gaps = configuration_state, ["executor_unqualified"] if configuration_state == "needs_input" else []
     if change == "source_revoked":
         source = await db_session.scalar(select(ProductSourceBinding).where(ProductSourceBinding.project_id == selected.run.project_id))
         source.status = "revoked"
@@ -548,6 +608,9 @@ async def test_transform_owner_grant_cannot_widen_durable_work(test_client, db_s
     elif change == "qualification":
         qualification = {**selected.run.admission["transform_qualification"], "region_qualification": "unqualified"}
         selected.run.admission = {**selected.run.admission, "transform_qualification": qualification}
+    elif change == "executor":
+        executor = {**selected.run.admission["qualified_executor_ref"], "record_revision": "other-executor"}
+        selected.run.admission = {**selected.run.admission, "qualified_executor_ref": executor}
     else:
         selected.attempt.operation = "submit"
     await db_session.commit()

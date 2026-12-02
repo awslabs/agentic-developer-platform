@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 import json
+import math
 import os
 import re
 import threading
@@ -25,9 +26,13 @@ from lib.task_errors import TaskRunClientError
 
 CYBER_TOOLS_ENDPOINT_ENV = "ADP_CYBER_TOOLS_ENDPOINT"
 RUN_CREDENTIAL_HEADER = "X-Adp-Run-Credential"
+PROVIDER_PROTOCOL_HEADER = "X-Adp-Task-Provider-Protocol"
+PROVIDER_PROTOCOL = "async-v1"
 _TRACEPARENT = ContextVar("adp_task_traceparent", default=None)
 _TRACE_PATTERN = r"00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]"
 _MAX_RESPONSE_BYTES = 1024 * 1024
+_ARTIFACT_OPERATIONS = frozenset({"read", "list", "read_range", "board_read", "board_update"})
+_PENDING_OPERATIONS = frozenset({"repository-source", "repository-publication", "repository-completion", "finalize"})
 _ACTIONS = frozenset(
     {
         "bootstrap",
@@ -37,6 +42,11 @@ _ACTIONS = frozenset(
         "model",
         "cyber",
         "tool-authorize",
+        "supervisor-operation",
+        "l5-setup-read",
+        "l5-setup-operation",
+        "release-inspect",
+        "release-dispatch",
         "repository-source",
         "repository-publication",
         "repository-completion",
@@ -51,6 +61,14 @@ _ACTIONS = frozenset(
 
 class TaskRunClientUnavailable(TaskRunClientError):
     """Transport failure with an unknown durable operation outcome."""
+
+
+class TaskSupervisorConflict(TaskRunClientError):
+    """A known supervisor refusal, not a lost or successful operation response."""
+
+    def __init__(self, *, engine_busy: bool = False):
+        self.code = "supervisor_engine_busy" if engine_busy else "supervisor_conflict"
+        super().__init__(self.code)
 
 
 def _decode_segment(value: str) -> dict:
@@ -132,6 +150,8 @@ class TaskRunClient:
         self._deadline = 0.0
         self._stopping = False
         self.validation_stop_event = threading.Event()
+        self.provider_progress = None
+        self._repository_binding = None
 
     def _cyber_url(self) -> str:
         endpoint = self._cyber_endpoint
@@ -175,9 +195,22 @@ class TaskRunClient:
         workload_token: str | None = None,
         tool_endpoint: str | None = None,
         gateway_tool: bool = False,
+        setup_timeout: float | None = None,
     ) -> dict:
         if action not in _ACTIONS:
             raise TaskRunClientError("unsupported task operation")
+        if setup_timeout is not None and (
+            action != "l5-setup-operation" or not math.isfinite(setup_timeout) or not 0 < setup_timeout <= 90
+        ):
+            raise TaskRunClientError("invalid setup operation timeout")
+        expected_status = 200
+        if action == "artifact":
+            # Uploads create immutable evidence; named operations read existing
+            # evidence or update its board. Each has one exact success status.
+            if "operation" not in body:
+                expected_status = 201
+            elif not isinstance(body["operation"], str) or body["operation"] not in _ARTIFACT_OPERATIONS:
+                raise TaskRunClientError("unsupported task artifact operation")
         if run_bound:
             self._renew_for(action, body)
         if run_bound and not self._run_credential:
@@ -198,6 +231,10 @@ class TaskRunClient:
             headers["X-Amzn-Trace-Id"] = f"Root=1-{trace_id[:8]}-{trace_id[8:]};Parent={span_id};Sampled={1 if flags == '01' else 0}"
         if run_bound:
             headers[RUN_CREDENTIAL_HEADER] = self._run_credential or ""
+            if action in _PENDING_OPERATIONS:
+                # Signed negotiation lets new gateways retain the original
+                # synchronous contract for Jobs using a pre-polling image.
+                headers[PROVIDER_PROTOCOL_HEADER] = PROVIDER_PROTOCOL
         try:
             from adp_trigger.transport_identity import gateway_signing_region, worker_credentials
 
@@ -218,14 +255,28 @@ class TaskRunClient:
                     url,
                     data=data,
                     headers=dict(request.headers),
-                    timeout=self._timeout,
+                    timeout=self._timeout if setup_timeout is None else (min(5, setup_timeout), setup_timeout),
                     allow_redirects=False,
                     stream=True,
                 ) as response:
                     if response.status_code >= 500:
                         raise TaskRunClientUnavailable(f"task {action} outcome unavailable (HTTP {response.status_code})")
-                    expected_status = 201 if action == "artifact" and body.get("operation") != "read" else 200
-                    if response.status_code != expected_status and not (gateway_tool and response.status_code == 202):
+                    if action == "supervisor-operation" and response.status_code == 409:
+                        # This endpoint rolls back its transaction on lock contention.
+                        # Only that exact refusal permits retry after fresh inspection.
+                        # Other conflicts stay non-retryable; never echo arbitrary
+                        # server content into the child or confuse a 5xx with refusal.
+                        raw = response.raw.read(4097, decode_content=True)
+                        try:
+                            conflict = json.loads(raw) if len(raw) <= 4096 else None
+                        except (ValueError, UnicodeDecodeError):
+                            conflict = None
+                        engine_busy = isinstance(conflict, dict) and conflict.get("detail") == (
+                            "Engine is updating this flow; inspect again before requesting recovery"
+                        )
+                        raise TaskSupervisorConflict(engine_busy=engine_busy)
+                    provider_pending = response.status_code == 202 and action in _PENDING_OPERATIONS
+                    if response.status_code != expected_status and not (gateway_tool and response.status_code == 202) and not provider_pending:
                         raise TaskRunClientError("task service refused operation")
                     raw = response.raw.read(_MAX_RESPONSE_BYTES + 1, decode_content=True)
                     if len(raw) > _MAX_RESPONSE_BYTES:
@@ -233,6 +284,10 @@ class TaskRunClient:
                     value = json.loads(raw)
                     if not isinstance(value, dict):
                         raise TaskRunClientError("invalid task response")
+                    if provider_pending:
+                        self._validate_provider_pending(action, body, value)
+                    elif action in _PENDING_OPERATIONS and value.get("operation_status") == "pending":
+                        raise TaskRunClientError("Task provider pending response requires HTTP 202")
                     return value
         except TaskRunClientError:
             raise
@@ -329,27 +384,94 @@ class TaskRunClient:
         return self._post("model", body, run_bound=True)
 
     def repository_source(self, body: dict) -> dict:
-        return self._post("repository-source", body, run_bound=True)
+        return self._provider_operation("repository-source", body)
 
     def repository_publication(self, body: dict) -> dict:
-        return self._post("repository-publication", body, run_bound=True)
+        return self._provider_operation("repository-publication", body)
 
     def repository_completion(self, body: dict) -> dict:
+        result = self._provider_operation("repository-completion", body)
+        if result.get("status") == "unverified":
+            return result
+        if result.get("status") == "verified" and result.get("completion_kind") == "release":
+            return result
         if self._workspace_tools is None or self._publication_tool is None:
             raise TaskRunClientError("Developer completion workspace unavailable")
         state = self._workspace_tools.workspace.state()
         if not state["clean"]:
             return {"status": "unverified"}
-        result = self._post("repository-completion", body, run_bound=True)
-        if result.get("status") == "unverified":
-            return result
         if (result.get("status") != "verified" or result.get("local_head") != state["localHead"]
                 or result.get("tree") != state["tree"] or self._workspace_tools.workspace.state() != state):
             raise TaskRunClientError("Developer completion differs from workspace")
         return result
 
     def tool_authorize(self, body: dict) -> dict:
-        return self._post("tool-authorize", body, run_bound=True)
+        result = self._post("tool-authorize", body, run_bound=True)
+        if body.get("tool") == "repository.read":
+            attempt = body.get("attempt", {})
+            expected = {**attempt.get("run", {}), "runtime_attempt_id": attempt.get("runtime_attempt_id")}
+            binding = result.get("task", {}).get("repository_binding")
+            if (result.get("schema_version") != "1.0" or not isinstance(binding, dict)
+                    or any(result.get("identity", {}).get(key) != value for key, value in expected.items())
+                    or self._repository_binding is not None and self._repository_binding != binding):
+                raise TaskRunClientError("Task source authority differs")
+            self._repository_binding = copy.deepcopy(binding)
+        return result
+
+    def _validate_provider_pending(self, action, body, value):
+        fields = {"schema_version", "operation_status", "operation", "operation_id", "attempt", "repository_binding", "deadline_at", "retry_after_seconds"}
+        try:
+            deadline = datetime.fromisoformat(value["deadline_at"].replace("Z", "+00:00"))
+            attempt = value["attempt"]
+            if (set(value) != fields or value["schema_version"] != "1.0" or value["operation_status"] != "pending"
+                    or action not in _PENDING_OPERATIONS or value["operation"] != action or value["attempt"] != body.get("attempt")
+                    or not isinstance(attempt, dict) or set(attempt) != {"run", "runtime_attempt_id"}
+                    or not isinstance(attempt["run"], dict) or set(attempt["run"]) != {"task_id", "invocation_id", "generation"}
+                    or type(attempt["run"]["generation"]) is not int
+                    or not isinstance(value["operation_id"], str) or not re.fullmatch(r"[a-f0-9]{64}", value["operation_id"])
+                    or not isinstance(value["repository_binding"], dict) or not value["repository_binding"]
+                    or self._repository_binding is None or value["repository_binding"] != self._repository_binding
+                    or type(value["retry_after_seconds"]) is not int or not 1 <= value["retry_after_seconds"] <= 5
+                    or deadline.tzinfo is None or not self._clock() < deadline.timestamp() <= min(self._deadline, self._clock() + 600)
+                    or action == "finalize" and body.get("outcome") != "completed"):
+                raise ValueError
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise TaskRunClientError("Task provider pending contract differs") from None
+        return deadline.timestamp()
+
+    def _provider_check(self, action, body):
+        if self._stopping or self.validation_stop_event.is_set() or self._deadline and self._clock() >= self._deadline:
+            raise TaskRunClientError("Task provider operation stopped")
+        if self.provider_progress is not None:
+            self.provider_progress(action)
+            return
+        control = self.control({"schema_version": "1.0", "attempt": body["attempt"], "last_receipt_cursor": None})
+        if (control.get("schema_version") != "1.0" or control.get("task_id") != body["attempt"]["run"]["task_id"]
+                or control.get("attempt_valid") is not True or control.get("cancel_requested") is not False):
+            raise TaskRunClientError("Task provider operation no longer authorized")
+
+    def _provider_operation(self, action, body):
+        # Reserve the bounded operation window on its original proof. Polls use
+        # normal renewal but never extend the server's immutable deadline.
+        with self._credential_lock:
+            if self._bootstrap_body is not None and self._credential_expiry < min(self._clock() + 660, self._deadline):
+                self._bootstrap(self._bootstrap_body, renewal=True)
+        pending = None
+        while True:
+            self._provider_check(action, body)
+            if pending is not None and self._clock() >= datetime.fromisoformat(pending["deadline_at"].replace("Z", "+00:00")).timestamp():
+                raise TaskRunClientError("Task provider operation deadline elapsed")
+            result = self._post(action, body, run_bound=True)
+            if action != "finalize" or result.get("operation_status") == "pending":
+                self._provider_check(action, body)
+            if result.get("operation_status") != "pending":
+                return result
+            deadline = self._validate_provider_pending(action, body, result)
+            if pending is not None and result != pending:
+                raise TaskRunClientError("Task provider operation changed during polling")
+            pending = copy.deepcopy(result)
+            if self.validation_stop_event.wait(min(result["retry_after_seconds"], max(0, deadline - self._clock()))):
+                raise TaskRunClientError("Task provider operation stopped")
 
     def tool_operation(self, body: dict) -> dict:
         # Trusted host only. Owner tokens must not be included in child frames.
@@ -423,6 +545,59 @@ class TaskRunClient:
         self._publication_tool = publication_tool
 
     def tool(self, name: str, body: dict) -> dict:
+        if name in {"release.inspect", "release.dispatch"}:
+            from lib.task_tool_artifacts import publish_tool_result
+
+            operation = name.rsplit(".", 1)[1]
+            if body.get("operation") != operation or body.get("payload") != {}:
+                raise TaskRunClientError("Release operation arguments differ")
+            result = self._post("release-" + operation, body, run_bound=True)
+            return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                    "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
+                    "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
+        if name in {"flow_supervisor.inspect", "flow_supervisor.steer", "flow_supervisor.preview", "flow_supervisor.recover"}:
+            from lib.task_tool_artifacts import publish_tool_result
+
+            try:
+                result = self._post("supervisor-operation", body, run_bound=True)
+            except TaskSupervisorConflict as error:
+                return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                        "operation_id": body["operation_id"], "operation_status": "rejected", "error_code": error.code,
+                        "result": {"status": "refused", "code": error.code,
+                                   "message": "Supervisor operation conflicted with current engine state. Inspect again; no success is confirmed.",
+                                   "retry_after_inspection": error.code == "supervisor_engine_busy"}}
+            return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                    "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
+                    "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
+        if name in {"l5_setup.inspect", "l5_setup.execute"}:
+            from lib.task_tool_artifacts import publish_tool_result
+
+            if name == "l5_setup.execute" and body["payload"].get("action") == "run":
+                from lib.task_setup_execution import run_setup
+
+                result = run_setup(self, body, clock=self._clock)
+            else:
+                result = self._post("l5-setup-read" if name == "l5_setup.inspect" else "l5-setup-operation", body, run_bound=True)
+            return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                    "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
+                    "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
+        builtins = {"task_artifacts.list": "list", "task_artifacts.read": "read_range",
+                    "task_board.read": "board_read", "task_board.update": "board_update"}
+        if name in builtins:
+            from lib.task_tool_artifacts import publish_tool_result
+            payload = {"schema_version": "1.0", "operation": builtins[name], "run": body["attempt"]["run"], **body["payload"]}
+            if name == "task_board.update":
+                payload["report_id"] = body["operation_id"]
+            result = self.artifact(payload)
+            if name == "task_artifacts.read":
+                from lib.task_board_rejection import artifact_read_rejected
+                artifact_read_rejected(result, attempt=body["attempt"], payload=body["payload"])
+            if name == "task_board.update":
+                from lib.task_board_rejection import board_update_rejected
+                board_update_rejected(result, attempt=body["attempt"], operation_id=body["operation_id"], payload=body["payload"])
+            return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                    "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
+                    "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
         if self._publication_tool is not None and name == "change.create":
             return self._publication_tool.invoke(body)
         if self._validation_tool is not None and name == "validation.run":
@@ -569,6 +744,8 @@ class TaskRunClient:
     def finalize(self, body: dict) -> dict:
         if not self._validation_stopped(cancel=body.get("outcome") != "completed"):
             raise TaskRunClientUnavailable("Validation termination is unconfirmed")
+        if body.get("outcome") == "completed" and self._repository_binding is not None:
+            return self._provider_operation("finalize", body)
         return self._post("finalize", body, run_bound=True)
 
     def settlement(self, body: dict) -> dict:

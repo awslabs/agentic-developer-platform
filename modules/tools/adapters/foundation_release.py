@@ -109,10 +109,19 @@ class FoundationCheck(Deployment):
                 "gateway_pod_image_mismatch",
             )
             pod_records.append({"uid": pod["metadata"]["uid"], "image_id": running[0]["imageID"]})
+        # The pod template and selector carry the released image, command, env,
+        # mounted configuration and annotations, and exclude the replica count
+        # the shared HPA owns, so this fingerprint is stable across a healthy
+        # rescale and changes on any release or configuration drift.
+        fingerprint = {"selector": deployment["spec"].get("selector"), "template": deployment["spec"]["template"]}
         return {
             "gateway_image": image,
             "gateway_uid": metadata["uid"],
+            "gateway_template_sha256": hashlib.sha256(
+                json.dumps(fingerprint, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest(),
             "gateway_generation": metadata["generation"],
+            "gateway_replicas": replicas,
             "gateway_pods": sorted(pod_records, key=lambda item: item["uid"]),
             "adapter": adapter,
         }
@@ -483,6 +492,27 @@ class FoundationCheck(Deployment):
             "foundation_source_hash_mismatch",
         )
         after = self.readback(work, gateway_source)
+        # Retain the observations that legitimately move across the window: a
+        # healthy scale or pod replacement is accepted by qualification, not
+        # hidden from it, so the churn stays auditable beside the stable
+        # identity the contract compares.
+        print(
+            "ADP_FOUNDATION_READBACK_V1 "
+            + json.dumps(
+                {
+                    side: {
+                        "gateway_generation": snapshot["gateway_generation"],
+                        "gateway_replicas": snapshot["gateway_replicas"],
+                        "gateway_pod_uids": [pod["uid"] for pod in snapshot["gateway_pods"]],
+                        "gateway_template_sha256": snapshot["gateway_template_sha256"],
+                        "adapter_generation": snapshot["adapter"].get("deployment_generation"),
+                    }
+                    for side, snapshot in (("before", before), ("after", after))
+                },
+                sort_keys=True,
+            )[:8192],
+            flush=True,
+        )
         self.guard()
         if stage == "identity":
             from identity_contract import summary as stage_summary

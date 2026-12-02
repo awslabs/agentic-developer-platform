@@ -1,0 +1,214 @@
+name: Product Context Declaration Recovery
+run-name: Product Context declaration recovery ${{ inputs.recovery_sha256 }}
+on:
+  workflow_dispatch:
+    inputs:
+      source_revision:
+        description: Reviewed immutable main source for the continuation helper
+        type: string
+        required: true
+      recovery_sha256:
+        description: SHA-256 of the protected continuation receipt
+        type: string
+        required: true
+      environment:
+        type: choice
+        default: dev
+        options: [dev]
+# The separate, verified Gateway reservation holds gateway-release-dev throughout
+# all three jobs. This lane excludes every ordinary/scoped Context deployment.
+concurrency:
+  group: agent-context-deploy
+  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+jobs:
+  verify:
+    name: Verify declaration continuation
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: arc-runner-deploy
+    environment: adp-gateway-deploy-${{ inputs.environment }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_revision }}
+          fetch-depth: 0
+      - name: Verify source belongs to reviewed main history
+        env:
+          SOURCE: ${{ inputs.source_revision }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin "$DEFAULT_BRANCH" "$WORKFLOW_REVISION"
+          git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$SOURCE" "origin/$DEFAULT_BRANCH"
+          git merge-base --is-ancestor "$WORKFLOW_REVISION" "$GITHUB_SHA"
+          git show "$WORKFLOW_REVISION:.github/workflows/agent-context-declaration-recovery.yml" | cmp - .github/workflows/agent-context-declaration-recovery.yml
+      - name: Prepare isolated receipt verifier
+        run: |
+          python3 -m venv "$RUNNER_TEMP/context-recovery-venv"
+          "$RUNNER_TEMP/context-recovery-venv/bin/pip" install 'boto3==1.43.102' 'PyJWT[crypto]==2.14.0'
+      - name: Establish protected deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - uses: ./.github/actions/load-deploy-config
+        with:
+          environment: ${{ inputs.environment }}
+      - name: Verify exact continuation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_SHA256: ${{ inputs.recovery_sha256 }}
+          ADP_CONTEXT_RELEASE_RECEIPT_URI: ${{ vars.ADP_CONTEXT_RELEASE_RECEIPT_URI }}
+          ADP_CONTEXT_ACTIVATION_LEDGER_URI: ${{ vars.ADP_CONTEXT_ACTIVATION_LEDGER_URI }}
+          ADP_CONTEXT_AVAILABLE_ENGINES: ${{ vars.ADP_CONTEXT_AVAILABLE_ENGINES }}
+          ADP_PRODUCT_PARSER_QUALIFICATION_URI: ${{ vars.ADP_PRODUCT_PARSER_QUALIFICATION_URI }}
+          ADP_PRODUCT_PARSER_QUALIFICATION_SHA256: ${{ vars.ADP_PRODUCT_PARSER_QUALIFICATION_SHA256 }}
+          ADP_GATEWAY_WRITER_INVENTORY: ${{ vars.ADP_GATEWAY_WRITER_INVENTORY || '[]' }}
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
+          aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION"
+          "$RUNNER_TEMP/context-recovery-venv/bin/python" modules/agent-context/scripts/product-context-declaration-recovery.py verify \
+            --sha256 "$RECOVERY_SHA256" --proof "$RUNNER_TEMP/declaration-verify.json"
+      - name: Retain exact operation proof
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: context-declaration-verify
+          path: ${{ runner.temp }}/declaration-verify.json
+          if-no-files-found: warn
+  reserve:
+    name: Reserve declaration continuation
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: arc-runner-deploy
+    environment: adp-context-deploy-${{ inputs.environment }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_revision }}
+          fetch-depth: 0
+      - name: Verify source belongs to reviewed main history
+        env:
+          SOURCE: ${{ inputs.source_revision }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin "$DEFAULT_BRANCH" "$WORKFLOW_REVISION"
+          git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$SOURCE" "origin/$DEFAULT_BRANCH"
+          git merge-base --is-ancestor "$WORKFLOW_REVISION" "$GITHUB_SHA"
+          git show "$WORKFLOW_REVISION:.github/workflows/agent-context-declaration-recovery.yml" | cmp - .github/workflows/agent-context-declaration-recovery.yml
+      - name: Prepare isolated receipt verifier
+        run: |
+          python3 -m venv "$RUNNER_TEMP/context-recovery-venv"
+          "$RUNNER_TEMP/context-recovery-venv/bin/pip" install 'boto3==1.43.102' 'PyJWT[crypto]==2.14.0'
+      - name: Establish protected deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - uses: ./.github/actions/load-deploy-config
+        with:
+          environment: ${{ inputs.environment }}
+      - name: Reserve exact continuation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_SHA256: ${{ inputs.recovery_sha256 }}
+          ADP_CONTEXT_RELEASE_RECEIPT_URI: ${{ vars.ADP_CONTEXT_RELEASE_RECEIPT_URI }}
+          ADP_CONTEXT_ACTIVATION_LEDGER_URI: ${{ vars.ADP_CONTEXT_ACTIVATION_LEDGER_URI }}
+          ADP_CONTEXT_AVAILABLE_ENGINES: ${{ vars.ADP_CONTEXT_AVAILABLE_ENGINES }}
+          ADP_PRODUCT_PARSER_QUALIFICATION_URI: ${{ vars.ADP_PRODUCT_PARSER_QUALIFICATION_URI }}
+          ADP_PRODUCT_PARSER_QUALIFICATION_SHA256: ${{ vars.ADP_PRODUCT_PARSER_QUALIFICATION_SHA256 }}
+          ADP_GATEWAY_WRITER_INVENTORY: ${{ vars.ADP_GATEWAY_WRITER_INVENTORY || '[]' }}
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
+          "$RUNNER_TEMP/context-recovery-venv/bin/python" modules/agent-context/scripts/product-context-declaration-recovery.py reserve \
+            --sha256 "$RECOVERY_SHA256" --proof "$RUNNER_TEMP/declaration-reserve.json"
+      - name: Retain exact operation proof
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: context-declaration-reserve
+          path: ${{ runner.temp }}/declaration-reserve.json
+          if-no-files-found: warn
+  declare:
+    name: Declare declaration continuation
+    needs: reserve
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: arc-runner-deploy
+    environment: adp-gateway-deploy-${{ inputs.environment }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_revision }}
+          fetch-depth: 0
+      - name: Verify source belongs to reviewed main history
+        env:
+          SOURCE: ${{ inputs.source_revision }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin "$DEFAULT_BRANCH" "$WORKFLOW_REVISION"
+          git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$SOURCE" "origin/$DEFAULT_BRANCH"
+          git merge-base --is-ancestor "$WORKFLOW_REVISION" "$GITHUB_SHA"
+          git show "$WORKFLOW_REVISION:.github/workflows/agent-context-declaration-recovery.yml" | cmp - .github/workflows/agent-context-declaration-recovery.yml
+      - name: Prepare isolated receipt verifier
+        run: |
+          python3 -m venv "$RUNNER_TEMP/context-recovery-venv"
+          "$RUNNER_TEMP/context-recovery-venv/bin/pip" install 'boto3==1.43.102' 'PyJWT[crypto]==2.14.0'
+      - name: Establish protected deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - uses: ./.github/actions/load-deploy-config
+        with:
+          environment: ${{ inputs.environment }}
+      - name: Declare exact continuation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_SHA256: ${{ inputs.recovery_sha256 }}
+          ADP_CONTEXT_RELEASE_RECEIPT_URI: ${{ vars.ADP_CONTEXT_RELEASE_RECEIPT_URI }}
+          ADP_CONTEXT_ACTIVATION_LEDGER_URI: ${{ vars.ADP_CONTEXT_ACTIVATION_LEDGER_URI }}
+          ADP_CONTEXT_AVAILABLE_ENGINES: ${{ vars.ADP_CONTEXT_AVAILABLE_ENGINES }}
+          ADP_PRODUCT_PARSER_QUALIFICATION_URI: ${{ vars.ADP_PRODUCT_PARSER_QUALIFICATION_URI }}
+          ADP_PRODUCT_PARSER_QUALIFICATION_SHA256: ${{ vars.ADP_PRODUCT_PARSER_QUALIFICATION_SHA256 }}
+          ADP_GATEWAY_WRITER_INVENTORY: ${{ vars.ADP_GATEWAY_WRITER_INVENTORY || '[]' }}
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
+          aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION"
+          "$RUNNER_TEMP/context-recovery-venv/bin/python" modules/agent-context/scripts/product-context-declaration-recovery.py declare \
+            --sha256 "$RECOVERY_SHA256" --proof "$RUNNER_TEMP/declaration-declare.json"
+      - name: Retain exact operation proof
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: context-declaration-declare
+          path: ${{ runner.temp }}/declaration-declare.json
+          if-no-files-found: warn

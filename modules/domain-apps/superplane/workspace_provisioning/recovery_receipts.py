@@ -71,7 +71,7 @@ async def project_and_acknowledge(operation_connect, domain_connect, row, payloa
                     canonical(
                         {
                             **payload,
-                            "source": "scoped_recovery",
+                            "source": payload.get("source", "scoped_recovery"),
                             "receipt_id": row["receipt_id"],
                         }
                     ),

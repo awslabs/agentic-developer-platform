@@ -33,7 +33,7 @@ and repeated restarts even before Kubernetes reports node memory pressure.
 
 ## Inputs and prerequisites
 
-Use Python 3.12 with the dependencies in [requirements.txt](requirements.txt) (`PyYAML`, `httpx` and `boto3`), Terraform matching the maintained module,
+Use Python 3.12 with the dependencies in [requirements.txt](requirements.txt) (`PyYAML`, `httpx`, `boto3`, `pydantic` and `cryptography`), Terraform matching the maintained module,
 AWS CLI v2 with conditional S3 PUT/DELETE support, and kubectl. Set
 `image_execution: cluster` for private RDS or machines without Docker. This path
 verifies ECR manifest/config digests and OCI source labels, tests actual
@@ -51,6 +51,105 @@ bounded lifetime, so node consolidation cannot erase an in-progress check.
 
 Supply an environment YAML based on `environment.example.yaml` and an immutable release lock based on `releases/superplane.lock.yaml`. The example deliberately leaves unresolved environment decisions blank; it is not an execution configuration. No credentials belong in either file.
 
+The automatic dev migration preflight reads that private environment YAML from the
+protected `SUPERPLANE_DEV_INSTALL_ENV_S3_URI` environment variable. Its object must
+be under `s3://adp-terraform-state-<account>/dev/modules/superplane/` and have a
+simple `.yaml` filename; keep the object access-controlled and do not commit it.
+The preflight verifies the same-run release lock, selected deployment role,
+separate schemas and a matching available RDS snapshot no more than 24 hours
+old. Missing configuration or backup stops the dev release. This preflight is
+read-only; it does not authorize a migration by itself. For selected API changes,
+the subsequent automatic dev job downloads the same-run delivery and backup
+receipts, rereads the protected target and snapshot, then holds one installation
+lock and promotion claim from migration through scoped API rollout and
+authenticated verification. Store `SUPERPLANE_DEV_VERIFICATION_TOKEN` as a
+secret on the protected dev deployment environment; an absent token fails before
+any mutation. Migration-only releases refuse rather than changing the database
+without a matching API rollout. Selected SkyPilot changes use the maintained
+0.14.3 retained-state build contract. Before any API migration, the installer
+checks the existing single-writer SkyPilot deployment, its bound persistent
+volume identity, installed version, and matching PostgreSQL/volume state. It
+supports same-version state reconciliation and restart; unsupported old stores,
+missing state and replaced volumes refuse without conversion or reset. The
+rollout updates the owned bootstrap configuration and exact candidate image,
+then rechecks state and authenticated health. Interrupted attempts retain the installation
+lock for explicit recovery rather than starting a new migration.
+
+The existing API build workflow also provides the callable SkyPilot builder.
+Before enabling this lane, configure `ADP_SUPERPLANE_SKYPILOT_PROJECT` on the
+protected dev build environment to name an existing scoped CodeBuild project,
+along with its existing account, region, state bucket and build-role variables.
+The project must support privileged Docker builds, registry access to the pinned
+base images, Python 3 and package installation. Its module-owned buildspec
+installs the pinned host YAML dependency, builds the maintained image context,
+and runs the image's offline native checks before publishing. Missing project
+configuration refuses; the workflow does not provision or broaden a builder.
+
+Other selected domain components reuse the exact artifact and delivery gate.
+Before their scoped rollout, the protected installer reads the running API's
+schema revision under the same claim; it does not rerun an unselected migration.
+The API also receives the new release metadata using its verified retained image,
+so authenticated responses identify the composed release after a controller-only
+or other scoped update without rebuilding an unchanged API.
+An absent or incompatible revision refuses before modifying deployments. Worker-
+only and Gateway/CLI-only pushes stop at the independently verified delivery
+gate instead of needlessly rolling out domain images. The existing worker lane
+selects Superplane's explicit asset package for its builds and remains the sole
+owner of the global worker rollout. The gate runs the manifest file-hash and
+planning-helper checks inside the exact registry digest with no network, no
+capabilities and a read-only filesystem; this requires Docker on the gate runner
+and registry pull access. It rejects core-only workers. Target-runtime eligibility
+combines two non-admitting checks: the installed API authenticates an
+organization-scoped submitter and verifies the producer and fresh executable native
+worker binding; public profile
+discovery uses the verification token to validate the
+caller's current grants, canonical workspace/account/cluster destination and
+installed profile. The worker digest, source, release, organization, workspace,
+cluster and profile hash are retained together. Missing prerequisites or a
+control-plane-only check cannot finalize a release. Finalization, verified replay
+and successor promotion require this explicit matching evidence. Serving-workload
+health remains separate: these checks do not run inference, open a paid operation,
+allocate capacity or claim live workload availability.
+Prepared or paused workers never count as executable readiness. For a protected
+promotion with configured adapters, scoped rollout updates the owned worker binding,
+then uses the maintained disabled-adapter verification, guarded worker/API activation
+and active-verification sequence before readiness checks. Missing authority or an
+unsupported runtime fails those existing gates. Interrupted activation retains the
+original receipt and lock for confirmed original-attempt recovery. That recovery
+restores the disabled state before fresh verification and activation; a confirmed
+activation is read back without activating it again. A successor release checks
+for outstanding work before disabling admission and pausing its owned worker.
+A rerun selects its action from protected state, not the workflow attempt number.
+If promotion never began, it may obtain the normal exclusive first claim. An exact
+matching verified receipt is replayed without reapplying a deployment or migration.
+A partial claim, changed selection or retained installation lock still requires
+explicit original-attempt recovery. A replay reports historical verification, not
+current live readiness.
+
+Each automatic attempt writes its complete private recovery receipt to the
+versioned installation bucket beneath
+`dev/modules/superplane/recovery/<release-id>/<original-run-id>.json`.
+Conditional writes retain the environment, release lock, lock nonce, object
+journal, pending object identity and stage receipts before mutation boundaries.
+An unconfirmed journal write stops progress. The selected installation role must
+already have read/write access to that protected prefix; automation does not
+create permissions. Recovery data stays private, not in public workflow artifacts.
+
+After confirming the original runner **and its child processes** have stopped,
+an authorized operator can run the same `installation.automatic_release` command
+at the original source revision with its original release, delivery and preflight
+artifacts, the exact protected environment, a fresh verification token and a new
+private output directory. Add
+`--resume-run <original-run-id> --confirm-stopped <original-run-id>`.
+The module retrieves and validates the remote receipt, claims a fresh conditional
+journal writer identity, retains the original installation lock, and reconciles
+the original migration Job and observed rollout. It never re-applies an uncertain
+rollout or downgrades the database. Partial or changed objects remain refused for
+the existing scoped recovery procedure. Successful original-attempt verification
+finalizes the receipt and releases only its matching lock. No stopped-run
+confirmation is inferred from a GitHub retry. Artifact downloads use the original
+producer IDs, including when only failed jobs are rerun.
+
 Full installation also requires `controller_profiles`, the explicit version-1
 policy consumed by the deployment API. Use the structure in
 [`controller-profiles.example.json`](controller-profiles.example.json) as a mapping
@@ -60,15 +159,35 @@ The policy names exactly this installation's domain organization and its actual
 `adp_org_id`, and includes the selected workspace. Additional workspace entries
 must each contain their own explicit profiles. Control-plane-only installation
 may omit the field; deployment admission then remains unavailable.
-The serialized installer policy is limited to 64 KiB so both supported image
-probe transports fit the operating system's per-string limit. The API's separate
-256 KiB policy limit does not enlarge the installer transport limit.
+An optional `registered_profiles` map beside `workspaces` can hold reusable
+Spot-only plans for existing EKS targets. Each entry has an exact `binding`
+(account, EKS region and identity, namespace UID, Product/project, connection
+reference and role) and a bounded `plan` (AWS Spot, GPU/node counts, model,
+workload, cost and lifetime). It does not require an entry keyed by the new
+workspace ID. Full installation still requires the selected legacy workspace;
+configuration validation alone does not prove provider authority, target
+networking, Product consent, capacity or inference. Keep connection secrets and
+activation values out of this policy.
+For a worker to prove provider launch permission, the installed `plan` may include
+`provider_probe`: one candidate per allowed region, each with `region`, `image_id`,
+`instance_type`, `subnet_id`, `security_group_ids` (a nonempty list), and
+`instance_profile_arn` in the registered AWS account. The protected worker reads
+the GPU instance type and submits only a Spot `RunInstances` request with
+`DryRun=true` using those exact resources; only AWS's `DryRunOperation` response
+counts as permission. Profiles without these resources report `provider_actions`
+missing, rather than guessing a subnet, image or role. This is a prerequisite
+check of installed candidates, not a reservation, proof of physical Spot capacity,
+or permission to launch a different final allocation; dispatch must independently
+authorize the exact launch resources.
+The serialized installer policy supports the API's 256 KiB policy size. Larger
+probe inputs use separate environment chunks below the operating system's
+per-string limit; both Docker and cluster probes validate the complete policy.
 
 Each profile pins the serving image by SHA-256 digest, its model options and exact
 invocation, compatible AMI/instance/network/cluster/public-CA inputs, registered
 opaque credential reference, physical GPU capacity, finite runtime and cost
 limits. No image, AMI, resource allocation or credential fallback is generated.
-The current controller supports one serving replica. Its serving image must
+Serving replicas follow the approved request and available capacity. The serving image must
 implement `superplane-token-file-header-v1`: read the token from
 `SUPERPLANE_AUTH_TOKEN_FILE` and require `X-Superplane-Token` on `/healthz`.
 `workload.auth_secret` names an **existing Secret in the target workspace
@@ -109,7 +228,7 @@ becomes ready only after its separately reviewed approval, paid admission and
 authenticated provider/runtime checks succeed. API/controller management health
 and a valid profile cannot establish that result.
 
-The release lock must remove the three built images from `pending_images`, supply their observed ECR digests in `images`, and record `registry`, `repository` and `source_revision` under each `image_sources` entry. Set the root `source_revision` to the exact clean ADP checkout used by the maintained build lanes. Registry tags and OCI revision labels must match each image’s recorded build revision. An image from an earlier commit is reusable only when Git proves its complete component build context (including its Dockerfile) is identical to the installation revision. Both commits must be available locally; changed or unavailable source is refused. The receipt records reused build revisions and Git tree IDs. Preserve the reviewed SkyPilot 0.12.0 digest. This command consumes completed immutable builds; it does not treat a workflow dispatch as a completed build.
+The release lock must remove the built images from `pending_images`, supply their observed ECR digests in `images`, and record `registry`, `repository` and `source_revision` under each `image_sources` entry. Set the root `source_revision` to the exact clean ADP checkout used by the maintained build lanes. Registry tags and OCI revision labels must match each image’s recorded build revision. An image from an earlier commit is reusable only when Git proves its complete component build context (including its Dockerfile) is identical to the installation revision. Both commits must be available locally; changed or unavailable source is refused. The receipt records reused build revisions and Git tree IDs. A selected SkyPilot candidate additionally requires the `skypilot-0.14.3-retained-v1` build label and protected retained-state configuration; it cannot silently retain the legacy pin when source changes. This command consumes completed immutable builds; it does not treat a workflow dispatch as a completed build.
 
 When the API build selects a reviewed Python base, also record the exact
 `repository@sha256:<64 lowercase hex characters>` reference in
@@ -178,7 +297,7 @@ Install Gateway transport version 2 through the normal reviewed platform release
 
 Version 2 no longer reads the legacy SSM route parameter. Preserve it for rollback; do not copy it over an existing S3 registration. A controlled Gateway upgrade disables the legacy route until an authorized installer resume/reinstallation publishes the verified S3 route. Perform this cutover under the existing installation gate. Subsequent activation/removal takes at most five seconds and needs no Gateway restart. An explicit `FEATURE_SUPERPLANE_ENABLED=false` overrides registration. The public proxy forwards only inventoried domain methods/paths and the original ADP bearer token; the domain API performs token and workspace authorization. It does not publish local login/token minting, internal callbacks, OpenAPI or service diagnostics.
 
-The selected existing RDS instance, database and **two isolated schemas** (API and SkyPilot) need named migration, backup and restore owners and an available matching snapshot. Runtime and migration roles must have the correct schema search path and no rights to mutate other schemas, no role memberships that can elevate authority, and no database-creation/superuser authority. Configure migration-role default privileges so the runtime role can use migrated domain tables and sequences. The API and migration use an explicit verifying SSL context from `ca-pem`; the pinned SkyPilot package uses both psycopg2 and asyncpg, so it receives `PGSSLMODE=verify-full` and a mounted `PGSSLROOTCERT` bundle with a driver-neutral URL. Runtime API and migration sessions explicitly configure asyncpg's `search_path`; they do not rely on the ignored libpq `PGOPTIONS` variable. The maintained Alembic chain runs from the API image and must reach the selected image's required migration head (`043_workspace_grant_changes` for this release). An image rollback does not reverse a database migration.
+The selected existing RDS instance, database and **two isolated schemas** (API and SkyPilot) need named migration, backup and restore owners and an available matching snapshot. The installer reads the configured snapshot from RDS before preflight and again under its exclusive lock just before migration. It refuses a missing, unavailable, replaced, future-dated or more-than-24-hour-old snapshot; it does not create one. Runtime and migration roles must have the correct schema search path and no rights to mutate other schemas, no role memberships that can elevate authority, and no database-creation/superuser authority. Configure migration-role default privileges so the runtime role can use migrated domain tables and sequences. The API and migration use an explicit verifying SSL context from `ca-pem`; the pinned SkyPilot package uses both psycopg2 and asyncpg, so it receives `PGSSLMODE=verify-full` and a mounted `PGSSLROOTCERT` bundle with a driver-neutral URL. Runtime API and migration sessions explicitly configure asyncpg's `search_path`; they do not rely on the ignored libpq `PGOPTIONS` variable. The maintained Alembic chain runs from the API image and must reach the selected image's required migration head (`043_workspace_grant_changes` for this release). An image rollback does not reverse a database migration.
 
 Three environment-scoped Secrets Manager references contain these exact JSON string fields:
 
@@ -479,3 +598,9 @@ can be renewed explicitly; revoked records cannot be restored. Lost-response
 retries are idempotent and concurrent updates refuse. Renewal does not approve a
 workspace operation or reuse stale validation: validate the new authority generation
 through the genuine beneficiary session before provisioning.
+
+
+Deployment conflict diagnostics: `adp superplane deploy` reports the bounded
+server reason returned with HTTP 409 in both terminal and JSON errors. Retain the
+original operation and review that reason before retrying. This diagnostic does
+not change authorization, consume an approval, or retry a request automatically.

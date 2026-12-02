@@ -1,0 +1,10 @@
+{
+  "changed_runtime_files": [
+    "bin/syft",
+    "bin/trivy"
+  ],
+  "retained_file_count": 8,
+  "scanned_binary_identity_verified": true,
+  "sbom_fixture_passed": true,
+  "offline_scan_fixture_passed": true
+}

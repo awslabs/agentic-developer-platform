@@ -230,6 +230,7 @@ def parser():
 
     listing = commands.add_parser("list", help="Show your AWS connections")
     listing.add_argument("--json", action="store_true")
+    listing.add_argument("--product", help="List connections shared with this product")
 
     connect = commands.add_parser("connect", help="Connect an AWS account, or resume an interrupted setup")
     connect.add_argument("--account", dest="account_id", help="12-digit AWS account ID")
@@ -249,6 +250,7 @@ def parser():
 
     verification = commands.add_parser("verify", help="Check that a connection still works right now")
     verification.add_argument("connection", help="Connection ID or name")
+    verification.add_argument("--product", help="Product owning this connection")
     verification.add_argument("--yes", action="store_true", help="Approve updating stored verification evidence without a prompt")
     verification.add_argument("--dry-run", action="store_true", help="Show which verification evidence would be refreshed without probing or writing")
     verification.add_argument("--json", action="store_true")
@@ -258,6 +260,12 @@ def parser():
     removal.add_argument("--yes", action="store_true", help="Approve without a prompt, for scripts")
     removal.add_argument("--dry-run", action="store_true", help="Show what would be removed without removing it")
     removal.add_argument("--json", action="store_true")
+    session = commands.add_parser("session", help="Supply temporary product credentials to AWS credential_process")
+    session.add_argument("connection", help="Product AWS connection ID")
+    session.add_argument("--product", required=True, help="Product ID")
+    session.add_argument("--project", help="Project ID; defaults to the product Base project")
+    session.add_argument("--credential-process", action="store_true", required=True, help="Emit the AWS credential_process JSON protocol")
+    session.add_argument("--json", action="store_true", help="Compatibility flag; output is always credential_process JSON")
     return root
 
 
@@ -330,6 +338,18 @@ def existing_for(api, args):
 
 
 def run(args, api):
+    if args.command == "session":
+        common.ensure_can_mutate("connections.aws.session", request=api.request)
+        result = api.request(
+            "POST", f"{CONNECT}/product/{segment(args.product)}/connections/{segment(args.connection)}/session", {"project_id": args.project}
+        )
+        return {
+            "Version": 1,
+            "AccessKeyId": result["access_key_id"],
+            "SecretAccessKey": result["secret_access_key"],
+            "SessionToken": result["session_token"],
+            "Expiration": result["expiration"],
+        }
     mutation_capability = {
         "connect": "connections.aws.write",
         "disconnect": "connections.aws.write",
@@ -342,13 +362,21 @@ def run(args, api):
         pending = saved.get("download_dir") if saved.get("gateway_url") == api.base else None
         return {
             "connections": [
-                {"id": row["id"], "name": row["label"], "account_id": account_of(row), "status": status_of(row)} for row in connections(api)
+                {"id": row["id"], "name": row["label"], "account_id": account_of(row), "status": status_of(row)}
+                for row in (api.request("GET", f"{CONNECT}/product/{segment(args.product)}/connections") if args.product else connections(api))
             ],
             "pending_handoff": pending,
         }
 
     if args.command == "verify":
-        connection = resolve_connection(api, args.connection)
+        if args.product:
+            rows = api.request("GET", f"{CONNECT}/product/{segment(args.product)}/connections")
+            matches = [row for row in rows if args.connection in (row["id"], row["label"])]
+            if len(matches) != 1:
+                raise CliError("Select one product AWS connection by ID", "not_found", 4)
+            connection = matches[0]
+        else:
+            connection = resolve_connection(api, args.connection)
         plan = {
             "action": "refresh_verification_evidence",
             "connection_id": connection["id"],
@@ -364,7 +392,13 @@ def run(args, api):
             f"Probe {connection['label']} now and replace its stored verification evidence?",
             "A failed probe can mark a previously verified connection unavailable.",
         )
-        result = verify(api, connection["id"])
+        result = (
+            api.request("POST", f"{CONNECT}/verify", {"credential_id": connection["id"], "product_id": args.product, "fresh": True})
+            if args.product
+            else verify(api, connection["id"])
+        )
+        if result.get("status") != "verified":
+            raise CliError("AWS connection verification failed", "verification_failed", 4)
         return {
             "connection_id": connection["id"],
             "name": connection["label"],
@@ -591,7 +625,11 @@ def main(argv=None):
     try:
         args = parser().parse_args(argv)
         result = run(args, Api())
-        display(result, args.json, args.command)
+        if args.command == "session":
+            # AWS consumes this private pipe. Never persist or wrap credentials in normal CLI output.
+            print(json.dumps(result))
+        else:
+            display(result, args.json, args.command)
         return 4 if result.get("output_dir") or result.get("next_step") else 0
     except (CliError, OSError, ValueError, KeyError, TypeError) as exc:
         return common.report_error(exc, "aws", as_json)

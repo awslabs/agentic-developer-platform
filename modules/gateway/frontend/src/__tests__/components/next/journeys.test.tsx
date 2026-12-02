@@ -123,6 +123,8 @@ describe('journey model — Issue #5080', () => {
       ['connections', 'connections'],
       ['credentials', 'credentials'],
       ['agent_models', 'agent-models'],
+      ['gitlab', 'gitlab'],
+      ['chat', 'chats'],
     ] as const)('drops %s entries when the feature is off', (flag, entryId) => {
       expect(useIds({ [flag]: true })).toContain(entryId);
       expect(useIds({ [flag]: false })).not.toContain(entryId);
@@ -131,7 +133,9 @@ describe('journey model — Issue #5080', () => {
     it('hides deferred destinations from both journeys even when all features are enabled', () => {
       const journeys = buildJourneys(allFeaturesOn(), PLATFORM_ADMIN);
       const paths = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)].map((entry) => entry.to);
-      for (const path of ['/chat', '/my-conversations', '/gitlab-launch', '/admin/indexing', '/superplane']) {
+      // #9977 removed GitLab from this list and #10192 removed /my-conversations: both are
+      // real destinations again. /chat stays deferred, which is why it is still listed here.
+      for (const path of ['/chat', '/admin/indexing', '/superplane']) {
         expect(paths).not.toContain(path);
       }
     });
@@ -173,10 +177,30 @@ describe('journey model — Issue #5080', () => {
       expect(entry).toBeUndefined();
     });
 
-    it('uses client-side navigation for visible destinations', () => {
+    it('uses browser handoff navigation only for GitLab (#9977)', () => {
+      // GitLab needs an authenticated browser handoff: /api/auth/gitlab-sso mints a
+      // JWT and redirects, which a plain link cannot carry. Every other destination
+      // must stay client-side, or it loses the SPA's auth and routing.
       const journeys = buildJourneys(allFeaturesOn(), PLATFORM_ADMIN);
       const all = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)];
-      expect(all.filter((entry) => entry.external)).toEqual([]);
+      expect(all.filter((entry) => entry.external).map((entry) => entry.to)).toEqual(['/gitlab-launch']);
+    });
+
+    it('offers My conversations but still not a way to start a chat (#10192)', () => {
+      // The owner asked for the history view. /chat was deferred for a separate reason
+      // (#5123: the preview had no way to start one and the page links to none), and this
+      // change deliberately does not reopen it.
+      const journeys = buildJourneys(allFeaturesOn(), PLATFORM_ADMIN);
+      const all = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)].map((entry) => entry.to);
+      expect(all).toContain('/my-conversations');
+      expect(all).not.toContain('/chat');
+    });
+
+    it('hides GitLab when the deployment has not enabled it (#9977)', () => {
+      // Fail-closed (#3773): an optional add-on must be invisible unless switched on.
+      const journeys = buildJourneys(features({ gitlab: false }), PLATFORM_ADMIN);
+      const all = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)];
+      expect(all.map((entry) => entry.to)).not.toContain('/gitlab-launch');
     });
 
     it('never marks a Use ADP entry as platform-scoped', () => {
@@ -225,6 +249,12 @@ describe('journey model — Issue #5080', () => {
       expect(adminIds({}, { ...ORG_ADMIN, canManageTools: false })).not.toContain('tool-entitlements');
       expect(adminIds({}, ORG_ADMIN)).toContain('tool-entitlements');
       expect(adminIds({}, MEMBER)).not.toContain('tool-entitlements');
+    });
+
+    it('mirrors the Smart Endpoint link for platform admins only', () => {
+      expect(adminIds({}, PLATFORM_ADMIN)).toContain('smart-endpoint');
+      expect(adminIds({}, ORG_ADMIN)).not.toContain('smart-endpoint');
+      expect(adminIds({}, MEMBER)).not.toContain('smart-endpoint');
     });
 
     it('hides Rate limits from an admin lacking RATELIMIT_READ', () => {

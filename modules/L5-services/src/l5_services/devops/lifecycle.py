@@ -16,6 +16,7 @@ from l5_services.adapters.devops.aws_access import AccessDenied
 from l5_services.adapters.devops.integrations import IntegrationAccessDenied
 from l5_services.models.devops_space import DevopsSpaceIntent
 from l5_services.devops.prevention import PreventionPolicy, prevention_readiness, require_native_budget
+from l5_services.devops.resource_verification import AssociationSubmission, association_journal, recover_legacy_preflight, replacement_journal
 
 
 class SpaceLifecycle:
@@ -329,7 +330,7 @@ class SpaceLifecycle:
 
     async def verify_resource_access(self, selection: SpaceSelection, operation_id: str,
                                      resource_selection, access_adapter, *, delegation_id: str,
-                                     delegation_revision: int, attempt_id: str):
+                                     delegation_revision: int, attempt_id: str, preflight_recovery=None):
         receipt = await self._binding_receipt(selection, operation_id)
         if receipt.state not in {"succeeded", "ready"} or not receipt.native_space_id:
             raise ValueError("space binding must be verified before resource access")
@@ -340,17 +341,23 @@ class SpaceLifecycle:
         scope_fingerprint = resource_selection.fingerprint()
         verification_id = uuid.uuid4().hex
         pending = {"status": "verifying", "reason": "rechecking_current_access",
-                   "scope_fingerprint": scope_fingerprint, "verification_id": verification_id}
+                   "scope_fingerprint": scope_fingerprint, "verification_id": verification_id,
+                   "association_journal": recover_legacy_preflight(
+                       replacement_journal(receipt.resource_observation, resource_selection), preflight_recovery,
+                       receipt=receipt, attempt_id=attempt_id, scope_fingerprint=scope_fingerprint)}
+        submission = AssociationSubmission(self.sessions, receipt, pending, attempt_id)
         async with self.sessions() as session:
             claimed = await session.execute(update(DevopsSpaceIntent).where(
                 DevopsSpaceIntent.tenant_id == selection.tenant_id,
                 DevopsSpaceIntent.operation_id == operation_id,
                 DevopsSpaceIntent.state == receipt.state,
                 DevopsSpaceIntent.configuration_revision == receipt.configuration_revision,
+                DevopsSpaceIntent.resource_observation == receipt.resource_observation,
             ).values(resource_observation=pending))
             await session.commit()
             if claimed.rowcount != 1:
                 raise ValueError("binding changed before resource verification")
+        interrupted = None
         try:
             try:
                 native = await asyncio.to_thread(self.adapter.client.get_agent_space,
@@ -366,18 +373,28 @@ class SpaceLifecycle:
                 resource_selection, delegation_id=delegation_id,
                 delegation_revision=delegation_revision, operation_id=operation_id, attempt_id=attempt_id,
                 host_account=selection.account_id, space_arn=space_arn,
-                host_client=self.adapter.client, space_id=receipt.native_space_id,
-                reconcile_only=(receipt.resource_observation or {}).get("reason") in {
-                    "association_outcome_unknown", "rechecking_current_access", "association_readback_denied",
-                    "association_readback_unavailable", "association_discovery_denied",
-                    "association_discovery_unavailable", "association_discovery_incomplete"},
+                host_client=submission.client(self.adapter.client), space_id=receipt.native_space_id,
+                reconcile_only=submission.reconcile_only,
             )
-            observation = {**observation, "resource_selection": asdict(resource_selection),
+            observation = {**observation, "resource_selection": resource_selection.document(),
                            "native_space_id": receipt.native_space_id,
                            "space_fingerprint": selection.fingerprint()}
         except AccessDenied as exc:
             observation = {"status": "blocked", "reason": str(exc),
                            "scope_fingerprint": scope_fingerprint, "checked_at": self.clock().isoformat()}
+        except Exception as exc:
+            interrupted = exc
+            observation = {"status": "blocked", "reason": "resource_verification_interrupted",
+                           "scope_fingerprint": scope_fingerprint, "checked_at": self.clock().isoformat()}
+        if observation.get("status") == "blocked":
+            # Retain the owner's candidate for a later supported preparation,
+            # including untagged workloads. Blocked status is never readiness.
+            observation.update(resource_selection=resource_selection.document(),
+                               resource_arn=resource_selection.resource_arn,
+                               telemetry_arn=resource_selection.telemetry_arn,
+                               role_arn=resource_selection.role_arn,
+                               native_space_id=receipt.native_space_id)
+        observation = submission.observed(observation)
         async with self.sessions() as session:
             updated = await session.execute(update(DevopsSpaceIntent).where(
                 DevopsSpaceIntent.tenant_id == selection.tenant_id,
@@ -389,6 +406,8 @@ class SpaceLifecycle:
             await session.commit()
             if updated.rowcount != 1:
                 raise ValueError("binding changed while verifying resource access")
+        if interrupted is not None:
+            raise interrupted
         return observation
 
     async def require_current_resource_access(self, selection: SpaceSelection, operation_id: str,
@@ -420,7 +439,8 @@ class SpaceLifecycle:
                     DevopsSpaceIntent.resource_observation["expires_at"].as_string()
                     == observation.get("expires_at"),
                 ).values(resource_observation={"status": "blocked", "reason": reason,
-                                               "scope_fingerprint": resource_selection.fingerprint()}))
+                                               "scope_fingerprint": resource_selection.fingerprint(),
+                                               "association_journal": association_journal(observation)}))
                 await session.commit()
             raise AccessDenied(reason)
         if access_adapter is None or not all((delegation_id, delegation_revision, attempt_id)):

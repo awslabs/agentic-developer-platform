@@ -556,6 +556,23 @@ async def test_central_reader_consumes_authenticated_release_expectations(runtim
         assert not reads
 
 
+def test_large_authenticated_manifest_retains_full_content_and_hash(runtime):
+    document = release_document(runtime)
+    manifest = document["adapter_manifest"]
+    configmap = next(item for item in manifest["items"] if item["kind"] == "ConfigMap")
+    configmap["data"]["provider-schema.json"] = json.dumps({"description": "x" * (28 * 1024)})
+    payload = adapters.canonical_bytes(manifest)
+    assert 24 * 1024 < len(payload) < 65536
+    document["assets"]["adapter-manifest.json"] = hashlib.sha256(payload).hexdigest()
+    artifact = ReleaseArtifact.model_validate(document)
+    assert artifact.adapter_manifest == manifest
+    assert artifact.assets["adapter-manifest.json"] == hashlib.sha256(payload).hexdigest()
+    document["assets"]["adapter-manifest.json"] = "f" * 64
+    with pytest.raises(ValidationError):
+        ReleaseArtifact.model_validate(document)
+    assert not runtime.calls
+
+
 @pytest.mark.parametrize(
     "difference",
     [
@@ -581,7 +598,7 @@ def test_unbound_or_invalid_expected_documents_fail_before_cluster_access(runtim
     elif difference == "hash":
         document["assets"] = document["assets"] | {"adapter-contract.json": "f" * 64}
     elif difference == "oversized":
-        document["adapter_manifest"]["oversized"] = "x" * (24 * 1024)
+        document["adapter_manifest"]["oversized"] = "x" * 65536
         document["assets"] = document["assets"] | {
             "adapter-manifest.json": hashlib.sha256(adapters.canonical_bytes(document["adapter_manifest"])).hexdigest()
         }

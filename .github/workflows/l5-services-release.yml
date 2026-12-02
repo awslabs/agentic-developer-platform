@@ -569,6 +569,7 @@ jobs:
           role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Resume only the installed selected service
+        id: resume
         run: |
           set -euo pipefail
           [[ "$L5_MUTATION_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$ ]]
@@ -623,3 +624,29 @@ jobs:
           export ACCOUNT_ID
           python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence \
             "$RUNNER_TEMP/l5-published-reports/delivery-evidence/delivery-evidence.json"
+      - name: Restore deployment credentials for incomplete-qualification cleanup
+        if: always() && contains(fromJSON('["success","failure","cancelled"]'), steps.resume.outcome) && (failure() || cancelled() || steps.reports.outputs.delivery != 'staged')
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Restore paused consumers when native qualification is incomplete
+        if: always() && contains(fromJSON('["success","failure","cancelled"]'), steps.resume.outcome) && (failure() || cancelled() || steps.reports.outputs.delivery != 'staged')
+        run: |
+          set -euo pipefail
+          [[ "$L5_MUTATION_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$ ]]
+          account="${BASH_REMATCH[1]}"
+          # This lifecycle action only pauses consumers. SQL, queued work,
+          # original operation IDs and provider resources remain retained.
+          pause_status=0
+          python3 modules/L5-services/scripts/worker-lifecycle.py teardown \
+            --service "${L5_SERVICE//-/_}" --environment "$L5_ENVIRONMENT" \
+            --account "$account" --role-arn "$L5_MUTATION_ROLE_ARN" \
+            --receipt "$RUNNER_TEMP/l5-services-qualification/incomplete-paused.json" || pause_status=$?
+          if [[ -f "$RUNNER_TEMP/l5-services-qualification/incomplete-paused.json" ]]; then
+            aws s3api put-object --bucket "$RELEASE_BUCKET" \
+              --key "l5/security/operations/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}-qualification-pause.json" \
+              --body "$RUNNER_TEMP/l5-services-qualification/incomplete-paused.json" \
+              --if-none-match '*' > /dev/null
+          fi
+          exit "$pause_status"

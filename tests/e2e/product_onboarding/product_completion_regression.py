@@ -206,6 +206,8 @@ def main():
         manifest_sha256=args.manifest_sha256,
         environment=os.environ,
     )
+    if args.mode == "engine" and manifest.get("origin") == "standalone":
+        raise ValueError("Standalone observations cannot replace an engine release predecessor")
     output = {
         "release_id": manifest["release_id"],
         "manifest_sha256": args.manifest_sha256,

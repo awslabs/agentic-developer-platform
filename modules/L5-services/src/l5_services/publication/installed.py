@@ -285,9 +285,15 @@ class InstalledPublicationClient:
         return CLIENTS[self.service_kind](self.transport, delegation, **kwargs)
 
     async def publish(self, publication):
+        from l5_services.continuum_eligibility import require_publication_eligibility
+
+        await require_publication_eligibility(self.sessions, publication)
         return await (await self._client(publication)).publish(publication)
 
     async def read_receipt(self, publication):
+        from l5_services.continuum_eligibility import require_publication_eligibility
+
+        await require_publication_eligibility(self.sessions, publication)
         return await (await self._client(publication)).read_receipt(publication)
 
     async def invalidate(self, publication):
@@ -299,6 +305,10 @@ class InstalledPublicationClient:
 
         if self.qualification_cases is None:
             raise ValueError("replay requires an exact finite qualification case")
+        if invalidation_body is None:
+            from l5_services.continuum_eligibility import require_publication_eligibility
+
+            await require_publication_eligibility(self.sessions, publication)
         client = await self._client(publication)
         path = self.contract["path"]
         headers = (

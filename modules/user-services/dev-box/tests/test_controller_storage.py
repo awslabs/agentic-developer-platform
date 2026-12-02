@@ -837,3 +837,246 @@ async def test_restore_does_not_attach_existing_snapshot_volume_on_foreign_insta
     assert box.status == "stopped" and box.machine_generation == 1
     assert ec2.restored_volume is None and ec2.volume["Attachments"][0]["InstanceId"] == "i-previous"
     assert all(action[0] not in ("attach", "detach") for action in ec2.calls)
+
+
+class SnapshotReapEC2:
+    """Minimal ownership-verified snapshot provider (usage.snapshot's own shape)."""
+
+    def __init__(self, rows):
+        self.snapshots = {row["SnapshotId"]: row for row in rows}
+        self.deleted = []
+        self.describe_calls = []
+
+    def describe_snapshots(self, **request):
+        self.describe_calls.append(request["SnapshotIds"][0])
+        snapshot_id = request["SnapshotIds"][0]
+        if snapshot_id not in self.snapshots:
+            from botocore.exceptions import ClientError
+            raise ClientError({"Error": {"Code": "InvalidSnapshot.NotFound", "Message": "gone"}}, "DescribeSnapshots")
+        return {"Snapshots": [self.snapshots[snapshot_id]]}
+
+    def delete_snapshot(self, **kwargs):
+        self.deleted.append(kwargs["SnapshotId"])
+        self.snapshots.pop(kwargs["SnapshotId"], None)
+
+
+def snapshot_row(snapshot_id, generation=1, size_gb=40):
+    return {"SnapshotId": snapshot_id, "VolumeSize": size_gb, "Tags": tags(generation, **{"adp:workspace": "persistent"})}
+
+
+async def seed_released_chain(factory, *, generation=1, box_status="released", disk_deletion_state="verified_deleted",
+                               release_status="succeeded", snapshots=()):
+    """A released box whose generation-`generation` workspace_disk is gone, plus its snapshot chain.
+
+    `snapshots`: ``(provider_resource_id, created_at, deletion_state)`` tuples, oldest first.
+    """
+    from datetime import datetime
+
+    async with factory() as db:
+        box = await db.get(DevBox, "box")
+        box.status = box_status
+        box.machine_generation = generation
+        scope = dict(box_id="box", user_id="example-owner", org_id="example-org", deployment_id="example-deployment")
+        db.add(DevBoxResource(id=f"disk-{generation}", **scope, machine_generation=generation, resource_kind="workspace_disk",
+                              provider_resource_id=f"vol-gone-{generation}", size_gb=40, encrypted=True,
+                              retention_state="deleted" if disk_deletion_state == "verified_deleted" else "retained",
+                              deletion_state=disk_deletion_state))
+        db.add(DevBoxOperation(id=f"release-{generation}", **scope, machine_generation=generation, action="release",
+                               status=release_status, idempotency_key=f"release-key-{generation}", request_digest="digest",
+                               actor_user_id="example-owner", provider_token=f"release-token-{generation}".ljust(64, "0"),
+                               retention_choice="delete", progress="release_verified", retries=0))
+        for index, (snapshot_id, created_at, deletion_state) in enumerate(snapshots):
+            db.add(DevBoxResource(id=f"snap-row-{snapshot_id}", **scope, machine_generation=generation, resource_kind="snapshot",
+                                  provider_resource_id=snapshot_id, size_gb=40, encrypted=True,
+                                  retention_state="retained", deletion_state=deletion_state,
+                                  snapshot_created_at=datetime(2026, 11, *created_at)))
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_reaper_keeps_the_newest_snapshots_and_deletes_the_rest_of_a_dead_chain(controller_database):
+    """The unbounded-storage ratchet: a released box's snapshot chain is kept forever today. The reaper
+    keeps the newest SNAPSHOT_REAP_KEEP (here 2) once the chain's own source volume is verified gone,
+    and deletes the rest through the same ownership-verified path usage.py observes with."""
+    from controller.cleanup import SNAPSHOT_REAP_KEEP, reap_orphaned_snapshots
+
+    assert SNAPSHOT_REAP_KEEP == 2
+    await seed_released_chain(controller_database, snapshots=[
+        ("snap-oldest", (1,), "present"), ("snap-middle", (2,), "present"),
+        ("snap-newer", (3,), "present"), ("snap-newest", (4,), "present"),
+    ])
+    ec2 = SnapshotReapEC2([snapshot_row(sid) for sid in ("snap-oldest", "snap-middle", "snap-newer", "snap-newest")])
+    assert await reap_orphaned_snapshots(controller_database, ec2, "example-deployment") == 2
+    assert set(ec2.deleted) == {"snap-oldest", "snap-middle"}
+    async with controller_database() as db:
+        rows = {row.provider_resource_id: row for row in (await db.scalars(select(DevBoxResource).where(
+            DevBoxResource.resource_kind == "snapshot"))).all()}
+        events = list(await db.scalars(select(DevBoxEvent.event_type)))
+    assert rows["snap-oldest"].deletion_state == "verified_deleted" and rows["snap-oldest"].retention_state == "deleted"
+    assert rows["snap-middle"].deletion_state == "verified_deleted"
+    assert rows["snap-newer"].deletion_state == "present" and rows["snap-newest"].deletion_state == "present"
+    assert events.count("resource_reaped") == 2
+    # Idempotent: a second tick acts on nothing more, and never redeletes an already-reaped row.
+    assert await reap_orphaned_snapshots(controller_database, ec2, "example-deployment") == 0
+    assert sorted(ec2.deleted) == ["snap-middle", "snap-oldest"]
+
+
+@pytest.mark.asyncio
+async def test_reaper_never_touches_a_running_boxs_snapshot_chain(controller_database):
+    """A live box's nightly DLM chain, however long, must never be a reap candidate."""
+    from controller.cleanup import reap_orphaned_snapshots
+
+    await seed_released_chain(controller_database, box_status="running", disk_deletion_state="present", snapshots=[
+        (f"snap-{index}", (index,), "present") for index in range(1, 8)
+    ])
+    ec2 = SnapshotReapEC2([snapshot_row(f"snap-{index}") for index in range(1, 8)])
+    assert await reap_orphaned_snapshots(controller_database, ec2, "example-deployment") == 0
+    assert ec2.deleted == []
+    async with controller_database() as db:
+        rows = list((await db.scalars(select(DevBoxResource).where(DevBoxResource.resource_kind == "snapshot"))).all())
+    assert all(row.deletion_state == "present" for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_reaper_never_touches_a_released_boxs_retained_workspace_disk(controller_database):
+    """retention_choice="retain" kept the volume: that generation's chain is still a live recovery
+    path (the disk itself can be restored to), so it is not touched -- independent of box.status."""
+    from controller.cleanup import reap_orphaned_snapshots
+
+    await seed_released_chain(controller_database, disk_deletion_state="present", snapshots=[
+        ("snap-old", (1,), "present"), ("snap-new", (2,), "present"), ("snap-newer", (3,), "present"),
+    ])
+    ec2 = SnapshotReapEC2([snapshot_row(sid) for sid in ("snap-old", "snap-new", "snap-newer")])
+    assert await reap_orphaned_snapshots(controller_database, ec2, "example-deployment") == 0
+    assert ec2.deleted == []
+    async with controller_database() as db:
+        disk = await db.get(DevBoxResource, "disk-1")
+        rows = list((await db.scalars(select(DevBoxResource).where(DevBoxResource.resource_kind == "snapshot"))).all())
+    assert disk.deletion_state == "present"
+    assert all(row.deletion_state == "present" for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_reaper_never_shrinks_a_chain_below_one_deliberate_recovery_point(controller_database):
+    """#9683: a box was destroyed by accident; the owner kept exactly one retained snapshot
+    (`snap-05e809ee15fb52ac9`) as the sole recovery artifact after manually deleting the rest.
+    A keep-newest-N policy with N >= 1 can never discard a chain's last remaining row, because
+    the sole survivor is trivially also the newest of its own chain."""
+    from controller.cleanup import reap_orphaned_snapshots
+
+    await seed_released_chain(controller_database, snapshots=[("snap-05e809ee15fb52ac9", (5,), "present")])
+    ec2 = SnapshotReapEC2([snapshot_row("snap-05e809ee15fb52ac9")])
+    for _ in range(3):
+        assert await reap_orphaned_snapshots(controller_database, ec2, "example-deployment") == 0
+    assert ec2.deleted == []
+    async with controller_database() as db:
+        row = await db.get(DevBoxResource, "snap-row-snap-05e809ee15fb52ac9")
+    assert row.deletion_state == "present" and row.retention_state == "retained"
+
+
+@pytest.mark.asyncio
+async def test_reaper_leaves_a_snapshot_whose_creation_time_is_not_yet_known(controller_database):
+    """A snapshot with no `snapshot_created_at` yet cannot be safely ranked (usage.inventory_snapshots
+    backfills it from the provider); it is never a reap candidate until then, oldest or not."""
+    from controller.cleanup import reap_orphaned_snapshots
+
+    await seed_released_chain(controller_database, snapshots=[("snap-new", (2,), "present"), ("snap-newer", (3,), "present")])
+    async with controller_database() as db:
+        row = await db.get(DevBoxResource, "snap-row-snap-new")
+        row.snapshot_created_at = None
+        unknown_only = DevBoxResource(id="snap-row-snap-unknown", box_id="box", user_id="example-owner", org_id="example-org",
+                                       deployment_id="example-deployment", machine_generation=1, resource_kind="snapshot",
+                                       provider_resource_id="snap-unknown", size_gb=40, encrypted=True,
+                                       retention_state="retained", deletion_state="present")
+        db.add(unknown_only)
+        await db.commit()
+    ec2 = SnapshotReapEC2([snapshot_row(sid) for sid in ("snap-new", "snap-newer", "snap-unknown")])
+    assert await reap_orphaned_snapshots(controller_database, ec2, "example-deployment") == 0
+    assert ec2.deleted == []
+
+
+@pytest.mark.asyncio
+async def test_reaper_retries_a_snapshot_already_deleted_in_aws_but_not_yet_verified(controller_database):
+    """A snapshot the provider already lost (e.g. the operator's manual cleanup) is still settled
+    through the normal verified-deletion transition rather than left `deleting` forever."""
+    from controller.cleanup import reap_orphaned_snapshots
+
+    await seed_released_chain(controller_database, snapshots=[("snap-old", (1,), "deleting"), ("snap-new", (2,), "present"),
+                                                                ("snap-newer", (3,), "present")])
+    ec2 = SnapshotReapEC2([snapshot_row(sid) for sid in ("snap-new", "snap-newer")])  # snap-old already gone
+    assert await reap_orphaned_snapshots(controller_database, ec2, "example-deployment") == 1
+    async with controller_database() as db:
+        row = await db.get(DevBoxResource, "snap-row-snap-old")
+    assert row.deletion_state == "verified_deleted" and row.retention_state == "deleted"
+    assert ec2.deleted == []  # never re-sent delete_snapshot for a provider-confirmed absence
+
+
+@pytest.mark.asyncio
+async def test_reaper_defers_when_ownership_or_size_is_unverified(controller_database):
+    """A snapshot the provider reports but with mismatched ownership tags or size is left alone
+    rather than deleted on a guess; a later tick retries once the mismatch resolves."""
+    from controller.cleanup import reap_orphaned_snapshots
+
+    await seed_released_chain(controller_database, snapshots=[("snap-old", (1,), "present"), ("snap-new", (2,), "present"),
+                                                                ("snap-newer", (3,), "present")])
+    foreign = snapshot_row("snap-old")
+    foreign["VolumeSize"] = 99  # no longer matches the recorded resource
+    ec2 = SnapshotReapEC2([foreign, snapshot_row("snap-new"), snapshot_row("snap-newer")])
+    assert await reap_orphaned_snapshots(controller_database, ec2, "example-deployment") == 0
+    assert ec2.deleted == []
+    async with controller_database() as db:
+        row = await db.get(DevBoxResource, "snap-row-snap-old")
+    assert row.deletion_state == "deleting", "marked in-flight so the next tick still retries it"
+
+
+@pytest.mark.asyncio
+async def test_reaper_drops_reaped_storage_from_the_quotas_retained_disk_counter(controller_database):
+    """capacity.py's `extra_disk` term sums every non-`verified_deleted` snapshot/released-box
+    resource; the reaper's own deletion_state transition is what makes that sum shrink."""
+    from controller.cleanup import reap_orphaned_snapshots
+    from sqlalchemy import func
+
+    await seed_released_chain(controller_database, snapshots=[
+        ("snap-oldest", (1,), "present"), ("snap-middle", (2,), "present"), ("snap-newest", (3,), "present"),
+    ])
+
+    async def retained_storage_gb(db):
+        return await db.scalar(
+            select(func.coalesce(func.sum(DevBoxResource.size_gb), 0)).where(
+                DevBoxResource.deployment_id == "example-deployment",
+                DevBoxResource.resource_kind == "snapshot",
+                DevBoxResource.deletion_state != "verified_deleted",
+            )
+        )
+
+    async with controller_database() as db:
+        assert await retained_storage_gb(db) == 120
+    ec2 = SnapshotReapEC2([snapshot_row(sid) for sid in ("snap-oldest", "snap-middle", "snap-newest")])
+    assert await reap_orphaned_snapshots(controller_database, ec2, "example-deployment") == 1
+    async with controller_database() as db:
+        assert await retained_storage_gb(db) == 80
+
+
+@pytest.mark.asyncio
+async def test_failed_image_upgrade_retreats_to_original_template_and_workspace(controller_database):
+    from src.shared.models.dev_box import DevBoxTemplate
+
+    await admit_replace(controller_database, progress="admitted", target_recorded=None)
+    async with controller_database.begin() as db:
+        box = await db.get(DevBox, "box")
+        previous = await db.get(DevBoxTemplate, box.template_id)
+        db.add(DevBoxTemplate(id="new-template", name=previous.name, revision="r2", profile=previous.profile,
+                             instance_size=previous.instance_size, disk_gb=previous.disk_gb,
+                             image_ref="ami-new", approved=True))
+        await db.flush()
+        box.template_id, box.template_revision = "new-template", "r2"
+    ec2 = RefusingWorkspaceEC2(attached_to=None, replacement_visible=False)
+    template = LAUNCH.LaunchTemplate("lt", "2", "us-east-1", account_id="000000000000",
+                                     revision="r2", image_id="ami-new", disk_gb=40, kms_key_arn="kms-example",
+                                     instance_size="t3.small")
+    assert await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", template)
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "failed"
+    assert (box.template_id, box.template_revision, box.machine_generation) == ("template", "r1", 1)
+    assert (box.status, box.desired_state) == ("stopped", "stopped")
+    assert ec2.volume["VolumeId"] == "vol-owned"

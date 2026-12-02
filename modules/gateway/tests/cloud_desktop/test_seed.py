@@ -134,3 +134,19 @@ def test_cli_reports_malformed_json_and_accepts_terraform_output_shape(database,
     assert seed_module.main(["--spec-json", json.dumps({"value": spec()}), "--allow-ec2-crew-target"]) == 0
     printed = json.loads(capsys.readouterr().out.strip())
     assert printed["policy_enabled"] is True and printed["crew_target"] in ("added", "unchanged")
+
+
+@pytest.mark.asyncio
+async def test_explicit_inactivity_policy_is_seeded_idempotently_and_legacy_stays_fixed(database):
+    assert normalize_spec(spec())["lease_mode"] == "fixed"
+    desired = spec(deployment_id="renewable", lease_mode="inactivity", idle_stop_minutes=4320, max_lease_minutes=30)
+    async with database.begin() as db:
+        first = await seed(db, desired)
+    async with database.begin() as db:
+        assert (await seed(db, desired))["changed"] is False
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, first["policy_id"])
+        assert (policy.lease_mode, policy.idle_stop_minutes, policy.max_lease_minutes) == ("inactivity", 4320, 30)
+    for desired in (spec(lease_mode="unbounded"), spec(lease_mode="inactivity", idle_stop_minutes=0)):
+        with pytest.raises(SeedError, match="lease_mode|idle_stop_minutes"):
+            normalize_spec(desired)

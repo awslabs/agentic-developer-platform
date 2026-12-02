@@ -6,6 +6,20 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
+    smart_endpoint_von_url: str = "http://von.smart-gateway.svc.cluster.local:8000/v1/systemone"
+    # 0.15 was set against a toy payload (single-letter criteria, a few words of
+    # state). Measured live in integration-test against the real criteria text
+    # and a realistic ~4000-char task description (~700 packed tokens): von's
+    # own forward pass alone was ~156ms in fp32, so classification missed this
+    # budget on every real request and silently fell back to the caller's
+    # requested model (#9710-latency). Even after the fp16 autocast fix below
+    # cut that to ~51-114ms, the full gateway round trip -- a fresh
+    # httpx.AsyncClient per call plus this event loop's own concurrent load --
+    # still intermittently exceeded 150ms. 0.5 is the value verified live
+    # (combined with the fp16 image) to classify every call in a real Claude
+    # Code session with zero fallbacks.
+    smart_endpoint_von_timeout_seconds: float = 0.5
+
     # Database - fallback URL for local development (SQLite or password-based PostgreSQL)
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/bedrockgw"
 
@@ -425,7 +439,7 @@ class Settings(BaseSettings):
     model_probe_max_budget_usd_per_attempt: Decimal = Field(default=Decimal("0"), ge=0)
     model_probe_slot_ttl_seconds: int = Field(default=120, ge=10, le=900)
     model_probe_cycle_ttl_hours: int = Field(default=24, ge=1, le=168)
-    model_probe_evidence_ttl_hours: int = Field(default=24, ge=1, le=720)
+    model_probe_evidence_ttl_hours: int = Field(default=48, ge=1, le=720)
     model_probe_timeout_seconds: int = Field(default=30, ge=1, le=300)
 
     # Model policy posture for chat (#7997): how the delegated chat decision route

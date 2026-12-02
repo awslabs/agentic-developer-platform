@@ -113,10 +113,38 @@ def pins():
     )
 
 
-def native():
+def snapshot(*, replicas=11, generation=7, pod_prefix="pod", image=GATEWAY_IMAGE, template="7" * 64):
+    """Build one readback of the shared gateway beside the published adapter."""
+    digest = image.split("@", 1)[1]
     return {
-        "before": {"gateway": "observed", "adapter": "observed"},
-        "after": {"gateway": "observed", "adapter": "observed"},
+        "gateway_image": image,
+        "gateway_uid": "11111111-2222-4333-8444-555555555555",
+        "gateway_template_sha256": template,
+        "gateway_generation": generation,
+        "gateway_replicas": replicas,
+        "gateway_pods": sorted(
+            ({"uid": f"{pod_prefix}-{index:04}", "image_id": "adp-gateway@" + digest} for index in range(replicas)),
+            key=lambda item: item["uid"],
+        ),
+        "adapter": {
+            "schema_version": 1,
+            "release": "atlassian-adapter",
+            "cluster": "adp-tools-dev",
+            "namespace": "adp-tools",
+            "configuration_sha256": "9" * 64,
+            "deployment_uid": "66666666-7777-4888-8999-aaaaaaaaaaaa",
+            "deployment_generation": 3,
+            "pods": [{"uid": f"adapter-{index}", "ready": True} for index in range(2)],
+            "publication": {"image_digest": ADAPTER_IMAGE.split("@", 1)[1]},
+        },
+    }
+
+
+def native(before=None, after=None):
+    before = before if before is not None else snapshot()
+    return {
+        "before": before,
+        "after": after if after is not None else copy.deepcopy(before),
         "lease_checks": 2,
         "workflow_revision": "1" * 40,
         "run_id": 17,
@@ -219,6 +247,79 @@ def test_native_window_must_remain_verified(modules, candidate, change):
     }[change]
     with pytest.raises(ValueError):
         modules.contract.summary(candidate, native=window, **pins())
+
+
+@pytest.mark.parametrize("change", ["scaled_in", "scaled_out", "replaced_pods", "advanced_generation"])
+def test_healthy_shared_gateway_scale_or_pod_replacement_still_qualifies(modules, candidate, change):
+    """The HPA owns the replica count, so its churn is not release drift."""
+    before = snapshot(replicas=12, generation=7)
+    after = {
+        "scaled_in": snapshot(replicas=11, generation=8),
+        "scaled_out": snapshot(replicas=14, generation=8),
+        "replaced_pods": snapshot(replicas=12, generation=7, pod_prefix="fresh"),
+        "advanced_generation": snapshot(replicas=12, generation=9),
+    }[change]
+    summary = modules.contract.summary(candidate, native=native(before, after), **pins())
+    assert summary["runtime_verified"] is True and summary["run_attempt"] == "1"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "image",
+        "template",
+        "deployment_uid",
+        "adapter_configuration",
+        "adapter_target",
+        "adapter_publication",
+        "unknown_observation",
+        "pods_incomplete",
+        "pod_image_drift",
+        "duplicate_pods",
+        "unpinned_pod",
+        "no_replicas",
+    ],
+)
+def test_release_or_configuration_drift_is_never_qualified(modules, candidate, change):
+    """Scale tolerance must not admit a changed release, template or target."""
+    before, after = snapshot(), snapshot()
+    if change == "image":
+        after = snapshot(image=GATEWAY_IMAGE.replace("c" * 64, "a" * 64))
+    elif change == "template":
+        after = snapshot(template="6" * 64)
+    elif change == "deployment_uid":
+        after["gateway_uid"] = "99999999-2222-4333-8444-555555555555"
+    elif change == "adapter_configuration":
+        after["adapter"]["configuration_sha256"] = "0" * 64
+    elif change == "adapter_target":
+        after["adapter"]["namespace"] = "adp-tools-elsewhere"
+    elif change == "adapter_publication":
+        after["adapter"]["publication"] = {"image_digest": "sha256:" + "0" * 64}
+    elif change == "unknown_observation":
+        after["gateway_conditions"] = ["Progressing"]
+    elif change == "pods_incomplete":
+        after["gateway_pods"] = after["gateway_pods"][:-1]
+    elif change == "pod_image_drift":
+        after["gateway_pods"][0]["image_id"] = "adp-gateway@sha256:" + "a" * 64
+    elif change == "duplicate_pods":
+        after["gateway_pods"][1] = copy.deepcopy(after["gateway_pods"][0])
+    elif change == "unpinned_pod":
+        after["gateway_pods"][0]["image_id"] = "adp-gateway:latest"
+    else:
+        after["gateway_replicas"], after["gateway_pods"] = 0, []
+    with pytest.raises(ValueError):
+        modules.contract.summary(candidate, native=native(before, after), **pins())
+
+
+@pytest.mark.parametrize(
+    "field", ["gateway_uid", "gateway_image", "gateway_template_sha256", "gateway_replicas", "gateway_pods", "adapter"]
+)
+def test_incomplete_runtime_observation_cannot_qualify(modules, candidate, field):
+    """A missing identity or population field fails closed, never silently."""
+    after = snapshot()
+    after.pop(field)
+    with pytest.raises(ValueError):
+        modules.contract.summary(candidate, native=native(snapshot(), after), **pins())
 
 
 def test_missing_immutable_image_binding_precedes_any_provider_call(modules, tmp_path, monkeypatch):
@@ -540,6 +641,104 @@ def test_native_readback_verifies_running_gateway_and_adapter(modules, native_ch
             {"uid": "pod", "image_id": GATEWAY_IMAGE}
         ]
         assert result["adapter"] == {"release": "verified"} and check.lease_checks == 1
+        assert result["gateway_replicas"] == 1 and result["gateway_generation"] == 3
+        import hashlib
+
+        assert (
+            result["gateway_template_sha256"]
+            == hashlib.sha256(
+                json.dumps(
+                    {"selector": deployment["spec"].get("selector"), "template": deployment["spec"]["template"]},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest()
+        )
+
+
+@pytest.mark.parametrize("change", [None, "image", "env", "mounted_configuration", "annotation", "selector", "scale"])
+def test_readback_fingerprint_tracks_template_and_configuration_not_scale(
+    modules, native_check, monkeypatch, tmp_path, change
+):
+    """The canonical fingerprint must move on release or configuration drift."""
+    check = native_check
+
+    def observe(change):
+        container = dict(
+            name="bedrockgateway",
+            image=GATEWAY_IMAGE,
+            env=[dict(name="ADP_MODE", value="release")],
+            volumeMounts=[dict(name="configuration", mountPath="/etc/adp")],
+        )
+        deployment = dict(
+            metadata=dict(uid="deployment", generation=3),
+            status=dict(observedGeneration=3, updatedReplicas=2, availableReplicas=2),
+            spec=dict(
+                replicas=2,
+                selector=dict(matchLabels={"app": "bedrockgateway"}),
+                template=dict(
+                    metadata=dict(annotations={"adp/configuration-sha256": "5" * 64}),
+                    spec=dict(
+                        containers=[container],
+                        volumes=[dict(name="configuration", configMap=dict(name="gateway-configuration"))],
+                    ),
+                ),
+            ),
+        )
+        if change == "image":
+            container["image"] = GATEWAY_IMAGE.replace("c" * 64, "a" * 64)
+        if change == "env":
+            container["env"][0]["value"] = "maintenance"
+        if change == "mounted_configuration":
+            deployment["spec"]["template"]["spec"]["volumes"][0]["configMap"]["name"] = "other-configuration"
+        if change == "annotation":
+            deployment["spec"]["template"]["metadata"]["annotations"]["adp/configuration-sha256"] = "4" * 64
+        if change == "selector":
+            deployment["spec"]["selector"]["matchLabels"]["app"] = "bedrockgateway-canary"
+        if change == "scale":
+            deployment["spec"]["replicas"] = 5
+            deployment["metadata"]["generation"] = 9
+            deployment["status"].update(observedGeneration=9, updatedReplicas=5, availableReplicas=5)
+        replicas = deployment["spec"]["replicas"]
+        replicaset = dict(
+            metadata=dict(
+                name="gateway-rs",
+                uid="replicaset",
+                ownerReferences=[dict(controller=True, kind="Deployment", uid="deployment")],
+            )
+        )
+        owner = [dict(controller=True, kind="ReplicaSet", name="gateway-rs", uid="replicaset")]
+        pods = dict(
+            items=[
+                dict(
+                    metadata=dict(uid=f"pod-{index}", ownerReferences=owner),
+                    spec=dict(containers=[dict(image=container["image"])]),
+                    status=dict(
+                        containerStatuses=[
+                            dict(ready=True, state=dict(running={"startedAt": "now"}), imageID=container["image"])
+                        ]
+                    ),
+                )
+                for index in range(replicas)
+            ]
+        )
+        resources = {"deployments/bedrockgateway": deployment, "replicasets/gateway-rs": replicaset, "pods": pods}
+        monkeypatch.setattr(
+            check, "run", lambda args: json.dumps(next(v for p, v in resources.items() if args[-1].endswith("/" + p)))
+        )
+        digest = container["image"].split("@", 1)[1]
+        monkeypatch.setattr(check, "aws", lambda *args: {"imageDetails": [{"imageDigest": digest}]})
+        return check.readback(tmp_path, GATEWAY)
+
+    check.adapter.env["KUBECONFIG"] = "/owned/kubeconfig"
+    monkeypatch.setattr(check.adapter, "runtime", lambda work, *, apply: {"observed_at": "now", "release": "verified"})
+    baseline, measured = observe(None), observe(change)
+    assert baseline["gateway_replicas"] == 2 and len(baseline["gateway_pods"]) == 2
+    if change in (None, "scale"):
+        assert measured["gateway_template_sha256"] == baseline["gateway_template_sha256"]
+        assert measured["gateway_replicas"] == len(measured["gateway_pods"]) == (2 if change is None else 5)
+    else:
+        assert measured["gateway_template_sha256"] != baseline["gateway_template_sha256"]
 
 
 @pytest.mark.parametrize("failure", [None, "failed_build", "lost_lease", "drift", "hash"])
@@ -562,14 +761,17 @@ def test_qualification_holds_lease_and_stops_only_its_own_unfinished_build(
         return ""
 
     monkeypatch.setattr(check, "run", run)
-    before = {"gateway_image": GATEWAY_IMAGE, "adapter": {"publication": {"image_digest": "sha256:" + "d" * 64}}}
+    # The shared gateway is autoscaled, so the window legitimately observes a
+    # rescale with replaced pods between the two readbacks.
+    before = snapshot(replicas=12, generation=7)
+    after = snapshot(replicas=11, generation=8, pod_prefix="rescaled")
     readbacks = []
 
     def readback(work, gateway_source):
         assert gateway_source == GATEWAY
         check.guard()
         readbacks.append(work)
-        result = copy.deepcopy(before)
+        result = copy.deepcopy(before if len(readbacks) == 1 else after)
         if failure == "drift" and len(readbacks) == 2:
             result["gateway_image"] = "changed"
         return result

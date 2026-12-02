@@ -68,6 +68,7 @@ async def test_registered_evaluator_retires_owned_product_and_preserves_history(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("proposal", (False, True))
 @pytest.mark.parametrize(
     "override",
     [
@@ -77,9 +78,11 @@ async def test_registered_evaluator_retires_owned_product_and_preserves_history(
         {"auth_source": "jwt"},
     ],
 )
-async def test_non_evaluator_cannot_retire_fixture(context, override):
+async def test_non_evaluator_cannot_retire_fixture(context, override, proposal):
     client, principal, db = context
     manifest = await fixture(db)
+    if proposal:
+        manifest["proposal_retirement"] = {"session_id": "owned-session", "proposal_id": "owned-proposal", "revision": 1}
     for field, value in override.items():
         setattr(principal, field, value)
     response = await client.post("/internal/v1/product-evaluation/retire", json=manifest)

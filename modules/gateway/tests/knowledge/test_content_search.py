@@ -120,6 +120,17 @@ async def test_invalid_door_configuration_creates_no_budget_hold(content, monkey
     content[3].assert_not_awaited()
 
 
+async def test_budget_reconciliation_failure_is_actionable_without_dispatch(content):
+    search.admit_search.side_effect = billing.SearchBudgetUnavailable()
+    with pytest.raises(HTTPException) as error:
+        await call(content)
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "context_search_budget_unavailable"
+    assert "spending could not be verified" in error.value.detail["message"]
+    search.finalize_search.assert_not_awaited()
+    content[3].assert_not_awaited()
+
+
 @pytest.fixture
 async def content(registry, monkeypatch):  # noqa: F811
     await registry.upgrade()
@@ -182,7 +193,7 @@ async def call(content, *, scope="product", product_id=A, who=None):
             gateway,
             who or actor(),
             Response(),
-            SimpleNamespace(),
+            SimpleNamespace(state=SimpleNamespace()),
         )
 
 
@@ -365,3 +376,16 @@ async def test_scope_limit_preserves_an_actionable_permanent_error(content):
     assert error.value.detail["code"] == "knowledge_scope_limit"
     assert "too many indexed sources" in error.value.detail["message"]
     assert "private implementation detail" not in str(error.value.detail)
+
+
+@pytest.mark.parametrize("unsent", [True, False])
+async def test_connection_proof_releases_only_unsubmitted_search(content, unsent):
+    import httpx
+
+    content[3].side_effect = search.DoorNotSentError("not sent") if unsent else httpx.ReadTimeout("unknown outcome")
+    with pytest.raises(HTTPException) as error:
+        await call(content)
+    assert error.value.status_code == 503
+    admission = search.finalize_search.await_args.args[0]
+    assert admission.dispatched is (not unsent)
+    search.finalize_search.assert_awaited_once()

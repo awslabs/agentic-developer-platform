@@ -60,6 +60,44 @@ class ReleaseTests(unittest.TestCase):
                     release.upgrade(self.args(dev_box_only=True, **values))
             resolve.assert_not_called()
 
+    def test_dev_box_config_requires_selected_scope_before_network(self):
+        with patch.object(release, 'resolve') as resolve:
+            for mode in (None, 'off'):
+                with self.assertRaisesRegex(ValueError, 'dev-box-config requires'):
+                    release.upgrade(self.args(dev_box=mode, dev_box_config='/private/config.json'))
+            resolve.assert_not_called()
+
+    def test_retained_door_scope_rejects_fresh_and_other_partial_updates(self):
+        with patch.object(release, 'resolve') as resolve:
+            for values in ({'update': False}, {'gateway_only': True},
+                           {'agent_factory_only': True}, {'gitlab_only': True}):
+                with self.assertRaisesRegex(ValueError, 'include-worker-door requires'):
+                    release.upgrade(self.args(include_worker_door=True, **values))
+            resolve.assert_not_called()
+
+    def test_old_selected_release_refuses_product_mode_before_installation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / 'source'
+            scripts = source / 'platform/scripts'
+            scripts.mkdir(parents=True)
+            (scripts / 'deploy-all.sh').write_text('# --update)\n')
+            def run(command, **kwargs):
+                if command[0] == 'aws':
+                    return json.dumps({'Account': '123456789012', 'Arn': 'caller'})
+                if 'rev-parse' in command:
+                    return 'a' * 40
+                return ''
+            with patch.object(release, 'resolve', return_value=({'id': 1}, 'a' * 40)), \
+                 patch.object(release, 'run', side_effect=run), \
+                 patch.object(release.tempfile, 'mkdtemp', return_value=str(directory)), \
+                 patch.object(release.subprocess, 'run') as deploy:
+                with self.assertRaisesRegex(ValueError, 'does not support --product-profile'):
+                    release.upgrade(self.args(product_profile='on'))
+                with self.assertRaisesRegex(ValueError, 'does not support --include-worker-door'):
+                    release.upgrade(self.args(include_worker_door=True))
+                deploy.assert_not_called()
+
     def test_selected_fresh_release_checks_prerequisites_before_backend_mutation(self):
         # Use the production release checkout, configuration preparation,
         # deploy-all and administrator gate. Double only network services and
@@ -73,7 +111,7 @@ class ReleaseTests(unittest.TestCase):
                 for name in ('deploy-all.sh', 'bootstrap.sh', 'deploy-prerequisites.sh',
                              'gateway-rollout.sh', 'load-deploy-config.sh', 'terraform-update.sh',
                              'upgrade-scope.sh', 'gateway-alb-vars.sh', 'deploy-checkpoints.sh',
-                             'deploy-checkpoints.py', 'prepare-backends.py', 'prepare-release-config.py'):
+                             'deploy-checkpoints.py', 'prepare-backends.py', 'prepare-release-config.py', 'gitlab_inputs.py'):
                     shutil.copy(ROOT / 'platform/scripts' / name, scripts / name)
                 (scripts / 'preflight-check.sh').write_text(f'exit {preflight_exit}\n')
                 admin = origin / 'modules/gateway/scripts/bootstrap-admin.py'
@@ -165,7 +203,8 @@ class ReleaseTests(unittest.TestCase):
             (release_scripts / 'bootstrap.sh').write_text('exit 0\n')
             (release_scripts / 'deploy-all.sh').write_text(
                 '# --update) --confirm-destructive) --allow-known-claude-gap) --agent-factory-only)\n'
-                '# --chat) --chat-exception) --dev-box) --dev-box-only)\n'
+                '# --chat) --chat-exception) --dev-box) --dev-box-only) --dev-box-config) --product-profile) --include-worker-door)\n'
+                '# --gitlab) --gitlab-only) --gitlab-plan-only) --gitlab-config)\n'
                 'printf "%s\\0" "$@" > "$FORWARDED_FILE"\n')
             def git(*args):
                 return subprocess.check_output(['git', *args], cwd=origin, text=True).strip()
@@ -196,13 +235,26 @@ class ReleaseTests(unittest.TestCase):
                 'print(json.dumps({"Account": "123", "Arn": "caller"}))\n')
             for path in binaries.iterdir():
                 path.chmod(0o755)
+            gitlab_config = root / 'gitlab custom.json'
+            gitlab_config.write_text('{"backup_enabled": true}\n')
             cases = [
                 (True, ['--dev-box', 'off', '--chat', 'retire'], 'full'),
                 (True, ['--chat', 'delegated', '--chat-exception', '#6937 reviewed evidence', '--dev-box', 'on'], 'full'),
                 (True, ['--chat', 'keep-legacy'], 'full'),
                 (True, ['--dev-box-only'], 'dev-box-only'),
+                (True, ['--dev-box-only', '--dev-box-config', str(gitlab_config)], 'dev-box-only'),
+                (True, ['--dev-box-only', '--dev-box-config', str(gitlab_config), '--include-worker-door'], 'dev-box-only'),
+                (True, ['--include-worker-door'], 'full'),
+                (False, ['--dev-box', 'on', '--dev-box-config', str(gitlab_config)], 'full'),
                 (True, ['--agent-factory-only', '--confirm-destructive', '--allow-known-claude-gap', '--dev-box', 'off'], 'agent-factory-only'),
                 (False, ['--dev-box', 'off', '--chat', 'retire'], 'full'),
+                (False, ['--product-profile', 'on'], 'full'),
+                (True, ['--product-profile', 'off'], 'full'),
+                (False, ['--gitlab', 'on'], 'full'),
+                (True, ['--gitlab', 'off'], 'full'),
+                (True, ['--gitlab-only'], 'gitlab-only'),
+                (True, ['--gitlab-only', '--gitlab-plan-only'], 'gitlab-only'),
+                (True, ['--gitlab-only', '--gitlab-config', str(gitlab_config)], 'gitlab-only'),
             ]
             for index, (update, options, scope) in enumerate(cases):
                 with self.subTest(update=update, options=options):
@@ -225,20 +277,21 @@ class ReleaseTests(unittest.TestCase):
                     iterator = iter(observed)
                     for flag in iterator:
                         flag_values[flag] = next(iterator) if flag in {
-                            '--env', '--region', '--chat', '--chat-exception', '--dev-box'} else True
+                            '--env', '--region', '--chat', '--chat-exception', '--dev-box', '--dev-box-config', '--product-profile', '--gitlab', '--gitlab-config'} else True
                     expected = {'--env': 'staging', '--region': 'us-west-2'}
                     if update:
                         expected['--update'] = True
                     iterator = iter(options)
                     for flag in iterator:
                         expected[flag] = next(iterator) if flag in {
-                            '--chat', '--chat-exception', '--dev-box'} else True
+                            '--chat', '--chat-exception', '--dev-box', '--dev-box-config', '--product-profile', '--gitlab', '--gitlab-config'} else True
                     self.assertEqual(flag_values, expected)
                     mode = 'upgrade' if update else 'install'
                     receipt_path, = case_directory.glob(f'adp-github-release-*/release-{mode}.json')
                     receipt = json.loads(receipt_path.read_text())
                     self.assertEqual(receipt['scope'], scope)
-                    self.assertEqual(receipt['status'], 'complete')
+                    self.assertEqual(receipt['include_worker_door'], '--include-worker-door' in options)
+                    self.assertEqual(receipt['status'], 'planned' if '--gitlab-plan-only' in options else 'complete')
 
     def test_restrictive_umask_release_build_uses_committed_source_permissions(self):
         # Exercise the real release checkout and CodeBuild packager. Only AWS

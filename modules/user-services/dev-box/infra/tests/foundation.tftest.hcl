@@ -171,7 +171,7 @@ run "approved_host_gateway" {
       {
         Effect   = "Allow"
         Action   = ["execute-api:Invoke"]
-        Resource = ["arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke-with-response-stream", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/model-token/refresh", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/context", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/grant", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/release", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/tools", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-checkpoint/begin", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-checkpoint/complete", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/github-token", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/aws-credentials", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/openai/v1/responses", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/GET/agent/crew/orchestration/*", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/orchestration/flows/drafts", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/orchestration/flows/drafts/preview"]
+        Resource = ["arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke-with-response-stream", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/model-token/refresh", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/context", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/grant", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/release", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/tools", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-checkpoint/begin", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-checkpoint/complete", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/github-token", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/aws-credentials", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/openai/v1/responses", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/GET/agent/crew/orchestration/*", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/orchestration/flows/drafts", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/orchestration/flows/drafts/preview", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/orchestration/owner-session"]
       }
     ]
     error_message = "The guest can only invoke the approved gateway model, token refresh, host restore, Crew tools, host checkpoint and host-run orchestration read/draft routes, not Bedrock or other API routes."
@@ -291,12 +291,40 @@ run "self_managed_controller_runtime" {
     error_message = "The runtime connects to the gateway database as the configured user only."
   }
   assert {
-    condition     = aws_ssm_parameter.stage["deployment-id"].name == "/adp/example/dev-box/deployment-id" && aws_ssm_parameter.stage["max-deployment-live-boxes"].value == "2" && aws_ssm_parameter.stage["policy-org-id"].value == "example-org"
+    condition     = aws_ssm_parameter.stage["deployment-id"].name == "/adp/example/dev-box/deployment-id" && aws_ssm_parameter.stage["max-deployment-live-boxes"].value == "100" && aws_ssm_parameter.stage["policy-org-id"].value == "example-org"
     error_message = "The renderers read the deployment identity and bounds from /adp/<env>/dev-box/*."
   }
   assert {
-    condition     = length(output.policy_spec.allowed_sizes) == 1 && output.policy_spec.allowed_sizes[0] == "t3.small" && output.policy_spec.max_disk_gb == 40 && output.policy_spec.max_storage_gb == 160 && output.policy_spec.template.image_ref == var.image_id
-    error_message = "Policy defaults derive from the instance size and workspace disk."
+    condition     = length(output.policy_spec.allowed_sizes) == 1 && output.policy_spec.allowed_sizes[0] == "t3.small" && output.policy_spec.max_disk_gb == 40 && output.policy_spec.max_storage_gb == 32000 && output.policy_spec.template.image_ref == var.image_id
+    error_message = "Policy defaults derive from the instance size, workspace disk and a full nightly snapshot chain (100 boxes * 40 GB * (1 + 7) = 32000)."
+  }
+  assert {
+    condition     = output.policy_spec.max_live_boxes == 100 && output.policy_spec.max_running_boxes == 100 && aws_ssm_parameter.stage["max-deployment-running-boxes"].value == "100"
+    error_message = "The seeded organization policy and deployment bounds must default to 100 live and running slots."
+  }
+  assert {
+    condition     = output.policy_spec.max_running_hours == 400 && output.policy_spec.budget_usd == "250" && aws_ssm_parameter.stage["max-deployment-running-hours"].value == "400" && aws_ssm_parameter.stage["max-deployment-budget-usd"].value == "250"
+    error_message = "Capacity defaults must retain the independent 400-hour and USD 250 infrastructure limits."
+  }
+}
+
+run "explicit_capacity_overrides" {
+  command = apply
+  variables {
+    max_live_boxes    = 3
+    max_running_boxes = 2
+    max_storage_gb    = 600
+    max_running_hours = 20
+    budget_usd        = "30"
+  }
+
+  assert {
+    condition     = output.policy_spec.max_live_boxes == 3 && output.policy_spec.max_running_boxes == 2 && aws_ssm_parameter.stage["max-deployment-live-boxes"].value == "3" && aws_ssm_parameter.stage["max-deployment-running-boxes"].value == "2"
+    error_message = "Explicit live and running capacity must override defaults in both organization and deployment policy."
+  }
+  assert {
+    condition     = output.policy_spec.max_storage_gb == 600 && output.policy_spec.max_running_hours == 20 && output.policy_spec.budget_usd == "30" && aws_ssm_parameter.stage["max-deployment-storage-gb"].value == "600" && aws_ssm_parameter.stage["max-deployment-running-hours"].value == "20" && aws_ssm_parameter.stage["max-deployment-budget-usd"].value == "30"
+    error_message = "Explicit storage, hours and budget must remain exact, independently of box capacity."
   }
 }
 

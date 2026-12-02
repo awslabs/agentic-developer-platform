@@ -213,6 +213,51 @@ PY
     sha256sum "$policy" > "$policy_hash"
     record_firewall
     ;;
+  --internet)
+    # One job owns this VM. Per-build bridge traffic includes only its helper
+    # and services; no host networking or Docker socket is exposed to jobs.
+    rm -f "$ready"
+    check_firewall
+    systemctl stop sshd.service
+    temporary=$(mktemp "${policy}.XXXXXX")
+    trap 'rm -f "$temporary"' EXIT
+    python3 - "$policy" "$temporary" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+value = path.read_text()
+if 'comment "adp-public-ci"' in value:
+    raise SystemExit("network policy already activated")
+for chain in ('forward', 'output'):
+    start = value.index('  chain ' + chain + ' {')
+    end = value.index('\n  }', start)
+    rules = '''
+    ip daddr 1.1.1.1 udp dport 53 accept
+    ip daddr 1.1.1.1 tcp dport 53 accept
+'''
+    if chain == 'forward':
+        rules += '    iifname "br-*" oifname "br-*" accept\n'
+    rules += '''    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } drop
+    meta nfproto ipv4 tcp dport { 80, 443 } accept comment "adp-public-ci"
+'''
+    value = value[:end] + rules + value[end:]
+Path(sys.argv[2]).write_text(value)
+PY
+    rm -f "$loaded"
+    replace_table "$temporary"
+    mv "$temporary" "$policy"
+    sha256sum "$policy" > "$policy_hash"
+    # The host and job containers need public AWS/registry resolution. VPC DNS
+    # can shadow those names with private endpoints denied by job isolation.
+    # GitLab and the cache retain their explicit, verified private host mappings.
+    # Replace a systemd-resolved symlink, so DHCP renewal cannot restore VPC DNS.
+    temporary=$(mktemp "$(host_path /etc)/adp-resolv.XXXXXX")
+    printf 'nameserver 1.1.1.1\noptions timeout:2 attempts:3\n' > "$temporary"
+    chmod 0644 "$temporary"
+    mv -f "$temporary" "$(host_path /etc/resolv.conf)"
+    record_firewall
+    ;;
   --ready)
     [[ -x "$(host_path /opt/aws/bin/eic_run_authorized_keys)" ]] || exit 1
     # Drain sshd's output: grep -q can close the pipe early and make a valid
@@ -221,6 +266,7 @@ PY
     sshd -T | grep -Fx 'authorizedkeyscommanduser ec2-instance-connect' >/dev/null
     [[ "$(id -u ec2-instance-connect)" != 10001 ]]
     systemctl is-active --quiet docker.service
+    systemctl is-active --quiet adp-buildkit.service
     systemctl is-active --quiet adp-job-firewall.service
     check_firewall
     install -d -m 0755 "$(host_path /run)"

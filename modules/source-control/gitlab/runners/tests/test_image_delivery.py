@@ -74,9 +74,14 @@ class ImageDeliveryTests(unittest.TestCase):
                 executable.chmod(0o700)
             verifier = root / "adp-job-images"
             verifier.write_bytes((ROOT / "bootstrap/verify_images.py").read_bytes())
+            builder = root / "adp-buildkit-host"
+            builder.write_text("import os, pathlib, sys\n"
+                               "with pathlib.Path(os.environ['ADP_CALLS']).open('a') as f: f.write('builder start\\n')\n"
+                               "sys.exit(1 if os.environ.get('ADP_SYSTEMCTL_FAIL') == 'builder start' else 0)\n")
             calls = root / "calls"
             script = (ROOT / "templates/job-network-activate.sh.tftpl").read_text()
-            parameters = {"host_sha256": hashlib.sha256(host.read_bytes()).hexdigest(),
+            parameters = {"buildkit_sha256": hashlib.sha256(builder.read_bytes()).hexdigest(),
+                          "host_sha256": hashlib.sha256(host.read_bytes()).hexdigest(),
                           "image_verifier_sha256": hashlib.sha256(verifier.read_bytes()).hexdigest(),
                           "job_image": JOB, "helper_image": HELPER,
                           "gitlab_ip": "10.0.0.10", "cache_ip": "10.0.0.12",
@@ -86,6 +91,7 @@ class ImageDeliveryTests(unittest.TestCase):
                 script = script.replace("${" + key + "}", value)
             script = script.replace("/usr/local/libexec/adp-job-host", str(host))
             script = script.replace("/usr/local/libexec/adp-job-images", str(verifier))
+            script = script.replace("/usr/local/libexec/adp-buildkit-host", str(builder))
             script = script.replace("/etc/hosts", str(root / "hosts"))
             script = script.replace("/run/adp-job-ready", str(root / "ready"))
             entrypoint = root / "boot.sh"
@@ -95,7 +101,7 @@ class ImageDeliveryTests(unittest.TestCase):
                     (None, "start adp-job-observer.service", False),
                     (None, "stop adp-job-observer.service", False),
                     (None, "restart adp-job-firewall.service", False),
-                    (None, "restart docker.service", False)):
+                    (None, "restart docker.service", False), (None, "builder start", False)):
                 calls.write_text("")
                 environment["ADP_MISSING"] = missing or ""
                 environment["ADP_SYSTEMCTL_FAIL"] = failure
@@ -112,6 +118,7 @@ class ImageDeliveryTests(unittest.TestCase):
                                     history.index("systemctl restart docker.service"))
                     self.assertLess(history.index("systemctl restart docker.service"),
                                     history.index("host --ready"))
+                    self.assertLess(history.index("builder start"), history.index("host --ready"))
                     self.assertLess(history.index("host --ready"), history.index("systemctl restart sshd.service"))
                 else:
                     self.assertNotIn("host --ready", history)

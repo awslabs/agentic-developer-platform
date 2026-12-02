@@ -33,6 +33,8 @@ CAPABILITIES = Literal[
     "tests.run",
     "artifacts.publish",
     "agents.delegate",
+    "setup.inspect",
+    "setup.execute",
     "aws.assume",
     "aws.mutate",
     "actions.read",
@@ -104,6 +106,7 @@ class Persona(Closed):
     requiredCapabilities: list[CAPABILITIES]
     optionalCapabilities: list[CAPABILITIES]
     surfaces: Annotated[list[Literal["github", "gitlab", "task-api", "delegation"]], Field(min_length=1)]
+    taskBoardMaxTurns: Annotated[int, Field(ge=1, le=100)] | None = None
     completionPolicy: Literal["report", "validated-change", "review-repair-merge", "operations", "aidlc"]
     effort: Effort
     limits: Limits
@@ -171,7 +174,21 @@ class RuntimeTool(Closed):
         return self
 
 
+class ModelInputTransport(Closed):
+    version: Literal[1]
+    max_request_bytes: Literal[1048576]
+    chunk_bytes: Literal[32768]
+
+    @model_validator(mode="before")
+    @classmethod
+    def strict_integers(cls, value):
+        if isinstance(value, dict) and any(type(item) is not int for item in value.values()):
+            raise ValueError("model input policy requires integers")
+        return value
+
+
 class Harness(Closed):
+    model_input_transport: ModelInputTransport | None = None
     traceparent: str | None = Field(default=None, pattern=r"^00-[a-f0-9]{32}-[a-f0-9]{16}-0[01]$")
     snapshot: Snapshot
     policy: Policy
@@ -260,8 +277,17 @@ def validate_harness(value, *, persona, model_binding, limits):
             raise TaskHarnessError("duplicate runtime permission")
         runtime_capabilities = {*TASK_RUNTIME_CAPABILITIES, *(tool.capability for tool in tools)}
         from src.agentauth.task_model_binding import TASK_RESPONSES_TOOLS_REQUEST_SHAPE
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE
 
-        if bool(tools) != (model_binding["request_shape_version"] == TASK_RESPONSES_TOOLS_REQUEST_SHAPE):
+        input_transport = harness.model_input_transport is not None
+        from src.tasks.board_tools import TASK_BOARD_TOOLS
+
+        present_board_tools = set(permissions) & set(TASK_BOARD_TOOLS)
+        if present_board_tools and (present_board_tools != set(TASK_BOARD_TOOLS) or not input_transport):
+            raise TaskHarnessError("Task board tools require the complete qualified input contract")
+        if input_transport != (model_binding["request_shape_version"] == TASK_MODEL_INPUT_REQUEST_SHAPE):
+            raise TaskHarnessError("model input transport is not qualified")
+        if bool(tools) != (model_binding["request_shape_version"] in {TASK_RESPONSES_TOOLS_REQUEST_SHAPE, TASK_MODEL_INPUT_REQUEST_SHAPE}):
             raise TaskHarnessError("tool profile is not qualified")
         if any(tool.capability not in layer for tool in tools for layer in layers.values()):
             raise TaskHarnessError("tool capability unavailable")
@@ -272,7 +298,9 @@ def validate_harness(value, *, persona, model_binding, limits):
         raise TaskHarnessError("invalid protected task harness") from error
 
 
-def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grants=(), env=None):
+def freeze_harness(
+    *, persona, model_binding, limits, service_policy, tool_grants=(), env=None, task_board=False, repository_binding=None, setup_tools=()
+):
     """Called before reservations/admission; authority comes only from server config."""
     if model_binding["transport"] != "openai_responses":
         return None
@@ -313,17 +341,47 @@ def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grant
         # Submit authority already permits the worker's report publication. No
         # executable permission is conferred by instructions or catalogue content.
         layers = {key: list(TASK_RUNTIME_CAPABILITIES) for key in ("tenant", "principal", "run", "surface", "runtime")}
+        from src.tasks.board_tools import TASK_BOARD_TOOLS, runtime_tools
+
         reviewed = [RuntimeTool.model_validate(tool) for tool in catalogue.get("tools", [])]
+        if task_board:
+            reviewed.extend(RuntimeTool.model_validate(tool) for tool in runtime_tools())
         if len(reviewed) > 64 or len({tool.permission for tool in reviewed}) != len(reviewed):
             raise TaskHarnessError("invalid reviewed tool catalogue")
         tools = [tool for tool in reviewed if tool.permission in tool_grants]
+        if repository_binding is not None:
+            for tool in tools:
+                if tool.permission != "validation.run":
+                    continue
+                from adp_platform_common.task_validation import check_names
+
+                names = check_names([check["name"] for check in repository_binding["binding"]["validation_checks"]])
+                parameter = tool.definition["parameters"]["properties"]["check"]
+                if parameter.get("type") != "string" or any(name not in parameter.get("enum", names) for name in names):
+                    raise TaskHarnessError("Enrolled checks differ from the reviewed tool schema")
+                # Narrow the model's choices from protected repository policy;
+                # neither repository prose nor a Task argument supplies names.
+                parameter["enum"] = names
         if set(tool_grants) != {tool.permission for tool in tools}:
             raise TaskHarnessError("admitted tool lacks reviewed implementation schema")
-        if not set(tool_grants).issubset(service_policy.get("allowed_tools", [])):
+        permitted = set(service_policy.get("allowed_tools", [])) | (set(TASK_BOARD_TOOLS) if task_board else set())
+        # Setup authority was verified against the exact owner-prepared draft
+        # before admission; neither catalogue nor caller text grants these tools.
+        from src.agentauth.task_setup_policy import SETUP_PERSONAS
+
+        if set(setup_tools) - {"l5_setup.inspect", "l5_setup.execute"} or setup_tools and persona not in SETUP_PERSONAS:
+            raise TaskHarnessError("invalid prepared setup authority")
+        permitted |= set(setup_tools)
+        if not set(tool_grants).issubset(permitted):
             raise TaskHarnessError("tool lacks principal authority")
         for layer in layers.values():
             layer.extend(sorted({tool.capability for tool in tools} - set(layer)))
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_POLICY, TASK_MODEL_INPUT_REQUEST_SHAPE
+
         value = {
+            **(
+                {"model_input_transport": TASK_MODEL_INPUT_POLICY} if model_binding["request_shape_version"] == TASK_MODEL_INPUT_REQUEST_SHAPE else {}
+            ),
             **({"tools": [tool.model_dump() for tool in tools]} if tools else {}),
             "snapshot": snapshot.model_dump(),
             "policy": {
@@ -335,7 +393,10 @@ def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grant
                 "allowedEfforts": [definition.effort],
                 "capabilityLayers": layers,
                 "limits": {
-                    "maxTurns": min(definition.limits.maxTurns, limits["max_turns"]),
+                    "maxTurns": min(
+                        (definition.taskBoardMaxTurns or definition.limits.maxTurns) if task_board else definition.limits.maxTurns,
+                        limits["max_turns"],
+                    ),
                     "maxContextBytes": definition.limits.maxContextBytes,
                     "maxDurationMs": min(definition.limits.maxDurationMs, int(service_policy["limits"]["max_duration_minutes"]) * 60000),
                 },

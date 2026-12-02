@@ -183,8 +183,9 @@ async def test_campaign_accepts_actual_gateway_verification_and_profile_revision
         ] + configuration[section][field]
         profile["provenance"] = [proof for proof in profile["provenance"] if proof["binding_id"] != binding.id] + proofs
         bindings[:] = [entry for entry in bindings if entry["id"] != binding.id] + [binding_view(binding, True, utcnow())]
+        bindings.sort(key=lambda entry: entry["id"])
         current["record_revision"] = fact["value"]["record_revision"]
-        assert bindings[-1]["source_revision"] != current["record_revision"]
+        assert next(entry for entry in bindings if entry["id"] == binding.id)["source_revision"] != current["record_revision"]
     measurement = fixture.module.collect(fixture.config, "a" * 40, fixture.read, selection)
     evidence = from_measurement(json.dumps(measurement), "123", selection, "a" * 40, "123", "2")
     assert set(evidence) == set(selection["providers"])
@@ -291,3 +292,149 @@ async def test_rotated_credential_never_calls_provider(monkeypatch):
             credential, secrets, "GET", "components/search_projects", {"p": ["1"], "ps": ["100"]}, expected_version="original"
         )
     assert calls == [] and secrets.get_secret_at_version.call_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "stale_version",
+        "truncated",
+        "exact_bound",
+        "foreign_job",
+        "foreign_folder",
+        "long_name",
+        "provider_denied",
+    ],
+)
+async def test_unbound_jenkins_picker_reads_bounded_native_scope(monkeypatch, failure):
+    from src.product_onboarding import source_discovery
+
+    credential = SimpleNamespace(provider="jenkins", service="jenkins", credential_type="basic_auth", secret_arn="fixture")
+    secret = json.dumps({"url": "https://jenkins.example.test/jenkins", "username": "fixture-reader", "token": "fixture-only"})
+    version_reads = []
+
+    def version(_arn):
+        version_reads.append(True)
+        return "v2" if failure == "stale_version" and len(version_reads) > 1 else "v1"
+
+    secrets = Mock(current_version_id=Mock(side_effect=version), get_secret_at_version=Mock(return_value=(secret, "v1")))
+    job = {"name": "build", "fullName": "platform/build", "_class": "hudson.model.FreeStyleProject"}
+    if failure == "foreign_job":
+        job["name"] = "different"
+    if failure == "long_name":
+        job["name"] = "build" * 41
+        job["fullName"] = "platform/" + job["name"]
+    calls = []
+
+    def transport(request):
+        calls.append(request)
+        assert request.url.path == "/jenkins/api/json"
+        assert request.url.params["tree"] == "jobs[fullName,name,_class,jobs[fullName,name,_class]]"
+        assert request.headers["Authorization"].startswith("Basic ")
+        if failure == "provider_denied":
+            return httpx.Response(403)
+        jobs = [job] * (3 if failure == "truncated" else 1)
+        return httpx.Response(
+            200,
+            json={
+                "jobs": [
+                    {
+                        "name": "platform",
+                        "fullName": "another" if failure == "foreign_folder" else "platform",
+                        "_class": "com.cloudbees.hudson.plugins.folder.Folder",
+                        "jobs": jobs,
+                    }
+                ]
+            },
+        )
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(source_discovery.httpx, "AsyncClient", lambda **kwargs: client(transport=httpx.MockTransport(transport), **kwargs))
+    resources, coverage = await source_discovery.connector_picker_resources(credential, secrets, limit=1 if failure == "exact_bound" else 2)
+    assert len(calls) == 1
+    if failure and failure != "exact_bound":
+        assert resources == [] and coverage == "unavailable"
+    else:
+        assert coverage == "complete" and len(resources) == 1
+        assert resources[0]["kind"] == "ci_job" and resources[0]["namespace"] == "platform"
+        assert resources[0]["native_id"] == "platform/build" and resources[0]["full_name"] == "platform/build"
+        assert (
+            resources[0]["source_revision"]
+            == "observation-sha256:" + hashlib.sha256(b"ci_job\0platform\0platform/build\0build\0platform/build").hexdigest()
+        )
+        assert "token" not in str(resources)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "stale_version",
+        "truncated",
+        "exact_bound",
+        "continued",
+        "missing_metadata",
+        "invalid_count",
+        "float_count",
+        "invalid_namespace",
+        "long_name",
+        "provider_denied",
+    ],
+)
+async def test_unbound_argocd_picker_reads_bounded_native_scope(monkeypatch, failure):
+    from src.product_onboarding import source_discovery
+
+    credential = SimpleNamespace(provider="argocd", service="argocd", credential_type="bearer", secret_arn="fixture")
+    secret = json.dumps({"url": "https://argo.example.test", "token": "fixture-only"})
+    version_reads = []
+
+    def version(_arn):
+        version_reads.append(True)
+        return "v2" if failure == "stale_version" and len(version_reads) > 1 else "v1"
+
+    secrets = Mock(current_version_id=Mock(side_effect=version), get_secret_at_version=Mock(return_value=(secret, "v1")))
+    app = {"metadata": {"name": "releases", "namespace": "default"}, "spec": {"project": "platform"}}
+    if failure == "invalid_namespace":
+        app["metadata"]["namespace"] = " https://foreign.invalid"
+    if failure == "long_name":
+        app["metadata"]["name"] = "release" * 29
+    calls = []
+
+    def transport(request):
+        calls.append(request)
+        assert request.method == "GET" and request.url.path == "/api/v1/applications"
+        assert request.headers["Authorization"] == "Bearer fixture-only"
+        payload = {
+            "items": [app] * (3 if failure == "truncated" else 1),
+            "metadata": (
+                {"continue": "more"}
+                if failure == "continued"
+                else {"remainingItemCount": True}
+                if failure == "invalid_count"
+                else {"remainingItemCount": 0.0}
+                if failure == "float_count"
+                else {"remainingItemCount": 0}
+            ),
+        }
+        if failure == "missing_metadata":
+            del payload["metadata"]
+        return httpx.Response(403) if failure == "provider_denied" else httpx.Response(200, json=payload)
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(source_discovery.httpx, "AsyncClient", lambda **kwargs: client(transport=httpx.MockTransport(transport), **kwargs))
+    resources, coverage = await source_discovery.connector_picker_resources(credential, secrets, limit=1 if failure == "exact_bound" else 2)
+    assert len(calls) == 1
+    if failure and failure != "exact_bound":
+        assert resources == [] and coverage == "unavailable"
+    else:
+        assert coverage == "complete" and len(resources) == 1
+        assert resources[0]["kind"] == "deployment_application" and resources[0]["namespace"] == "platform/default"
+        assert resources[0]["native_id"] == "releases"
+        assert (
+            resources[0]["source_revision"]
+            == "observation-sha256:" + hashlib.sha256(b"deployment_application\0platform/default\0releases\0releases").hexdigest()
+        )
+        assert "token" not in str(resources)

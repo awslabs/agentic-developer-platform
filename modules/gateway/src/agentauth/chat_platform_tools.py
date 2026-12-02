@@ -21,7 +21,9 @@ reported in ``coverage`` rather than bypassed.
 from __future__ import annotations
 
 import logging
+import os
 import re
+from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -39,6 +41,8 @@ from src.internal.tool_entitlements import entitled_tools
 from src.internal.tools_effective_policy import effective_tools_policy
 from src.internal.tools_platform import PLATFORM_TOOL_NAMES, PLATFORM_TOOLS, mcp_name, permission_name
 from src.internal.tools_policy import ToolsPolicyStore
+from src.products.models import ProjectRun
+from src.products.work_scope import ProjectScopeError, authorize_project_selection
 from src.shared.identity.providers import IdentityProvider
 from src.shared.identity.verification import PROVEN_METHODS
 from src.shared.identity.workspaces import primary_team_for_workspace
@@ -50,6 +54,24 @@ logger = logging.getLogger(__name__)
 TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}$")
 GITHUB_READ_PERMISSIONS = {"issues": "read", "pull_requests": "read", "metadata": "read"}
 _TEXT = 200
+KNOWLEDGE_TOOL = "knowledge.explain"
+KNOWLEDGE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "question": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "source_filters": {"type": "array", "maxItems": 50, "items": {"type": "string"}},
+        "max_items": {"type": "integer", "minimum": 1, "maximum": 50},
+        "max_tokens": {"type": "integer", "minimum": 1, "maximum": 16000},
+        "freshness_policy": {"type": "string", "enum": ["current", "include_stale"]},
+        "view": {
+            "type": "string",
+            "enum": ["answer", "architecture"],
+            "description": "Use architecture to display an interactive Product architecture view.",
+        },
+    },
+    "required": ["question"],
+    "additionalProperties": False,
+}
 
 
 def _now() -> datetime:
@@ -105,7 +127,7 @@ async def owner_tools(db, store, launch: ChatLaunch) -> OwnerTools:
         raise ChatAuthorizationRefusedError("chat tools owner is not a tenant member")
     primary = await primary_team_for_workspace(db, owner, launch.tenant_id)
     team_id = primary.id if primary else (launch.team_id or owner.team_id or "")
-    entitled = await entitled_tools(db, tenant_id=launch.tenant_id, team_id=team_id, names=PLATFORM_TOOL_NAMES)
+    entitled = await entitled_tools(db, tenant_id=launch.tenant_id, team_id=team_id, names=PLATFORM_TOOL_NAMES | {KNOWLEDGE_TOOL})
     policy = await run_in_threadpool(ToolsPolicyStore(table_name=store.table, client=store.client).get, tenant_id=launch.tenant_id, owner_id=owner.id)
     if policy is not None and (policy.get("status") != "active" or not isinstance(policy.get("consented_tools", []), list)):
         raise ChatAuthorizationUnavailableError("tool policy unavailable")
@@ -119,12 +141,19 @@ async def owner_tools(db, store, launch: ChatLaunch) -> OwnerTools:
     revision = effective.revision
     offered = [mcp_name(name) for name in entitled if name in consented]
     withheld = [{"name": mcp_name(name), "reason": "not_consented"} for name in entitled if name not in consented]
+    if "knowledge___explain" in offered and (
+        KNOWLEDGE_TOOL not in allowed
+        or os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() != "true"
+        or not await bound_product(db, launch, owner.id)
+    ):
+        offered.remove("knowledge___explain")
+        withheld.append({"name": "knowledge___explain", "reason": "product_scope_required"})
     coverage = [
         {"source": "tools.platform", "status": "available" if offered else "empty", "reason": None if offered else "no_consented_platform_tools"}
     ]
     # Consented MCP-backed tools exist in the owner's policy but cannot run from this turn:
     # the façade relay requires a persistent Crew binding (chat_tools.verify_crew).
-    mcp_consented = [tool for tool in consented if tool in allowed and tool not in PLATFORM_TOOL_NAMES]
+    mcp_consented = [tool for tool in consented if tool in allowed and tool not in PLATFORM_TOOL_NAMES and tool != KNOWLEDGE_TOOL]
     if mcp_consented:
         coverage.append({"source": "tools.mcp", "status": "unavailable", "reason": "crew_binding_required"})
     return OwnerTools(owner_id=owner.id, team_id=team_id, offered=offered, withheld=withheld, coverage=coverage, policy_revision=revision)
@@ -136,8 +165,12 @@ def tool_listing(tools: OwnerTools) -> dict:
         "tools": [
             {
                 "name": name,
-                "description": PLATFORM_TOOLS[permission_name(name)]["description"],
-                "inputSchema": PLATFORM_TOOLS[permission_name(name)]["inputSchema"],
+                "description": (
+                    "Answer with cited Product evidence; view=architecture displays an interactive repository diagram."
+                    if permission_name(name) == KNOWLEDGE_TOOL
+                    else PLATFORM_TOOLS[permission_name(name)]["description"]
+                ),
+                "inputSchema": KNOWLEDGE_SCHEMA if permission_name(name) == KNOWLEDGE_TOOL else PLATFORM_TOOLS[permission_name(name)]["inputSchema"],
                 "kind": "first_party",
                 "read_only": True,
             }
@@ -191,10 +224,32 @@ ARGUMENTS = {
 
 
 def parse_arguments(permission: str, arguments: dict):
+    if permission == "knowledge.explain":
+        from src.knowledge.product_explain import ExplainRequest
+
+        model = ExplainRequest
+    else:
+        model = ARGUMENTS[permission]
     try:
-        return ARGUMENTS[permission].model_validate(arguments)
+        return model.model_validate(arguments)
     except ValidationError:
         raise HTTPException(422, detail={"error": "tool_arguments_invalid"}) from None
+
+
+async def bound_product(db, launch: ChatLaunch, owner_id: str) -> str | None:
+    session_id = getattr(launch, "session_id", None)
+    if not session_id:
+        return None
+    binding = await db.get(ProjectRun, (launch.tenant_id, session_id), populate_existing=True)
+    if binding is None or binding.owner_user_id != owner_id:
+        return None
+    try:
+        scope = await authorize_project_selection(
+            db, user_id=owner_id, tenant_id=launch.tenant_id, product_id=binding.product_id, project_id=binding.project_id
+        )
+    except ProjectScopeError:
+        return None
+    return scope.product_id if scope is not None else None
 
 
 # --------------------------------------------------------------------------------------
@@ -490,14 +545,40 @@ async def my_budget(db, launch: ChatLaunch, owner: User, arguments: BudgetArgume
     return {**base, "coverage": [{"source": "budget.me", "status": "available"}], "budget": budget}
 
 
-async def execute_platform_tool(tool: str, arguments: dict, *, db, launch: ChatLaunch, owner_id: str, activity_service) -> dict:
+async def execute_platform_tool(tool: str, arguments: dict, *, db, launch: ChatLaunch, owner_id: str, activity_service, request=None) -> dict:
     """Run one offered first-party tool for this turn and record the authorized call."""
     permission = permission_name(tool)
     parsed = parse_arguments(permission, arguments)
     owner = await tenant_member_user(db, launch.tenant_id, launch.user_id)
     if owner is None or owner.id != owner_id:
         raise ChatAuthorizationRefusedError("chat tools owner changed")
-    if permission == "platform.my_flows":
+    receipt_id = str(uuid4())
+
+    async def record_call():
+        await run_in_threadpool(
+            activity_service.record_tool_call,
+            receipt_id=receipt_id,
+            user_id=owner.id,
+            tenant_id=launch.tenant_id,
+            tool=tool,
+            estimated_cost_usd=Decimal(0),
+            run_id=launch.run_id,
+            team_id=launch.team_id or None,
+        )
+
+    if permission == "knowledge.explain":
+        from src.knowledge.product_explain import assemble_answer
+        from src.shared.database_agent_context import get_agent_context_db
+        from src.shared.identity.product_authority import stored_product_actor
+
+        product_id = await bound_product(db, launch, owner.id)
+        if product_id is None or request is None:
+            raise ChatAuthorizationRefusedError("Product chat scope unavailable")
+        actor = await stored_product_actor(db, user_id=owner.id, tenant_id=launch.tenant_id)
+        async with aclosing(get_agent_context_db()) as sessions:
+            context_db = await anext(sessions)
+            result = await assemble_answer(parsed, context_db, db, actor, product_id, request, before_release=record_call)
+    elif permission == "platform.my_flows":
         result = await my_flows(db, launch, parsed)
     elif permission == "platform.my_agent_runs":
         result = await my_agent_runs(activity_service, launch, parsed)
@@ -507,19 +588,8 @@ async def execute_platform_tool(tool: str, arguments: dict, *, db, launch: ChatL
         result = await my_budget(db, launch, owner, parsed)
     else:  # pragma: no cover - the listing only offers registered tools
         raise HTTPException(404, detail={"error": "tool_unknown"})
-    receipt_id = str(uuid4())
-    # Same durable "authorized call" row the façade path writes (docs/tools/architecture.md §4),
-    # with the honest zero estimate a first-party read carries. Its absence fails the call.
-    await run_in_threadpool(
-        activity_service.record_tool_call,
-        receipt_id=receipt_id,
-        user_id=owner.id,
-        tenant_id=launch.tenant_id,
-        tool=tool,
-        estimated_cost_usd=Decimal(0),
-        run_id=launch.run_id,
-        team_id=launch.team_id or None,
-    )
+    if permission != "knowledge.explain":
+        await record_call()
     return {"tool": tool, "receipt_id": receipt_id, "status": "confirmed", "result": result}
 
 

@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "purpose": "Real ADP Domain MRI demo checks on Node 24; offline preparation only",
+  "oracle_version": "domain-mri-node24-tap-v1",
+  "command": {
+    "argv": [
+      "node",
+      "--import",
+      "/opt/transform-check-plugins/check-source.mjs",
+      "--test",
+      "--test-reporter=tap",
+      "test/server.test.mjs"
+    ],
+    "cwd": "demos/domain-mri",
+    "environment": {},
+    "minimum_test_count": 2,
+    "timeout_seconds": 120
+  },
+  "image_files": {
+    "Dockerfile.check-base": "4a0a203a7db69ff696c74d04c8ad5c0e1ff6a91274a6d4ab3e9a1f313e30ed46",
+    "check-source.mjs": "1a4e43d19b01b5f3aa0199f3339089d4fcdfd37d9ddd118ec79a948d37d203b2",
+    "source-contract.json": "00fb52819d361be7db5dcba39302c0de39187e812a4111502fdd2270053f2bb4",
+    "runtime-upgrade-policy.json": "d1f9b18a0c0e484a0d3d8a118a133cd35a4481ad0e53c558451635e688af13e5",
+    "requirements.in": "a42f03e20f54740e6ae34d344d4a3fbf5e3505534b3206a0ff5c9e12b738c4ed",
+    "requirements.lock": "4d4de9cdcadfb90a29331abfc437716038d0693fb2b91e12dcf12d2f0393bfbe",
+    "wheelhouse-lock.json": "03c7dfa9422f3c90ea00d9fec1b33b4b3f41ae923d09933d06b1e8cfcf872f6c",
+    "wheelhouse.sha256": "27ac405af6ab64dd390832a660b970d169294dfb842e97f682bf1ba226219de4",
+    "prepare.py": "4280ed010c44deca3c51d8f6c9ee125e658f0e24fa00cb87290b9825f165227b"
+  }
+}

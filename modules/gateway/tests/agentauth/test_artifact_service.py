@@ -199,6 +199,20 @@ def _document() -> bytes:
 
 
 class TestTheReviewResultIsStoredAndObserved:
+    async def test_temporary_native_publication_failure_keeps_bytes_and_retries_ingestion(self, reviews, monkeypatch):
+        from src.orchestration.github_review_publication import ReviewPublicationUnavailable
+
+        client, _, storage, _ = reviews
+
+        async def unavailable(*args, **kwargs):
+            raise ReviewPublicationUnavailable("temporary read failure")
+
+        monkeypatch.setattr("src.agentauth.artifact_service.observe_review_upload", unavailable)
+        response = await client.post(URL + "review-result", content=_document(), headers=REVIEW_HEADERS)
+        assert response.status_code == 503
+        assert response.json()["detail"] == "review publication temporarily unavailable"
+        assert storage.list_objects_v2(Bucket="run-logs")["KeyCount"] == 1
+
     async def test_the_document_is_stored_and_the_receipt_carries_both_facts(self, reviews):
         client, _, storage, observed = reviews
         response = await client.post(URL + "review-result", content=_document(), headers=REVIEW_HEADERS)

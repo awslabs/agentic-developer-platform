@@ -35,15 +35,25 @@ from src.knowledge.accessibility import (
     AccessibilityResult,
     validate_repo_accessibility,
 )
+from src.knowledge.architecture_views import router as architecture_views_router
 from src.knowledge.bulk_parser import MAX_FILE_SIZE_BYTES, MAX_LINES, parse_bulk_file
+from src.knowledge.capability_routes import router as capability_router
 from src.knowledge.dispatch import (
     IngestionQueueUnavailableError,
     dispatch_ingestion,
     extract_source_identifier,
 )
+from src.knowledge.guide_routes import router as guide_router
+from src.knowledge.index_recovery_routes import router as index_recovery_router
+from src.knowledge.index_request_routes import router as index_request_router
 from src.knowledge.product_access import ProductAccess, require_product_access
+from src.knowledge.product_explain import router as product_explain_router
+from src.knowledge.product_impact import router as product_impact_router
+from src.knowledge.product_map import router as product_map_router
+from src.knowledge.product_prepare_routes import router as product_prepare_router
 from src.knowledge.product_source_routes import router as product_source_router
 from src.knowledge.product_storage_routes import router as product_storage_router
+from src.knowledge.product_trace import router as product_trace_router
 from src.knowledge.schemas import (
     AssetCreateRequest,
     AssetDetailResponse,
@@ -61,6 +71,8 @@ from src.knowledge.schemas import (
 from src.knowledge.search import KnowledgeSearchRequest, KnowledgeSearchResponse, search_knowledge
 from src.knowledge.source_admission import SourceAdmissionError, admit_source
 from src.knowledge.type_registry import is_valid_asset_type, validate_source_ref
+from src.knowledge.understanding_routes import l5_router
+from src.knowledge.understanding_routes import router as understanding_router
 from src.shared.database import get_db
 from src.shared.database_agent_context import get_agent_context_db
 from src.shared.identity import resolve_canonical_user_id
@@ -98,13 +110,30 @@ def _get_quota_limit(scope: str, asset_type: str) -> int:
 
 
 @_router.post("", response_model=AssetResponse, status_code=201)
-async def register_asset(
+async def register_asset_route(
     body: AssetCreateRequest,
     db: Annotated[AsyncSession, Depends(get_agent_context_db)],
     gateway_db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[Any, Depends(get_current_user)],
 ) -> AssetResponse:
+    return await register_asset(body, db, gateway_db, current_user)
+
+
+async def register_asset(
+    body: AssetCreateRequest,
+    db: Annotated[AsyncSession, Depends(get_agent_context_db)],
+    gateway_db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    *,
+    profile_managed: bool = False,
+) -> AssetResponse:
     """Register one asset. Scope from session, soft quota check, dispatch to SQS."""
+    if profile_managed:
+        from src.knowledge.capability_configuration import load
+
+        _, policy = await load(db, current_user.org_id, body.product_id, lock=True)
+        if not policy.profile_sources.enabled or body.source_binding_id in policy.profile_sources.excluded_binding_ids:
+            raise HTTPException(409, "Automatic profile ingestion is disabled for this source")
     # Validate asset_type against registry
     if not is_valid_asset_type(body.asset_type):
         raise HTTPException(
@@ -134,10 +163,14 @@ async def register_asset(
         product_source = await grant_source(gateway_db, current_user.org_id, body.product_id, body.source_binding_id, access.member_id)
         if body.source_ref.casefold() != product_source["source_ref"].casefold():
             raise HTTPException(409, detail="The repository changed. Refresh Product sources before adding it.")
+        if profile_managed:
+            product_source["profile_managed"] = True
         product_source["configuration_revision"] = 1
         product_source["refresh_updated_by"] = access.member_id
         body.source_ref = product_source["source_ref"]
     elif body.asset_type == "repo":
+        if not body.source_ref.startswith(("https://github.com/", "git@github.com:")):
+            raise HTTPException(422, "GitLab ingestion requires an existing Product source binding")
         accessibility = await validate_repo_accessibility(
             body.source_ref,
             current_user.org_id or "",
@@ -155,7 +188,7 @@ async def register_asset(
     tenant_id = current_user.org_id or None
     owner_sub: str | None = None
     scope_key = body.scope
-    installation_id = product_source["installation_id"] if product_source else accessibility.installation_id if accessibility else None
+    installation_id = product_source.get("installation_id") if product_source else accessibility.installation_id if accessibility else None
     if body.scope == "product":
         access = await require_product_access(gateway_db, current_user, body.product_id, write=True, lock=True)
         await _require_product_storage(db)
@@ -243,7 +276,15 @@ async def register_asset(
                 raise HTTPException(403, detail="Only the contributor or Product owner can connect this existing information")
             previous = getattr(row, "product_source", None)
             if previous:
+                # Reconnecting a changed binding must retain the Product-wide
+                # policy that owns this source, including future disable/exclude.
+                if previous.get("profile_managed"):
+                    product_source["profile_managed"] = True
                 identity_fields = (
+                    "provider",
+                    "connection_revision",
+                    "instance_url",
+                    "authorized_by",
                     "binding_id",
                     "binding_generation",
                     "connection_id",
@@ -489,6 +530,7 @@ async def list_assets(
     rows = rows_result.fetchall()
 
     items = [_row_to_response(r, can_manage=_can_manage(r, current_user, access)) for r in rows]
+    await _set_indexed_dates(db, items)
 
     # Quota info
     quota = await _get_quota_info(db, gateway_db, current_user, scope=scope or "personal", product_id=product_id)
@@ -531,7 +573,9 @@ async def get_asset_detail(
 
     access = await _authorize_read(row, current_user, gateway_db)
 
-    return AssetDetailResponse(**_row_to_response(row, can_manage=_can_manage(row, current_user, access)).model_dump())
+    asset = _row_to_response(row, can_manage=_can_manage(row, current_user, access))
+    await _set_indexed_dates(db, [asset])
+    return AssetDetailResponse(**asset.model_dump())
 
 
 @_router.delete("/{asset_id}", status_code=204)
@@ -1215,6 +1259,27 @@ async def _fetch_asset_by_id(db: AsyncSession, asset_id: str) -> Any | None:
     return result.fetchone()
 
 
+async def _set_indexed_dates(db: AsyncSession, assets: list[AssetResponse]) -> None:
+    """Use successful run history, never an asset's metadata-update timestamp.
+
+    Product ingestion tracks stages by asset UUID. Only enrich the already
+    authorized page; a newer failed/running attempt retains the prior success.
+    """
+    ids = [asset.id for asset in assets if asset.product_id]
+    if not ids:
+        return
+    result = await db.execute(
+        text("""SELECT s.repo AS asset_id, MAX(r.completed_at) AS last_indexed_at
+        FROM index_run_stages s JOIN index_runs r ON r.id=s.run_id
+        WHERE s.repo=ANY(CAST(:ids AS text[])) AND r.status='complete'
+        GROUP BY s.repo"""),
+        {"ids": ids},
+    )
+    dates = {row.asset_id: row.last_indexed_at for row in result.fetchall()}
+    for asset in assets:
+        asset.last_indexed_at = dates.get(asset.id)
+
+
 def _row_to_response(row: Any, *, can_manage: bool = False) -> AssetResponse:
     """Convert a DB row to an AssetResponse."""
     return AssetResponse(
@@ -1307,6 +1372,18 @@ _router.include_router(_cli_router)
 _router.include_router(_search_router)
 _router.include_router(product_source_router)
 _router.include_router(product_storage_router)
+_router.include_router(capability_router)
+_router.include_router(index_request_router)
+_router.include_router(index_recovery_router)
+_router.include_router(product_explain_router)
+_router.include_router(product_prepare_router)
+_router.include_router(product_impact_router)
+_router.include_router(product_map_router)
+_router.include_router(architecture_views_router)
+_router.include_router(product_trace_router)
+_router.include_router(guide_router)
+_router.include_router(understanding_router)
+_router.include_router(l5_router)
 
 if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
     router = _router

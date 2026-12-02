@@ -100,6 +100,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from . import progress as bootstrap_progress
 from .access import ClusterAccess, ProviderIdentity, RegistrationStore
 from .admission import IsolationEvidence, prove_tenant_isolation
 from .components import ComponentInstallation, install_components
@@ -479,6 +480,7 @@ def recover_interrupted_bootstrap(
     )
 
 
+@bootstrap_progress.tracked_bootstrap
 def bootstrap_workspace(
     *,
     binding: object,
@@ -666,6 +668,8 @@ def bootstrap_workspace(
                 store=store,
                 state_store=state_store,
             )
+            bootstrap_progress.bind(authority.journal)
+            bootstrap_progress.advance("3.2")
             authority.acquire()
             access = authority.installer
             state = load_state(
@@ -677,6 +681,7 @@ def bootstrap_workspace(
         # 2. F4: the mandatory, attributed, recorded prerequisite gate. Runs before
         # the first mutation so a missing access path refuses against an untouched
         # cluster.
+        bootstrap_progress.advance("3.3")
         inventory, state = verify_prerequisites(
             access=prerequisite_access,
             target=target,
@@ -731,6 +736,7 @@ def bootstrap_workspace(
         }
         if required_crds is not None:
             install_kwargs["required_crds"] = required_crds
+        bootstrap_progress.advance("3.4")
         installation, state = install_components(**install_kwargs)
         if authority is not None:
             authority.record_components()
@@ -739,6 +745,7 @@ def bootstrap_workspace(
         # 5 and 6. F2: make the runtime exist, then verify it does. The system
         # workloads are placed while tenant scheduling is still denied, and step 6
         # re-verifies that it still is.
+        bootstrap_progress.advance("3.5")
         prepare_system_workloads(access=access, required=required_system_workloads)
         readiness = establish_runtime_readiness(
             access=access,
@@ -748,6 +755,7 @@ def bootstrap_workspace(
         )
 
         # 7. Isolation proofs against the namespace that now exists.
+        bootstrap_progress.advance("3.6")
         evidence = prove_tenant_isolation(
             access=access,
             namespace=installation.namespace,
@@ -759,6 +767,7 @@ def bootstrap_workspace(
         if authority is not None:
             # Remove installer RBAC/EKS entries and registrar administration before
             # the final inventory, readiness, interlock and registration decisions.
+            bootstrap_progress.advance("3.7")
             authority.revoke(retain_workspace=True)
             access = authority.supervisor
             if access.can_tenant_change_admission_labels(installation.namespace):
@@ -778,6 +787,7 @@ def bootstrap_workspace(
         # mutation completed. Recovery treats that window as possibly schedulable.
         _binding_identity(binding)
         _require_interlock_proofs(evidence, readiness)
+        bootstrap_progress.advance("4")
         state = record(state_store, state, taint_clear_pending=True)
         taint_cleared = _clear_interlock(access, evidence, readiness, taint_key)
         state = record(
@@ -796,8 +806,11 @@ def bootstrap_workspace(
             contract_version=contract_version,
             screen=screen,
         )
+        bootstrap_progress.detach()
+        bootstrap_progress.advance("5")
         state = record(state_store, state, registration_finalized=True)
     except Exception as error:
+        bootstrap_progress.fail(error)
         # Deliberately `Exception` and not `BootstrapRefused`. The recovery below is what
         # closes the F5 window, and the window is widest for the failures this package
         # does NOT raise itself: the registration write is the last step and it fails with

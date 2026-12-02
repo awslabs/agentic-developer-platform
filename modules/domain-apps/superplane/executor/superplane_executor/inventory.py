@@ -7,12 +7,14 @@ arithmetic or treating a successful stop request as proof of complete absence.
 
 import asyncio
 import json
+import logging
+from builtins import BaseExceptionGroup
 from datetime import UTC, datetime
 from urllib.parse import quote
 
 from botocore.exceptions import ClientError
 from harness_jobs.execution import disposition_for, read_call
-from harness_jobs.execution_plan import PlanProgress, confirmed_plan_progress
+from harness_jobs.execution_plan import allocation_finalization_ready
 from harness_jobs.identity import OperationRefused
 from harness_jobs.inventory import (
     AllocationResource,
@@ -24,6 +26,34 @@ from harness_jobs.leases import lock_lease
 from harness_jobs.store import OperationStore
 
 from .plan import Plan
+
+logger = logging.getLogger(__name__)
+
+
+def _failure_details(error):
+    """Bounded code metadata only; never format exceptions, source or locals."""
+    pending, names, locations = [error], [], []
+    for _ in range(8):
+        if not pending:
+            break
+        current = pending.pop()
+        name = type(current).__name__[:80]
+        if name not in names:
+            names.append(name)
+        frames, traceback = [], current.__traceback__
+        for _ in range(32):
+            if traceback is None:
+                break
+            code = traceback.tb_frame.f_code
+            basename = code.co_filename.rsplit("/", 1)[-1][-80:]
+            frames.append(f"{basename}:{code.co_name[:80]}:{traceback.tb_lineno}")
+            traceback = traceback.tb_next
+        for location in frames[-3:]:
+            if location not in locations and len(locations) < 8:
+                locations.append(location)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(reversed(current.exceptions[:8]))
+    return ",".join(names), ",".join(locations)
 
 
 class Finalizer:
@@ -229,9 +259,17 @@ class Finalizer:
             from .node_command_inventory import discover
 
             resources.update(await discover(self.provider, operation))
+            if "hybrid" in plan.node_bootstrap:
+                from .hybrid_inventory import discover as discover_hybrid
+
+                resources.update(await discover_hybrid(self.provider, operation))
         return resources
 
     async def observe(self, operation, target, plan, resource):
+        if resource.kind == "hybrid_activation":
+            from .hybrid_inventory import observe
+
+            return await observe(self.provider, operation, plan, resource)
         if resource.kind == "kubernetes_node":
             from .node_inventory import observe
 
@@ -423,10 +461,29 @@ class Finalizer:
             operation.grant.lease.holder,
         ) != (lease.attempt_id, lease.fence_token, lease.holder):
             raise OperationRefused("inventory query authority changed")
-        return {
-            resource.resource_id: await self.observe(operation, target, plan, resource)
+        if not resources:
+            # Empty proof needs a fresh complete listing too; iterating zero
+            # handles is not a provider observation. Discovery includes retained
+            # handles, terminated instances and all approved regional bindings.
+            async with self.provider.execution_pool.acquire() as connection:
+                calls = await connection.fetch(
+                    "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
+                    lease.operation_id,
+                )
+            if await self.discover(operation, target, plan, calls):
+                raise OperationRefused("empty allocation query found owned resources")
+            return {}
+        observed = await self.observe_resources(operation, target, plan, resources)
+        return {resource.resource_id: value for resource, value in observed}
+
+    async def observe_resources(self, operation, target, plan, resources):
+        # Providers opt in to concurrency only where their read adapters and
+        # request-local authority are safe to share. Invoke each observation
+        # adapter for every batch; each provider owns its snapshot/read contract.
+        return [
+            (resource, await self.observe(operation, target, plan, resource))
             for resource in resources
-        }
+        ]
 
     def accounting(self, operation, calls, assessment=None):
         # Record the exact dispositions returned by the shared implementation.
@@ -458,6 +515,13 @@ class Finalizer:
             if assessment
             else [],
         }
+        if (
+            assessment
+            and assessment.inventory
+            and assessment.inventory.complete
+            and not assessment.inventory.resources
+        ):
+            payload["zero_resource_failure"] = True
         return payload
 
     async def accounting_with_costs(self, operation, target, calls, assessment=None):
@@ -524,6 +588,34 @@ class Finalizer:
                         operation.request.parameters["allocation_id"],
                     )
 
+    async def failed_launch_pending_cleanup(self, operation, plan, calls):
+        """An empty report is pending only for an actual journalled failed launch."""
+        kinds = [row["operation_kind"] for row in calls]
+        if sorted(kinds) not in (["launch"], ["delete_cluster", "launch"]):
+            return False
+        lease = operation.grant.lease
+        async with self.provider.domain_pool.acquire() as connection:
+            requests = await connection.fetch(
+                "SELECT idempotency_key,operation_kind,request_id,cluster_name "
+                "FROM controller_provider_requests WHERE operation_id=$1 "
+                "AND org_id=$2 AND workspace_id=$3",
+                lease.operation_id,
+                lease.org_id,
+                lease.workspace_id,
+            )
+        if (
+            len(requests) != len(calls)
+            or {(row["idempotency_key"], row["operation_kind"]) for row in requests}
+            != {(row["idempotency_key"], row["operation_kind"]) for row in calls}
+            or any(row["cluster_name"] != plan.cluster_name for row in requests)
+        ):
+            return False
+        launch = next(row for row in requests if row["operation_kind"] == "launch")
+        return (
+            bool(launch["request_id"])
+            and await self.provider.sky.status(launch["request_id"]) == "FAILED"
+        )
+
     async def __call__(self, grant, result):
         operation, target, plan = await self.context(grant.lease.operation_id)
         lease = operation.grant.lease
@@ -547,17 +639,19 @@ class Finalizer:
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 lease.operation_id,
             )
-            complete = (
-                await confirmed_plan_progress(connection, lease.operation_id)
-                == PlanProgress.COMPLETE
-            )
+            complete = await allocation_finalization_ready(connection, lease)
             calls = [
                 await read_call(connection, idempotency_key=row["idempotency_key"])
                 for row in rows
             ]
         await self.persist(operation, target, calls)
         resources = await self.discover(operation, target, plan, rows)
-        if not resources:
+        if not resources and not complete:
+            # A failed launch may not have created anything. Report its actual
+            # terminal provider status while original cleanup is still pending;
+            # empty discovery alone neither settles the call nor releases budget.
+            if await self.failed_launch_pending_cleanup(operation, plan, rows):
+                return None
             raise OperationRefused("provider resource inventory is not established")
         async with self.provider.execution_pool.acquire() as connection:
             # Membership is additive. Preserve a seal during retirement; inserting
@@ -568,7 +662,7 @@ class Finalizer:
                 lease.workspace_id,
                 record.admitted_request().parameters["allocation_id"],
             )
-            if not sealed:
+            if not sealed and resources:
                 await self.authority.enumerate_resources(
                     connection, lease, resources=tuple(resources.values())
                 )
@@ -582,24 +676,31 @@ class Finalizer:
                 for provider in providers
             }
         listing_returned = False
+        phase = "discover"
         try:
             # A fresh listing after begin, not a reused pre-intent snapshot.
             fresh = await self.discover(operation, target, plan, rows)
             present = set()
-            for reference, resource in fresh.items():
-                observation = await self.observe(operation, target, plan, resource)
+            phase = "observe_listing"
+            observed = await self.observe_resources(
+                operation, target, plan, fresh.values()
+            )
+            phase = "validate_listing"
+            for resource, observation in observed:
                 if observation.presence is ResourcePresence.UNKNOWN:
                     raise OperationRefused("provider listing incomplete")
                 if observation.presence is ResourcePresence.PRESENT:
-                    present.add(reference)
+                    present.add(resource.provider_reference)
             listing_returned = True
             async with self.provider.execution_pool.acquire() as connection:
                 # Wrapper providers have no separate physical handles only when
                 # the domain's explicit listing contract has verified that fact.
+                phase = "validate_providers"
                 if set(await self.listing_providers(operation)) != set(attempts):
                     raise OperationRefused(
                         "inventory provider set changed during listing"
                     )
+                phase = "record_enumeration"
                 for provider, attempt in attempts.items():
                     await self.authority.record_provider_enumeration(
                         connection,
@@ -612,11 +713,15 @@ class Finalizer:
                         ),
                         attempt=attempt,
                     )
+                phase = "seal_allocation"
                 await self.authority.seal_allocation(connection, lease)
+                phase = "observe_report"
                 observations = await self.authority.observe_report(connection, lease)
+                phase = "publish_report"
                 await self.authority.publish_report(
                     connection, lease, observations=observations
                 )
+            phase = "assess_cleanup"
             token = self.token_for(operation)
             assessment = await self.authority.assess_cleanup(
                 executor_id=lease.holder,
@@ -625,14 +730,28 @@ class Finalizer:
                 operation_authority=token,
                 observations=observations,
             )
+            phase = "persist_accounting"
             await self.persist(operation, target, calls, assessment)
+            phase = "validate_accounting"
             if not assessment.inventory or not assessment.inventory.complete:
                 raise OperationRefused("complete allocation accounting unavailable")
+            phase = "capture_cleanup"
             await self.capture_cleanup(operation, target, plan, assessment)
+            phase = "validate_release"
             if record.action == "teardown" and not assessment.may_mark_released:
                 raise OperationRefused("teardown retains resource exposure")
             return assessment
-        except Exception:
+        except Exception as error:
+            # No exception text, traceback, request or credential-bearing objects.
+            # Record before failure bookkeeping, which can itself fail.
+            exception_types, locations = _failure_details(error)
+            logger.error(
+                "allocation reconciliation failed phase=%s exception_types=%s operation_id=%s locations=%s",
+                phase,
+                exception_types,
+                lease.operation_id,
+                locations,
+            )
             if not listing_returned:
                 # This coroutine's provider reads have returned unsuccessfully.
                 # Cancellation is a BaseException and deliberately leaves the

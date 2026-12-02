@@ -42,6 +42,7 @@ UNIT_MODULES = [
     "src.auth.atlassian_forge_routes",
     "src.products.jira_context",
     "src.auth.vault_authority_routes",  # Workspace delegation and independent validation
+    "src.auth.product_aws_routes",
     "src.auth.aws_connect_routes",  # Issue #562: self-serve AWS account connect
     "src.internal.routes",  # Issue #446: internal service-to-service endpoints
     "src.internal.credential_routes",  # Issue #136: credential delivery paths
@@ -72,6 +73,7 @@ UNIT_MODULES = [
     "src.internal.ingestion_refresh_routes",
     "src.internal.admin_routes",  # Issue #3462: admin read endpoints for adversarial E2E
     "src.internal.persona_model_probe_routes",  # PMM-03: bounded harness probe worker API
+    "src.admin.persona_models.probe_destination_routes",  # Inert platform probe setup; real native evidence still required.
     "src.internal.persona_model_selection",
     "src.agentauth.routes",  # #5028: IAM transport and verified pod-bound agent identity
     "src.agentauth.codex_github_session",
@@ -96,9 +98,12 @@ UNIT_MODULES = [
     # unconditioned DynamoDBWebhookEventsUpdate permission and onto a service that
     # derives the row key from the protected execution record.
     "src.agentauth.registration_routes",
+    "src.agentauth.repository_context_routes",
+    "src.agentauth.flow_authoring_context",
     "src.agentauth.run_services",
     "src.agentauth.knowledge_service",
     "src.internal.tools_knowledge",
+    "src.internal.tools_disabled",
     "src.internal.tools_github",
     "src.internal.tools_slack",
     "src.internal.tools_jira",
@@ -111,6 +116,9 @@ UNIT_MODULES = [
     "src.agentauth.task_dispatch_routes",
     "src.agentauth.task_runtime_routes",
     "src.agentauth.task_tool_routes",  # Generic Task tool authorization, no domain execution.
+    "src.orchestration.supervisor_tools",
+    "src.l5_setup_task_reads",  # Prepared Product setup Task inspection.
+    "src.l5_setup_task_execution",  # Explicitly authorized Product setup and verification.
     # #5799: Task API v1 read, streaming, artifact and host-reporting surface.
     # Mounted always and gated inside by ADP_TASK_API_READ_ENABLED /
     # ADP_TASK_API_WORKER_ENABLED (both default false, design section 11), which is
@@ -162,17 +170,31 @@ UNIT_MODULES = [
     "src.admin.onboarding.handler",  # Issue #538: Self-serve onboarding flow
     "src.pool.routes",
     "src.products.routes",
+    "src.products.insights_policy",
     "src.products.shared_profile_routes",
+    # #10058: read-only Product AWS environments, each with a named availability reason.
+    "src.products.aws_environment_routes",
     "src.gitlab.home_routes",
+    "src.gitlab.repository_routes",
+    "src.gitlab.automation_routes",
+    "src.gitlab.integration_routes",
     "src.products.evaluation_cleanup_routes",
     "src.products.runtime_proof_routes",
     "src.catalog.routes",
     "src.catalog.initiative_routes",
+    "src.catalog.provenance_routes",
     "src.products.project_routes",
     "src.products.budget_routes",
+    "src.products.transform_budget_routes",
+    "src.products.well_architected_budget_routes",
     "src.products.work_scope_routes",
     "src.insights_results.routes",
+    "src.insights_results.events",
+    "src.insights_results.dora",
+    "src.insights_results.status",
+    "src.insights_results.publication",
     "src.products.source_routes",
+    "src.products.repository_pin",
     "src.products.connector_grants",
     "src.product_onboarding.routes",
     "src.product_onboarding.handoffs",
@@ -249,6 +271,8 @@ UNIT_MODULES = [
     # here is platform-admin-only, asserted against its own source by
     # tests/admin/persona_models/test_posture_authz.py.
     "src.admin.persona_models.posture_routes",
+    "src.admin.smart_endpoint.routes",
+    "src.admin.smart_endpoint.self_routes",
     "src.admin.persona_models.default_routes",
     "src.admin.persona_models.persona_default_routes",
     # Issue #5420 (PMM-03): read-only persona/model catalogue on the same
@@ -262,6 +286,7 @@ UNIT_MODULES = [
     "src.knowledge.github_repos",  # Issue #2045: GitHub repo picker
     "src.features.routes",  # Issue #3566: Feature-flag endpoint
     "src.gitlab.routes",
+    "src.gitlab.ci_routes",
     "src.auth.gitlab_sso",  # Issue #3775: GitLab SSO JWT minting + JWKS
     "src.cli_download.routes",  # Issue #4146: /setup page CLI helper-script download
     # Issue #5621 (CLI-08): own-scope CLI capability discovery. Read-only, and
@@ -275,6 +300,7 @@ UNIT_MODULES = [
     # call any internal route with any method, so promotion state must never be
     # registered there. Guarded by tests/orchestration/test_internal_plane_guard.py.
     "src.orchestration.routes",
+    "src.orchestration.insights_export",
     # Issue #4213: gate approval / rejection and loop-resume controls. Same
     # operator plane and same reasoning as the router above — these WRITE
     # promotion state, so registering them under src.internal.* would hand agent
@@ -324,6 +350,7 @@ class ShutdownAdmissionMiddleware:
 async def lifespan(app: FastAPI):
     logger.info("BedrockGateway starting up", extra={"event": "startup"})
     app.state.shutting_down = False
+    app.state.task_provider_work = {}
     app.state.metered_responses_ready = False
 
     # Issue #2918: Only run create_all when BG_DB_AUTO_CREATE=true (local dev).
@@ -462,6 +489,21 @@ async def lifespan(app: FastAPI):
     from src.shared.database import get_session_factory
 
     source_capture_task = asyncio.create_task(maintain_source_captures(get_session_factory()), name="product_source_capture_recovery")
+    from src.l5_security_continuation import maintain as maintain_continuum_continuations
+
+    continuum_task = asyncio.create_task(maintain_continuum_continuations(get_session_factory()), name="continuum_delivery_recovery")
+    from src.l5_security_automation import maintain as maintain_continuum_automation
+
+    continuum_start_task = asyncio.create_task(maintain_continuum_automation(get_session_factory()), name="continuum_automatic_remediation")
+    from src.l5_devops_remediation import maintain as maintain_devops_remediation
+
+    devops_remediation_task = asyncio.create_task(maintain_devops_remediation(get_session_factory()), name="devops_incident_remediation")
+    from src.orchestration.supervisor_schedule import maintain_supervisors
+
+    supervisor_task = asyncio.create_task(maintain_supervisors(get_session_factory()), name="flow_supervisor")
+    from src.products.release_task import maintain_release_schedule
+
+    release_schedule_task = asyncio.create_task(maintain_release_schedule(get_session_factory()), name="release_agent_schedule")
     from src.admin.request_log_queue import create_request_log_queue
 
     try:
@@ -484,6 +526,9 @@ async def lifespan(app: FastAPI):
     finally:
         app.state.shutting_down = True
         app.state.metered_responses_ready = False
+        from src.agentauth.task_background import drain as drain_task_provider_work
+
+        await drain_task_provider_work(app)
         if app.state.request_log_queue is not None:
             await app.state.request_log_queue.close()
             app.state.request_log_queue = None
@@ -504,6 +549,21 @@ async def lifespan(app: FastAPI):
         source_capture_task.cancel()
         with suppress(asyncio.CancelledError):
             await source_capture_task
+        release_schedule_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await release_schedule_task
+        continuum_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await continuum_task
+        continuum_start_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await continuum_start_task
+        devops_remediation_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await devops_remediation_task
+        supervisor_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await supervisor_task
         pricing_task.cancel()
         with suppress(asyncio.CancelledError):
             await pricing_task

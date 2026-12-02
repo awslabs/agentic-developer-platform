@@ -1,0 +1,60 @@
+# Qualified SkyPilot 0.12.3 provider termination source, before the cleanup backport.
+# Fixture omits unrelated provider code; full module hashes are checked by the installer.
+import time
+from typing import Any, Dict, Optional
+
+def terminate_instances(
+    cluster_name_on_cloud: str,
+    provider_config: Optional[Dict[str, Any]] = None,
+    worker_only: bool = False,
+) -> None:
+    """See sky/provision/__init__.py"""
+
+    assert provider_config is not None
+    project_id = provider_config.get('project_id')
+    if project_id is None:
+        project_id = utils.get_project_by_region(provider_config['region'])
+    instances = _filter_instances(provider_config['region'],
+                                  cluster_name_on_cloud,
+                                  status_filters=None,
+                                  project_id=project_id)
+    for inst_id, inst in instances.items():
+        logger.debug(f'Terminating instance {inst_id}: {inst}')
+        if worker_only and inst['name'].endswith('-head'):
+            continue
+        try:
+            utils.remove(inst_id)
+        except Exception as e:  # pylint: disable=broad-except
+            with ux_utils.print_exception_no_traceback():
+                raise RuntimeError(
+                    f'Failed to terminate instance {inst_id}: '
+                    f'{common_utils.format_exception(e, use_bracket=False)}'
+                ) from e
+    if not worker_only:
+        utils.delete_cluster(cluster_name_on_cloud,
+                             provider_config['region'],
+                             project_id=project_id)
+
+    # Delete the cluster's SkyPilot-managed security group. Only when fully
+    # tearing down (worker_only=False) — partial scale-downs leave the SG
+    # in place since the head still uses it. delete_security_group drains
+    # rules first and retries SG-delete on dependency-violation, so it's
+    # safe even when VM termination above hasn't fully settled at the
+    # provider yet.
+    #
+    # Skip deletion when the user supplied a BYO SG (ManagedBySkyPilot=False).
+    # Mirrors the `ManagedBySkyPilot` guard in
+    # `sky.provision.aws.instance.cleanup_ports`. The flag flows
+    # through the rendered Ray YAML's `provider.security_group` block from
+    # `make_deploy_resources_variables`.
+    if not worker_only:
+        sg_block = provider_config.get('security_group') or {}
+        managed = bool(sg_block.get('ManagedBySkyPilot', True))
+        if managed:
+            sg_name = sg_block.get(
+                'GroupName',
+                nebius_constants.SECURITY_GROUP_TEMPLATE.format(
+                    cluster_name_on_cloud))
+            sg_id = utils.get_security_group_by_name(project_id, sg_name)
+            if sg_id is not None:
+                utils.delete_security_group(sg_id)

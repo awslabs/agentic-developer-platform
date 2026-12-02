@@ -557,3 +557,62 @@ def test_browser_service_role_live_policy_must_equal_the_managed_policy():
     set_live_browser_role_policy(fixture, json.dumps(live))
     with pytest.raises(ValueError, match="snapshot differs from the unchanged managed policies"):
         verify(fixture)
+
+
+def websearch_role_refresh_snapshot():
+    """The role snapshot catches up after its separately owned Web Answer grant."""
+    fixture = computed_refresh_snapshot()
+    role = "fictional-websearch-gateway"
+    policy = {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": "bedrock-agentcore:InvokeWebSearch",
+         "Resource": "arn:aws:bedrock-agentcore:us-east-1:aws:tool/web-search.v1"},
+        {"Effect": "Allow", "Action": "bedrock-agentcore:InvokeWebAnswer",
+         "Resource": "arn:aws:bedrock-agentcore:us-east-1:aws:tool/web-answer.v1"}]}
+    current = json.dumps(policy)
+    policy["Statement"].pop()
+    old = json.dumps(policy)
+    after = {"id": role, "name": role, "assume_role_policy": '{"Statement":[]}',
+             "inline_policy": [{"name": "websearch-connector", "policy": current}]}
+    before = copy.deepcopy(after)
+    before["inline_policy"][0]["policy"] = old
+    owned = {"id": role + ":websearch-connector", "role": role,
+             "name": "websearch-connector", "policy": current}
+    for address, values in (("aws_iam_role.websearch_gateway[0]", after),
+                            ("aws_iam_role_policy.websearch_connector[0]", owned)):
+        fixture["prior_state"]["values"]["root_module"]["resources"].append(
+            {"address": address, "values": copy.deepcopy(values)})
+        fixture["resource_changes"].append({"address": address, "change": {
+            "actions": ["no-op"], "before": copy.deepcopy(values),
+            "after": copy.deepcopy(values), "after_unknown": {}}})
+    fixture["resource_drift"].append({"address": "aws_iam_role.websearch_gateway[0]", "change": {
+        "actions": ["update"], "before": before, "after": copy.deepcopy(after), "after_unknown": {}}})
+    fixture["configuration"]["root_module"]["resources"].append(
+        {"address": "aws_iam_role.websearch_gateway", "expressions": {"name": {}, "assume_role_policy": {}}})
+    return fixture
+
+
+def test_websearch_connector_snapshot_refresh_after_web_answer_deployment():
+    fixture = websearch_role_refresh_snapshot()
+    original = copy.deepcopy(fixture)
+    verify(fixture)
+    assert fixture == original
+
+
+@pytest.mark.parametrize("corruption,message", [
+    pytest.param(lambda f: f["resource_drift"][-1]["change"]["before"].update(
+        assume_role_policy='{"Statement":[{"Effect":"Allow"}]}'),
+        "identity, trust or permissions drift", id="changed-trust"),
+    pytest.param(lambda f: resource_change(f, "aws_iam_role_policy.websearch_connector[0]").update(
+        actions=["update"]), "unchanged independently managed policies", id="planned-grant-change"),
+    pytest.param(lambda f: f["prior_state"]["values"]["root_module"]["resources"][-1]["values"].update(
+        policy='{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}'),
+        "differs from the bound current resource", id="unmatched-policy"),
+    pytest.param(lambda f: f["resource_drift"][-1]["change"]["after"]["inline_policy"].append(
+        {"name": "extra", "policy": '{"Statement":[]}'}),
+        "add or remove inline policies", id="added-policy"),
+])
+def test_websearch_role_refresh_preserves_policy_and_trust_guards(corruption, message):
+    fixture = websearch_role_refresh_snapshot()
+    corruption(fixture)
+    with pytest.raises(ValueError, match=message):
+        verify(fixture)

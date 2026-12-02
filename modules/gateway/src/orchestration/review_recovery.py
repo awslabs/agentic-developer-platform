@@ -17,6 +17,8 @@ from uuid import NAMESPACE_URL, uuid5
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
 
+from src.orchestration.repository_connection import provider_options
+
 from .continuation import digest
 from .execution_policy import Action
 from .execution_runner import RunnerContext
@@ -129,7 +131,9 @@ async def prepare_recovery(session, *, org_id, node_id, actor_id, actor_role, re
     exit_evidence = await exited_run(report.run_id, org_id, resolver or (report_exit_resolver(report) if autonomous else None))
     if autonomous and node.state != "failed" and exit_evidence["status"] != "failed":
         raise CycleBlockedError("reviewer_exit_not_failed")
-    remote = await resolve_pr_identity(org_id=org_id, installation_id=binding.installation_id, repo=binding.repo, pr_number=binding.pr_number)
+    remote = await resolve_pr_identity(
+        org_id=org_id, installation_id=binding.installation_id, repo=binding.repo, pr_number=binding.pr_number, **provider_options(binding)
+    )
     if (
         remote.head_sha != request.expected_head_sha
         or remote.provider_repository_id != binding.provider_repository_id
@@ -715,7 +719,11 @@ async def recover_stalled_stories(factory, *, resolver=None):
 
                     binding = await ensure_checkpoint_pr(session, node=node, report=report, execution=execution, identity=identity)
                 remote = await resolve_pr_identity(
-                    org_id=node.org_id, installation_id=binding.installation_id, repo=binding.repo, pr_number=binding.pr_number
+                    org_id=node.org_id,
+                    installation_id=binding.installation_id,
+                    repo=binding.repo,
+                    pr_number=binding.pr_number,
+                    **provider_options(binding),
                 )
                 request = ReviewRecoveryRequest(
                     expected_attempt=node.attempts,

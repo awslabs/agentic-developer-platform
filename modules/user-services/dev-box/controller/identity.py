@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 ATTESTATION_TIMEOUT_SECONDS = 30
 ATTESTATION_POLL_SECONDS = 1
+HOST_RUN_ACTIVATION_PENDING = "host_run_activation_pending"
 
 
 def crew_profile_command(profile_revision, source_revision, bundle_sha256=None):
@@ -625,7 +626,9 @@ def host_binding_expiry(box, now):
     lease_end = box.lease_expires_at
     if lease_end is not None:
         lease_end = lease_end.replace(tzinfo=lease_end.tzinfo or UTC)
-    if lease_end is None or lease_end <= now + timedelta(minutes=1):
+    if lease_end is not None and lease_end <= now:
+        raise ValueError("Dev Box admitted lease has expired")
+    if lease_end is None:
         lease_end = now + HOST_BINDING_FALLBACK
     return lease_end
 
@@ -789,6 +792,12 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
     async with session_factory() as db:
         instance = await db.get(DevBoxInstance, instance_id)
         box = await db.get(DevBox, instance.box_id) if instance else None
+        if (box is not None and box.auth_readiness == "ready"
+                and instance.error_class == HOST_RUN_ACTIVATION_PENDING):
+            # The attestation was committed before a failed/uncertain registry write.
+            # Retry only its current run, without another SSM bootstrap or owner visit.
+            await db.rollback()
+            return await reconcile_host_activation(session_factory, store, instance_id)
         if (box is None or box.profile != "crew" or box.auth_readiness != "pending"
                 or not instance.certificate_fingerprint
                 or not release_image_matches(box, instance, launch_template)
@@ -827,7 +836,16 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
         # A first host has no verified checkpoint to restore (#8171): it is verified with a
         # fresh scope (restore_manifest_version 0, no checkpoint pins) and starts with an
         # empty Crew home. An owner who has one is restored from exactly that checkpoint.
-        fresh = executor is not None and executor.latest_verified_checkpoint_id is None
+        # Shape, not bytes: a verified checkpoint whose every archived entry is owner-shell state
+        # (`.claude/owner-shell/`, `.codex/owner-shell/`) holds nothing of the Crew home, so it is
+        # never pinned as a restore source — the box provisions an empty home instead and the
+        # refusal is named once per generation on the box's operation. The owner's pinned scope was
+        # exactly that on 2026-11-10: one file, `.codex/owner-shell/config.toml`, which the image
+        # re-renders on every boot. A NULL count is a row verified before the shape was recorded:
+        # unknown, still pinned, and refused by the host itself (restore_crew_host) from the
+        # manifest. A small-but-real capture keeps a positive count and is pinned as before.
+        no_user_state = checkpoint is not None and checkpoint.user_state_files == 0
+        fresh = executor is not None and (executor.latest_verified_checkpoint_id is None or no_user_state)
         if (access is None or not access.provider_session_ref or device is None
                 or device.revoked_at or device.machine_generation != box.machine_generation
                 or not device.enrollment_consumed_at or executor is None
@@ -870,6 +888,14 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             "checkpoint_id": None if fresh else checkpoint.id,
             "manifest_sha256": None if fresh else checkpoint.manifest_sha256,
         }
+        if no_user_state:
+            # The owner's only visible signal that their last capture was not usable as a restore
+            # source: a named event on this generation's operation, written once.
+            await record_readiness_refusal(db, box, "crew_checkpoint_no_user_state")
+            logger.warning(
+                "dev-box restore scope dropped a checkpoint without user state: box=%s checkpoint=%s file_count=%s",
+                box.id, checkpoint.id, checkpoint.file_count,
+            )
         public_scope = {key: value for key, value in scope.items() if key != "run_id"}
         public_scope["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
         bootstrap = crew_bootstrap_command(launch_template, dashboard_origin=crew_dashboard_origin())
@@ -882,7 +908,7 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
         mount = f"{workspace_mount_command(workspace)} && {ssh_host_key_command()} && {owner_home_command()} && " if workspace else ""
         command_text = (
             f"{mount}{host_profile_command(pins)}"
-            f" && (test -e /run/adp/crew-ready || {bootstrap})"
+            f" && {bootstrap}"
             f" && python3 /opt/adp/crew/verify_crew_ready.py --scope {shlex.quote(json.dumps(public_scope))}"
         )
         command = await asyncio.to_thread(
@@ -927,7 +953,9 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             await db.refresh(checkpoint)
         await db.refresh(device)
         if (box.auth_readiness != "pending" or instance.readiness_class == "host_fenced"
-                or (fresh and executor.latest_verified_checkpoint_id is not None)
+                or (fresh and not no_user_state and executor.latest_verified_checkpoint_id is not None)
+                # The dropped checkpoint must still be the owner's latest and still prove the shape.
+                or (no_user_state and (executor.latest_verified_checkpoint_id != checkpoint.id or checkpoint.user_state_files != 0))
                 or (not fresh and (
                     checkpoint.status != "verified" or checkpoint.restore_pins
                     or checkpoint.manifest_sha256 != scope["manifest_sha256"]
@@ -944,7 +972,9 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             return False
         box.auth_readiness = "ready"
         instance.readiness_class = "crew_ready"
-        instance.error_class = None
+        # Persist the remaining work before the cross-store write. A controller crash or
+        # DynamoDB failure must not strand this run outside the next tick's selection.
+        instance.error_class = HOST_RUN_ACTIVATION_PENDING
         await db.commit()
         # #9455: the gateway refuses every host route (403) while the run is still `provisioning`,
         # and until now the only path that activated it was the owner's own target resolution
@@ -952,7 +982,40 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
         # that path, so a plain start left Kiro Crew and the owner shell dead for 11–14 minutes on
         # dev (2026-11-01 20:44–20:58, 2026-11-02 06:19–06:31) until somebody opened the dashboard.
         # Activate here, immediately after the attestation that proves the host is ready.
-        await activate_attested_run(store, box=box, instance=instance, run_id=access.provider_session_ref)
+        return await reconcile_host_activation(session_factory, store, instance_id)
+
+
+async def reconcile_host_activation(session_factory, store, instance_id):
+    """Retry a committed attestation's registry activation under the current owner fence."""
+    async with session_factory() as db:
+        instance = await db.get(DevBoxInstance, instance_id)
+        box = await db.scalar(select(DevBox).where(
+            DevBox.id == instance.box_id).with_for_update()) if instance else None
+        if (box is None or box.auth_readiness != "ready"
+                or instance.machine_generation != box.machine_generation
+                or instance.readiness_class != "crew_ready"
+                or instance.error_class != HOST_RUN_ACTIVATION_PENDING):
+            return False
+        access = await db.scalar(select(DevBoxAccessSession).where(
+            DevBoxAccessSession.box_id == box.id,
+            DevBoxAccessSession.user_id == box.user_id,
+            DevBoxAccessSession.org_id == box.org_id,
+            DevBoxAccessSession.deployment_id == box.deployment_id,
+            DevBoxAccessSession.machine_generation == box.machine_generation,
+            DevBoxAccessSession.terminated_at.is_(None),
+            DevBoxAccessSession.expires_at > datetime.now(UTC),
+        ))
+        if (access is None or not access.provider_session_ref
+                or await current_host(
+                    db, box_id=box.id, generation=box.machine_generation,
+                    provider_instance_id=instance.provider_instance_id,
+                    user_id=box.user_id, org_id=box.org_id, deployment_id=box.deployment_id,
+                    run_id=access.provider_session_ref) is None):
+            return False
+        if not await activate_attested_run(store, box=box, instance=instance, run_id=access.provider_session_ref):
+            return False
+        instance.error_class = None
+        await db.commit()
         return True
 
 
@@ -960,8 +1023,8 @@ async def activate_attested_run(store, *, box, instance, run_id) -> bool:
     """Move the attested host run from ``provisioning`` to ``active`` so its own routes are admitted.
 
     Idempotent: a run another path already activated (the owner opened the dashboard first) is
-    reported as success. A refused activation is logged and leaves the lazy owner-side path as the
-    fallback; readiness itself is already committed by the caller.
+    reported as success only for the exact unexpired binding. A refused activation leaves
+    durable pending work for the controller; opening the owner dashboard is unnecessary.
     """
     if store is None or not getattr(store, "host_role_arn", None) or not run_id:
         return False
@@ -974,8 +1037,21 @@ async def activate_attested_run(store, *, box, instance, run_id) -> bool:
             deployment_id=box.deployment_id, now=now,
         )
     except CrewRunConflictError as error:
-        current = await asyncio.to_thread(store.read_run, run_id)
-        if current is not None and current.get("status") == "active":
+        try:
+            current = await asyncio.to_thread(store.read_run, run_id)
+        except (ClientError, BotoCoreError):
+            return False
+        if (current is not None and current.get("status") == "active"
+                and current.get("kind") == "crew" and current.get("executor_scope") == "session"
+                and current.get("tenant_id") == box.org_id
+                and current.get("user_id") == current.get("root_human_id") == box.user_id
+                and current.get("session_id") == box.id
+                and current.get("lease_generation") == box.machine_generation
+                and current.get("target_kind") == "ec2-instance"
+                and current.get("target_ref") == instance.provider_instance_id
+                and current.get("deployment_id") == box.deployment_id
+                and current.get("host_role_arn") == store.host_role_arn
+                and current.get("lease_expires_at", 0) > now):
             logger.info("dev-box host run already active: box=%s run=%s", box.id, run_id)
             return True
         logger.warning(
@@ -1124,9 +1200,13 @@ def release_image_matches(box, instance, launch_template):
     """The box belongs to this release's template. A generation with recorded pins is judged
     by them (its own image stays valid after the release moves on, #8223 cause 34); an
     unpinned row still has to run the release's image."""
-    return (launch_template is None or not launch_template.profile_revision
-            or (box.profile == "crew" and box.template_revision == launch_template.revision
-                and (bool(getattr(instance, "profile_revision", None)) or instance.image_ref == launch_template.image_id)))
+    if launch_template is None or not launch_template.profile_revision:
+        return True
+    if box.profile != "crew":
+        return False
+    if getattr(instance, "profile_revision", None):
+        return instance.template_revision == box.template_revision
+    return box.template_revision == launch_template.revision and instance.image_ref == launch_template.image_id
 
 
 async def attest_release_host(ec2, ssm, box, instance, device, launch_template):

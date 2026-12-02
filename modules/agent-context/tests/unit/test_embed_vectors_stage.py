@@ -32,6 +32,51 @@ from code_embedder import (  # noqa: E402
 )
 
 
+def test_embedding_concurrency_is_bounded_and_results_keep_source_order(monkeypatch):
+    import threading
+    import time
+
+    client = code_embedder.LiteLLMEmbeddingClient("http://model.invalid", "embedding")
+    lock = threading.Lock()
+    active = peak = 0
+    calls = []
+
+    def embed(chunk):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+            calls.append(chunk)
+        time.sleep(0.01)
+        with lock:
+            active -= 1
+        return [float(chunk)]
+
+    monkeypatch.setattr(client, "embed", embed)
+    chunks = [str(i) for i in range(70)]
+    assert list(client.embed_many(chunks)) == [[float(i)] for i in range(70)]
+    assert 1 < peak <= 4
+    assert sorted(calls, key=int) == chunks
+
+
+def test_parallel_embedding_failure_is_not_retried_or_published(tmp_path, monkeypatch):
+    client = code_embedder.LiteLLMEmbeddingClient("http://model.invalid", "embedding")
+    calls = []
+
+    def embed(chunk):
+        calls.append(chunk)
+        raise RuntimeError("provider unavailable")
+
+    monkeypatch.setattr(client, "embed", embed)
+    (tmp_path / "app.py").write_text("def serve():\n    return 1\n")
+    writer = _FakeVectorWriter()
+    result = embed_code_repo(str(tmp_path), "fixture/repo", bucket_name="vectors",
+                             embedding_client=client, vector_writer=writer)
+    assert result["status"] == "embed_failed"
+    assert len(calls) == 1
+    assert not writer.puts
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

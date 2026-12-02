@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Modal, ModalFooter } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { ProductDocumentUpload } from './ProductStoragePanel';
 import { BulkUploadDialog } from './BulkUploadDialog';
 import { getAccessibleRepos, createAsset } from '@/services/knowledge';
 import type { AccessibleRepo } from '@/types';
@@ -40,6 +41,7 @@ export function AddAssetDialog(props: AddAssetDialogProps) {
 function AddInformationForm({ onClose, onAssetAdded, scope, productId }: AddAssetDialogProps) {
   const [source, setSource] = useState('');
   const [showBulk, setShowBulk] = useState(false);
+  const [showUpload, setShowUpload] = useState(false);
   const [name, setName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +106,9 @@ function AddInformationForm({ onClose, onAssetAdded, scope, productId }: AddAsse
     }
   };
 
+  if (showUpload && scope === 'product' && productId) return <ProductDocumentUpload productId={productId}
+    onClose={() => setShowUpload(false)} onChanged={onAssetAdded} />;
+
   if (showBulk) return <BulkUploadDialog isOpen scope={scope} productId={productId}
     onClose={() => setShowBulk(false)} onAssetsAdded={() => { onAssetAdded(); onClose(); }} />;
 
@@ -112,6 +117,7 @@ function AddInformationForm({ onClose, onAssetAdded, scope, productId }: AddAsse
       <p className="text-sm text-gray-600 dark:text-gray-400">
         {scope === 'product' ? 'Your Product team and platform admins can access information added here.' : 'Information added here stays in your personal Context.'}
       </p>
+      {scope === 'product' && productId && <Button type="button" variant="secondary" disabled={isSubmitting} onClick={() => setShowUpload(true)}>Upload document</Button>}
       <Input id="knowledge-source" label="Link" value={source} onChange={(event) => setSource(event.target.value)}
         placeholder="Paste a web link, GitHub URL, or s3:// URI" disabled={isSubmitting}
         helperText="Use an existing web page, repository, or document in an authorized S3 location." />

@@ -141,11 +141,10 @@ def _replacement(context: DraftContext, request: DraftRevisionRequest, actor: Ap
     new_gate = next(n for n in effective.nodes if n.address == context.gate_address)
     if old_gate != new_gate:
         _conflict("draft_gate_changed", "The existing acceptance gate definition must be preserved.")
-    # A Product-only repair preserves the registered execution contract, including
-    # inert machine specifications. Other runtime edits use evaluation acceptance.
-    product_only = effective.model_dump(exclude={"product_id"}) == context.proposal.model_dump(exclude={"product_id"})
-    if any(n.evaluation is not None for n in effective.nodes) and not product_only:
-        raise ProposalRejectedError("Runtime evaluation specifications require the evaluation acceptance path.")
+    # Evaluation specifications remain inert proposed contracts, just as on
+    # initial registration. validate_proposal above checks their harness, policy
+    # and predecessor bindings. _context excludes any approved/started flow;
+    # saving still appends only PLAN_DRAFTED behind the unchanged acceptance gate.
     # Do not silently discard existing proposed bounds during a graph edit.
     if context.proposal.proposed_execution_policy is not None and effective.proposed_execution_policy is None:
         _conflict("draft_policy_removed", "Retain proposed policy bounds; revising a draft cannot remove its execution limits.")

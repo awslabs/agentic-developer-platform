@@ -27,6 +27,9 @@ MANAGEMENT_ROUTES = frozenset(
         ("PATCH", "/orgs/current"),
         ("GET", "/workspaces"),
         ("POST", "/workspaces"),
+        # Registration inspects an existing target and enforces its own current
+        # execution-readiness checks before writing the workspace receipt.
+        ("POST", "/workspaces/register-existing-cluster"),
         ("POST", "/workspaces/preview"),
         ("POST", "/workspaces/adopt"),
         ("POST", "/workspaces/{workspace_id}/retirement/preview"),
@@ -42,7 +45,17 @@ MANAGEMENT_ROUTES = frozenset(
             "POST",
             "/workspaces/{workspace_id}/lifecycle-proposals/{artifact_id}/continue",
         ),
+        # Cancellation and status remain available while paid dispatch is paused.
+        # The original workload binding and current workspace grants still apply.
+        ("GET", "/workspaces/{workspace_id}/batch-jobs/{job_id}"),
+        ("POST", "/workspaces/{workspace_id}/batch-jobs/{job_id}/cancellation"),
+        ("POST", "/workspaces/{workspace_id}/deployments/{dep_id}/cancellation"),
         ("GET", "/workspaces/{workspace_id}/deployments"),
+        # Catalog discovery reads installed policy without admitting paid work.
+        # Each handler retains current workspace authorization and reports the
+        # selected execution mode separately from profile availability.
+        ("GET", "/workspaces/{workspace_id}/deployment-profiles"),
+        ("GET", "/workspaces/{workspace_id}/batch-profiles"),
         ("POST", "/workspaces/{workspace_id}/deployments/preview"),
         ("POST", "/workspaces/{workspace_id}/deployments"),
         ("POST", "/workspaces/{workspace_id}/deployments/{dep_id}/teardown-preview"),
@@ -54,6 +67,21 @@ MANAGEMENT_ROUTES = frozenset(
         ("GET", "/operation-approvals/{approval_id}"),
         ("POST", "/operation-approvals/{approval_id}/decision"),
         ("GET", "/workspaces/{workspace_id}"),
+        # Quota configuration retains its READ/SPEND checks while dispatch is paused.
+        ("GET", "/workspaces/{workspace_id}/quota"),
+        ("PATCH", "/workspaces/{workspace_id}/quota"),
+        # These routes require paused dispatch and publish only a bounded
+        # recovery observer. Workspace authorization and the original expired
+        # operation checks still run before Gateway can issue the task.
+        ("POST", "/workspaces/{workspace_id}/bootstrap-recovery/observe"),
+        # Original-human review may prepare recovery while execution stays off.
+        # Resume remains behind normal runtime activation.
+        ("POST", "/workspaces/{workspace_id}/settled-bootstrap-recovery/review"),
+        ("POST", "/workspaces/{workspace_id}/settled-bootstrap-recovery/decision"),
+        (
+            "POST",
+            "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe",
+        ),
         ("GET", "/workspaces/{workspace_id}/provider-connections"),
         ("POST", "/workspaces/{workspace_id}/provider-connections"),
         ("POST", "/workspaces/{workspace_id}/provider-connections/{connection_id}"),
@@ -79,6 +107,37 @@ MANAGEMENT_ROUTES = frozenset(
         ("POST", "/internal/observations/leases"),
         ("POST", "/internal/observations/leases/release"),
         ("POST", "/internal/controller/reconcile"),
+        # Deliver only an authenticated immutable closed-operation receipt.
+        # This neither admits work nor resumes an expired execution.
+        ("POST", "/internal/controller/recovery/settlement"),
+    }
+)
+
+
+DIRECT_ISSUE_ROUTES = frozenset(
+    {
+        # Direct agents use the existing namespace credential export. The
+        # handler still refuses legacy dedicated exports in management mode.
+        ("POST", "/workspaces/{workspace_id}/kubeconfig"),
+        ("POST", "/workspaces/{workspace_id}/capacity-requests/preview"),
+        ("POST", "/workspaces/{workspace_id}/capacity-requests"),
+        (
+            "POST",
+            "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/allocations",
+        ),
+        ("GET", "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}"),
+        (
+            "GET",
+            "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload",
+        ),
+        (
+            "POST",
+            "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload-receipt",
+        ),
+        ("POST", "/workspaces/{workspace_id}/batch-jobs/preview"),
+        ("POST", "/workspaces/{workspace_id}/batch-jobs"),
+        ("GET", "/workspaces/{workspace_id}/deployments/{dep_id}/execution"),
+        ("POST", "/workspaces/{workspace_id}/deployments/{dep_id}/execution"),
     }
 )
 
@@ -86,5 +145,13 @@ MANAGEMENT_ROUTES = frozenset(
 async def enforce_management_surface(request: Request) -> None:
     if management_only():
         route = request.scope.get("route")
-        if (request.method, getattr(route, "path", None)) not in MANAGEMENT_ROUTES:
+        from app.config import settings
+
+        selected = (request.method, getattr(route, "path", None))
+        if (
+            selected in DIRECT_ISSUE_ROUTES
+            and settings.superplane_direct_execution_enabled
+        ):
+            return
+        if selected not in MANAGEMENT_ROUTES:
             raise HTTPException(503, "Workspace execution is not activated")

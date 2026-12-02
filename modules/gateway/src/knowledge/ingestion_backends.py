@@ -40,7 +40,7 @@ def state_command(authority, command, args):
     }
     if command == "history":
         duration = args.get("duration_sec", 0)
-        if type(duration) not in (float, int) or not math.isfinite(duration) or not 0 <= duration <= 7200:
+        if type(duration) not in (float, int) or not math.isfinite(duration) or not 0 <= duration <= 9000:
             raise deny()
         item.update(duration_sec=Decimal(str(round(duration, 1))), ttl=int(time.time()) + 30 * 86400, created_at=now, trigger="registered_ingestion")
     boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "us-east-1")).Table(table).put_item(Item=item)

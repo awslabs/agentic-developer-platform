@@ -55,3 +55,30 @@ request-to-run records; they are not inferred to be free.
 
 The gateway deployment workflow ships the tracker code before the gateway
 producer. There is no new queue, database migration or infrastructure resource.
+
+## Accounting when enforcement is disabled
+
+Disabling budget enforcement skips spending caps, while policy-governed model
+requests still obtain and validate provider quotes. Admission records the full
+verified provider ceiling in the existing counters, including the captured
+Project. It remains reserved through a provider error, cancelled response or
+missing finalizer. A trusted receipt replaces it with measured cost through
+normal reconciliation. The reserved ceiling is not a measured charge.
+
+Previously, off-mode admission skipped quotes and recorded unbounded placeholders.
+An interrupted request could therefore make the shared Project balance unavailable
+when enforcement resumed. If pricing is unavailable now, off-mode requests still
+forward and retain explicitly unknown exposure. Missing meters and historical
+unknowns still require evidence or authorized recovery; neither becomes zero.
+
+The existing owner write-off and verified provider-zero recovery paths also include
+the Project captured on the original usage record. Preview binds that Project's
+reservation state. Owner estimates update flow, live run/chain and Project counters
+atomically after durable authorization, without changing measured usage. Changed
+or missing Project observations refuse the recovery. Provider-zero recovery writes
+a scoped settlement receipt for normal reconciliation. Replaying either path
+cannot charge a request twice. Existing authorization gates remain in force.
+
+This correction requires no schema or infrastructure change. Rolling back the
+gateway leaves existing bounded observations and receipts readable, but restores
+the older behavior for new off-mode calls.

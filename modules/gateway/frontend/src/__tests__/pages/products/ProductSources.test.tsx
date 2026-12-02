@@ -593,3 +593,66 @@ describe('Product sources', () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 });
+
+describe('Profile resource actions', () => {
+  const github: ProductSource = { connection_ref: { kind: 'github_installation', id: 'github' }, provider: 'github', label: 'Example GitHub', health: 'healthy', coverage: 'complete', capabilities: ['repository'] };
+  const managed: ProductSource = { ...github, connection_ref: { kind: 'managed_gitlab', id: 'product-1' }, provider: 'gitlab', label: 'Product GitLab home', resources: [{ kind: 'repository', native_id: '35', namespace: '27', name: 'web', full_name: 'product/web', source_revision: 'revision' }] };
+
+  it('verifies a newly added managed repository as part of the same action', async () => {
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [managed] });
+    const binding = { id: 'binding-1', project_id: 'project-1', status: 'unverified', selection: { kind: 'repository', provider: 'gitlab', namespace: '27', native_id: '35', connection_ref: managed.connection_ref } };
+    vi.mocked(bindProductSource).mockResolvedValue(binding);
+    vi.mocked(listSourceBindings).mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({ items: [binding] }).mockResolvedValueOnce({ items: [{ ...binding, status: 'healthy' }] });
+    vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'verify', status: 'succeeded', coverage: 'complete' });
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" intent="managed_gitlab" onSaved={vi.fn()} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to product' }));
+    expect(await screen.findByText('Repository added to the product. Access verified.')).toBeVisible();
+    expect(verifySourceBinding).toHaveBeenCalledWith('product-1', 'project-1', 'binding-1', 1, expect.any(String));
+    expect(screen.queryByRole('button', { name: 'Verify repository access' })).not.toBeInTheDocument();
+  });
+
+  it('loads only the Product GitLab space without listing external credentials, then confirms the binding', async () => {
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [managed] });
+    const onSaved = vi.fn(); const onBusyChange = vi.fn();
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" intent="managed_gitlab" onSaved={onSaved} onBusyChange={onBusyChange} /></MemoryRouter>);
+    expect(await screen.findByText('product/web')).toBeVisible();
+    expect(inspectProductSource).toHaveBeenCalledWith('product-1', 'project-1', { kind: 'managed_gitlab', id: 'product-1' });
+    expect(listProductSources).not.toHaveBeenCalled();
+    expect(jira.jiraConnections).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Add connection' })).not.toBeInTheDocument();
+    const binding = { id: 'binding-1', project_id: 'project-1', status: 'healthy', selection: { kind: 'repository', provider: 'gitlab', namespace: '27', native_id: '35', connection_ref: managed.connection_ref } };
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [binding] });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to product' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, expect.objectContaining({ provider: 'gitlab', native_id: '35', namespace: '27', connection_ref: managed.connection_ref, display_name: 'product/web' }), expect.any(String));
+    expect(screen.getByRole('button', { name: 'Added' })).toBeDisabled();
+  });
+
+  it('keeps GitHub selection focused while paging past unrelated providers', async () => {
+    vi.mocked(listProductSources).mockResolvedValueOnce({ items: [aws], next_cursor: 'next' }).mockResolvedValueOnce({ items: [github], next_cursor: null });
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...github, resources: Array.from({ length: 25 }, (_, i) => ({ kind: 'repository', namespace: '27', native_id: String(i), name: `repo-${i}`, full_name: `example/repo-${i}`, source_revision: 'r' })) }] });
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" intent="github" onSaved={vi.fn()} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'More GitHub organizations' }));
+    expect(screen.queryByRole('button', { name: 'Browse Test AWS' })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse Example GitHub' }));
+    expect(await screen.findAllByRole('group')).toHaveLength(10);
+    expect(screen.queryByRole('button', { name: 'Browse workflows' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search repositories' }), { target: { value: 'repo-24' } });
+    expect(screen.getAllByRole('group')).toHaveLength(1);
+    expect(screen.getByText('example/repo-24')).toBeVisible();
+  });
+
+  it('retains the original receipt and prevents leaving a pending resource write', async () => {
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [managed] });
+    vi.mocked(bindProductSource).mockRejectedValueOnce(new Error('Response lost'));
+    const onBusyChange = vi.fn();
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" intent="managed_gitlab" onSaved={vi.fn()} onBusyChange={onBusyChange} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to product' }));
+    const retry = await screen.findByRole('button', { name: 'Check source selection' });
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+    expect(screen.getByRole('button', { name: 'Refresh repositories' })).toBeDisabled();
+    fireEvent.click(retry);
+    await waitFor(() => expect(bindProductSource).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(bindProductSource).mock.calls[1]).toEqual(vi.mocked(bindProductSource).mock.calls[0]);
+  });
+});

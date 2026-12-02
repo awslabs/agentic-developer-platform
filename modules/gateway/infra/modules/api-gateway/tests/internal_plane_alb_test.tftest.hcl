@@ -13,12 +13,25 @@
 #     create, which is exactly the kind of failure the issue warned "must be
 #     tested, not assumed".
 
+mock_provider "aws" {
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+  }
+}
+
+override_resource {
+  target          = aws_apigatewayv2_vpc_link.main
+  override_during = plan
+  values          = { id = "fixture-link" }
+}
+
 variables {
-  environment        = "dev"
-  name_prefix        = "bedrockgw-dev"
-  aws_region         = "us-east-1"
-  vpc_id             = "vpc-0123456789abcdef0"
-  private_subnet_ids = ["subnet-0aaa", "subnet-0bbb"]
+  environment            = "dev"
+  name_prefix            = "bedrockgw-dev"
+  aws_region             = "us-east-1"
+  vpc_id                 = "vpc-0123456789abcdef0"
+  private_subnet_ids     = ["subnet-0aaa", "subnet-0bbb"]
+  edge_provenance_secret = "fixture-provenance-01234567890123456789012345678901"
 
   internal_alb_arn = "arn:aws:elasticloadbalancing:us-east-1:879318057152:loadbalancer/app/edge-alb/abc123"
   internal_alb_dns = "internal-edge-alb-1.us-east-1.elb.amazonaws.com"
@@ -53,6 +66,7 @@ run "internal_route_targets_internal_plane_alb_when_set" {
   variables {
     internal_plane_alb_arn = "arn:aws:elasticloadbalancing:us-east-1:879318057152:loadbalancer/app/internal-alb/def456"
     internal_plane_alb_dns = "internal-internal-plane-alb-2.us-east-1.elb.amazonaws.com"
+    integration_timeout_ms = 900000
   }
 
   assert {
@@ -69,6 +83,42 @@ run "internal_route_targets_internal_plane_alb_when_set" {
   assert {
     condition     = local.internal_plane_alb_arn != var.internal_alb_arn
     error_message = "Internal-plane and edge ALB ARN must differ — otherwise the #4010 separation does not exist."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-auth"].type == "AWS_IAM" &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].integrationTarget == var.internal_plane_alb_arn &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].uri == "http://${var.internal_plane_alb_dns}/service/v1/insights/export" &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].requestParameters["integration.request.header.X-Caller-Identity"] == "context.identity.userArn"
+    )
+    error_message = "Lineage export must use signed, identity-verified access to the private ALB."
+  }
+
+  assert {
+    condition = (
+      try(jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].responseTransferMode, "") == "BUFFERED" &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].timeoutInMillis == 29000
+    )
+    error_message = "Bounded Insights export must use BUFFERED with at most 29000ms, even when streaming routes allow 900000ms."
+  }
+}
+
+run "insights_export_preserves_shorter_timeout_and_alb_fallback" {
+  command = plan
+
+  variables {
+    integration_timeout_ms = 5000
+  }
+
+  assert {
+    condition = (
+      try(jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].responseTransferMode, "") == "BUFFERED" &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].timeoutInMillis == 5000 &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].uri == "http://${var.internal_alb_dns}/service/v1/insights/export" &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].integrationTarget == var.internal_alb_arn
+    )
+    error_message = "Insights buffering must preserve a shorter configured timeout and the existing ALB fallback."
   }
 }
 
@@ -109,7 +159,7 @@ run "internal_plane_alb_gets_vpc_link_ingress_rule" {
   }
 
   assert {
-    condition     = aws_security_group_rule.internal_plane_alb_from_vpc_link[0].from_port == 80
+    condition     = aws_security_group_rule.internal_plane_alb_from_vpc_link["0"].from_port == 80
     error_message = "The internal-plane ALB ingress rule must be on port 80 (the internal Ingress listens on 80)."
   }
 }
@@ -151,7 +201,7 @@ run "shared_sg_between_planes_is_deduplicated" {
   }
 
   assert {
-    condition     = aws_security_group_rule.internal_plane_alb_from_vpc_link[0].security_group_id == "sg-0internalonly"
+    condition     = aws_security_group_rule.internal_plane_alb_from_vpc_link["0"].security_group_id == "sg-0internalonly"
     error_message = "The deduplicated ingress rule must target the internal-plane-only SG, not the shared one."
   }
 }

@@ -27,6 +27,8 @@ type sealState struct {
 
 type storedSeal struct {
 	batchID     string
+	generation  int64
+	itemCount   int64
 	items       [][]byte
 	manifest    []byte
 	checkpoints []byte
@@ -60,7 +62,7 @@ func (connection sealConnection) BeginTx(context.Context, driver.TxOptions) (dri
 }
 func (connection sealConnection) CheckNamedValue(*driver.NamedValue) error { return nil }
 func (connection sealConnection) QueryContext(_ context.Context, query string, arguments []driver.NamedValue) (driver.Rows, error) {
-	if query == "SELECT manifest_payload, content_digest FROM devlake_meta.collection_batch_manifests WHERE cell_id = $1 AND batch_id = $2" {
+	if query == "SELECT manifest_payload, content_digest, generation, item_count FROM devlake_meta.collection_batch_manifests WHERE cell_id = $1 AND batch_id = $2" {
 		if len(arguments) != 2 || arguments[0].Value != "cell" {
 			return nil, errors.New("wrong readback cell")
 		}
@@ -68,7 +70,7 @@ func (connection sealConnection) QueryContext(_ context.Context, query string, a
 		if !exists {
 			return &sealedBytesRows{}, nil
 		}
-		return &sealedBytesRows{entries: [][]byte{stored.manifest, stored.digest}}, nil
+		return &sealedManifestRows{stored: stored}, nil
 	}
 	if strings.Contains(query, "FROM devlake_meta.collection_batch_items AS item") {
 		if len(arguments) != 2 || arguments[0].Value != "cell" {
@@ -119,7 +121,8 @@ func (connection sealConnection) QueryContext(_ context.Context, query string, a
 			}
 		}
 	} else {
-		copied := storedSeal{batchID: batchID, manifest: bytes.Clone(manifest), checkpoints: bytes.Clone(checkpoints), digest: bytes.Clone(digest[:])}
+		copied := storedSeal{batchID: batchID, generation: arguments[1].Value.(int64), itemCount: int64(len(items)),
+			manifest: bytes.Clone(manifest), checkpoints: bytes.Clone(checkpoints), digest: bytes.Clone(digest[:])}
 		for _, item := range items {
 			copied.items = append(copied.items, bytes.Clone(item))
 		}
@@ -144,6 +147,25 @@ func (transaction sealTransaction) Commit() error {
 func (transaction sealTransaction) Rollback() error {
 	transaction.state.pending = nil
 	transaction.state.rollbacks++
+	return nil
+}
+
+type sealedManifestRows struct {
+	stored storedSeal
+	read   bool
+}
+
+func (rows *sealedManifestRows) Columns() []string {
+	return []string{"manifest_payload", "content_digest", "generation", "item_count"}
+}
+func (rows *sealedManifestRows) Close() error { return nil }
+func (rows *sealedManifestRows) Next(values []driver.Value) error {
+	if rows.read {
+		return io.EOF
+	}
+	rows.read = true
+	values[0], values[1] = rows.stored.manifest, rows.stored.digest
+	values[2], values[3] = rows.stored.generation, rows.stored.itemCount
 	return nil
 }
 
@@ -279,6 +301,38 @@ func TestSealPreparedBatchAuthenticatesBindingSnapshot(t *testing.T) {
 	}
 }
 
+func TestSealedReadbacksRejectChangedGenerationAndItemCount(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	batch, _, state, reader := exportFixture(t)
+	for _, scenario := range []struct {
+		name   string
+		mutate func(*storedSeal)
+	}{
+		{"changed generation", func(stored *storedSeal) { stored.generation++ }},
+		{"changed item count", func(stored *storedSeal) { stored.itemCount-- }},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			storeExportFixture(batch, state, len(batch.Items))
+			if err := ReadSealedBatch(context.Background(), reader, batch); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadSealedBatch(context.Background(), reader, batch.CellID, batch.BatchID); err != nil {
+				t.Fatal(err)
+			}
+			stored := state.stored[batch.BatchID]
+			scenario.mutate(&stored)
+			state.stored[batch.BatchID] = stored
+			if err := ReadSealedBatch(context.Background(), reader, batch); !errors.Is(err, ErrBatch) {
+				t.Fatalf("changed sealed metadata was read: %v", err)
+			}
+			if _, err := LoadSealedBatch(context.Background(), reader, batch.CellID, batch.BatchID); !errors.Is(err, ErrBatch) {
+				t.Fatalf("changed sealed metadata was loaded: %v", err)
+			}
+		})
+	}
+}
+
 func TestSealReadbackReplayAndEdits(t *testing.T) {
 	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
 	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
@@ -370,5 +424,42 @@ func TestSealReadbackReplayAndEdits(t *testing.T) {
 	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "false")
 	if err := ReadSealedBatch(context.Background(), pool, second); err == nil {
 		t.Fatal("disabled collection permitted readback")
+	}
+}
+
+func TestRepeatedProviderSealReplayRetainsOneCommittedBatch(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	sources := fixtureJob(time.Now()).Sources
+	for index := range sources {
+		sources[index].Tool = "gitlab"
+		sources[index].Scope = []string{"first", "second"}[index]
+		sources[index].ConnectionID = []string{"connection-first", "connection-second"}[index]
+	}
+	items := []BatchItem{
+		pipelineItem(t, sources[0], "gitlab:GitlabPipeline:1:1", "success", "passed"),
+		pipelineItem(t, sources[1], "gitlab:GitlabPipeline:1:2", "failed", "failed"),
+	}
+	batch, err := PrepareSourceBatch("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "cell", 1, items, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := []CheckpointUpdate{
+		{SourceKey: SourceCheckpointKey(sources[0]), NextCursor: "first-complete"},
+		{SourceKey: SourceCheckpointKey(sources[1]), NextCursor: "second-complete"},
+	}
+	state := &sealState{}
+	pool := sql.OpenDB(sealConnector{state})
+	defer pool.Close()
+	for range 2 {
+		if _, err := SealPreparedBatch(context.Background(), pool, sources, &fixtureAuthority{}, batch, updates); err != nil {
+			t.Fatalf("repeated-provider replay failed: %v", err)
+		}
+	}
+	if len(state.stored) != 1 || len(state.stored[batch.BatchID].items) != len(items) {
+		t.Fatal("replayed pipeline selection committed extra rows")
+	}
+	if err := ReadSealedBatch(context.Background(), pool, batch); err != nil {
+		t.Fatalf("committed batch changed: %v", err)
 	}
 }

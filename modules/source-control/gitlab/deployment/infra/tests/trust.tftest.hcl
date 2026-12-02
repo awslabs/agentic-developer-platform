@@ -48,6 +48,26 @@ run "delegate_only_to_bound_exporter" {
   }
 }
 
+run "account_scope_uses_only_this_accounts_separate_environment" {
+  command = plan
+  variables { deployment_scope = "account" }
+  assert {
+    condition = (
+      output.protected_environment == "adp-gitlab-deploy-test-123456789012" &&
+      jsondecode(aws_iam_role.deployment.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example/platform:environment:adp-gitlab-deploy-test-123456789012" &&
+      aws_iam_role.deployment.name == "adp-test-gitlab-trusted-deployment" &&
+      length(aws_iam_role_policy.assume_ca_exporter) == 0
+    )
+    error_message = "Account scope must change only the exact GitHub trust environment, without renaming AWS resources or granting service permissions."
+  }
+}
+
+run "reject_free_environment_override" {
+  command = plan
+  variables { deployment_scope = "adp-gitlab-deploy-other" }
+  expect_failures = [var.deployment_scope]
+}
+
 run "reject_another_role" {
   command = plan
   variables { ca_exporter_role_name = "adp-test-gitlab-trusted-deployment" }

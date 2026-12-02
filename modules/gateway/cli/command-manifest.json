@@ -6,6 +6,114 @@
   ],
   "commands": [
     {
+      "command": "adp smart-endpoint enable",
+      "helper": "adp-smart-endpoint.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "smart_endpoint.self.write",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["PUT"],
+        "paths": ["/me/smart-endpoint", "/me/cli-capabilities"],
+        "schema": "Authenticated caller's claude-code Smart Endpoint preference"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_self_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.self.write"]
+    },
+    {
+      "command": "adp smart-endpoint disable",
+      "helper": "adp-smart-endpoint.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "smart_endpoint.self.write",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["PUT"],
+        "paths": ["/me/smart-endpoint", "/me/cli-capabilities"],
+        "schema": "Authenticated caller's claude-code Smart Endpoint preference"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_self_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.self.write"]
+    },
+    {
+      "command": "adp smart-endpoint status",
+      "helper": "adp-smart-endpoint.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "smart_endpoint.self.read",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["GET"],
+        "paths": ["/me/smart-endpoint"],
+        "schema": "Authenticated caller's resolved claude-code Smart Endpoint preference"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_self_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.self.read"]
+    },
+    {
+      "command": "adp admin smart-endpoint enable",
+      "helper": "adp-admin.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "smart_endpoint.write",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["POST"],
+        "paths": ["/admin/smart-endpoint/operations", "/me/cli-capabilities"],
+        "schema": "Smart Endpoint operation admission with Idempotency-Key"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.write"]
+    },
+    {
+      "command": "adp admin smart-endpoint disable",
+      "helper": "adp-admin.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "smart_endpoint.write",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["POST"],
+        "paths": ["/admin/smart-endpoint/operations", "/me/cli-capabilities"],
+        "schema": "Smart Endpoint operation admission with Idempotency-Key"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.write"]
+    },
+    {
+      "command": "adp admin smart-endpoint status",
+      "helper": "adp-admin.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "smart_endpoint.read",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["GET"],
+        "paths": ["/admin/smart-endpoint"],
+        "schema": "Smart Endpoint desired, observed and recent events"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.read"]
+    },
+    {
       "command": "adp admin bedrock connect",
       "helper": "adp-bedrock.py",
       "status": "shipped",
@@ -1566,7 +1674,8 @@
       "mutates": false,
       "operation": "connections.aws.read",
       "flags": [
-        "--json"
+        "--json",
+        "--product"
       ],
       "arguments": [],
       "request": {
@@ -1575,7 +1684,8 @@
           "GET"
         ],
         "paths": [
-          "/auth/credentials?scope=user"
+          "/auth/credentials?scope=user",
+          "/auth/credentials/aws/product/*/connections"
         ],
         "schema": "helper parser and server route schemas"
       },
@@ -1592,6 +1702,43 @@
       ]
     },
     {
+      "command": "adp aws session",
+      "helper": "adp-aws.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "connections.aws.session",
+      "flags": [
+        "--credential-process",
+        "--json",
+        "--product",
+        "--project"
+      ],
+      "arguments": [
+        "connection"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/auth/credentials/aws/product/*/connections/*/session",
+          "/me/cli-capabilities"
+        ],
+        "schema": "SessionRequest"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "AWS credential_process Version 1"
+      },
+      "tests": [
+        "tests/cli/test_adp_aws.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": ["connections.aws.session"]
+    },
+    {
       "command": "adp aws verify",
       "helper": "adp-aws.py",
       "status": "shipped",
@@ -1600,6 +1747,7 @@
       "flags": [
         "--dry-run",
         "--json",
+        "--product",
         "--yes"
       ],
       "arguments": [
@@ -1614,7 +1762,8 @@
         "paths": [
           "/auth/credentials?scope=user",
           "/auth/credentials/aws/verify",
-          "/me/cli-capabilities"
+          "/me/cli-capabilities",
+          "/auth/credentials/aws/product/*/connections"
         ],
         "schema": "helper parser and server route schemas"
       },
@@ -2001,6 +2150,7 @@
         "--expires-at",
         "--json",
         "--label",
+        "--nebius-tenant-id",
         "--operation-id",
         "--scope",
         "--service",
@@ -2798,11 +2948,13 @@
       "flags": [
         "--answer",
         "--expect-plan-hash",
+        "--instance",
         "--issue",
         "--json",
         "--plan",
         "--product",
         "--project",
+        "--provider",
         "--reason",
         "--refine-only",
         "--repo",
@@ -3312,7 +3464,11 @@
       "mutates": true,
       "operation": "auth.session.read",
       "flags": [
+        "--credentials-file",
+        "--credentials-stdin",
         "--gateway-url",
+        "--json",
+        "--method",
         "--no-browser"
       ],
       "arguments": [],
@@ -3323,7 +3479,8 @@
           "POST"
         ],
         "paths": [
-          "/auth/cli/**"
+          "/auth/cli/**",
+          "/auth/me"
         ],
         "schema": "authenticated gateway contract"
       },
@@ -3333,6 +3490,7 @@
       },
       "tests": [
         "tests/cli/test_one_login.py",
+        "tests/cli/test_password_login.py",
         "tests/cli/test_command_manifest.py"
       ],
       "required_capabilities": [
@@ -3969,8 +4127,11 @@
       "operation": "superplane.workspace.write",
       "flags": [
         "--approval-id",
+        "--batch-options-file",
         "--dry-run",
+        "--execution-mode",
         "--gpu-per-replica",
+        "--handoff-file",
         "--json",
         "--max-model-len",
         "--model",
@@ -3979,10 +4140,12 @@
         "--operation-id",
         "--plan-revision",
         "--precision",
+        "--product-run-id",
         "--profile-id",
         "--replicas",
         "--serving-framework",
         "--tensor-parallel-size",
+        "--workload-kind",
         "--workspace",
         "--yes"
       ],
@@ -4055,6 +4218,34 @@
       ]
     },
     {
+      "command": "adp superplane deploy execution",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": [
+        "--action",
+        "--dry-run",
+        "--id",
+        "--json",
+        "--workspace",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["GET", "POST"],
+        "paths": ["/superplane/v1/workspaces/{workspace_id}/deployments/{dep_id}/execution"],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": ["tests/cli/test_superplane_dispatch.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["superplane.workspace.write"]
+    },
+    {
       "command": "adp superplane deploy list",
       "helper": "adp-superplane.py",
       "status": "shipped",
@@ -4094,8 +4285,11 @@
       "mutates": true,
       "operation": "superplane.workspace.write",
       "flags": [
+        "--batch-options-file",
         "--dry-run",
+        "--execution-mode",
         "--gpu-per-replica",
+        "--handoff-file",
         "--json",
         "--max-model-len",
         "--model",
@@ -4104,11 +4298,13 @@
         "--operation-id",
         "--plan-revision",
         "--precision",
+        "--product-run-id",
         "--profile-id",
         "--replicas",
         "--request-approval",
         "--serving-framework",
         "--tensor-parallel-size",
+        "--workload-kind",
         "--workspace",
         "--yes"
       ],
@@ -4136,6 +4332,27 @@
       "required_capabilities": [
         "superplane.workspace.write"
       ]
+    },
+    {
+      "command": "adp superplane deploy result",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "superplane.workspace.read",
+      "flags": ["--id", "--json", "--workspace"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["GET"],
+        "paths": ["/superplane/v1/workspaces/{workspace_id}/deployments/{dep_id}/result"],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": ["tests/cli/test_superplane_dispatch.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["superplane.workspace.read"]
     },
     {
       "command": "adp superplane deploy teardown-preview",
@@ -9058,6 +9275,46 @@
       ]
     },
     {
+      "command": "adp flow node review-recovery",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "flows.recovery.write",
+      "flags": [
+        "--flow",
+        "--head",
+        "--json",
+        "--reason",
+        "--run",
+        "--yes"
+      ],
+      "arguments": [
+        "node_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/orchestration/**",
+          "/me/cli-capabilities"
+        ],
+        "schema": "ReviewRecoveryRequest"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py"
+      ],
+      "required_capabilities": [
+        "flows.recovery.write"
+      ]
+    },
+    {
       "command": "adp flow recover-pr",
       "helper": "adp-flow.py",
       "status": "shipped",
@@ -10414,6 +10671,7 @@
       "operation": "superplane.workspace.read",
       "flags": [
         "--json",
+        "--workload-kind",
         "--workspace"
       ],
       "arguments": [],
@@ -10423,7 +10681,8 @@
           "GET"
         ],
         "paths": [
-          "/superplane/v1/workspaces/{workspace_id}/deployment-profiles"
+          "/superplane/v1/workspaces/{workspace_id}/deployment-profiles",
+          "/superplane/v1/workspaces/{workspace_id}/batch-profiles"
         ],
         "schema": "Superplane canonical lifecycle APIs and reviewed revision"
       },
@@ -10434,6 +10693,236 @@
       "required_capabilities": [],
       "tests": [
         "tests/cli/test_superplane_lifecycle.py"
+      ]
+    },
+    {
+      "command": "adp superplane capacity allocate",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": [
+        "--dry-run",
+        "--execution-mode",
+        "--gpu-per-replica",
+        "--handoff-file",
+        "--id",
+        "--json",
+        "--max-model-len",
+        "--model",
+        "--name",
+        "--namespace",
+        "--operation-id",
+        "--precision",
+        "--product-run-id",
+        "--profile-id",
+        "--replicas",
+        "--request-file",
+        "--serving-framework",
+        "--tensor-parallel-size",
+        "--workspace",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/allocations"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.write"
+      ]
+    },
+    {
+      "command": "adp superplane capacity create",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": [
+        "--approval-id",
+        "--dry-run",
+        "--json",
+        "--plan-revision",
+        "--request-file",
+        "--workspace",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.write"
+      ]
+    },
+    {
+      "command": "adp superplane capacity preview",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": [
+        "--dry-run",
+        "--json",
+        "--request-file",
+        "--workspace",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests/preview"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.write"
+      ]
+    },
+    {
+      "command": "adp superplane capacity receipt",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": [
+        "--dry-run",
+        "--id",
+        "--json",
+        "--request-file",
+        "--workspace",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload-receipt"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.write"
+      ]
+    },
+    {
+      "command": "adp superplane capacity status",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "superplane.workspace.read",
+      "flags": [
+        "--id",
+        "--json",
+        "--workspace"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.read"
+      ]
+    },
+    {
+      "command": "adp superplane capacity workload",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "superplane.workspace.read",
+      "flags": [
+        "--id",
+        "--json",
+        "--workspace"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.read"
       ]
     },
     {
@@ -10465,6 +10954,24 @@
       "tests": [
         "tests/cli/test_superplane_lifecycle.py"
       ]
+    },
+    {
+      "command": "adp superplane cluster register",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": ["--account", "--cluster", "--credential-reference", "--dry-run", "--json", "--name", "--namespace", "--operation-id", "--placement", "--product", "--project", "--region", "--yes"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["POST"],
+        "paths": ["/superplane/v1/workspaces/register-existing-cluster"],
+        "schema": "ExistingClusterRegistrationRequest; no credentials or ownership overrides"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "required_capabilities": ["superplane.workspace.write"],
+      "tests": ["tests/cli/test_superplane_existing_registration.py", "tests/cli/test_pinned_packaging.py"]
     },
     {
       "command": "adp chat status",
@@ -11447,6 +11954,40 @@
       "tests": ["tests/products/test_i04.py"]
     },
     {
+      "command": "adp service budget show",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": ["--json", "--period", "--product", "--project", "--service"],
+      "arguments": [],
+      "request": {
+        "kind": "http", "methods": ["GET"],
+        "paths": ["/v1/products/{product_id}/projects/{project_id}/services/transform/budget/{period}"],
+        "schema": "Exact native Transform allowance policy, exposure and ETag"
+      },
+      "response": {"stream": "single-json", "schema": "Native allowance in CLI envelope; billed native cost remains unknown"},
+      "required_capabilities": ["service.read"],
+      "tests": ["tests/cli/test_transform_service.py"]
+    },
+    {
+      "command": "adp service budget set",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": ["--if-match", "--if-none-match", "--input", "--json", "--period", "--product", "--project", "--service"],
+      "arguments": [],
+      "request": {
+        "kind": "http", "methods": ["GET", "PUT"],
+        "paths": ["/me/cli-capabilities", "/v1/products/{product_id}/projects/{project_id}/services/transform/budget/{period}"],
+        "schema": "Human tenant-admin native Transform cap, audited reason and exact creation/update precondition"
+      },
+      "response": {"stream": "single-json", "schema": "Saved native allowance policy and ETag in CLI envelope"},
+      "required_capabilities": ["service.mutate"],
+      "tests": ["tests/cli/test_transform_service.py"]
+    },
+    {
       "command": "adp service list",
       "helper": "adp-service.py",
       "status": "shipped",
@@ -12183,12 +12724,15 @@
       "request": {
         "kind": "http",
         "methods": [
+          "GET",
           "POST"
         ],
         "paths": [
-          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs"
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/configuration",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/continuum/targets"
         ],
-        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+        "schema": "Scoped RunInput; configured Security branch scans prepare one immutable commit and submit with the same Idempotency-Key"
       },
       "response": {
         "stream": "single-json",
@@ -12198,7 +12742,8 @@
         "service.mutate"
       ],
       "tests": [
-        "tests/cli/test_l5_security.py"
+        "tests/cli/test_l5_security.py",
+        "tests/cli/test_continuum_branch.py"
       ]
     },
     {
@@ -12284,6 +12829,7 @@
         "--limit",
         "--product",
         "--project",
+        "--run-id",
         "--service"
       ],
       "arguments": [],
@@ -12295,7 +12841,7 @@
         "paths": [
           "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results"
         ],
-        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+        "schema": "Scoped result list with optional exact run_id filter and scoped pagination cursor"
       },
       "response": {
         "stream": "single-json",
@@ -12305,7 +12851,8 @@
         "service.read"
       ],
       "tests": [
-        "tests/cli/test_l5_security.py"
+        "tests/cli/test_l5_security.py",
+        "tests/cli/test_continuum_branch.py"
       ]
     },
     {
@@ -12529,6 +13076,42 @@
       ]
     },
     {
+      "command": "adp service result reconcile-findings",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/findings/reconcile"
+        ],
+        "schema": "FindingsReconcileInput; repair derived DevOps findings from verified retained evidence only"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "FindingsReconcileReceipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_devops_service.py"
+      ]
+    },
+    {
       "command": "adp service result publication",
       "helper": "adp-service.py",
       "status": "shipped",
@@ -12562,6 +13145,77 @@
       ],
       "tests": [
         "tests/cli/test_well_architected_service.py"
+      ]
+    },
+    {
+      "command": "adp service result automatic-remediation",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/automatic-remediation"
+        ],
+        "schema": "Scoped Security result; read automatic remediation start progress"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "ContinuumAutomationStatus in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service result remediation",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/devops-remediation"
+        ],
+        "schema": "Scoped DevOps result; read incident Task, merge, deployment and recovery progress"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "DevopsRemediationStatus in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_devops_service.py",
+        "tests/cli/test_command_manifest.py"
       ]
     },
     {
@@ -13180,6 +13834,843 @@
       "required_capabilities": [],
       "tests": [
         "tests/cli/test_context_storage.py"
+      ]
+    },
+    {
+      "command": "adp knowledge map",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--json", "--max-nodes", "--product"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/agent-context/products/{product_id}/map"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
+      "command": "adp knowledge explain",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--freshness", "--json", "--max-items", "--max-tokens", "--product", "--source-filter"],
+      "arguments": ["question"],
+      "request": {"kind": "http", "methods": ["POST"], "paths": ["/agent-context/products/{product_id}/explain"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
+      "command": "adp knowledge impact",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--base", "--diff-file", "--head", "--json", "--max-depth", "--max-nodes", "--product", "--source"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["POST"], "paths": ["/agent-context/products/{product_id}/impact"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py", "tests/cli/test_command_manifest.py"]
+    },
+    {
+      "command": "adp knowledge trace",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--destination", "--json", "--max-depth", "--max-nodes", "--product", "--source-filter"],
+      "arguments": ["target"],
+      "request": {"kind": "http", "methods": ["POST"], "paths": ["/agent-context/products/{product_id}/trace"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
+      "command": "adp knowledge guides list",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--json", "--objective", "--product", "--role", "--source"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/agent-context/products/{product_id}/guides"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
+      "command": "adp knowledge guides read",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--json", "--product"],
+      "arguments": ["guide_id"],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/agent-context/products/{product_id}/guides/{guide_id}"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
+      "command": "adp knowledge configuration show",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--json", "--product"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/agent-context/products/{product_id}/configuration"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
+      "command": "adp knowledge configuration set",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "knowledge.configuration.write",
+      "flags": ["--dry-run", "--file", "--json", "--product", "--yes"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["PUT"], "paths": ["/agent-context/products/{product_id}/configuration", "/me/cli-capabilities"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": ["knowledge.configuration.write"],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
+      "command": "adp service config select-provider",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration/provider-selection"
+        ],
+        "schema": "Well-Architected selection validated against native readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Scoped selection receipt; no configuration save or generation"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_well_architected_service.py"
+      ]
+    },
+    {
+      "command": "adp service binding select-profile",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration/profile-selection"
+        ],
+        "schema": "Well-Architected selection validated against native readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Scoped selection receipt; no configuration save or generation"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_well_architected_service.py"
+      ]
+    },
+    {
+      "command": "adp service remediation prepare",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--attempt-id",
+        "--include-patch",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/context",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation start",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--attempt-id",
+        "--include-patch",
+        "--input",
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/context",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/task-artifacts",
+          "/v1/tasks",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation verify",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--attempt-id",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation merge",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--attempt-id",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge"
+        ],
+        "schema": "Advance or reconcile the selected automatic merge of the exact validated Task pull request; --attempt-id selects a linked attempt and omission selects the original"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained merge outcome; repository checks, branch rules and saved repair choices remain enforced"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation attempts",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--artifact-id",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Read original and linked repair history with fresh native retry eligibility"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Ordered repair attempts, current attempt identity and exact retry blockers"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_attempts.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation retry",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--expected-task-id",
+        "--idempotency-key",
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--reason",
+        "--result-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/retry",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/task-artifacts",
+          "/v1/tasks",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Expected stopped predecessor Task, reason and stable idempotency key; start a linked attempt using frozen evidence and the original scan allowance"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Linked attempt and ordinary Task progress; predecessor remains immutable and native validation, rescan and merge gates remain enforced"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_attempts.py",
+        "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation ci-repair",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--expected-head",
+        "--expected-task-id",
+        "--idempotency-key",
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--reason",
+        "--result-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/ci-repair",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/task-artifacts",
+          "/v1/tasks",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Expected completed predecessor Task, failed PR/MR head, reason and stable idempotency key; prepare one linked CI correction with the original evidence and fresh validation"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Linked CI repair and ordinary Task progress on the same PR/MR; predecessor stays immutable, rescan remains off and original delivery and merge gates stay enforced"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_attempts.py",
+        "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_command_manifest.py",
+        "../L5-services/tests/security/test_remediation_ci_repair.py"
+      ]
+    },
+    {
+      "command": "adp service remediation replan",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/replan",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/task-artifacts",
+          "/v1/tasks",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Owner-authorized scope amendment JSON naming the expected stopped predecessor, enrolled repository alias, supplemental paths, additional criteria and constraints, and exact rescan exclusions; stable idempotency key required"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Sealed linked scope amendment and ordinary Task progress; original evidence, native recovery, validation, scan allowance and merge gates remain enforced"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_attempts.py",
+        "tests/cli/test_continuum_workflow.py",
+        "../L5-services/tests/security/test_remediation_replan.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation context",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--artifact-id",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/context"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation status",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--artifact-id",
+        "--attempt-id",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation resume",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--attempt-id",
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/task-artifacts",
+          "/v1/tasks",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation wait",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--artifact-id",
+        "--attempt-id",
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service continuum branches",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--branch",
+        "--json",
+        "--page",
+        "--product",
+        "--project",
+        "--repository-id",
+        "--service",
+        "--source-connection-id"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/continuum/branches"
+        ],
+        "schema": "Product-owned repository branch discovery"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_branch.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service continuum prepare",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/continuum/targets"
+        ],
+        "schema": "Saved configuration revision, binding and optional Security capability; Idempotency-Key retains one immutable commit"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_branch.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service continuum run",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/continuum/targets",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/runs"
+        ],
+        "schema": "Saved configuration revision, binding and optional Security capability; Idempotency-Key retains one immutable commit"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_branch.py",
+        "tests/cli/test_command_manifest.py"
       ]
     }
   ]

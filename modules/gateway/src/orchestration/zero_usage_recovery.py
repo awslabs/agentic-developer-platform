@@ -13,6 +13,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from src.budget.project_budget import project_target
 from src.budget.settlement import settle_usage
 from src.shared.models.budget import BudgetSettlementReceipt
 from src.shared.models.usage import UsageLog
@@ -143,7 +144,29 @@ async def reconcile_zero_usage(args, *, session_factory, aws):
                 evidence = await asyncio.to_thread(
                     read_zero_evidence, logs, log_group=log_group, row=row, account_id=args.account, region=aws.region_name
                 )
-                items.append({"request_id": row.request_id, "reserved_usd": entries[row.request_id].split(":")[0], "evidence": evidence})
+                item = {"request_id": row.request_id, "reserved_usd": entries[row.request_id].split(":")[0], "evidence": evidence}
+                if row.project_id:
+                    key = project_target(row.org_id, row.project_id).key()
+                    client = await store._get_client()
+                    project_entries = await client.hgetall(key)
+                    fields = ["__initialized__", row.request_id, "retained:" + row.request_id]
+                    fields.extend(
+                        prefix + row.request_id for prefix in ("pending:", "bounded:", "unbounded:") if prefix + row.request_id in project_entries
+                    )
+                    try:
+                        for field in fields:
+                            amount, deadline = map(Decimal, project_entries[field].split(":"))
+                            if not amount.is_finite() or amount < 0 or not deadline.is_finite() or deadline < 0:
+                                raise ValueError()
+                            if field != row.request_id and amount != 0:
+                                raise ValueError()
+                        if await client.ttl(key) != -1 or await client.exists(key + ":settled:" + row.request_id):
+                            raise ValueError()
+                    except (KeyError, ValueError, ArithmeticError):
+                        raise ValueError("Captured Project reservation is unavailable") from None
+                    item["project_scope_key"] = key
+                    item["project_fields"] = {field: project_entries[field] for field in fields}
+                items.append(item)
             report = {"account": args.account, "org": args.org, "flow": args.flow, "items": items, "reason": args.reason}
             snapshot = digest(report)
             if args.apply:
@@ -169,6 +192,11 @@ async def reconcile_zero_usage(args, *, session_factory, aws):
                     if row.root_human_id and row.root_human_id != row.user_id:
                         entities.append(("root_user", row.root_human_id))
                     scopes = [target.key()]
+                    if row.project_id:
+                        # The original request's Project must receive the same
+                        # durable debit and receipt as the flow, including zero.
+                        entities.append(("project", row.project_id))
+                        scopes.append(project_target(row.org_id, row.project_id).key())
                     # Do not revive expired run counters. Related live counters
                     # can be settled only when this exact request is present.
                     client = await store._get_client()

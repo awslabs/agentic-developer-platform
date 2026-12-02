@@ -19,6 +19,10 @@ module "deploy_runner_pool" {
   github_org       = var.github_org
   github_repo      = var.github_repo
   runner_image     = local.runner_image
+  # Deployments authenticate through private AWS endpoints unavailable to hybrid pods.
+  node_selector = {
+    "karpenter.sh/nodepool" = "general-purpose"
+  }
 
   # The org pool must exist first: this release registers with its secret and
   # runs under its service account.

@@ -96,12 +96,25 @@ new setup and start operations. The approved `dev_box_template_versions` row
 fixes the image/profile revision, instance size and disk size. The policy must allow that
 size, disk and total live-box and running-box limits. Admission locks the policy
 row, checks capacity and existing owner reservation, and writes the logical box,
-pending operation and admission
-event in one transaction. A non-released box consumes a slot, even if it has
-not reached a provider. Until #7372 reconciles running capacity, every such
-reservation conservatively consumes both limits. The database also enforces one
-live owner reservation, one active operation per box and one digest per
+pending operation and admission event in one transaction. A non-released box
+consumes a live slot, even if it has not reached a provider. Stopped boxes keep
+their live slot and free running capacity after the stop is observed; pending
+or uncertain outcomes conservatively hold running capacity. Released boxes
+with retained resources also consume live capacity until their deletion is
+verified. The database also enforces one live owner reservation, one active
+operation per box and one digest per
 owner/org/deployment/key.
+
+The Terraform foundation defaults to 100 live slots and 100 concurrent running
+boxes. These limits do not precreate EC2 instances. Explicit overrides remain
+in effect, and storage, running hours and infrastructure budget are enforced
+independently. The default infrastructure allowance is 400 cumulative running
+hours and USD 250. If `max_storage_gb` is zero, its existing derived ceiling is
+`max_live_boxes * max_disk_gb * (1 + snapshot_retention_count)`; an explicit
+positive storage ceiling is preserved. Portable customer JSON also defaults
+omitted `max_live_boxes` to 100 and requires an explicit `max_running_boxes`,
+storage, hours and budget, as described in the
+[setup guide](../../../docs/adp-platform-deployment/dev-box-setup.md).
 
 `POST /cloud-desktops` accepts only `{ "template": "assistant", "profile":
 "crew" }` plus a required `Idempotency-Key` header. Start, stop and release
@@ -132,20 +145,27 @@ operator approval. Actual two-owner cloud qualification remains #7217's work.
 
 ## Controller operation path
 
-An enabled policy must set a positive maximum lease in minutes before new
-admissions; idle stop is optional, but if set must be positive. A successful
-setup or explicit start records a new lease. Owners may report host activity or
+An enabled policy must set a positive lease window in minutes before new
+admissions. New canonical installations use `lease_mode="inactivity"`, a
+30-minute renewable window and shutdown after 72 hours of inactivity. Renewal
+preserves the same owner, host and run, and requires current infrastructure
+accounting and sufficient remaining allowance. It does not count as activity.
+Existing installations retain fixed leases unless explicitly opted in; fixed
+leases stop at their deadline even while work is active. Idle stop is optional
+for fixed leases and required for inactivity mode.
+
+A successful setup or explicit start records a new lease. Owners may report host activity or
 assistant activity through `POST /cloud-desktops/{desktop_id}/activity` with
 `{"kind":"host"}` or `{"kind":"assistant","busy":true}`. Assistant activity
 never overwrites the host's activity. A busy report defers idle shutdown for
-up to 15 minutes unless the maximum lease expires first. Reporting
+up to 15 minutes per report unless the authorized lease expires first. Reporting
 `{"kind":"assistant","busy":false}` records consolidation completion. The
 periodic controller queues a durable stop on inactivity or lease expiry;
 pending lifecycle work delays the decision, and an accepted fresh heartbeat
 cancels a not-yet-started idle stop. After provider intent begins, a new
 heartbeat is rejected rather than promising the host will remain running.
 Expired busy work is recorded as a timeout event, or as interrupted when a
-maximum lease takes precedence; neither is silently marked complete.
+fixed lease or failed renewal takes precedence; neither is silently marked complete.
 
 Admission requires positive `BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES` and
 `BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES` alongside the deployment ID and an
@@ -163,12 +183,16 @@ Cost admission also requires positive deployment-wide
 `BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD`, plus organization policy values for
 `max_storage_gb`, `max_running_hours`, `budget_usd`, and the approved EC2
 instance-hour, disk GB-hour and snapshot GB-hour rates. Pending compute reserves
-a full maximum lease; all reserved or retained storage reserves **24 hours** at
+a full lease window; all reserved or retained storage reserves **24 hours** at
 the larger approved storage rate. Admission refuses work if observed costs plus
 these conservative allowances exceed either limit. These are estimates, not a
 real-time AWS billing hard cap. Provider inventory gaps and unpriced resources
 remain unknown, never zero-cost evidence; changing approved rates begins a new
 observation interval instead of repricing unobserved history.
+
+In inactivity mode, admission and renewal also include unmetered resource time,
+unconsumed lease reservations and committed renewal intents. A renewed window
+cannot borrow capacity from an unsettled or unverified observation.
 
 Authenticated owner status at `GET /cloud-desktops/{desktop_id}` includes
 `infrastructure_cost`, with known estimates separate from reconciled billing,
@@ -782,14 +806,29 @@ configured without an origin as before.
 The retained disk protects the Crew home against stop/start and Replace, not against
 losing the volume, releasing the box or moving to another zone or account. The host
 therefore publishes **verified S3 checkpoints** of its home through the same system the
-crew pods use (#7202), with nothing but its instance role:
+crew pods use (#7202), with nothing but its instance role, when checkpoint storage is enabled:
+
+Checkpoint storage is optional and defaults off (`crew_checkpoints_enabled = false` in the
+gateway module). The verified host bootstrap carries the gateway's explicit setting in a
+response header and publishes `/run/adp/crew-checkpoints.json`, bound to the current run and
+generation. A disabled host starts Crew without the periodic timer or shutdown capture service;
+a controller-requested final capture returns `skipped` before reading the home, stopping Crew
+or using the network. Context backups displays **disabled**, retaining previous checkpoint and
+failure history. A missing or invalid configuration receipt, or a failed capture when enabled,
+remains a failure. Deploy the gateway before a guest image that requires this setting; older
+guests keep their existing restore response contract.
 
 * **What.** `image/checkpoint_crew_host.py` captures the allowlisted home with
   `crew_checkpoint.capture` (memory databases through SQLite online backup, every other
   approved file byte-exact; `config.json`, crons, credentials, keys and the root-only
   `.adp-host` marker are excluded, as before). The archive is capped at 512 MiB.
+  Codex's vendored release payloads under `.codex/packages/<package>/releases/` are excluded
+  too: they are re-downloadable copies of a published release, they were ~420 MiB of a
+  509.8 MiB home, and once the home crossed the cap **every** capture was refused for five
+  days (2026-11-06 → 11-10, 33 consecutive `pre_stop_checkpoint_failed`). The rest of
+  `.codex` (config, settings, history, sessions) is owner state and is still archived.
 * **When.** `adp-crew-checkpoint.timer` runs a background (non-quiesced) capture every
-  15 minutes while the host is ready; an unchanged inventory uploads nothing (the last
+  15 minutes while the host is ready and checkpoints are enabled; an unchanged inventory uploads nothing (the last
   verified files digest is remembered root-only in `/mnt/crew/.adp-host/checkpoint.json`).
   Before a stop the controller runs the **final** capture over SSM
   (`controller/checkpoint.py`: `--mode final` stops the Crew units first, so the manifest
@@ -810,16 +849,33 @@ crew pods use (#7202), with nothing but its instance role:
   fence while the machine is still up; publication is still fenced on the current
   generation, so a retired generation cannot publish. The guest grant names the two routes
   next to the model, token-refresh and host-restore routes.
+* **When a capture fails.** The stop still proceeds — that is deliberate — but the failure is
+  no longer silent. The controller stores the host's own refusal on the event
+  (`dev_box_events.detail`, e.g. `CheckpointRefused: Crew home exceeds the checkpoint size
+  bound`), `GET /cloud-desktops` reports `crew_checkpoint` for every Crew box (state
+  `disabled` / `healthy` / `failing` / `stale` / `never`, the last verified capture, the refusal reason and
+  the length of the current failure run; `src/cloud_desktop/checkpoint_health.py`), and the
+  owner's Dev Box page says it in words on the Context backups panel. The 15-minute timer's
+  refusals never reach the control plane at all, so they surface as `stale`: a running box
+  whose newest verified capture is over an hour old. The controller also publishes the
+  per-box failure streak as `ADP/DevBox PreStopCheckpointFailureStreak`, and
+  `infra/alarms.tf` alarms at three consecutive failures (`checkpoint_alarm_sns_topic_arns`
+  wires it to a topic; the alarm exists but stays silent until it is).
 * **Restore precedence.** A home this box provisioned (marker present) **resumes**; only an
   empty home restores — fresh for a first host (#8171), otherwise from the owner's latest
   verified checkpoint, which a Replace inherits. So a Replace onto a **new** disk, or a
   released box provisioned again, comes back with the owner's memory.
+  A first host with no selected checkpoint can initialize while optional checkpoint
+  storage is disabled. Its identity and generation still require verification. If the
+  owner has a selected checkpoint, restoration remains unavailable until checkpoints
+  are enabled; disabling backups never silently discards that selection.
 
 Live verification after a deploy: stop the box from the UI, then
 `aws s3 ls s3://adp-<env>-crew-checkpoints-<account>/ --recursive` shows
 `crew-checkpoints/<owner-key>/<checkpoint-id>/{archive,manifest}` and the stop operation
-carries a `pre_stop_checkpoint_*` event. The UI does not show the last checkpoint yet
-(follow-up).
+carries a `pre_stop_checkpoint_*` event. The owner's Dev Box page shows the verified
+captures (Context backups) and, when the newest attempt failed or the box has gone an hour
+without one, says so with the reason the host gave.
 
 ## Crew bootstrap modes (#8055)
 
@@ -910,17 +966,20 @@ and one call into `scripts/deploy-dev-box.sh`.
 | `k8s/controller.yaml` | How `controller/worker.py` runs: Deployment `dev-box-controller` in `adp-gateway`, gateway image, code and release from ConfigMaps, IRSA `adp-<env>-dev-box-controller-runtime`. |
 | `.github/workflows/dev-box-deploy.yml` | The ADP-managed alternative for a customer connection (GitHub protected environment). Same foundation, same manifest. |
 
-Operator sequence on an environment whose gateway is deployed:
+For customer releases, use the private `--dev-box-config` path in
+[first-time Dev Box setup](../../../docs/adp-platform-deployment/dev-box-setup.md).
+The selected image-mode stage now builds and pins Crew automatically when absent;
+an existing Crew AMI is read back before reuse.
+
+Operator sequence for an existing source checkout whose gateway is deployed:
 
 ```bash
-# 1. inputs (dev ships them): environments/<env>/modules/dev-box.tfvars + dev-box-platform.tfvars
+# 1. target inputs: environments/<env>/modules/dev-box.tfvars + dev-box-platform.tfvars
+#    Include an approved crew_model_id; do not copy development account bindings.
 # 2. whole platform with the module, or the module alone on an existing environment
-./platform/scripts/deploy-all.sh --update --dev-box on        # or: --dev-box-only
-# 3. acceptance as the owner (also what the stage runs when `adp token` works)
-python3 modules/user-services/dev-box/scripts/verify-dev-box.py --env <env>
-# later: a Crew image with a pinned profile arms the guest's model route and the dashboard
-modules/user-services/dev-box/scripts/release-crew-image.sh --env <env> --crew-model-id <approved id> --apply
-# (bundle → Crew AMI → read-back → SSM + tfvars pin → stage; see "Crew image pipeline")
+ADP_DEV_BOX_VERIFY_LIVE=false ./platform/scripts/deploy-all.sh --update --dev-box on  # or: --dev-box-only
+# 3. Enroll/open the host and run an actual owner query; see first-time Dev Box setup.
+# The basic verifier releases a box; use it only when that lifecycle is intended.
 ```
 
 The seed never writes SQL from the operator box: `python -m src.cloud_desktop.seed`
@@ -994,6 +1053,39 @@ is 0700. Finally, stop/start the box, reconnect, and confirm the old `sleep`
 process is gone. This is a live procedure, not a result established by the
 offline image tests. Do not share transcripts containing private box identifiers.
 
+### Activity from owner commands and agent turns
+
+The guest bundle's `claude` and `codex` wrappers install managed lifecycle hooks
+alongside the owner's existing hooks and settings. A submitted turn, tool work
+or active subagent reports activity through the existing authenticated host
+route every 30 seconds, including gaps between model requests. Completion,
+failure, interruption and permission waits retire the corresponding active
+scope. Crew uses the same Claude wrapper through its ACP backend; the Crew
+service and an idle CLI prompt do not report work just because they exist.
+
+The wrapper becomes the native CLI with `exec`, preserving its PID, process
+group, terminal, standard streams and exit status. Its separate observer is
+bound to that PID and start time and exits when the client exits. Hooks store
+only activity flags and hashed session identifiers in a private temporary
+directory; prompts, commands and credentials are not recorded there. Existing
+managed credentials are used without a separate login or token replacement.
+
+Owner interactive Bash shells mark command starts and observe CPU and I/O
+changes in the command's owned process tree, including background jobs after
+the prompt returns. An open terminal, sleeping process or idle server does not
+send recurring activity. A silent wait for remote work with no local progress
+does not itself count as activity; native agent turns have their own explicit
+work signal. Process progress is not a detector of useful work or stalled jobs.
+An existing custom DEBUG trap is preserved, in which case automatic Bash
+command tracking is not installed. Agent lifecycle hooks still work.
+
+These marks feed the deployment's inactivity policy. They do not bypass its
+infrastructure budget, running-hours limits, owner/generation checks or explicit
+stop/release operations. The host scope reader also accepts an atomic,
+root-owned lease-renewal receipt only for the exact current identity and base
+lease; a credential refresh alone is not activity. These guest changes require
+a new verified bundle and image through the canonical release build.
+
 ### GitHub as the owner: `gh` and `git` on the box (#8555)
 
 A box has no GitHub credential of its own. The owner connects GitHub once in
@@ -1020,7 +1112,37 @@ use this account" stops new mints within the hour. Operator setup is the existin
 one for the GitHub OAuth app in Settings → Connections (platform admin registers
 the app's client id and secret; the app's callback is AgentCore's).
 
+### GitLab as the owner: `glab` and HTTPS Git on the box (#9913)
+
+Unlike GitHub's per-call host route above, GitLab reuses the general owner-session
+exchange (#9640) the rest of the ADP CLI already uses on a box: `common.Api()`
+(`modules/gateway/cli/adp_common.py`) sees the run's `ADP_CREW_TOOLS_URL`/
+`ADP_CREW_TOOLS_TOKEN` binding, exchanges it once (cached up to an hour) for the
+owner's own session bearer token through the adapter's `/agent/orchestration/
+owner-session` route, and sends every other request straight to the real gateway
+as that owner — exactly as `adp gitlab setup` already works from a laptop. No
+box-specific server code was needed.
+
+| Piece | What it does |
+|---|---|
+| `host/adp/adp-gitlab.py` + `host/adp/adp_gitlab_auth.py` (bundle `host/adp/`) | The same CLI helpers a laptop installs; `adp gitlab setup` calls `adp_gitlab_auth.main(["setup"])`, which performs the native `glab` OAuth handoff, verifies the GitLab identity matches the ADP login, and writes `glab`'s config plus a scoped `git config --global credential.<url>.helper`. |
+| `host/glab` (bundle `host/`, first on PATH) | The pinned `glab` release binary (`crew-bundle.pins` `GLAB_VERSION`/`GLAB_TARBALL_SHA256`); no wrapper, since `adp_gitlab_auth.py` drives `glab`'s own `auth`/`config` subcommands directly. |
+| Image (`prepare_shell.sh`, `/etc/profile.d/adp-dev-box-tools.sh`) | Once per login, after the existing `adp claude setup --skills-only` / `adp codex setup --skills-only`, runs `adp_dev_box_model` (the same private-runtime-configuration check `claude`/`codex` use) in a subshell and, only if it succeeds, calls `adp gitlab setup`. The borrowed model credential never leaves that subshell. Never fatal to login; a refusal prints `adp gitlab setup`'s own reason (or "private runtime configuration missing") to stderr instead of the box silently claiming GitLab is ready. |
+| Access model | Unchanged (`modules/gateway/src/gitlab/homes.py` `desired_members()` / `home_worker.py`): the owner's GitLab permissions come from their current workspace and Product/team membership, never from the box. |
+| Lifecycle | A restart or replacement re-establishes cleanly: a new login re-runs the setup above against the new run's binding. `adp_gitlab_auth.py`'s own revoke-on-failure (never leaves a dangling refresh grant) and its "replace the old grant before writing the new one" step are unchanged, so routine re-login is self-cleaning. Logging out (`adp logout` or the laptop's own `adp_gitlab_auth.logout()`) is the same verb as everywhere else ADP is used; there is no separate box-only logout path. |
+
+Operator setup is unchanged: the GitLab OAuth app configured once in Settings →
+Connections (or equivalent) serves every `adp gitlab setup`, box or laptop alike.
+
 ### The box CLI acts with the owner's full authority (#9640)
+
+The first owner login loads the private `/run/adp-dev-box-shell/model.env` binding
+for `adp` and its MCP child processes. `adp status --json` and
+`adp tools status --access --json` work before starting Claude or Codex; no separate
+`adp login` is needed. The bundle carries the CLI's complete installer/update file
+inventory, and installation rejects a missing helper. The binding stays in the
+owner's process environment and runtime file; model credentials are never copied
+into the home.
 
 Until #9640 the `adp` CLI on a box (owner shell and Kiro Crew sessions alike) was
 limited to Product/flow reads and inert flow drafts, and saw Products at

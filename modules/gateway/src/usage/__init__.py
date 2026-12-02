@@ -1,7 +1,6 @@
 """Usage module for tracking and reporting API usage."""
 
 from .config import AggregationInterval, UsageConfig, get_usage_config, set_usage_config
-from .routes import router as usage_router
 from .service import UsageService
 
 __all__ = [
@@ -16,5 +15,12 @@ __all__ = [
     "usage_router",
 ]
 
-# Export router for FastAPI auto-discovery
-router = usage_router
+
+def __getattr__(name):
+    # Accounting consumers need UsageService without importing HTTP auth.
+    # Normal FastAPI discovery still resolves the same authenticated router.
+    if name in {"router", "usage_router"}:
+        from .routes import router
+
+        return router
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

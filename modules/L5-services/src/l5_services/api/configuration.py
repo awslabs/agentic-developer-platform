@@ -15,6 +15,19 @@ from l5_services.wa_fence import active_generation
 from l5_services.well_architected_sources import canonical_sources
 
 
+def _apply_choices(existing, changes, service_id):
+    from l5_services.continuum_target import BRANCH_SELECTORS
+
+    for field, value in changes.items():
+        # Clearing a named branch explicitly returns to pinned-commit selection.
+        # Omission preserves the previous selection; all other nulls still pass
+        # through normal validation. Persisted settings never contain null here.
+        if service_id == "security" and field in BRANCH_SELECTORS.values() and value is None:
+            existing.pop(field, None)
+        else:
+            existing[field] = json.loads(json.dumps(value))
+
+
 def view(configuration: Configuration, version: ConfigurationVersion) -> dict:
     return {
         "configuration_id": configuration.configuration_id, "revision": version.revision,
@@ -154,7 +167,7 @@ class ConfigurationStore:
             field: json.loads(json.dumps(value)) for field, value in previous.settings.items()
             if field != "profile_ref" and field not in inherited
         }
-        explicit.update(json.loads(json.dumps(choices or {})))
+        _apply_choices(explicit, choices or {}, configuration.service_id)
         try:
             settings, inherited_fields = populate_settings(
                 profile, profile_ref, authorized_sources, explicit, configuration.service_id, refreshing=True,
@@ -203,7 +216,7 @@ class ConfigurationStore:
                 continue
             if field in previous.inherited_fields and value == previous.settings.get(field):
                 continue
-            explicit[field] = value
+            _apply_choices(explicit, {field: value}, configuration.service_id)
         try:
             settings, inherited_fields = populate_settings(profile, pinned_ref, authorized_sources, explicit, configuration.service_id)
             state, gaps, policy = await self._readiness(

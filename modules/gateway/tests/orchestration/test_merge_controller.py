@@ -31,13 +31,18 @@ from tests.orchestration.test_review_evidence import APPROVE, _all_refs
 
 
 @pytest.fixture
-async def merge(cycle, monkeypatch):  # noqa: F811
-    async with prepared_merge(cycle, monkeypatch) as ctx:
+async def merge(cycle, monkeypatch, request):  # noqa: F811
+    async with prepared_merge(
+        cycle,
+        monkeypatch,
+        reviewer_owned=getattr(request, "param", {}).get("reviewer_owned", False),
+        engine_review=getattr(request, "param", {}).get("engine_review", False),
+    ) as ctx:
         yield ctx
 
 
 @asynccontextmanager
-async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned=False):
+async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned=False, engine_review=False):
     result = await review_tick(ctx)
     assert result.effects_succeeded == 1, ((await state(ctx))[0].block_detail, result)
     if "run_report" not in ctx.calls[-1] and not reviewer_owned:
@@ -56,6 +61,34 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
     doc["subject"].update(pr_number=ctx.binding.pr_number, provider_pr_node_id=ctx.binding.provider_pr_node_id, reviewed_head_sha=ctx.head)
     doc["lineage"].update(author_run_id=ctx.root, reviewer_run_id=reviewer)
     doc["observed_at"] = datetime.now(UTC).isoformat()
+    comments = []
+    if engine_review:
+        from src.orchestration.review_evidence import _contract_models
+
+        text = _contract_models().github_engine_review_body(
+            repository_id=ctx.binding.provider_repository_id,
+            pr_node_id=ctx.binding.provider_pr_node_id,
+            pr_number=ctx.binding.pr_number,
+            reviewer_run_id=reviewer,
+            head_sha=ctx.head,
+            verdict="approve",
+            body="Verified implementation.",
+        )
+        doc["publication"] = {
+            "outcome": "engine-recorded",
+            "published_head_sha": ctx.head,
+            "reference": f"github-comment:{ctx.binding.pr_number}:19",
+            "content_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        }
+        comments = [
+            {
+                "id": 19,
+                "body": text,
+                "updated_at": doc["observed_at"],
+                "user": {"id": 1, "type": "Bot", "login": "shared-app[bot]"},
+                "performed_via_github_app": {"id": 12},
+            }
+        ]
     payload = json.dumps(doc).encode()
     digest = hashlib.sha256(payload).hexdigest()
     prefix = artifact_prefix(SimpleNamespace(tenant_id=node.org_id, invocation_id=reviewer, current_attempt=1))
@@ -112,6 +145,16 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
     )
     calls, mutations = [], []
     ctx.remote, ctx.mutations, ctx.http_calls = data, mutations, calls
+    data["comments"] = comments
+    if engine_review:
+        data["pr"]["user"].update(type="Bot")
+        data["reviews"] = []
+        data["rules"][1]["parameters"]["required_approving_review_count"] = 0
+        data["graphql"]["data"]["repository"]["pullRequest"].update(
+            author={"login": "shared-app[bot]"},
+            reviewDecision=None,
+            reviews={"pageInfo": {"hasPreviousPage": False}, "nodes": []},
+        )
     ctx.timeout_after_merge = False
     ctx.unavailable = False
     ctx.conflict = False
@@ -142,7 +185,7 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
                 raise httpx.ReadTimeout("response lost after merge")
             return httpx.Response(200, json={"merged": True, "sha": merge_sha})
         if path.endswith("/comments"):
-            return httpx.Response(200, json=[])
+            return httpx.Response(200, json=data["comments"])
         if path == "/graphql":
             body = json.loads(request.content)
             if "rulesets(first:100,includeParents:true)" in body["query"] and "capability" in data:
@@ -161,6 +204,10 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
             key = "branch"
         elif path.endswith("/check-runs"):
             key = "checks"
+        elif path.endswith("/files"):
+            key = "files"
+        elif path.endswith("/contents/.github/workflows"):
+            key = "workflows"
         elif path.endswith("/statuses"):
             key = "statuses"
         elif path.endswith("/reviews"):
@@ -177,7 +224,7 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
             return httpx.Response(404, json={"message": "Not Found", "status": "404"})
         return data[key] if isinstance(data[key], httpx.Response) else httpx.Response(200, json=data[key])
 
-    credentials = AsyncMock(return_value=("app", "test-key"))
+    credentials = AsyncMock(return_value=(12 if engine_review else "app", "test-key"))
     mint = AsyncMock(return_value=("scoped-test-token", (datetime.now(UTC) + timedelta(hours=1)).isoformat()))
     monkeypatch.setattr("src.knowledge.github_app_service.resolve_tenant_app_credentials", credentials)
     monkeypatch.setattr("src.knowledge.github_app_service.mint_installation_token_with_expiry", mint)
@@ -185,6 +232,12 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
     monkeypatch.setattr("src.orchestration.merge_provider.mint_installation_token_with_expiry", mint)
     monkeypatch.setattr("src.orchestration.dispatch_pass.resolve_installation_id", AsyncMock(return_value=42))
     async with httpx.AsyncClient(base_url="https://api.github.com", transport=httpx.MockTransport(respond)) as client:
+        if engine_review:
+            client_type = httpx.AsyncClient
+            monkeypatch.setattr(
+                "src.orchestration.github_review_publication.httpx.AsyncClient",
+                lambda **kw: client_type(transport=httpx.MockTransport(respond), **kw),
+            )
         ctx.merge_services = MergeServices(
             ctx.factory, authority=ctx.service, provider=MergeProvider(client=client), storage=SimpleNamespace(get_object=get_object)
         )
@@ -224,6 +277,64 @@ async def test_read_only_repository_projection_merges_and_completes(merge):
     for key in ("allow_merge_commit", "allow_squash_merge", "allow_rebase_merge"):
         del merge.remote["repository"][key]
     await test_engine_expected_head_merge_then_verified_code_completion(merge, True, False)
+
+
+@pytest.mark.parametrize("merge", [{"engine_review": True}], indirect=True)
+async def test_durable_shared_app_review_merges_without_inventing_github_approval(merge):
+    first = await tick(merge)
+    assert first.effects_succeeded == 1, (await state(merge))[0].block_detail
+    assert len(merge.mutations) == 1
+    await tick(merge)
+    assert (await state(merge))[2].state == "passed"
+    assert merge.remote["reviews"] == []
+    assert merge.remote["graphql"]["data"]["repository"]["pullRequest"]["reviewDecision"] is None
+
+
+@pytest.mark.parametrize("merge", [{"engine_review": True}], indirect=True)
+async def test_already_merged_shared_app_review_uses_existing_post_merge_verification(merge):
+    merge.merge_remote()
+    await tick(merge)
+    execution, _, node, _ = await state(merge)
+    assert node.state == "passed", execution.block_detail
+    assert merge.mutations == []
+    receipt = MergeReceipt.model_validate((await merge_actions(merge))[0].detail["merge_receipt"])
+    assert receipt.verification_kind == "post_merge_verification" and receipt.adopted
+    assert receipt.method == "external"
+
+
+@pytest.mark.parametrize("merge", [{"engine_review": True}], indirect=True)
+@pytest.mark.parametrize("already_merged", [False, True])
+@pytest.mark.parametrize("defect", ["approval", "codeowner", "last_push", "changes", "failed_ci", "missing_ci", "rules", "withdrawn"])
+async def test_shared_app_engine_verdict_never_waives_native_rules_or_withdrawal(merge, defect, already_merged):
+    requirements = merge.remote["rules"][1]["parameters"]
+    if defect == "approval":
+        requirements["required_approving_review_count"] = 1
+    elif defect == "codeowner":
+        requirements["require_code_owner_review"] = True
+    elif defect == "last_push":
+        requirements["require_last_push_approval"] = True
+    elif defect == "changes":
+        merge.remote["reviews"] = [
+            {"id": 99, "state": "CHANGES_REQUESTED", "commit_id": merge.head, "user": {"id": 2}, "submitted_at": datetime.now(UTC).isoformat()}
+        ]
+    elif defect == "failed_ci":
+        merge.remote["checks"]["check_runs"][0]["conclusion"] = "failure"
+    elif defect == "missing_ci":
+        merge.remote["checks"] = {"total_count": 0, "check_runs": []}
+    elif defect == "rules":
+        merge.remote["rules"] = httpx.Response(403, json={"message": "Resource not accessible by integration"})
+    else:
+        merge.remote["comments"][0]["body"] = "## agent-codex-reviewer — REQUEST CHANGES\nWithdrawn."
+    if already_merged:
+        merge.merge_remote()
+    await tick(merge)
+    execution, _, node, _ = await state(merge)
+    assert node.state == "running" and execution.phase != "concluded", execution.block_detail
+    if defect == "failed_ci" and not already_merged:
+        assert execution.phase == "repairing"  # existing bounded repair, never merge
+    else:
+        assert execution.status == "blocked", execution.block_detail
+    assert merge.mutations == []
 
 
 @pytest.mark.parametrize("saved_base_is_behind", [False, True])
@@ -301,6 +412,33 @@ async def test_queue_admission_waits_for_actual_merge(merge):
     await tick(merge)
     assert (await state(merge))[2].state == "passed"
     assert len(merge.mutations) == 1
+
+
+async def test_external_review_and_ci_reads_share_observation_window(merge, monkeypatch):
+    import asyncio
+
+    from src.orchestration.merge_evidence import GitHubEvidenceSource, GitHubMergeObserver
+
+    review_started, ci_started = asyncio.Event(), asyncio.Event()
+    original_review = GitHubEvidenceSource.bound_pull_request
+    original_ci = GitHubMergeObserver.observe
+
+    async def review(self, **kwargs):
+        review_started.set()
+        await asyncio.wait_for(ci_started.wait(), timeout=2)
+        return await original_review(self, **kwargs)
+
+    async def ci(self, binding):
+        ci_started.set()
+        await asyncio.wait_for(review_started.wait(), timeout=2)
+        return await original_ci(self, binding)
+
+    monkeypatch.setattr(GitHubEvidenceSource, "bound_pull_request", review)
+    monkeypatch.setattr(GitHubMergeObserver, "observe", ci)
+    merge.merge_remote()
+    result = await tick(merge)
+    assert (await state(merge))[2].state == "passed", result
+    assert merge.mutations == []
 
 
 async def test_external_merge_completes_with_current_verified_evidence_without_mutation(merge):
@@ -486,6 +624,119 @@ async def test_head_change_returns_to_review_without_merge(merge):
     merge.remote["graphql"]["data"]["repository"]["pullRequest"]["headRefOid"] = "d" * 40
     result = await tick(merge)
     assert (await state(merge))[0].phase == "awaiting_review", result
+    assert merge.mutations == []
+
+
+async def replace_implementation(ctx, monkeypatch, *, same_head):
+    from src.orchestration.pr_bindings import PullRequestIdentity, RegistrationTarget, register_binding
+    from src.orchestration.state import ActorKind
+
+    previous = ctx.binding
+    ctx.head = ctx.head if same_head else "d" * 40
+    pr = PullRequestIdentity(previous.provider_repository_id, "PR_replacement", previous.repo, 78, ctx.head)
+    async with ctx.factory() as db:
+        target = RegistrationTarget(
+            org_id=previous.org_id,
+            flow_id=previous.flow_id,
+            node_id=previous.node_id,
+            attempt=previous.attempt,
+            run_id=previous.run_id,
+            repo=previous.repo,
+            issue=43,
+            installation_id=previous.installation_id,
+            provider_repository_id=previous.provider_repository_id,
+            accepted_scope=previous.accepted_scope,
+        )
+        ctx.binding, created = await register_binding(
+            db,
+            target=target,
+            pr=pr,
+            actor_id="human",
+            actor_kind=ActorKind.HUMAN,
+            recovery_reason="Corrective PR retains the original accepted implementation.",
+            replaces_reason="Original merged PR cannot incorporate the required CI correction.",
+        )
+        assert created
+        await db.commit()
+    monkeypatch.setattr("src.orchestration.pr_identity.resolve_pr_identity", AsyncMock(return_value=pr))
+    ctx.remote["pr"].update(number=78, node_id=pr.provider_pr_node_id)
+    ctx.remote["pr"]["head"]["sha"] = ctx.head
+    ctx.remote["graphql"]["data"]["repository"]["pullRequest"].update(id=pr.provider_pr_node_id, headRefOid=ctx.head)
+    return previous.id
+
+
+@pytest.mark.parametrize("same_head", [False, True])
+@pytest.mark.parametrize("merge", [{"reviewer_owned": False}, {"reviewer_owned": True}], indirect=True)
+async def test_authorized_replacement_gets_new_review_and_preserves_history(merge, monkeypatch, same_head):
+    before, claim_before, node_before, actions_before = await state(merge)
+    old_evidence = {row.id: row.detail for row in actions_before if row.kind == "review_evidence"}
+    previous_id = await replace_implementation(merge, monkeypatch, same_head=same_head)
+    await tick(merge)
+    current = (await state(merge))[0]
+    assert current.phase == "awaiting_review"
+    assert current.attempts == before.attempts
+    result = await review_tick(merge)
+    assert result.effects_succeeded == 1, (result, (await state(merge))[0].block_detail)
+    current, claim, node, actions = await state(merge)
+    assert merge.calls[-1]["review_cycle_input"]["pr_number"] == 78
+    assert merge.calls[-1]["review_cycle_input"]["head_sha"] == merge.head
+    assert current.attempts == before.attempts + 1
+    assert (claim.id, claim.generation, node.attempts) == (claim_before.id, claim_before.generation, node_before.attempts)
+    assert {row.id: row.detail for row in actions if row.id in old_evidence} == old_evidence
+    assert merge.mutations == []
+    async with merge.factory() as db:
+        original = await db.get(OrchestrationPullRequestBinding, previous_id)
+        assert original.state == "superseded" and original.superseded_reason
+
+
+async def test_replacement_does_not_dispatch_over_live_reviewer(merge, monkeypatch):
+    _, claim, _, _ = await state(merge)
+    raw = merge.service.writer.store._read(f"TENANT#{merge.node.org_id}", f"EXEC#{claim.active_run_id}")
+    raw["status"] = {"S": "running"}
+    raw.pop("terminal_outcome", None)
+    merge.service.writer.store.client.put_item(TableName=merge.service.writer.store.table, Item=raw)
+    await replace_implementation(merge, monkeypatch, same_head=True)
+    calls_before = len(merge.calls)
+    await tick(merge)
+    assert (await state(merge))[0].phase == "merge_ready"
+    assert len(merge.calls) == calls_before and merge.mutations == []
+
+
+@pytest.mark.parametrize("merge", [{"reviewer_owned": True}], indirect=True)
+@pytest.mark.parametrize("cycle", [{"max_attempts": 1}, {"max_attempts": 3}], indirect=True)
+@pytest.mark.parametrize("outcome", ["complete", "failed"])
+async def test_finished_reviewer_delivery_retry_preserves_claim_and_allowance(merge, outcome):
+    before, old_claim, old_node, old_actions = await state(merge)
+    raw = merge.store._read(f"TENANT#{old_node.org_id}", f"EXEC#{old_claim.active_run_id}")
+    raw["terminal_outcome"] = {"S": outcome}
+    merge.store.client.put_item(TableName=merge.store.table, Item=raw)
+    await tick(merge)
+    result = await review_tick(merge)
+    after, claim, node, actions = await state(merge)
+    assert (claim.id, claim.generation, node.attempts) == (old_claim.id, old_claim.generation, old_node.attempts)
+    assert merge.mutations == []
+    assert actions[0].operation_key == old_actions[0].operation_key
+    if merge.policy.limits.max_attempts_per_node == 1:
+        assert after.block_code == "attempts_exhausted"
+        assert len(merge.calls) == 1 and len(actions) == 1
+    else:
+        assert result.effects_succeeded == 1, (result, after.block_detail)
+        assert after.attempts == before.attempts + 1
+        assert len(merge.calls) == 2 and len(actions) == 2
+        assert merge.calls[-1]["review_cycle_input"]["head_sha"] == merge.head
+        assert merge.calls[-1]["review_expect"]["author_run_id"] == merge.root
+
+
+@pytest.mark.parametrize("cycle", [{"max_attempts": 1}], indirect=True)
+async def test_replacement_cannot_reset_exhausted_review_allowance(merge, monkeypatch):
+    await replace_implementation(merge, monkeypatch, same_head=True)
+    calls_before = len(merge.calls)
+    await tick(merge)
+    await review_tick(merge)
+    execution, _, node, _ = await state(merge)
+    assert execution.phase == "awaiting_review"
+    assert execution.block_code == "attempts_exhausted"
+    assert node.attempts == 1 and len(merge.calls) == calls_before
     assert merge.mutations == []
 
 
@@ -842,3 +1093,76 @@ async def test_inactive_container_still_prevents_protected_merge(merge, gate):
     assert result.blocked == 1
     assert merge.mutations == []
     assert (await state(merge))[2].state == "running"
+
+
+async def save_reviewer_ci(ctx):
+    from src.orchestration.merge_evidence import GitHubMergeObserver, evaluate_observation, evaluate_required_checks
+    from src.orchestration.reviewer_ci_receipt import record
+
+    execution, claim, node, _ = await state(ctx)
+    context = SimpleNamespace(execution=execution, identity=ctx.identity)
+    async with ctx.factory() as db:
+        binding = await db.get(OrchestrationPullRequestBinding, ctx.binding.id)
+        provider_state = await ctx.merge_services.provider.read(binding)
+        review = await ctx.merge_services.review(db, context, node, binding, claim.active_run_id, provider_state)
+        observation = await GitHubMergeObserver(ctx.merge_services.provider.client, "scoped-test-token", lambda: datetime.now(UTC)).observe(binding)
+        _, checks = evaluate_required_checks(observation)
+        await record(
+            db,
+            execution=execution,
+            identity=ctx.identity,
+            binding=binding,
+            run_id=claim.active_run_id,
+            review=review,
+            observation=observation,
+            eligibility=evaluate_observation(observation),
+            checks=checks,
+        )
+        await db.commit()
+    return context, review, claim.active_run_id
+
+
+async def test_reviewer_merge_consumes_pre_merge_ci_without_rediscovery(merge, monkeypatch):
+    await save_reviewer_ci(merge)
+    merge.merge_remote()
+    merge.remote["checks"]["check_runs"][0]["conclusion"] = "failure"
+    observer = AsyncMock(side_effect=AssertionError("must consume recorded CI"))
+    monkeypatch.setattr("src.orchestration.merge_controller.GitHubMergeObserver.observe", observer)
+    await tick(merge)
+    assert (await state(merge))[2].state == "passed"
+    observer.assert_not_awaited()
+    verification = (await merge_actions(merge))[0].detail["post_merge_verification"]
+    assert verification["pre_merge_ci"]["head_sha"] == merge.head
+    assert verification["pre_merge_ci"]["eligible"] is True
+
+
+@pytest.mark.parametrize("change", ["head", "run", "target", "review", "provider", "after_merge", "tamper", "new_failure"])
+async def test_ci_receipt_cannot_cover_another_delivery_or_override_later_failure(merge, change):
+    from src.orchestration.reviewer_ci_receipt import KIND, accepted
+
+    context, review, run_id = await save_reviewer_ci(merge)
+    merge.merge_remote()
+    async with merge.factory() as db:
+        binding = await db.get(OrchestrationPullRequestBinding, merge.binding.id)
+        provider_state = await merge.merge_services.provider.read(binding)
+        if change == "head":
+            provider_state = replace(provider_state, head_sha="e" * 40)
+        elif change == "target":
+            provider_state = replace(provider_state, base_ref="release")
+        elif change == "run":
+            run_id = "another-reviewer"
+        elif change == "review":
+            review = replace(review, artifact_ref="s3://different/review")
+        elif change == "provider":
+            binding.provider = "gitlab"
+            binding.provider_instance = "https://gitlab.example.test"
+        elif change == "after_merge":
+            provider_state = replace(provider_state, merged_at="2000-01-01T00:00:00+00:00")
+        elif change == "tamper":
+            action = await db.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == KIND))
+            action.detail = {**action.detail, "base_sha": "e" * 40}
+            await db.flush()
+        elif change == "new_failure":
+            merge.remote["checks"]["check_runs"][0]["conclusion"] = "failure"
+            await save_reviewer_ci(merge)
+        assert await accepted(db, context=context, binding=binding, run_id=run_id, review=review, state=provider_state) is None

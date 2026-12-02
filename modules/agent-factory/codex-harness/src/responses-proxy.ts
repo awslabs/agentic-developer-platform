@@ -66,6 +66,8 @@ export interface TextResponsesPolicy {
   maxOutputTokens?: number;
   /** Only set for hosts with a bounded IPC transport. Direct HTTP has no local size gate. */
   maxRequestBytes?: number;
+  /** V4 allows a bounded SDK envelope around its complete logical input. */
+  modelInputTransportVersion?: 1;
   maxResponseBytes?: number;
   maxOperations?: number;
   timeoutMs: number;
@@ -84,7 +86,7 @@ const usageSchema = z.strictObject({
   input_tokens_details: z.strictObject({ cached_tokens: z.number().int().nonnegative().safe(), cache_write_tokens: z.number().int().nonnegative().safe().optional() }).optional(),
   output_tokens_details: z.strictObject({ reasoning_tokens: z.number().int().nonnegative().safe() }).optional(),
 });
-const responseSchema = z.strictObject({
+const completedResponseSchema = z.strictObject({
   id: z.string().min(1).max(200), status: z.literal("completed"),
   output: z.array(z.union([reasoningOutput, functionOutput, z.strictObject({
     id: z.string().min(1).max(200), type: z.literal("message"), role: z.literal("assistant"), status: z.literal("completed"),
@@ -92,10 +94,16 @@ const responseSchema = z.strictObject({
     content: z.array(z.strictObject({ type: z.literal("output_text"), text: z.string(), annotations: z.array(z.never()) })).min(1),
   })])).min(1), usage: usageSchema,
 });
-export type TextResponsesResult = z.infer<typeof responseSchema>;
+const responseSchema = z.discriminatedUnion("status", [completedResponseSchema, z.strictObject({
+  id: z.string().min(1).max(200), status: z.literal("incomplete"),
+  incomplete_details: z.strictObject({ reason: z.literal("max_output_tokens") }),
+  output: z.array(z.never()).max(0), usage: usageSchema,
+})]);
+export type TextResponsesResult = z.infer<typeof completedResponseSchema>;
+export type ConfirmedResponsesResult = z.infer<typeof responseSchema>;
 export interface ConfirmedTextOperation {
   operationStatus: "confirmed";
-  response: TextResponsesResult;
+  response: ConfirmedResponsesResult;
 }
 /** The host callback owns authentication, model selection, reservations and
  * durable handoff/settlement. A resolved promise must mean a confirmed receipt.
@@ -181,8 +189,9 @@ function validateToolCall(call: z.infer<typeof functionInput>, policy: TextRespo
  * Execution fields and usage retain the closed contract below.
  */
 function normalizeProviderResult(value: unknown): unknown {
-  const envelope = z.object({ id: z.unknown(), status: z.unknown(), output: z.unknown(), usage: z.unknown() }).parse(value);
+  const envelope = z.object({ id: z.unknown(), status: z.unknown(), output: z.unknown(), usage: z.unknown(), incomplete_details: z.unknown().optional() }).parse(value);
   const result = structuredClone(envelope);
+  if (result.incomplete_details == null) delete result.incomplete_details;
   if (result.usage && typeof result.usage === "object" && !Array.isArray(result.usage)) {
     const usage = result.usage as Record<string, unknown>;
     if ("total_tokens" in usage) {
@@ -205,11 +214,14 @@ function normalizeProviderResult(value: unknown): unknown {
 export function textResponseEvents(value: unknown, policy: TextResponsesPolicy): string {
   if (policy.maxResponseBytes !== undefined && Buffer.byteLength(JSON.stringify(value)) > policy.maxResponseBytes) throw new Error("Responses result exceeds bound");
   const response = responseSchema.parse(normalizeProviderResult(value));
+  if (response.status === "incomplete") z.object({ error: z.null().optional() }).parse(value);
+  if (response.status === "incomplete" && (policy.maxOutputTokens === undefined
+    || response.usage.output_tokens !== policy.maxOutputTokens)) throw new Error("Unconfirmed token-limit outcome");
   if (!Number.isSafeInteger(response.usage.input_tokens + response.usage.output_tokens)
     || (policy.maxOutputTokens !== undefined && response.usage.output_tokens > policy.maxOutputTokens)
     || ((response.usage.input_tokens_details?.cached_tokens ?? 0) + (response.usage.input_tokens_details?.cache_write_tokens ?? 0)) > response.usage.input_tokens
     || (response.usage.output_tokens_details?.reasoning_tokens ?? 0) > response.usage.output_tokens) throw new Error("Invalid Responses usage");
-  const calls = response.output.filter(item => item.type === "function_call");
+  const calls = response.status === "completed" ? response.output.filter(item => item.type === "function_call") : [];
   if (calls.length > 1) throw new Error("Parallel tool calls not admitted");
   for (const call of calls) validateToolCall(call, policy);
   const events: string[] = [];
@@ -239,7 +251,7 @@ export function textResponseEvents(value: unknown, policy: TextResponsesPolicy):
     });
     emit("response.output_item.done", { output_index, item });
   });
-  emit("response.completed", { response: { ...response, object: "response", usage: { ...response.usage, total_tokens: response.usage.input_tokens + response.usage.output_tokens } } });
+  emit(response.status === "incomplete" ? "response.incomplete" : "response.completed", { response: { ...response, object: "response", usage: { ...response.usage, total_tokens: response.usage.input_tokens + response.usage.output_tokens } } });
   return events.join("");
 }
 
@@ -269,6 +281,7 @@ export async function startTextResponsesProxy(host: TextResponsesHost, policy: T
   let failure: ResponsesBridgeError | undefined;
   let busy = false;
   let operations = 0;
+  let tokenLimitPending = false;
   let active: AbortController | undefined;
   const server = http.createServer(async (req, res) => {
     const header = Buffer.from(req.headers.authorization ?? "");
@@ -298,12 +311,13 @@ export async function startTextResponsesProxy(host: TextResponsesHost, policy: T
       for await (const chunk of req) {
         bytes += chunk.length;
         // SDK metadata is removed before the unchanged gateway/IPC request bound.
-        if (policy.maxRequestBytes !== undefined && bytes > Math.min(256 * 1024, policy.maxRequestBytes * 4)) throw new Error("Responses HTTP body exceeds bound");
+        if (policy.maxRequestBytes !== undefined && bytes > (policy.modelInputTransportVersion === 1 ? Math.min(4 * 1048576, policy.maxRequestBytes * 4) : Math.min(256 * 1024, policy.maxRequestBytes * 4))) throw new Error("Responses HTTP body exceeds bound");
         chunks.push(chunk);
       }
       controller.signal.throwIfAborted();
       const request = normalizeTextRequest(JSON.parse(Buffer.concat(chunks).toString("utf8")), policy);
       operations++;
+      tokenLimitPending = false;
       dispatched = true;
       const receipt = await Promise.race([host(request, controller.signal), aborted]);
       controller.signal.throwIfAborted();
@@ -314,7 +328,8 @@ export async function startTextResponsesProxy(host: TextResponsesHost, policy: T
         throw new Error("Provider repeated a completed tool call");
       }
       const output = textResponseEvents(receipt.response, { ...policy, maxOutputTokens: request.max_output_tokens });
-      if (policy.tools?.acceptResponse && policy.tools.acceptResponse(receipt.response) !== true) throw new Error("Tool response binding refused");
+      if (receipt.response.status === "completed" && policy.tools?.acceptResponse && policy.tools.acceptResponse(receipt.response) !== true) throw new Error("Tool response binding refused");
+      tokenLimitPending = receipt.response.status === "incomplete";
       res.writeHead(200, { "content-type": "text/event-stream" }).end(output);
     } catch (error) {
       const bound = error instanceof Error && ["Responses HTTP body exceeds bound", "Responses request exceeds bound"].includes(error.message);
@@ -342,6 +357,7 @@ export async function startTextResponsesProxy(host: TextResponsesHost, policy: T
   if (!address || typeof address === "string") throw new Error("Responses listener unavailable");
   return { baseUrl: `http://127.0.0.1:${address.port}/v1`, token,
     get failure() { return failure; },
+    takeTokenLimit() { const pending = tokenLimitPending; tokenLimitPending = false; return pending; },
     close: async () => {
       failed = true;
       active?.abort(new Error("Responses proxy closed"));

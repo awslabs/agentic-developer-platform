@@ -25,6 +25,8 @@ class ObservedSite(BaseModel):
 
     site_id: str = Field(min_length=1, max_length=512)
     scopes: tuple[str, ...]
+    display_name: str | None = Field(default=None, max_length=200)
+    display_url: str | None = Field(default=None, max_length=2048)
 
 
 class ConnectionObservation(BaseModel):
@@ -113,9 +115,11 @@ def signed_observation_request(*, url, key, claims, payload, deadline_at_ms):
     return request
 
 
-async def observe_connection(*, attempt, user_id, tenant_id):
+async def observe_connection(*, attempt, user_id, tenant_id, metadata_refresh=None):
     url, key, role, release = observation_settings()
-    deadline_at_ms = min(int(attempt.expires_at.timestamp() * 1000), int(time.time() * 1000) + 20_000)
+    deadline_at_ms = int(time.time() * 1000) + 20_000
+    if metadata_refresh is None:
+        deadline_at_ms = min(int(attempt.expires_at.timestamp() * 1000), deadline_at_ms)
     if deadline_at_ms <= int(time.time() * 1000):
         raise HTTPException(403, detail={"error": "invalid_consent"})
     binding = {
@@ -134,6 +138,7 @@ async def observe_connection(*, attempt, user_id, tenant_id):
         "config_revision": attempt.connection_snapshot["config_revision"],
         "binding": binding,
         "deadline_at_ms": deadline_at_ms,
+        **({"metadata_refresh": metadata_refresh} if metadata_refresh is not None else {}),
     }
     try:
         payload = {

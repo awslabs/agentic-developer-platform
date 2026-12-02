@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/part-of: agent-context-platform
     app.kubernetes.io/component: ingestion
 spec:
-  schedule: ${INGESTION_REFRESH_SCHEDULE}
+  schedule: "${INGESTION_MAINTENANCE_SCHEDULE}"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

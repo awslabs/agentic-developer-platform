@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -184,6 +185,7 @@ _REPORT_EVENT_TYPES: Final = frozenset(
     {
         "run.started",
         "progress.updated",
+        "board.item.updated",
         "artifact.created",
         "input.required",
         "input.accepted",
@@ -242,6 +244,20 @@ class TaskStoreError(Exception):
     it with "no such task" is how a storage outage turns into a false ``404`` — or
     worse, into a second execution.
     """
+
+
+class BoardUpdateRejectedError(TaskStoreError):
+    """Deterministic board validation failed before any report transaction.
+
+    This type must never wrap storage, authority, transaction or receipt errors.
+    The report identity was checked first, so an existing committed report cannot
+    be replaced by a rejection of a subsequently observed board revision.
+    """
+
+    def __init__(self, *, request_digest: str, board_revision: int) -> None:
+        self.request_digest = request_digest
+        self.board_revision = board_revision
+        super().__init__("Task board update refused")
 
 
 class AcceptanceConditionError(TaskStoreError):
@@ -355,7 +371,9 @@ class AcceptanceRequest:
     generation: int = 1
     tool_grants: tuple[str, ...] = field(default_factory=tuple)
     harness: dict[str, Any] | None = None
+    task_board: dict[str, Any] | None = None
     repository_binding: dict[str, Any] | None = None
+    publication_target: dict[str, Any] | None = None
     input_reference: dict[str, Any] | None = None
     artifact_ids: tuple[str, ...] = field(default_factory=tuple)
     budget_reservation: dict[str, Any] | None = None
@@ -532,6 +550,8 @@ class TaskStore:
         }
         if request.input_reference is not None:
             metadata["input_reference"] = request.input_reference
+        if request.task_board is not None:
+            metadata["task_board"] = request.task_board
 
         idempotency = base_item(
             partition=idempotency_pk,
@@ -659,6 +679,8 @@ class TaskStore:
         }
         if request.repository_binding is not None:
             run_grant["repository_binding"] = request.repository_binding
+        if request.publication_target is not None:
+            run_grant["publication_target"] = request.publication_target
         if request.harness is not None:
             run_grant["harness"] = request.harness
         if request.budget_reservation is not None:
@@ -903,6 +925,9 @@ class TaskStore:
           dispatch intent either.
         """
         existing = self._read_idempotency(idempotency_pk)
+        from src.tasks.prepared_intent import require_live_request
+
+        require_live_request(existing)
         if existing is None:
             reasons = _cancellation_reasons(exc) if isinstance(exc, ClientError) else []
             if len(reasons) > 8 and reasons[8] == "ConditionalCheckFailed":
@@ -1219,6 +1244,12 @@ class TaskStore:
             grant_values[":grant_repository_binding"] = grant["repository_binding"]
         else:
             grant_condition += " AND attribute_not_exists(#repository_binding)"
+        grant_names["#publication_target"] = "publication_target"
+        if "publication_target" in grant:
+            grant_condition += " AND #publication_target = :grant_publication_target"
+            grant_values[":grant_publication_target"] = grant["publication_target"]
+        else:
+            grant_condition += " AND attribute_not_exists(#publication_target)"
         grant_names["#harness"] = "harness"
         if "harness" in grant:
             grant_condition += " AND #harness = :grant_harness"
@@ -1957,6 +1988,68 @@ class TaskStore:
         sequence = current_sequence + allocated
         now_iso = _iso(self._clock())
         scope = dict(snapshot["scope"])
+        board = None
+        if kind == "board.item.updated":
+            from src.tasks.board import BoardDefinition, BoardSnapshot, apply_updates
+
+            # Corrupt native progress is not a model input error. Validate its
+            # entire shape and dependency graph before classifying any command.
+            try:
+                native_board = BoardSnapshot.model_validate(snapshot.get("task_board"))
+                if native_board.model_dump() != snapshot["task_board"]:
+                    raise ValueError("Native board snapshot omitted stored fields")
+                BoardDefinition.model_validate(
+                    {
+                        "schema_version": "1.0",
+                        "kind": "task_board",
+                        "title": native_board.title,
+                        "acceptance_criteria": native_board.acceptance_criteria,
+                        "items": [item.model_dump(exclude={"status", "activity", "evidence_refs", "updated_at"}) for item in native_board.items],
+                    }
+                )
+            except (ValueError, TypeError, KeyError) as exc:
+                raise TaskStoreError("Task board snapshot is unavailable") from exc
+
+            def attached(ref, *, result_only):
+                try:
+                    attached_ids = snapshot.get("result_artifact_ids", [])
+                    if not result_only:
+                        attached_ids = attached_ids + snapshot.get("artifact_ids", [])
+                    if not isinstance(attached_ids, list) or any(not isinstance(identifier, str) for identifier in attached_ids):
+                        raise ValueError("Invalid native artifact inventory")
+                    if ref["artifact_id"] not in attached_ids:
+                        return False
+                    artifact = self._get(task_artifact_partition(ref["artifact_id"]), META_SORT_KEY)
+                    if (
+                        not isinstance(artifact, dict)
+                        or artifact.get("scope") != scope
+                        or artifact.get("task_id") != task_id
+                        or not isinstance(artifact.get("content_sha256"), str)
+                        or not re.fullmatch(r"[a-f0-9]{64}", artifact["content_sha256"])
+                    ):
+                        raise TaskStoreError("Attached Task board evidence metadata is unavailable")
+                    return artifact["content_sha256"] == ref["content_sha256"]
+                except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                    # Storage decoding/shape failures must bypass command refusal.
+                    raise TaskStoreError("Task board evidence binding is unavailable") from exc
+
+            revision = native_board.revision
+            try:
+                board, data = apply_updates(snapshot["task_board"], data, timestamp=now_iso, evidence_is_attached=attached)
+            except (ValueError, TypeError, KeyError) as exc:
+                # A duplicate may have committed between the first report lookup
+                # and this snapshot read. Preserve its ordinary idempotent result
+                # instead of turning its now-stale expected revision into refusal.
+                committed = self._get(task_report_partition(task_id), report_key)
+                if committed is not None:
+                    if committed.get("report_digest") != report_digest:
+                        raise IdempotencyConflictError(
+                            task_id=task_id,
+                            stored_digest=str(committed.get("report_digest", "")),
+                            supplied_digest=report_digest,
+                        ) from None
+                    return {"report_id": report_id, "sequence": int(committed["sequence"]), "event_id": str(committed["task_event_id"])}
+                raise BoardUpdateRejectedError(request_digest=report_digest, board_revision=revision) from exc
         report = base_item(
             partition=task_report_partition(task_id),
             sort_key=report_key,
@@ -1998,6 +2091,11 @@ class TaskStore:
             ":attempt": runtime_attempt_id,
             ":version": int(snapshot["version"]),
         }
+        if board is not None:
+            # The event sequence fence covers progress as well as lifecycle CAS:
+            # concurrent item updates cannot replace one another's snapshot.
+            meta_expression += ", task_board = :task_board"
+            meta_values[":task_board"] = board
         if starts_run or kind == "input.required":
             meta_expression += ", #state = :running, #version = :next_version"
             meta_values.update(
@@ -3133,7 +3231,7 @@ class TaskStore:
         if snapshot is None or not is_terminal(TaskState(str(snapshot.get("state")))):
             raise TaskStateConflictError(task_id=task_id, current_state=str(snapshot.get("state")) if snapshot else None)
         content_expires_at = int(snapshot.get("content_expires_at", 0))
-        if snapshot.get("recovery_required") or int(now.timestamp()) < content_expires_at:
+        if snapshot.get("recovery_required") or not _artifact_retention_complete(snapshot) or int(now.timestamp()) < content_expires_at:
             raise TaskStoreError("task content is not eligible for cleanup")
 
         query: dict[str, Any] = {
@@ -3156,9 +3254,10 @@ class TaskStore:
                             "Key": _serialize_authority({"event_id": task_partition(task_id), "arrived_at": META_SORT_KEY}),
                             "ConditionExpression": (
                                 "#version = :version AND recovery_required = :false AND terminal_at = :terminal AND "
-                                "content_expires_at = :content_expires AND content_expires_at <= :now_epoch"
+                                "content_expires_at = :content_expires AND content_expires_at <= :now_epoch AND "
+                                "(attribute_not_exists(artifact_retention) OR artifact_retention.#retention_status = :retention_complete)"
                             ),
-                            "ExpressionAttributeNames": {"#version": "version"},
+                            "ExpressionAttributeNames": {"#version": "version", "#retention_status": "status"},
                             "ExpressionAttributeValues": _serialize_authority(
                                 {
                                     ":version": int(snapshot["version"]),
@@ -3166,6 +3265,7 @@ class TaskStore:
                                     ":terminal": snapshot["terminal_at"],
                                     ":content_expires": content_expires_at,
                                     ":now_epoch": int(now.timestamp()),
+                                    ":retention_complete": "complete",
                                 }
                             ),
                         }
@@ -3206,16 +3306,22 @@ class TaskStore:
         snapshot = self.read_task(task_id)
         if snapshot is None or not is_terminal(TaskState(str(snapshot.get("state")))):
             raise TaskStateConflictError(task_id=task_id, current_state=str(snapshot.get("state")) if snapshot else None)
-        if snapshot.get("recovery_required") or int(now.timestamp()) < int(snapshot.get("content_expires_at", 0)):
+        if (
+            snapshot.get("recovery_required")
+            or not _artifact_retention_complete(snapshot)
+            or int(now.timestamp()) < int(snapshot.get("content_expires_at", 0))
+        ):
             raise TaskStoreError("task content is not eligible for compaction")
         try:
             self._client.update_item(
                 TableName=self._table_name,
                 Key=_serialize_authority({"event_id": task_partition(task_id), "arrived_at": META_SORT_KEY}),
-                UpdateExpression=("SET history_expired = :true, compacted_at = :now REMOVE input_payload, input_reference, artifact_ids"),
+                UpdateExpression=("SET history_expired = :true, compacted_at = :now REMOVE input_payload, input_reference, artifact_ids, task_board"),
                 ConditionExpression=(
-                    "version = :version AND terminal_at = :terminal AND content_expires_at <= :now_epoch AND recovery_required = :false"
+                    "version = :version AND terminal_at = :terminal AND content_expires_at <= :now_epoch AND recovery_required = :false AND "
+                    "(attribute_not_exists(artifact_retention) OR artifact_retention.#retention_status = :retention_complete)"
                 ),
+                ExpressionAttributeNames={"#retention_status": "status"},
                 ExpressionAttributeValues=_serialize_authority(
                     {
                         ":true": True,
@@ -3224,6 +3330,7 @@ class TaskStore:
                         ":now_epoch": int(now.timestamp()),
                         ":version": int(snapshot["version"]),
                         ":terminal": snapshot["terminal_at"],
+                        ":retention_complete": "complete",
                     }
                 ),
             )
@@ -3247,7 +3354,11 @@ class TaskStore:
         snapshot = self.read_task(str(locator.get("task_id", "")))
         if work is None or snapshot is None or not is_terminal(TaskState(str(snapshot.get("state")))):
             raise TaskStoreError("work is not attached to a terminal task")
-        if snapshot.get("recovery_required") or int(now.timestamp()) < int(snapshot.get("content_expires_at", 0)):
+        if (
+            snapshot.get("recovery_required")
+            or not _artifact_retention_complete(snapshot)
+            or int(now.timestamp()) < int(snapshot.get("content_expires_at", 0))
+        ):
             raise TaskStoreError("settled work is not eligible for compaction")
         tombstone_expiry = int(snapshot[TTL_ATTRIBUTE])
         try:
@@ -3258,15 +3369,18 @@ class TaskStore:
                             "TableName": self._table_name,
                             "Key": _serialize_authority({"event_id": task_partition(str(snapshot["task_id"])), "arrived_at": META_SORT_KEY}),
                             "ConditionExpression": (
-                                "#version = :version AND recovery_required = :false AND terminal_at = :terminal AND content_expires_at <= :now_epoch"
+                                "#version = :version AND recovery_required = :false AND terminal_at = :terminal AND "
+                                "content_expires_at <= :now_epoch AND "
+                                "(attribute_not_exists(artifact_retention) OR artifact_retention.#retention_status = :retention_complete)"
                             ),
-                            "ExpressionAttributeNames": {"#version": "version"},
+                            "ExpressionAttributeNames": {"#version": "version", "#retention_status": "status"},
                             "ExpressionAttributeValues": _serialize_authority(
                                 {
                                     ":version": int(snapshot["version"]),
                                     ":false": False,
                                     ":terminal": snapshot["terminal_at"],
                                     ":now_epoch": int(now.timestamp()),
+                                    ":retention_complete": "complete",
                                 }
                             ),
                         }
@@ -3368,7 +3482,7 @@ class TaskStore:
                             "SET recovery_required = :true, recovery_reason = :reason, execution_health = :unknown, "
                             "#version = :next, updated_at = :now REMOVE expires_at"
                         ),
-                        "ConditionExpression": "#version = :expected",
+                        "ConditionExpression": "#version = :expected AND attribute_not_exists(history_expired)",
                         "ExpressionAttributeNames": {"#version": "version"},
                         "ExpressionAttributeValues": _serialize_authority(
                             {
@@ -3392,7 +3506,18 @@ class TaskStore:
                     }
                 },
             ]
-            for artifact_id in snapshot.get("artifact_ids", []):
+            if "artifact_retention" in snapshot:
+                from src.tasks.artifact_retention import ArtifactRetention
+
+                ArtifactRetention(self)._marker(snapshot)
+                update = transaction[0]["Update"]
+                update["UpdateExpression"] = update["UpdateExpression"].replace(
+                    " REMOVE expires_at",
+                    ", artifact_retention.#retention_status = :holding, artifact_retention.next_index = :start REMOVE expires_at",
+                )
+                update["ExpressionAttributeNames"]["#retention_status"] = "status"
+                update["ExpressionAttributeValues"].update(_serialize_authority({":holding": "holding", ":start": 0}))
+            for artifact_id in snapshot.get("artifact_ids", []) if "artifact_retention" not in snapshot else []:
                 transaction.append(
                     {
                         "Update": {
@@ -3430,7 +3555,48 @@ class TaskStore:
             except BotoCoreError as exc:
                 raise TaskStoreError("task recovery retention unavailable") from exc
 
-        self._clear_recovery_content_ttls(task_id)
+        current = self.read_task(task_id)
+        if current and "artifact_retention" in current:
+            from src.tasks.artifact_retention import ArtifactRetention
+
+            ArtifactRetention(self).reconcile(task_id)
+        else:
+            self._clear_recovery_content_ttls(task_id)
+            self._clear_legacy_recovery_artifact_ttls(task_id)
+
+    def _clear_legacy_recovery_artifact_ttls(self, task_id: str) -> None:
+        """Protect result artifacts of Tasks admitted before retention journaling."""
+        from src.tasks.artifact_retention import artifact_binding, artifact_update
+
+        snapshot = self.read_task(task_id)
+        if snapshot is None or not snapshot.get("recovery_required"):
+            raise TaskStoreError("Task recovery hold changed")
+        ids = sorted(
+            set(snapshot.get("artifact_ids", []))
+            | set(snapshot.get("result_artifact_ids", []))
+            | set((snapshot.get("result") or {}).get("artifact_ids", []))
+        )
+        for offset in range(0, len(ids), 99):
+            transaction = [
+                {
+                    "ConditionCheck": {
+                        "TableName": self._table_name,
+                        "Key": _serialize({"event_id": task_partition(task_id), "arrived_at": META_SORT_KEY}),
+                        "ConditionExpression": "#version = :version AND recovery_required = :true AND #scope = :scope",
+                        "ExpressionAttributeNames": {"#version": "version", "#scope": "scope"},
+                        "ExpressionAttributeValues": _serialize({":version": snapshot["version"], ":true": True, ":scope": snapshot["scope"]}),
+                    }
+                }
+            ]
+            for artifact_id in ids[offset : offset + 99]:
+                row = self._get(task_artifact_partition(artifact_id), META_SORT_KEY)
+                if not row or row.get("task_id") != task_id or row.get("scope") != snapshot["scope"]:
+                    raise TaskStoreError("Task recovery artifact binding changed")
+                transaction.append(artifact_update(self, snapshot, artifact_binding(artifact_id, row), hold=True))
+            try:
+                self._client.transact_write_items(TransactItems=transaction)
+            except (ClientError, BotoCoreError) as exc:
+                raise TaskStoreError("Task recovery artifact retention unavailable") from exc
 
     def _clear_recovery_content_ttls(self, task_id: str) -> None:
         """Idempotently clear previously stamped child TTLs after recovery latches."""
@@ -3478,6 +3644,14 @@ class TaskStore:
 # --------------------------------------------------------------------------
 # helpers
 # --------------------------------------------------------------------------
+
+
+def _artifact_retention_complete(snapshot: dict) -> bool:
+    if "artifact_retention" not in snapshot:
+        return True
+    from src.tasks.artifact_retention import validate_retention_marker
+
+    return validate_retention_marker(snapshot)["status"] == "complete"
 
 
 def assert_ttl_permitted(item: dict[str, Any]) -> dict[str, Any]:
@@ -3591,6 +3765,8 @@ def _protected_grant_digest(grant: dict[str, Any]) -> str:
         fields += ("harness",)
     if "repository_binding" in grant:
         fields += ("repository_binding",)
+    if "publication_target" in grant:
+        fields += ("publication_target",)
     return payload_digest({field_name: grant[field_name] for field_name in fields})
 
 
@@ -3599,6 +3775,31 @@ def _validate_run_bindings(request: AcceptanceRequest) -> None:
 
     if not isinstance(request.tool_grants, tuple) or not valid_tools(list(request.tool_grants)):
         raise TaskStoreError("invalid frozen tool grants")
+    from src.tasks.board import BoardSnapshot
+    from src.tasks.board_tools import TASK_BOARD_TOOLS, admitted_board_tools
+
+    if request.task_board is not None:
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_POLICY
+
+        if (
+            request.model_binding.get("transport") != "openai_responses"
+            or (request.harness or {}).get("model_input_transport") != TASK_MODEL_INPUT_POLICY
+        ):
+            raise TaskStoreError("Task board requires the qualified model input transport")
+        try:
+            board = BoardSnapshot.model_validate(request.task_board)
+            if board.revision != 1 or any(item.status != "pending" or item.activity or item.evidence_refs for item in board.items):
+                raise ValueError("initial Task board already has progress")
+        except ValueError:
+            raise TaskStoreError("invalid initial Task board") from None
+        if not admitted_board_tools(
+            {"task_board": request.task_board, "input_payload": request.request_payload, "artifact_ids": request.artifact_ids}
+        ):
+            raise TaskStoreError("Task board differs from its accepted artifact reference")
+    if bool(set(request.tool_grants) & TASK_BOARD_TOOLS) != (request.task_board is not None) or (
+        request.task_board is not None and not TASK_BOARD_TOOLS.issubset(request.tool_grants)
+    ):
+        raise TaskStoreError("Task board tools differ from the admitted board")
     if request.repository_binding is not None:
         from src.agentauth.task_repository_policy import validate_frozen_repository
 
@@ -3606,6 +3807,17 @@ def _validate_run_bindings(request: AcceptanceRequest) -> None:
             validate_frozen_repository(request.repository_binding)
         except (ValueError, TypeError):
             raise TaskStoreError("invalid frozen repository binding") from None
+    if request.publication_target is not None:
+        from src.agentauth.task_publication_target import publication_branch, validate_target
+        from src.agentauth.task_repository_policy import repository_digest
+
+        try:
+            target = validate_target(request.publication_target)
+            publication_branch(request.task_id, target)
+            if request.persona != "agent-task-gpt-developer" or target["repository_sha256"] != repository_digest(request.repository_binding):
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise TaskStoreError("invalid protected publication destination") from None
     if request.harness is not None:
         from src.agentauth.task_harness import TaskHarnessError, validate_harness
 
@@ -3616,7 +3828,16 @@ def _validate_run_bindings(request: AcceptanceRequest) -> None:
     if isinstance(request.model_binding, dict) and request.model_binding.get("transport") == "openai_responses" and request.harness is None:
         raise TaskStoreError("Responses acceptance requires a frozen harness")
     immutable_input = request.immutable_input
-    allowed_input = {"instructions", "inputs", "acceptance_criteria", "artifacts", "input_digest", "work_scope"}
+    allowed_input = {
+        "instructions",
+        "inputs",
+        "acceptance_criteria",
+        "artifacts",
+        "input_digest",
+        "work_scope",
+        "release_settings",
+        "release_supervision",
+    }
     if not isinstance(immutable_input, dict) or not {"instructions", "input_digest"}.issubset(immutable_input):
         raise TaskStoreError("immutable run input is incomplete")
     if not set(immutable_input).issubset(allowed_input):
@@ -3635,6 +3856,36 @@ def _validate_run_bindings(request: AcceptanceRequest) -> None:
             or (request.request_payload.get("project_id") and request.request_payload["project_id"] != work_scope["project_id"])
         ):
             raise TaskStoreError("Task Project scope disagrees with the accepted request")
+    release_settings = immutable_input.get("release_settings")
+    if release_settings is not None:
+        from src.agentauth.task_release_settings import validate_frozen_release_settings
+
+        if not validate_frozen_release_settings(
+            release_settings,
+            selection=request.request_payload.get("inputs", {}).get("release"),
+            scope=work_scope,
+            repository=request.repository_binding,
+        ):
+            raise TaskStoreError("immutable release settings disagree with the accepted request")
+    elif "release" in request.request_payload.get("inputs", {}):
+        raise TaskStoreError("immutable release settings are missing")
+    supervision = immutable_input.get("release_supervision")
+    selected_supervision = request.request_payload.get("inputs", {}).get("release_supervision")
+    if supervision is not None or selected_supervision is not None:
+        if (
+            release_settings is None
+            or not isinstance(selected_supervision, dict)
+            or set(selected_supervision) != {"flow_id", "node_id"}
+            or any(not isinstance(value, str) or len(value) != 36 for value in selected_supervision.values())
+            or not isinstance(supervision, dict)
+            or set(supervision) != {"flow_id", "node_id", "attempt", "setting_revision", "plan_version"}
+            or any(supervision.get(key) != value for key, value in selected_supervision.items())
+            or any(type(supervision[key]) is not int or supervision[key] < 1 for key in ("attempt", "setting_revision"))
+            or type(supervision["plan_version"]) is not int
+            or supervision["plan_version"] < 0
+            or not request.canonical_principal.startswith("human:")
+        ):
+            raise TaskStoreError("immutable release supervision disagrees with the accepted request")
     instructions = immutable_input.get("instructions")
     if not isinstance(instructions, str) or not instructions or len(instructions) > 16_000:
         raise TaskStoreError("immutable run instructions are invalid")

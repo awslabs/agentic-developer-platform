@@ -1,7 +1,9 @@
-# Pinned SkyPilot artifact pull access
+# Superplane artifact pull access
 
 This optional app-owned root grants one existing consumer node IAM role pull
-access to the existing `adp-superplane-skypilot` repository. It owns only the ECR
+access to an existing app-owned artifact repository. `repository_name` defaults
+to `adp-superplane-skypilot`; select `adp-superplane-executor` for serving workload
+images built by the maintained serving image target. It owns only the ECR
 repository policy. Repository lifecycle, images, tags and encryption remain with
 the existing control-plane owner. The consumer operator is assumed only for
 identity reads and receives no repository grant.

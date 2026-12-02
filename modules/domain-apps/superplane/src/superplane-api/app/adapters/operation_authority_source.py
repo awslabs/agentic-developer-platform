@@ -144,6 +144,7 @@ class ActingPrincipal:
     adp_org_id: str | None = None
     membership_id: str | None = None
     identity_reader: CurrentIdentityReader | None = None
+    product_permission_reader: Any = None
 
 
 # Request-scoped, so concurrent requests cannot observe each other's principal.
@@ -225,7 +226,9 @@ class GrantBackedAuthority:
             organization = await self._read(
                 "current identity organization",
                 lambda session: session.execute(
-                    select(Organization).where(Organization.id == _as_uuid(caller.org_id))
+                    select(Organization).where(
+                        Organization.id == _as_uuid(caller.org_id)
+                    )
                 ),
             )
             if organization is _UNREADABLE:
@@ -316,6 +319,14 @@ class GrantBackedAuthority:
                     )
                 ).scalar_one_or_none()
                 record = None if row is None else record_from_row(row)
+                if (
+                    row is None
+                    and request.parameters.get("registered_execution_mode")
+                    == "issue-agent"
+                ):
+                    from app.services.capacity_authority import derived_approval_for
+
+                    record = await derived_approval_for(session, principal, request)
         except Exception:
             raise _AuthorityUnreadable("operation approval") from None
         return ApprovalContext(
@@ -456,6 +467,32 @@ class GrantBackedAuthority:
         # is not a contradiction — nothing follows it, so the two cases are
         # indistinguishable to its caller. Collapsing is safe exactly when no
         # fallback follows. Here one does.
+        caller = acting_principal()
+        if (
+            caller is not None
+            and caller.product_permission_reader is not None
+            and (
+                caller.org_id,
+                caller.workspace_id,
+                caller.subject,
+                caller.account_type,
+            )
+            == (org_id, workspace_id, principal, account_type)
+        ):
+            try:
+                return await caller.product_permission_reader()
+            except Exception as error:
+                from fastapi import HTTPException
+
+                if isinstance(error, HTTPException) and error.status_code in {
+                    401,
+                    403,
+                    404,
+                }:
+                    return None
+                raise _AuthorityUnreadable(
+                    "current Product workspace authority"
+                ) from None
         workspace_grant = await self._read(
             "workspace grant",
             lambda session: session.execute(
@@ -695,7 +732,9 @@ class GrantBackedAuthority:
 
         return await self._current_approvers(org_id, statuses)
 
-    async def _current_approvers(self, org_id: str, statuses: dict[str, Any]) -> dict[str, Any]:
+    async def _current_approvers(
+        self, org_id: str, statuses: dict[str, Any]
+    ) -> dict[str, Any]:
         from app.models.organization import Organization
 
         if not statuses or not identity_checks_enabled():

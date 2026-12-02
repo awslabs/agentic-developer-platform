@@ -130,6 +130,9 @@ on:
       - 'codebuild/bs-syft-scan.yml'
       - 'codebuild/tests/**'
       - 'modules/domain-apps/superplane/releases/superplane.lock.yaml'
+      - '.github/scripts/superplane_release_scope.py'
+      - '.github/scripts/tests/test_superplane_release_scope.py'
+      - '.github/workflows/superplane-k8s-deploy.yml'
       # This workflow
       - '.github/workflows/script-tests.yml'
       # Documentation-only changes do not start this workflow.
@@ -257,6 +260,9 @@ on:
       - 'codebuild/bs-syft-scan.yml'
       - 'codebuild/tests/**'
       - 'modules/domain-apps/superplane/releases/superplane.lock.yaml'
+      - '.github/scripts/superplane_release_scope.py'
+      - '.github/scripts/tests/test_superplane_release_scope.py'
+      - '.github/workflows/superplane-k8s-deploy.yml'
       # This workflow
       - '.github/workflows/script-tests.yml'
       # Documentation-only changes do not start this workflow.
@@ -308,6 +314,7 @@ jobs:
         working-directory: .github/scripts
         run: |
           pytest \
+            tests/test_superplane_release_scope.py \
             tests/test_diff_security_findings.py \
             tests/test_complete_secret_identities.py \
             tests/test_discover_dockerfiles.py \

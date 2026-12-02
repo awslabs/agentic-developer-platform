@@ -44,7 +44,7 @@
 .live-markdown :is(th,td) { border:1px solid var(--live-border); padding:.5rem .75rem; text-align:left; }
 .live-markdown th { background:var(--live-panel); font-weight:650; }
 .live-activity :is(a,button,pre,.live-table-scroll,.live-history,.live-checklist):focus-visible { outline:2px solid var(--live-accent); outline-offset:2px; }
-@media (prefers-color-scheme:dark) {
+.dark {
   .live-activity { --live-text:#e2e8f0; --live-muted:#b6c2d2; --live-border:#475569; --live-surface:#1f2937; --live-panel:#111827; --live-accent:#93c5fd; }
 }
 .task-count { font-weight:650; }

@@ -6,13 +6,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
+from src.features.routes import _is_enabled_strict
 from src.product_onboarding.guidance import (
     deterministic_hints,
     metered_model_call,
@@ -37,9 +38,10 @@ from src.products.models import (
 from src.products.routes import (
     KEY_PATTERN,
     ProductPatch,
+    ProductRoute,
     profile,
-    record_basic_source_edits,
     record_financial_edits,
+    record_source_field_edits,
     require_profile_admission,
     scoped_product,
     scoped_snapshots,
@@ -49,7 +51,13 @@ from src.shared.database import get_db
 from src.shared.models.base import utcnow
 from src.shared.schemas.auth import TokenContext
 
-router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/onboarding-sessions", tags=["products"])
+router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/onboarding-sessions", tags=["products"], route_class=ProductRoute)
+
+
+def require_onboarding_admission():
+    require_profile_admission()
+    if not _is_enabled_strict("BG_PRODUCT_ONBOARDING_ENABLED"):
+        raise HTTPException(503, detail={"code": "product_onboarding_disabled"})
 
 
 class SessionStart(BaseModel):
@@ -155,7 +163,13 @@ async def authorized_pending_proposals(db, session, product, project, actor, now
         access = await connection_access(db, actor, binding, lock=True) if lock_sources else await connection_access(db, actor, binding)
         view = binding_view(binding, access is not None, now)
         if view["status"] == "healthy" and (binding.observed or {}).get("source_revision"):
-            accessible[(binding.installation_id or binding.credential_id, binding.native_id, binding.kind)] = binding.observed["source_revision"]
+            accessible[
+                (
+                    binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None),
+                    binding.native_id,
+                    binding.kind,
+                )
+            ] = binding.observed["source_revision"]
     authorized = [
         item
         for item, refs in candidates
@@ -277,7 +291,7 @@ async def scoped_session(db, actor, product_id, project_id, session_id):
     return member, product, project, session
 
 
-@router.post("", status_code=201, operation_id="startOnboarding", dependencies=[Depends(require_profile_admission)])
+@router.post("", status_code=201, operation_id="startOnboarding", dependencies=[Depends(require_onboarding_admission)])
 async def start_onboarding(
     product_id: str,
     project_id: str,
@@ -375,7 +389,55 @@ async def get_onboarding(
     return await session_view(db, session, product, project, actor)
 
 
-@router.post("/{session_id}/guidance", operation_id="guideOnboarding", dependencies=[Depends(require_profile_admission)])
+@router.get("/{session_id}/receipts", operation_id="listOnboardingReceipts")
+async def list_onboarding_receipts(
+    product_id: str,
+    project_id: str,
+    session_id: str,
+    response: Response,
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=36, pattern=r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    """Read committed step receipts without replaying a mutation or its values."""
+    member, product, _, session = await scoped_session(db, actor, product_id, project_id, session_id)
+    query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.product_id == product_id,
+        ProductOperation.project_id == project_id,
+        ProductOperation.session_id == session.id,
+        ProductOperation.actor_id == member.id,
+        ProductOperation.operation == "updateStep",
+        ProductOperation.state == "succeeded",
+    )
+    if cursor:
+        query = query.where(ProductOperation.id > cursor)
+    rows = (await db.scalars(query.order_by(ProductOperation.id).limit(limit + 1))).all()
+    page = rows[:limit]
+    headers(response, product.revision)
+    return {
+        "tenant_id": actor.org_id,
+        "product_id": product_id,
+        "project_id": project_id,
+        "session_id": session.id,
+        "idempotency_fingerprint_algorithm": "sha256-json-key-v1",
+        "items": [
+            {
+                "id": operation.id,
+                "step_id": operation.request["step_id"],
+                "action": operation.request["request"]["action"],
+                "confirmed_paths": operation.request["request"].get("confirmed_paths") or [],
+                "idempotency_fingerprint": operation.key_hash,
+                "profile_revision": operation.receipt["revision"],
+            }
+            for operation in page
+        ],
+        "next_cursor": page[-1].id if len(rows) > limit else None,
+    }
+
+
+@router.post("/{session_id}/guidance", operation_id="guideOnboarding", dependencies=[Depends(require_onboarding_admission)])
 async def guide_onboarding(
     product_id: str,
     project_id: str,
@@ -507,7 +569,7 @@ async def guide_onboarding(
     }
 
 
-@router.post("/{session_id}/discoveries", status_code=202, operation_id="discoverSources", dependencies=[Depends(require_profile_admission)])
+@router.post("/{session_id}/discoveries", status_code=202, operation_id="discoverSources", dependencies=[Depends(require_onboarding_admission)])
 async def discover_sources(
     product_id: str,
     project_id: str,
@@ -702,7 +764,7 @@ async def discover_sources(
     return result
 
 
-@router.put("/{session_id}/steps/{step_id}", operation_id="updateStep", dependencies=[Depends(require_profile_admission)])
+@router.put("/{session_id}/steps/{step_id}", operation_id="updateStep", dependencies=[Depends(require_onboarding_admission)])
 async def update_step(
     product_id: str,
     project_id: str,
@@ -827,9 +889,17 @@ async def update_step(
             section = getattr(request.configuration, step_id).model_dump(mode="json", exclude_none=True)
             values_changed = project.configuration.get(step_id) != section
             project.configuration = {**project.configuration, step_id: section}
-            if step_id == "basic":
+            if step_id in ("basic", "advanced"):
                 values_changed = (
-                    record_basic_source_edits(project, product, previous_configuration, project.configuration, member.id, product.revision + 1)
+                    record_source_field_edits(
+                        project,
+                        product,
+                        previous_configuration,
+                        project.configuration,
+                        member.id,
+                        product.revision + 1,
+                        sections=(step_id,),
+                    )
                     or values_changed
                 )
             if step_id == "financials":
@@ -949,7 +1019,7 @@ class SourceEnrichmentRequest(BaseModel):
     operation_id: str = Field(min_length=1, max_length=36)
 
 
-@router.post("/{session_id}/source-enrichment", operation_id="applySourceEnrichment", dependencies=[Depends(require_profile_admission)])
+@router.post("/{session_id}/source-enrichment", operation_id="applySourceEnrichment", dependencies=[Depends(require_onboarding_admission)])
 async def apply_source_enrichment(
     product_id: str,
     project_id: str,

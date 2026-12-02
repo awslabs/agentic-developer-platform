@@ -30,6 +30,8 @@ def policy_documents(issuer_group):
                 "failurePolicy": "Fail",
                 "matchConstraints": {
                     "matchPolicy": "Equivalent",
+                    "namespaceSelector": {},
+                    "objectSelector": {},
                     "resourceRules": [
                         {
                             "apiGroups": [""],
@@ -63,6 +65,7 @@ def policy_documents(issuer_group):
                 "validationActions": ["Deny"],
                 "matchResources": {
                     "matchPolicy": "Equivalent",
+                    "objectSelector": {},
                     "namespaceSelector": {
                         "matchExpressions": [
                             {

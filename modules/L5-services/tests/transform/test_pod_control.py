@@ -46,7 +46,8 @@ def prepared():
                                        clock=lambda: NOW)
     label = sha256(f"{scope['tenant_id']}:{scope['product_id']}:{scope['project_id']}:"
                    f"{run.run_id}:{intent['attempt_token']}".encode()).hexdigest()[:40]
-    node = {"metadata": {"uid": NODE_UID, "labels": {"adp.dev/transform-isolation": "v1"}}}
+    node = {"metadata": {"name": "isolated-example", "uid": NODE_UID,
+                         "labels": {"adp.dev/transform-isolation": "v1"}}}
     pod = {"metadata": {"name": intent["executor_name"], "namespace": "isolated-transform",
                         "uid": UID, "labels": {"adp.dev/transform-work": label},
                         "finalizers": ["adp.dev/transform-termination-observed"]},

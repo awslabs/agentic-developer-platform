@@ -12,6 +12,23 @@ class OptionalPublicationWorkflowTest(unittest.TestCase):
         self.triggers, self.jobs = workflow.split("jobs:\n", 1)
         self.verify, self.publish = self.jobs.split("\n  publish:\n", 1)
 
+    def test_collection_contracts_installs_schema_validator_in_runner_interpreter(self):
+        collection = self.jobs.split("\n  verify:\n", 1)[0]
+        install = "python -m pip install pgserver==0.1.4 'psycopg[binary]==3.3.6' PyYAML==6.0.3 -r modules/insights/schemas/requirements.txt"
+        self.assertIn(install, collection)
+        self.assertIn("jsonschema[format]", (ROOT / "modules/insights/schemas/requirements.txt").read_text())
+        invocation = "python modules/insights/poc/devlake/scripts/check_collection_contracts.py"
+        self.assertIn(invocation, collection)
+        self.assertLess(collection.index(install), collection.index(invocation))
+        self.assertIn("sys.executable", (ROOT / "modules/insights/poc/devlake/scripts/check_collection_contracts.py").read_text())
+
+    def test_collection_contracts_execute_worker_entrypoints_not_only_compile_them(self):
+        script = (ROOT / "modules/insights/poc/devlake/scripts/check_collection_contracts.py").read_text()
+        self.assertIn("'-run=^Test(EntryPointDisabledBeforeDependencies|SealedWorkerConfigEntryPoint)$'", script)
+        self.assertIn("'./cmd/adp-collector-worker', '-count=1'", script)
+        sql = (ROOT / "modules/insights/tests/devlake_poc/test_collection_schema_postgres.py").read_text()
+        self.assertIn("-test.run=^TestPostgresWorkerEntryPoint$", sql)
+
     def test_verify_covers_source_repairs_shared_workflows_and_completion_reports(self):
         for path in ("modules/connectors/devlake/**", "modules/insights/**",
                      "modules/gateway/**", "docs/engineering-insights/**",
@@ -31,6 +48,10 @@ class OptionalPublicationWorkflowTest(unittest.TestCase):
         for field in ("ADP_DEVLAKE_PR_BASE_SHA", "ADP_DEVLAKE_PR_HEAD_SHA", "ADP_DEVLAKE_PR_NUMBER"):
             self.assertIn(field, self.verify)
         self.assertLess(self.verify.index("verify_poc.py --preflight-only"),
+                        self.verify.index("python3 -m unittest discover"))
+        self.assertLess(self.verify.index("actions/setup-python@v5"),
+                        self.verify.index("python3 -m pip install -r modules/insights/schemas/requirements.txt"))
+        self.assertLess(self.verify.index("python3 -m pip install -r modules/insights/schemas/requirements.txt"),
                         self.verify.index("python3 -m unittest discover"))
         self.assertNotIn("--preflight-only", self.publish)
 

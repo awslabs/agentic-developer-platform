@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from l5_services import runtime, runtime_support
@@ -149,7 +150,9 @@ async def test_source_less_finops_session_rechecks_broker_before_effect(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("capability,recovering", (("investigation", False), ("release_verification", False), ("investigation", True)))
+@pytest.mark.parametrize("capability,recovering", (
+    ("investigation", False), ("release_verification", False), ("investigation", True), ("prevention", False),
+))
 async def test_devops_source_free_session_rechecks_scoped_broker_before_native_read(monkeypatch, capability, recovering):
     monkeypatch.setenv("L5_SERVICE_ID", "devops")
     identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
@@ -164,6 +167,9 @@ async def test_devops_source_free_session_rechecks_scoped_broker_before_native_r
     run = SimpleNamespace(service_id="devops", **scope, run_id="run-one",
                           input={"capability": capability, "sources": []}, admission=admission)
     claim = SimpleNamespace(work_id="work-one", owner="leased-worker", fence=3)
+    if capability == "prevention":
+        admission["causal_origin"] = "operational_review"
+        claim.kind = "operational_review"
     if recovering:
         from l5_services.devops.recovery import request_recovery
 
@@ -198,10 +204,39 @@ async def test_devops_source_free_session_rechecks_scoped_broker_before_native_r
     assert gateway.post.await_args.kwargs["json"]["lease_fence"] == 3
     assert gateway.post.await_args.kwargs["json"]["delegation_id"] == ("read-only-grant" if recovering else "grant-one")
     assert run.admission["delegation_id"] == "grant-one"
+    if capability == "prevention":
+        request = httpx.Request("POST", "https://gateway.invalid/internal/v1/l5/credential-session")
+        failures = [TimeoutError("broker proof unavailable"), ConnectionError("connection lost"),
+                    httpx.ReadTimeout("broker slow", request=request)]
+        for status in (429, 500, 503):
+            failures.append(httpx.HTTPStatusError("broker unavailable", request=request,
+                response=httpx.Response(status, request=request)))
+        for failure in failures:
+            gateway.post.side_effect = failure
+            with pytest.raises(type(failure)) as observed:
+                await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)
+            assert type(observed.value) is type(failure)
+            assert provider.reads == 1
+        # A fresh successful broker check is required before the same native
+        # read can proceed; transport failure never reuses cached authority.
+        gateway.post.side_effect = None
+        assert await asyncio.to_thread(scoped.client("devops-agent").get_agent_space) == {"agentSpaceId": "fictional-space"}
+        assert provider.reads == 2
+        for status in (401, 403, 404, 409, 410):
+            gateway.post.side_effect = httpx.HTTPStatusError("closed authority", request=request,
+                response=httpx.Response(status, request=request))
+            with pytest.raises(AuthorityRevoked):
+                await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)
+            assert provider.reads == 2
+    else:
+        gateway.post.side_effect = TimeoutError("unchanged disposition outside review observation")
+        with pytest.raises(AuthorityRevoked):
+            await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)
+        assert provider.reads == 1
     gateway.post.side_effect = RuntimeError("revoked grant or stale lease")
     with pytest.raises(AuthorityRevoked, match="current Product work unavailable"):
         await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)
-    assert provider.reads == 1
+    assert provider.reads == (2 if capability == "prevention" else 1)
 
 
 @pytest.mark.asyncio
@@ -273,7 +308,7 @@ async def test_installed_setup_rechecks_current_work_before_native_effect(monkey
     authorization = {"delegation_id": "parent-one", "delegation_revision": 1,
                      "actor_id": "owner-one", "authorized_at": "2026-10-28T00:00:00Z"}
     intent = SimpleNamespace(service_id="security", tenant_id="tenant-one", operation_id="operation-one",
-                             configuration_id="configuration-one", project_id="project-one",
+                             configuration_id="configuration-one", product_id="product-one", project_id="project-one",
                              request={"action": "create", "configuration_revision": 1},
                              scope={"product_id": "product-one"}, authorization=authorization)
     claim = SimpleNamespace(operation_id="operation-one", work_id="work-one", owner="worker-one", fence=2)
@@ -419,4 +454,52 @@ async def test_security_recovery_rechecks_broker_without_rereading_expired_sourc
     with pytest.raises(AuthorityRevoked, match="current Product work unavailable"):
         await asyncio.to_thread(scoped.client("securityagent").batch_get_code_review_jobs)
     assert provider.effects == 1
+    sources.read_source.assert_not_awaited()
+
+
+async def test_well_architected_recovery_uses_renewed_grant_at_every_broker_read(monkeypatch):
+    from l5_services.well_architected_recovery import request_recovery
+
+    monkeypatch.setenv("L5_SERVICE_ID", "well_architected")
+    identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                "region": "us-east-1"}
+    scope = {"tenant_id": "tenant-one", "product_id": "product-one", "project_id": "project-one"}
+    run = SimpleNamespace(**scope, service_id="well_architected", run_id="original-run",
+        configuration_revision=1, binding_generation=1, state="expired", native_job_ref=None,
+        deadline_at=datetime.now(UTC) - timedelta(days=1), monitoring={}, manifest={"original": True},
+        input={"capability": "architecture_review", "sources": [{"record_id": "original-source"}]},
+        admission={"scope": scope, "delegation_id": "expired-grant", "delegation_version": 1,
+            "connection_ref": {"record_id": "connection-one"}, "provider_identity": identity,
+            "native_profile_ref": {"record_id": "original-profile"}, "monitoring_policy": {"poll_grace_seconds": 0}})
+    run.monitoring = request_recovery(run, datetime.now(UTC))
+    run.monitoring["well_architected_recovery"]["authorization"] = {
+        "delegation_id": "renewed-grant", "delegation_version": 2}
+    claim = SimpleNamespace(work_id="work-one", owner="worker-one", fence=3, kind="reconcile")
+    issued = {"operation_id": run.run_id, "attempt_id": claim.work_id, "delegation_revision": 2,
+              "provider_identity": identity, "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
+    gateway, sources = AsyncMock(), AsyncMock()
+    gateway.post.return_value = SimpleNamespace(json=lambda: issued, raise_for_status=lambda: None)
+
+    class Provider:
+        reads = 0
+
+        def client(self, service, region_name):
+            assert (service, region_name) == ("wellarchitected", "us-east-1")
+            return self
+
+        def list_agent_recommendation_generations(self):
+            self.reads += 1
+            return {"items": []}
+
+    provider = Provider()
+    scoped = await runtime_support.run_provider_session(run, claim, gateway, sources, lambda *_: provider,
+        service_id="well_architected", allowed_clients={"wellarchitected"})
+    client = scoped.client("wellarchitected")
+    assert await asyncio.to_thread(client.list_agent_recommendation_generations) == {"items": []}
+    assert gateway.post.await_count == 2
+    assert all(call.kwargs["json"]["delegation_id"] == "renewed-grant" for call in gateway.post.await_args_list)
+    gateway.post.side_effect = RuntimeError("renewed consent revoked")
+    with pytest.raises(AuthorityRevoked):
+        await asyncio.to_thread(client.list_agent_recommendation_generations)
+    assert provider.reads == 1
     sources.read_source.assert_not_awaited()

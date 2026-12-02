@@ -6,6 +6,7 @@ plan and immutable identity. The resource-lifetime namespace is retained.
 
 import copy
 import re
+from contextlib import nullcontext
 
 from .denied_grant import digest
 from .errors import BootstrapRefused
@@ -255,8 +256,18 @@ def recover_acquisition(journal, registry, eks, kube, *, revalidate, verify_abse
                 )
                 # The independent owner cleanup transport remains available
                 # after the original registrar entry has been removed.
-                for spec in prefix:
-                    if spec != namespace and spec["kind"] == "kubernetes":
+                selected = [
+                    spec
+                    for spec in prefix
+                    if spec != namespace and spec["kind"] == "kubernetes"
+                ]
+                batch = getattr(kube, "read_batch", None)
+                with (
+                    batch([spec["body"] for spec in selected])
+                    if batch is not None
+                    else nullcontext()
+                ):
+                    for spec in selected:
                         require(kube.observe(spec) is None)
                 require(verify_absence(plan) is True)
                 self.current()

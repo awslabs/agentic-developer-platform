@@ -54,7 +54,7 @@ resolve_ingestion_authority_config() {
   fi
   # GATEWAY_CALLBACK_URL is the gateway origin (status_callback.py appends its
   # route). Also accept an explicit callback endpoint during older rollouts.
-  local callback_base="${GATEWAY_CALLBACK_URL:-http://bedrockgateway.adp-gateway.svc.cluster.local:8080}"
+  local callback_base="${GATEWAY_CALLBACK_URL:-http://bedrockgateway.adp-gateway.svc.cluster.local}"
   callback_base="${callback_base%/}"
   local authority_base="${callback_base%/internal/v1/knowledge-assets/status-callback}/internal/v1/knowledge-assets"
   INGESTION_CONTROL_URL="${INGESTION_CONTROL_URL:-${authority_base}/ingestion-control}"

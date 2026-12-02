@@ -1,5 +1,32 @@
 # GitLab module infrastructure
 
+GitLab is optional. Select it in the canonical release installer to provision
+the service, ADP sign-in, Product homes, CLI OAuth, private routing and backups
+in one invocation:
+
+```bash
+# Include GitLab in a new ADP installation:
+./deploy.sh --aws-profile customer --release <published-tag> --gitlab on
+
+# Add GitLab and automatic Product agents to an existing ADP installation:
+./deploy.sh --aws-profile customer --release <published-tag> --update --gitlab on
+
+# Maintain hosting only, without configuring/verifying agent execution:
+./deploy.sh --aws-profile customer --release <published-tag> --update --gitlab-only
+
+# Prepare its private infrastructure/IAM plan without applying:
+./deploy.sh --aws-profile customer --release <published-tag> --update --gitlab-only --gitlab-plan-only
+```
+
+Use the [Product-home install guide](docs/product-homes.md) for inputs,
+prerequisites, receipts and recovery. The default GitLab selection includes
+repository hosting and Product membership. When hosted agents are selected in
+the full installer, it also prepares native ingress, completes worker readiness
+and automatically configures Product repositories. Product pauses and existing
+credential-only requests are preserved. CI runner fleets remain separately
+selected. The `--gitlab-only` scope verifies hosting; use the full
+`--update --gitlab on` command to complete missing agent prerequisites.
+
 The GitLab instance and runner fleet have their own Terraform roots in this
 module. They use the deployment's existing VPC, private subnets and EKS cluster.
 Separate state keeps runner teardown from deleting the GitLab instance,
@@ -8,6 +35,7 @@ credentials, build artifacts or shared platform resources.
 | Terraform root | Infrastructure it owns |
 | --- | --- |
 | [`infra/`](infra/) | GitLab EC2 instance, private ALB and security groups, storage and backups, SSO integration, secrets and discovery references; scoped registrar/exporter policies |
+| [`automation/infra/`](automation/infra/) | Product repository registry and scoped access on existing service roles; consumed automatically by full GitLab + hosted-agent installation |
 | [`runners/ca-exporter/infra/`](runners/ca-exporter/infra/) | Separate CA-exporter role and exact operator trust |
 | [`runners/image/infra/`](runners/image/infra/) | Temporary AMI builder's IAM role, limited image-pull/SSM policy, instance profile and optional private builder network group |
 | [`runners/builder/infra/`](runners/builder/infra/) | Dedicated CodeBuild project and role, and immutable runtime-image repositories |
@@ -38,7 +66,7 @@ invoke the module's code. Adding Terraform source does not supply the
 operator's IAM write or PassRole permissions. Those remain explicit account
 setup inputs controlled by the access owner.
 
-## Setup order
+## Runner fleet setup order
 
 1. Prepare the module's exporter, AMI-builder and CodeBuild prerequisite roots
    with the selected account and independent backend keys. Review their saved

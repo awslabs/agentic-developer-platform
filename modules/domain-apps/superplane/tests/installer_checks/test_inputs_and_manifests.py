@@ -1,7 +1,10 @@
 import copy
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 import subprocess
 import sys
+import threading
 
 import pytest
 import yaml
@@ -238,6 +241,65 @@ def test_skypilot_username_resolves_without_a_passwd_entry(environment, release)
     assert result.stdout.strip() == "skypilot"
 
 
+@pytest.mark.parametrize("status", [200, 503])
+def test_backend_health_probe_skips_provider_imports_but_checks_http(
+    environment, release, tmp_path, status
+):
+    deployment = next(
+        doc
+        for doc in render(environment, release)
+        if doc["kind"] == "Deployment" and doc["metadata"]["name"] == "skypilot-api"
+    )
+    backend = next(
+        c
+        for c in deployment["spec"]["template"]["spec"]["containers"]
+        if c["name"] == "skypilot-api"
+    )
+    # A provider import failure must not run in a stdlib health probe. Server
+    # startup still loads sitecustomize, including the provisioning guard.
+    (tmp_path / "sitecustomize.py").write_text("raise SystemExit(91)\n")
+    child_env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    assert (
+        subprocess.run(
+            [sys.executable, "-c", "pass"], env=child_env, capture_output=True
+        ).returncode
+        != 0
+    )
+    assert "-S" not in backend["command"]
+
+    class Health(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(status if self.path == "/api/health" else 404)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Health)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        for name in ("startupProbe", "readinessProbe", "livenessProbe"):
+            probe = backend[name]
+            argv = probe["exec"]["command"]
+            argv = [
+                sys.executable,
+                *argv[1:-1],
+                argv[-1].replace("127.0.0.1:46580", f"127.0.0.1:{server.server_port}"),
+            ]
+            result = subprocess.run(
+                argv,
+                env=child_env,
+                capture_output=True,
+                timeout=probe["timeoutSeconds"],
+            )
+            assert (result.returncode == 0) is (status == 200)
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
 def test_actual_44_char_workspace_cluster_name_is_accepted(
     actual_name_environment, release
 ):
@@ -308,13 +370,16 @@ def test_schema_boundary(environment, release, schema):
         validate(environment, release)
 
 
-def test_reject_stale_image_provenance_and_schema(environment, release):
+@pytest.mark.parametrize(
+    "head", ["013_add_provider_operations", "059_bootstrap_progress"]
+)
+def test_reject_stale_image_provenance_and_schema(environment, release, head):
     stale = copy.deepcopy(release)
     stale["image_sources"]["superplane-api"]["source_revision"] = "unresolved"
     with pytest.raises(Refusal, match="source"):
         validate(environment, stale)
     stale = copy.deepcopy(release)
-    stale["schema"]["observed"]["head"] = "013_add_provider_operations"
+    stale["schema"]["observed"]["head"] = head
     with pytest.raises(Refusal, match="release schema"):
         validate(environment, stale)
 

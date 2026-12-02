@@ -19,14 +19,27 @@ variable "workspace_clusters" {
     error_message = "Select bounded explicit workspace UUIDs and existing EKS clusters."
   }
 }
+variable "workspace_regions" {
+  description = "Explicit regions for selected workspace IDs; omitted IDs use the management region."
+  type        = map(string)
+  default     = {}
+  validation {
+    condition     = alltrue([for id, region in var.workspace_regions : contains(keys(var.workspace_clusters), id) && can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]+$", region))])
+    error_message = "Workspace regions must name only selected workspace IDs and valid AWS regions."
+  }
+}
 
 provider "aws" {
   region              = var.region
   allowed_account_ids = [var.account_id]
 }
-data "aws_eks_cluster" "management" { name = var.management_cluster }
+data "aws_eks_cluster" "management" {
+  name   = var.management_cluster
+  region = var.region
+}
 data "aws_eks_cluster" "workspace" {
   for_each = var.workspace_clusters
+  region   = lookup(var.workspace_regions, each.key, var.region)
   name     = each.value
 }
 locals {
@@ -67,6 +80,7 @@ resource "aws_iam_role_policy" "reader" {
 }
 resource "aws_eks_access_entry" "reader" {
   for_each          = var.workspace_clusters
+  region            = lookup(var.workspace_regions, each.key, var.region)
   cluster_name      = each.value
   principal_arn     = aws_iam_role.reader.arn
   kubernetes_groups = ["superplane:reader:${each.key}"]
@@ -76,10 +90,19 @@ resource "aws_eks_access_entry" "reader" {
   lifecycle {
     prevent_destroy = true
     precondition {
-      condition     = each.value != var.management_cluster && data.aws_eks_cluster.workspace[each.key].access_config[0].authentication_mode == "API"
+      condition     = (each.value != var.management_cluster || lookup(var.workspace_regions, each.key, var.region) != var.region) && data.aws_eks_cluster.workspace[each.key].access_config[0].authentication_mode == "API"
       error_message = "Dedicated reader requires a distinct workspace using EKS API authentication."
     }
   }
+}
+
+# Only metadata is Terraform-owned. Initial secret material is created in memory
+# by the owner-locked installer and never enters Terraform state.
+resource "aws_secretsmanager_secret" "reader_auth" {
+  name                    = "adp/${var.environment}/superplane/dedicated-reader-auth"
+  recovery_window_in_days = 30
+  tags                    = merge(local.tags, { SuperplaneInstallation = var.installation_id })
+  lifecycle { prevent_destroy = true }
 }
 
 # This role has no Kubernetes rights until an actual native bootstrap journal
@@ -87,9 +110,13 @@ resource "aws_eks_access_entry" "reader" {
 output "reader_identity" {
   value = { role_arn = aws_iam_role.reader.arn, role_id = aws_iam_role.reader.unique_id }
 }
+output "reader_auth_source" {
+  value = { name = aws_secretsmanager_secret.reader_auth.name, arn = aws_secretsmanager_secret.reader_auth.arn }
+}
 output "workspace_readers" {
   value = { for id, c in data.aws_eks_cluster.workspace : id => {
     workspace_id     = id, cluster_name = c.name, cluster_arn = c.arn,
+    region           = lookup(var.workspace_regions, id, var.region),
     endpoint         = c.endpoint, certificate_authority_data = c.certificate_authority[0].data,
     access_entry_arn = aws_eks_access_entry.reader[id].access_entry_arn
   } }

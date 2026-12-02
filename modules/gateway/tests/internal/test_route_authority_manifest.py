@@ -31,6 +31,22 @@ def test_adapter_observation_authorize_has_registered_iam_verifier():
     assert classify_internal_route(route).verifier == "registered_iam"
 
 
+def test_publication_authority_requires_its_named_verifier(monkeypatch):
+    from src.products.collection_jobs import router
+
+    route = next(route for route in router.routes if route.path.endswith("/publication-authority"))
+    assert classify_internal_route(route).verifier == "verify_publication_authority"
+
+    async def unverified_publication():
+        return {"authorized": True}
+
+    unverified_publication.__module__ = route.endpoint.__module__
+    unverified_publication.__name__ = route.endpoint.__name__
+    monkeypatch.setattr(route, "endpoint", unverified_publication)
+    with pytest.raises(AssertionError, match="internal verifier missing"):
+        classify_internal_route(route)
+
+
 @pytest.mark.parametrize("indexing_enabled", [False, True])
 def test_mounted_internal_routes_have_named_verifiers(monkeypatch, indexing_enabled):
     root = Path(__file__).resolve().parents[4]
@@ -169,6 +185,14 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
         else MagicMock()
         for name in inspect.signature(endpoint).parameters
     }
+    if path == "/internal/v1/collection-jobs/{tenant}/{job_id}/publication-authority":
+        kwargs.update(tenant="offline-tenant", job_id="offline-job", db=store, authorization=None)
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(endpoint(**kwargs))
+        assert error.value.status_code == 401
+        assert error.value.detail == {"code": "publication_unauthorized"}
+        assert not store.mock_calls
+        return
     if path == "/internal/v1/l5/contribution-authority":
 
         async def stream():
@@ -182,7 +206,13 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
         assert refused.body == b'{"authorized":false}'
         reader.assert_not_awaited()
         return
-    if path in {"/internal/v1/tools/knowledge/mcp", "/internal/v1/tools/github/mcp", "/internal/v1/tools/jira/mcp", "/internal/v1/tools/slack/mcp"}:
+    if path in {
+        "/internal/v1/tools/knowledge/mcp",
+        "/internal/v1/tools/github/mcp",
+        "/internal/v1/tools/jira/mcp",
+        "/internal/v1/tools/slack/mcp",
+        "/internal/v1/tools/disabled/mcp",
+    }:
         request.headers = Headers({})
         with pytest.raises(HTTPException) as error:
             asyncio.run(endpoint(**kwargs))

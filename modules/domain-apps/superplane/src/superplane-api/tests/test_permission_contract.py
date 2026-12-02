@@ -173,7 +173,7 @@ def test_absent_generalized_effective_access_and_grant_administration_surfaces()
 def test_fixed_permission_vocabulary_and_separate_cluster_scope():
     assert {permission.value for permission in Permission} == {
         "workspace:read", "workspace:spend", "workspace:provision",
-        "workspace:renew_credential", "workspace:administer",
+        "workspace:renew_credential", "workspace:administer", "workspace:recover",
     }
     assert {ORGANIZATION_READ, ORGANIZATION_ADMINISTER}.isdisjoint({permission.value for permission in Permission})
     actions = {action["id"]: action for action in MATRIX["actions"]}
@@ -403,9 +403,13 @@ def test_maintained_cli_and_tool_surface_parity():
         "cli:research proposal create", "cli:research proposal approve/reject",
         "cli:onboarding capabilities", "cli:workspace create", "cli:onboarding plan",
         "cli:onboarding create", "cli:onboarding adopt", "cli:workspace list", "cli:cluster list",
+        "cli:cluster register",
         "cli:workspace describe", "cli:node list", "cli:quota show", "cli:workspace kubeconfig",
         "cli:onboarding lifecycle list", "cli:onboarding lifecycle preview", "cli:onboarding lifecycle continue",
         "cli:deploy list", "cli:deploy create", "cli:deploy preview", "cli:deploy delete",
+        "cli:deploy execution", "cli:deploy execution --action",
+        "cli:capacity preview", "cli:capacity create", "cli:capacity allocate",
+        "cli:capacity status", "cli:capacity workload", "cli:capacity receipt",
         "cli:deploy teardown-preview", "cli:quota set", "cli:cost --workspace", "cli:cost --org",
         "cli:onboarding operation show", "cli:onboarding operation recover",
         "cli:onboarding approval request", "cli:deploy preview --request-approval",
@@ -423,6 +427,7 @@ def test_maintained_cli_and_tool_surface_parity():
     assert '"DELETE" if action == "revoke" else "POST"' in lifecycle
     assert '"DELETE",\n        None,\n        before,' in lifecycle
     for name, route in {
+        "workspace.register_existing_cluster": "POST /workspaces/register-existing-cluster",
         "workspace.retire": "DELETE /workspaces/{workspace_id}",
         "serving.read": "GET /workspaces/{workspace_id}/deployment-profiles",
         "provider_connection.create": "POST /workspaces/{workspace_id}/provider-connections",
@@ -570,7 +575,7 @@ async def test_named_tenant_and_principal_grant_cases(case, client, monkeypatch)
         })
         monkeypatch.setattr(app.state, "domain_policy", DomainTokenPolicy(
             allowed_client_ids=["test-client"], expected_issuer="https://issuer.example",
-        ))
+        ), raising=False)
         monkeypatch.setattr(settings, "current_identity_enforced", True)
 
         class IdentityProducer:

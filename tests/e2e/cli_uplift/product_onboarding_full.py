@@ -225,18 +225,9 @@ def verify_peer_unavailable(
             )
             assert denied["status"] in (403, 404)
 
-    fields = {
-        "peer_requests",
-        "queued_activations",
-        "receipts",
-        "results",
-        "provider_calls",
-        "operation_ids",
-    }
-    assert set(effects_before) == set(effects_after) == fields | {"observation_ref"}
-    assert effects_before["observation_ref"] and effects_after["observation_ref"]
-    assert all(effects_before[field] == effects_after[field] for field in fields)
-    assert all(effects_after[field] == [] for field in fields - {"operation_ids"})
+    verify_peer_operations(effects_before, effects_after)
+    assert session_before["operation_ids"] == []
+    assert session_before["proposals"] == []
     return {
         "status": "unavailable",
         "peers": tuple(availability),
@@ -248,6 +239,34 @@ def verify_peer_unavailable(
             effects_after["observation_ref"],
         ),
     }
+
+
+def verify_peer_operations(effects_before, effects_after):
+    """Check the implemented dispatch boundary, including saved receipt hashes.
+
+    Deferred peer endpoints refuse before creating a Product operation. This
+    checks that boundary; it does not manufacture external vendor audit logs.
+    """
+    assert (
+        set(effects_before) == set(effects_after) == {"operations", "observation_ref"}
+    )
+    assert effects_before["observation_ref"] and effects_after["observation_ref"]
+    assert effects_before["observation_ref"] != effects_after["observation_ref"]
+    operations = effects_before["operations"]
+    assert isinstance(operations, list) and operations == effects_after["operations"]
+    assert {operation["kind"] for operation in operations} >= {
+        "createProduct",
+        "startOnboarding",
+    }
+    assert all(
+        operation["kind"] in {"createProduct", "startOnboarding", "guideOnboarding"}
+        and operation["state"] == "succeeded"
+        and operation["has_provider_operation"] is False
+        and operation["callback_sequence"] == 0
+        and isinstance(operation["receipt_fingerprint"], str)
+        and re.fullmatch(r"[a-f0-9]{64}", operation["receipt_fingerprint"])
+        for operation in operations
+    )
 
 
 def verify_release_evidence(document):

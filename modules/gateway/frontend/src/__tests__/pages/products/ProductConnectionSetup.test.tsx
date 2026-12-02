@@ -1,3 +1,4 @@
+import { listProductAws } from '@/services/productAws';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -27,6 +28,7 @@ function setup() {
   </ToastProvider></MemoryRouter>);
   return { onClose, onSaved };
 }
+vi.mock('@/services/productAws', () => ({ listProductAws: vi.fn(), productAwsSetup: vi.fn(), productAwsTrust: vi.fn(), shareProductAws: vi.fn() }));
 beforeEach(() => {
   vi.resetAllMocks(); sessionStorage.clear(); admin.value = true; devlake.enabled = false;
   vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [] });
@@ -35,6 +37,7 @@ beforeEach(() => {
   vi.mocked(github.listConnections).mockResolvedValue({ connections: [] });
   vi.mocked(github.getGitHubAppStatus).mockResolvedValue({ registered: true, app_slug: 'test-app', app_id: '1', owner_type: 'Organization', created_at: null });
   vi.mocked(credentials.listCredentials).mockResolvedValue([]);
+  vi.mocked(listProductAws).mockResolvedValue([]);
   vi.mocked(oauth.getOAuthProviders).mockResolvedValue({ providers: [{ provider: 'slack', service: 'slack', status: 'registered' }] });
 });
 
@@ -97,7 +100,7 @@ describe('Product connection setup', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Verify and save' }));
     fireEvent.change(await within(dialog).findByLabelText('Shared connection'), { target: { value: 'shared' } });
     await within(dialog).findByRole('option', { name: 'Project (APP)' });
-    fireEvent.change(within(dialog).getByLabelText('Jira project'), { target: { value: '100' } });
+    fireEvent.change(within(dialog).getByLabelText('Jira Space (formerly project)'), { target: { value: '100' } });
     await waitFor(() => expect(within(dialog).getByLabelText(/Share this source/)).toBeEnabled());
     vi.mocked(jira.jiraSources).mockResolvedValue({ sources: [{ id: 'source', revision: 1, available: true, connection_id: 'shared', site_id: 'site', label: 'Project', jira_project_id: '100', jira_project_key: 'APP', board_id: null }] });
     fireEvent.click(within(dialog).getByLabelText(/Share this source/));
@@ -116,13 +119,13 @@ describe('Product connection setup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'AWS account' }));
     fireEvent.change(screen.getByLabelText(/Nickname/), { target: { value: 'team-dev' } });
     fireEvent.change(screen.getByLabelText(/AWS Account ID/), { target: { value: '123456789012' } });
-    fireEvent.click(screen.getByRole('button', { name: /Launch CloudFormation/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Create role in AWS/ }));
     fireEvent.click(await screen.findByRole('button', { name: /Verify & Save/ }));
-    expect(await screen.findByText(/AWS connection verification failed/)).toBeInTheDocument();
+    expect(await screen.findByText(/Shared AWS access could not be verified/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Done — return to Product' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry Verify' }));
     expect(await screen.findByRole('button', { name: 'Done — return to Product' })).toBeInTheDocument();
-    expect(credentials.verifyAwsConnect).toHaveBeenLastCalledWith({ credential_id: 'aws' });
+    expect(credentials.verifyAwsConnect).toHaveBeenLastCalledWith({ credential_id: 'aws', product_id: 'product' });
     expect(screen.getByTestId('location')).toHaveTextContent('/products/product/projects/project');
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -176,7 +179,7 @@ describe('Product connection setup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'AWS account' }));
     fireEvent.change(screen.getByLabelText(/Nickname/), { target: { value: 'dev' } });
     fireEvent.change(screen.getByLabelText(/AWS Account ID/), { target: { value: '123456789012' } });
-    fireEvent.click(screen.getByRole('button', { name: /Launch CloudFormation/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Create role in AWS/ }));
     fireEvent.click(await screen.findByRole('button', { name: /Verify & Save/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Choose another service' }));
     fireEvent.click(screen.getByRole('button', { name: 'Slack', exact: true }));

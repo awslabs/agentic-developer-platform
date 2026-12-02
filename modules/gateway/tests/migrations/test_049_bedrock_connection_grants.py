@@ -86,7 +86,7 @@ def test_real_postgres_migration_chain(pg_url):
     upgrade(pg_url, migration.revision)
 
 
-async def test_concurrent_link_retries_and_mapping_unlink_serialize(pg_url, monkeypatch):
+async def test_concurrent_link_retries_and_mapping_unlink_serialize(pg_head_url, monkeypatch):
     """Real PostgreSQL locks: retries share one grant; unlink waits for map saves."""
     import asyncio
 
@@ -98,8 +98,7 @@ async def test_concurrent_link_retries_and_mapping_unlink_serialize(pg_url, monk
 
     from .conftest_postgres import to_async_url
 
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+    engine = create_async_engine(to_async_url(pg_head_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions() as db:
         db.add_all([Organization(id="source", name="Source"), Organization(id="target", name="Target")])

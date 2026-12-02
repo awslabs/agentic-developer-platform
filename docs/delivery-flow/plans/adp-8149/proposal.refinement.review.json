@@ -1,0 +1,1908 @@
+{
+  "flow_slug": "adp-8149",
+  "title": "Product Context #8149 — understand, build and learn across Product sources",
+  "description": "Deliver generic Product Context with configurable indexing/guides, cited combined source/L5 queries, exploration, traces, diff impact and bounded agent task context; qualify the installed human/agent experience without requiring Neptune.",
+  "org_id": "example-organization",
+  "product_id": "00000000-0000-0000-0000-000000000000",
+  "intent_ref": "8149",
+  "spec_revision": "4e56a2efcbeda81de98ff219a322d149ef416d77",
+  "epic_metadata": [
+    {
+      "epic_ref": "epic-8149",
+      "title": "EPIC: Product Context service — sourced understanding for humans and agents",
+      "description": "Deliver generic Product Context with configurable indexing/guides, cited combined source/L5 queries, exploration, traces, diff impact and bounded agent task context; qualify the installed human/agent experience without requiring Neptune."
+    }
+  ],
+  "wave_metadata": [
+    {
+      "epic_ref": "epic-8149",
+      "wave_ref": "w1",
+      "title": "Configure and query",
+      "description": "Merged and integration-tested contracts, qualified producers, Setup and combined queries."
+    },
+    {
+      "epic_ref": "epic-8149",
+      "wave_ref": "w2",
+      "title": "Understand and prepare changes",
+      "description": "Merged and integration-tested traces, maps, impact and task context."
+    },
+    {
+      "epic_ref": "epic-8149",
+      "wave_ref": "w3",
+      "title": "Install and qualify",
+      "description": "One grouped rollout, at most two if required, with installed human/agent qualification and recovery."
+    }
+  ],
+  "nodes": [
+    {
+      "address": "adp-8149/epic-8149/w1/s1",
+      "kind": "story",
+      "title": "[Context S1] Admit versioned Product understanding with evidence and scoped storage",
+      "issue_ref": "9789",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Contracts",
+          "purpose": "Shared normalized records and admission validation",
+          "create": [
+            "libs/python/adp-common/src/adp_platform_common/product_understanding/__init__.py",
+            "libs/python/adp-common/src/adp_platform_common/product_understanding/contract.py",
+            "libs/python/adp-common/src/adp_platform_common/product_understanding/validation.py"
+          ],
+          "modify": []
+        },
+        {
+          "group": "Context storage",
+          "purpose": "Versioned records, receipts and corrections",
+          "create": [
+            "modules/agent-context/door/understanding/__init__.py",
+            "modules/agent-context/door/understanding/store.py",
+            "modules/agent-context/alembic/versions/019_product_understanding.py"
+          ],
+          "modify": []
+        },
+        {
+          "group": "Authority integration",
+          "purpose": "Reuse attempt-scoped publication operations",
+          "modify": [
+            "modules/gateway/src/knowledge/ingestion_authority.py",
+            "modules/gateway/src/internal/ingestion_control_routes.py",
+            "modules/gateway/src/knowledge/ingestion_storage.py",
+            "modules/gateway/src/knowledge/routes.py"
+          ],
+          "create": [
+            "modules/gateway/src/knowledge/correction_routes.py"
+          ]
+        },
+        {
+          "group": "Validation",
+          "purpose": "Admission, migration and denial cases",
+          "create": [
+            "libs/python/adp-common/tests/test_product_understanding_contract.py",
+            "modules/agent-context/tests/integration/test_product_understanding_store.py"
+          ],
+          "modify": [
+            "modules/agent-context/tests/test_migrations.py",
+            "modules/gateway/tests/internal/test_ingestion_control_postgres.py"
+          ]
+        },
+        {
+          "group": "Gateway metadata mutation",
+          "purpose": "Reuse Context DB dependency and transaction boundary",
+          "create": [
+            "modules/gateway/src/knowledge/understanding_store.py"
+          ],
+          "modify": []
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w1/s11",
+      "kind": "story",
+      "title": "[Context S11] Qualify engines and the Product Context evaluation harness",
+      "issue_ref": "9790",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Harness",
+          "purpose": "Qualified runner, independent reports and target binding",
+          "create": [
+            "modules/agent-context/eval/product_context/engines.py"
+          ],
+          "modify": [
+            "modules/agent-context/eval/product_context/runner.py",
+            "modules/agent-context/eval/product_context/report.schema.json",
+            "modules/agent-context/eval/product_context/cases.json",
+            "modules/agent-context/eval/product_context/targets.py"
+          ]
+        },
+        {
+          "group": "Evaluation CI",
+          "purpose": "Pinned, isolated evaluation execution",
+          "create": [
+            ".github/workflows/product-context-evaluation-dispatch.yml"
+          ],
+          "modify": [
+            "tests/e2e/tools/runner.py",
+            ".github/workflows/product-context-evaluation.yml",
+            "modules/agent-context/scripts/product-context-ci.py"
+          ]
+        },
+        {
+          "group": "Controls and methodology",
+          "purpose": "Prove bad outputs cannot pass; record comparison decisions",
+          "create": [
+            "modules/agent-context/tests/eval/test_product_context_evaluator.py",
+            "docs/product-context/engine-decisions.md"
+          ],
+          "modify": [
+            "docs/product-context/evaluation-method.md"
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w1/s14",
+      "kind": "story",
+      "title": "[Context S14] Configure Product Context through UI, API and CLI",
+      "issue_ref": "9791",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Configuration API and storage",
+          "purpose": "One revisioned configuration contract",
+          "create": [
+            "modules/gateway/src/knowledge/capability_configuration.py",
+            "modules/gateway/src/knowledge/capability_routes.py",
+            "modules/agent-context/alembic/versions/020_product_context_configuration.py",
+            "modules/gateway/src/internal/tools_context_configuration.py"
+          ],
+          "modify": [
+            "modules/gateway/src/knowledge/routes.py",
+            "modules/gateway/src/internal/tools_knowledge.py",
+            "modules/gateway/src/agentauth/product_knowledge.py"
+          ]
+        },
+        {
+          "group": "Setup UI",
+          "purpose": "Product capability selection using shared components",
+          "create": [
+            "modules/gateway/frontend/src/components/knowledge/ProductContextSetup.tsx"
+          ],
+          "modify": [
+            "modules/gateway/frontend/src/pages/Knowledge.tsx"
+          ]
+        },
+        {
+          "group": "CLI",
+          "purpose": "Configuration read/update parity",
+          "modify": [
+            "modules/gateway/cli/adp-knowledge.py",
+            "modules/gateway/cli/command-manifest.json"
+          ],
+          "create": []
+        },
+        {
+          "group": "Validation",
+          "purpose": "Config revisions, dependencies and client parity",
+          "create": [
+            "modules/gateway/tests/knowledge/test_capability_configuration.py",
+            "modules/gateway/frontend/src/__tests__/components/knowledge/ProductContextSetup.test.tsx"
+          ],
+          "modify": [
+            "modules/gateway/tests/cli/test_adp_knowledge.py"
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w1/s9",
+      "kind": "story",
+      "title": "[Context S9] Execute shared indexing and recover Product refresh work",
+      "issue_ref": "9793",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Gateway scheduling",
+          "purpose": "Plan selected stages under current authority",
+          "modify": [
+            "modules/gateway/src/knowledge/dispatch.py",
+            "modules/gateway/src/knowledge/product_sources.py",
+            "modules/gateway/src/internal/ingestion_control_routes.py",
+            "modules/gateway/src/internal/ingestion_refresh_routes.py",
+            "modules/gateway/src/knowledge/ingestion_storage.py"
+          ],
+          "create": []
+        },
+        {
+          "group": "Worker stages and recovery",
+          "purpose": "Shared snapshots, revisioned checkpoints and partial progress",
+          "create": [
+            "modules/agent-context/images/ingestion/capability_plan.py",
+            "modules/agent-context/images/ingestion/refresh_state.py"
+          ],
+          "modify": [
+            "modules/agent-context/images/ingestion/ingest-repo.py",
+            "modules/agent-context/images/ingestion/sqs-worker.py",
+            "modules/agent-context/images/ingestion/queue-refresh.py",
+            "modules/agent-context/images/ingestion/stage_tracker.py"
+          ]
+        },
+        {
+          "group": "Validation",
+          "purpose": "Production scheduler/worker recovery cases",
+          "create": [
+            "modules/agent-context/tests/integration/test_product_context_refresh.py"
+          ],
+          "modify": [
+            "modules/agent-context/tests/unit/test_product_ingestion.py",
+            "modules/gateway/tests/knowledge/test_product_sources_postgres.py"
+          ]
+        },
+        {
+          "group": "Receiver and shared-contract packaging",
+          "purpose": "Frozen Profile receiver/status and ingestion import closure",
+          "create": [
+            "modules/gateway/src/knowledge/index_request_routes.py"
+          ],
+          "modify": [
+            "modules/agent-context/images/ingestion/Dockerfile",
+            "modules/agent-context/scripts/select-build-images.py"
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w1/s2",
+      "kind": "story",
+      "title": "[Context S2] Index and retrieve Product-scoped code structure without Neptune",
+      "issue_ref": "9794",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Structural producer",
+          "purpose": "Qualified isolated extraction and normalization",
+          "create": [
+            "modules/agent-context/images/ingestion/structural_adapters.py"
+          ],
+          "modify": [
+            "modules/agent-context/images/ingestion/scip_ingester.py"
+          ],
+          "modify_after": [
+            {
+              "path": "modules/agent-context/images/ingestion/capability_plan.py",
+              "created_by": "s9"
+            }
+          ]
+        },
+        {
+          "group": "Product structural reads",
+          "purpose": "Version-pinned graph-disabled retrieval",
+          "create": [
+            "modules/agent-context/door/product_structural.py"
+          ],
+          "modify": [
+            "modules/agent-context/door/server.py",
+            "modules/gateway/src/agentauth/product_knowledge.py"
+          ]
+        },
+        {
+          "group": "Validation",
+          "purpose": "Known relationships, scope and fallback denial",
+          "create": [
+            "modules/agent-context/tests/integration/test_product_structure.py"
+          ],
+          "modify": [
+            "modules/agent-context/tests/unit/test_structural_security_boundary.py",
+            "modules/agent-context/tests/unit/test_product_knowledge_retrieval.py",
+            "modules/gateway/tests/agentauth/test_product_knowledge.py"
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w1/s6",
+      "kind": "story",
+      "title": "[Context S6] Maintain source-backed Product guides and onboarding sections",
+      "issue_ref": "9795",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Guide producer",
+          "purpose": "Selected adapter, Product publication and checkpoints",
+          "create": [
+            "modules/agent-context/images/ingestion/guide_adapters.py"
+          ],
+          "modify": [
+            "modules/agent-context/images/ingestion/wiki_store.py"
+          ],
+          "modify_after": [
+            {
+              "path": "modules/agent-context/images/ingestion/capability_plan.py",
+              "created_by": "s9"
+            }
+          ]
+        },
+        {
+          "group": "Guide reads and clients",
+          "purpose": "Versioned guide sections and onboarding views",
+          "create": [
+            "modules/gateway/src/knowledge/guide_routes.py",
+            "modules/gateway/frontend/src/components/knowledge/ProductGuidesPanel.tsx"
+          ],
+          "modify": [
+            "modules/gateway/frontend/src/pages/Knowledge.tsx",
+            "modules/gateway/cli/adp-knowledge.py"
+          ]
+        },
+        {
+          "group": "Validation",
+          "purpose": "Scoped generation, restart, refresh and readable partial state",
+          "create": [
+            "modules/agent-context/tests/integration/test_product_guides.py",
+            "modules/gateway/frontend/src/__tests__/components/knowledge/ProductGuidesPanel.test.tsx"
+          ],
+          "modify": [
+            "modules/agent-context/tests/unit/test_wiki_store.py"
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w1/s10",
+      "kind": "story",
+      "title": "[Context S10] Reuse admitted L5 findings and supported service reads",
+      "issue_ref": "9792",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Context service adapters",
+          "purpose": "Normalize admitted results and qualified live reads",
+          "create": [
+            "modules/agent-context/door/understanding/l5_adapters.py",
+            "modules/agent-context/door/service_context.py"
+          ],
+          "modify": [
+            "modules/agent-context/door/l5_contributions.py"
+          ]
+        },
+        {
+          "group": "Authority mediation",
+          "purpose": "Current scoped service/task access",
+          "modify": [
+            "modules/gateway/src/internal/l5_consumer_routes.py",
+            "modules/gateway/src/l5_consumer_authority.py"
+          ],
+          "create": []
+        },
+        {
+          "group": "Capability documentation",
+          "purpose": "Supported reads/exports and explicit unavailable context",
+          "create": [
+            "docs/product-context/l5-capabilities.md"
+          ],
+          "modify": []
+        },
+        {
+          "group": "Validation",
+          "purpose": "Five-kind replay, revocation and observed reuse",
+          "create": [
+            "modules/agent-context/tests/integration/test_product_l5_context.py"
+          ],
+          "modify": [
+            "libs/python/adp-common/tests/test_l5_durable_consumers.py",
+            "modules/gateway/tests/products/test_l5_consumer_task_authority.py"
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w1/s3",
+      "kind": "story",
+      "title": "[Context S3] Answer Product questions across sources with verifiable citations",
+      "issue_ref": "9796",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Retrieval and explanation",
+          "purpose": "One normalized evidence pipeline",
+          "create": [
+            "modules/agent-context/door/retrieval.py",
+            "modules/agent-context/door/explain_backend.py"
+          ],
+          "modify": [
+            "modules/agent-context/door/server.py"
+          ]
+        },
+        {
+          "group": "API and tool mediation",
+          "purpose": "Explain contract and current Product authority",
+          "create": [
+            "modules/gateway/src/knowledge/understanding_routes.py"
+          ],
+          "modify": [
+            "modules/gateway/src/knowledge/routes.py"
+          ]
+        },
+        {
+          "group": "Validation",
+          "purpose": "Cross-source answers and actual transport/denial coverage",
+          "create": [
+            "modules/agent-context/tests/integration/test_product_explain.py"
+          ],
+          "modify": [
+            "modules/gateway/tests/knowledge/test_content_search.py",
+            "modules/gateway/tests/internal/test_tools_knowledge.py"
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w1/evidence",
+      "kind": "eval",
+      "title": "[Context #8149] Wave 1 Evaluation — configured indexing and cited combined retrieval",
+      "issue_ref": "9802",
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "evaluation": {
+        "schema_version": 1,
+        "acceptance_mode": "machine",
+        "evidence_schema": "repository-evaluation/v1",
+        "runner": {
+          "adapter": "engine-repository-evidence-v1",
+          "repository": "aws-e/adp",
+          "repository_id": 1186991269,
+          "harness_sha256": "1e71b1325fda900974aa32ec7a49c3fe54df82f06041dadb4f31916114c693ea"
+        },
+        "predecessors": [
+          {
+            "address": "adp-8149/epic-8149/w1/s1",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w1/s11",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w1/s14",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w1/s9",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w1/s2",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w1/s6",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w1/s10",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w1/s3",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w1/s15",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          }
+        ],
+        "workflows": [
+          {
+            "criterion_id": "w1-workflow",
+            "path": ".github/workflows/product-context-evaluation.yml",
+            "source": {
+              "predecessor": "adp-8149/epic-8149/w1/s15"
+            },
+            "definition": {
+              "predecessor": "adp-8149/epic-8149/w1/s15"
+            },
+            "dispatch_only": true,
+            "required_jobs": [
+              "Evaluate Product Context"
+            ],
+            "artifacts": [
+              {
+                "name": "product-context-evaluation",
+                "path": "report.json",
+                "predicates": [
+                  {
+                    "criterion_id": "w1-schema_version",
+                    "pointer": "/schema_version",
+                    "operation": "equals",
+                    "expected": 1
+                  },
+                  {
+                    "criterion_id": "w1-mode",
+                    "pointer": "/mode",
+                    "operation": "equals",
+                    "expected": "integration"
+                  },
+                  {
+                    "criterion_id": "w1-wave",
+                    "pointer": "/wave",
+                    "operation": "equals",
+                    "expected": "w1"
+                  },
+                  {
+                    "criterion_id": "w1-accepted",
+                    "pointer": "/accepted",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "w1-required_runs",
+                    "pointer": "/required_runs",
+                    "operation": "equals",
+                    "expected": 1
+                  },
+                  {
+                    "criterion_id": "w1-run-accepted",
+                    "pointer": "/runs/0/accepted",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "w1-run-cleanup_status",
+                    "pointer": "/runs/0/cleanup_status",
+                    "operation": "equals",
+                    "expected": "passed"
+                  },
+                  {
+                    "criterion_id": "w1-run-counts",
+                    "pointer": "/runs/0/counts",
+                    "operation": "equals",
+                    "expected": {
+                      "required": 35,
+                      "passed": 35,
+                      "failed": 0,
+                      "blocked": 0,
+                      "skipped": 0,
+                      "not_run": 0
+                    }
+                  },
+                  {
+                    "criterion_id": "w1-cases",
+                    "pointer": "/runs/0/results",
+                    "operation": "records",
+                    "expected": [
+                      "s1-SCN-01",
+                      "s1-SCN-02",
+                      "s1-SCN-03",
+                      "s1-SCN-04",
+                      "s11-SCN-01",
+                      "s11-SCN-02",
+                      "s11-SCN-03",
+                      "s11-SCN-04",
+                      "s14-SCN-01",
+                      "s14-SCN-02",
+                      "s14-SCN-03",
+                      "s14-SCN-04",
+                      "s9-SCN-01",
+                      "s9-SCN-02",
+                      "s9-SCN-03",
+                      "s9-SCN-04",
+                      "s2-SCN-01",
+                      "s2-SCN-02",
+                      "s2-SCN-03",
+                      "s2-SCN-04",
+                      "s6-SCN-01",
+                      "s6-SCN-02",
+                      "s6-SCN-03",
+                      "s6-SCN-04",
+                      "s10-SCN-01",
+                      "s10-SCN-02",
+                      "s10-SCN-03",
+                      "s10-SCN-04",
+                      "s3-SCN-01",
+                      "s3-SCN-02",
+                      "s3-SCN-03",
+                      "s3-SCN-04",
+                      "s15-SCN-01",
+                      "s15-SCN-02",
+                      "s15-SCN-03"
+                    ],
+                    "id_field": "case_id",
+                    "required_fields": {
+                      "status": [
+                        "passed"
+                      ],
+                      "assertions": [
+                        {
+                          "selector_executed": true,
+                          "no_skip_or_failure": true,
+                          "process_succeeded": true
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "criterion_id": "w1-runs",
+                    "pointer": "/runs",
+                    "operation": "records",
+                    "expected": [
+                      true
+                    ],
+                    "id_field": "accepted"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_age_seconds": 604800
+      }
+    },
+    {
+      "address": "adp-8149/epic-8149/w2/s4",
+      "kind": "story",
+      "title": "[Context S4] Trace supported Product features across components",
+      "issue_ref": "9797",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Trace read model",
+          "purpose": "Bounded evidence-backed feature paths",
+          "create": [
+            "modules/agent-context/door/trace_backend.py"
+          ],
+          "modify": [
+            "modules/agent-context/door/server.py"
+          ]
+        },
+        {
+          "group": "Clients and authority",
+          "purpose": "Trace API/MCP/CLI parity",
+          "modify": [
+            "modules/gateway/src/agentauth/product_knowledge.py",
+            "modules/gateway/cli/adp-knowledge.py",
+            "modules/gateway/src/internal/tools_knowledge.py"
+          ],
+          "modify_after": [
+            {
+              "path": "modules/gateway/src/knowledge/understanding_routes.py",
+              "created_by": "s3"
+            }
+          ],
+          "create": []
+        },
+        {
+          "group": "Validation",
+          "purpose": "Known routes, ambiguity, inference and bounds",
+          "create": [
+            "modules/agent-context/tests/integration/test_product_trace.py"
+          ],
+          "modify": [
+            "modules/agent-context/tests/unit/test_structural_security_boundary.py"
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w2/s5",
+      "kind": "story",
+      "title": "[Context S5] Explore Product architecture with evidence drill-down",
+      "issue_ref": "9798",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Map read model",
+          "purpose": "Shared structured Product/repository/component view",
+          "create": [
+            "modules/agent-context/door/product_map.py"
+          ],
+          "modify": [
+            "modules/agent-context/door/server.py",
+            "modules/gateway/cli/adp-knowledge.py"
+          ],
+          "modify_after": [
+            {
+              "path": "modules/gateway/src/knowledge/understanding_routes.py",
+              "created_by": "s3"
+            }
+          ]
+        },
+        {
+          "group": "Explore UI",
+          "purpose": "Accessible map, list and evidence navigation",
+          "create": [
+            "modules/gateway/frontend/src/components/knowledge/ProductExplore.tsx"
+          ],
+          "modify": [
+            "modules/gateway/frontend/src/pages/Knowledge.tsx",
+            "modules/gateway/frontend/src/pages/products/productWorkspaceNavigation.ts"
+          ],
+          "modify_after": [
+            {
+              "path": "modules/gateway/frontend/src/services/productUnderstanding.ts",
+              "created_by": "s15"
+            }
+          ]
+        },
+        {
+          "group": "Validation",
+          "purpose": "Shared map identities and accessible scope switching",
+          "create": [
+            "modules/agent-context/tests/integration/test_product_map.py",
+            "modules/gateway/frontend/src/__tests__/components/knowledge/ProductExplore.test.tsx"
+          ],
+          "modify": [
+            "modules/gateway/frontend/src/__tests__/pages/products/ProductKnowledge.test.tsx"
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w2/s7",
+      "kind": "story",
+      "title": "[Context S7] Explain diff impact and recommend relevant tests",
+      "issue_ref": "9799",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Diff analysis",
+          "purpose": "Qualified change resolution and test recommendations",
+          "create": [
+            "modules/agent-context/door/diff_impact.py"
+          ],
+          "modify": [
+            "modules/agent-context/door/server.py"
+          ]
+        },
+        {
+          "group": "API and CLI",
+          "purpose": "Compatible target/diff request forms",
+          "modify": [
+            "modules/gateway/src/agentauth/product_knowledge.py",
+            "modules/gateway/cli/adp-knowledge.py",
+            "modules/gateway/frontend/src/pages/Knowledge.tsx"
+          ],
+          "modify_after": [
+            {
+              "path": "modules/gateway/src/knowledge/understanding_routes.py",
+              "created_by": "s3"
+            }
+          ],
+          "create": [
+            "modules/gateway/frontend/src/components/knowledge/ProductImpactPanel.tsx"
+          ]
+        },
+        {
+          "group": "Validation",
+          "purpose": "Independent changed-entity and test-relevance fixtures",
+          "create": [
+            "modules/agent-context/tests/integration/test_product_diff_impact.py"
+          ],
+          "modify": [
+            "modules/agent-context/tests/unit/test_cross_repo_impact.py",
+            "modules/agent-context/tests/unit/test_structural_backend.py"
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w2/s8",
+      "kind": "story",
+      "title": "[Context S8] Prepare bounded evidence for an agent task",
+      "issue_ref": "9800",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Task context assembly",
+          "purpose": "Bounded source-backed prepare result",
+          "create": [
+            "modules/agent-context/door/prepare_backend.py"
+          ],
+          "modify": [
+            "modules/agent-context/door/server.py",
+            "modules/gateway/src/agentauth/product_knowledge.py",
+            "modules/gateway/src/internal/tools_knowledge.py",
+            "modules/gateway/cli/adp-knowledge.py"
+          ],
+          "modify_after": [
+            {
+              "path": "modules/gateway/src/knowledge/understanding_routes.py",
+              "created_by": "s3"
+            }
+          ]
+        },
+        {
+          "group": "Validation",
+          "purpose": "Bounds, task isolation and optional enrichment",
+          "create": [
+            "modules/agent-context/tests/integration/test_product_prepare.py"
+          ],
+          "modify": []
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w2/evidence",
+      "kind": "eval",
+      "title": "[Context #8149] Wave 2 Evaluation — traces, maps, impact and task context",
+      "issue_ref": "9803",
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "evaluation": {
+        "schema_version": 1,
+        "acceptance_mode": "machine",
+        "evidence_schema": "repository-evaluation/v1",
+        "runner": {
+          "adapter": "engine-repository-evidence-v1",
+          "repository": "aws-e/adp",
+          "repository_id": 1186991269,
+          "harness_sha256": "1e71b1325fda900974aa32ec7a49c3fe54df82f06041dadb4f31916114c693ea"
+        },
+        "predecessors": [
+          {
+            "address": "adp-8149/epic-8149/w2/s4",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w2/s5",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w2/s7",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w2/s8",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          },
+          {
+            "address": "adp-8149/epic-8149/w2/s16",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          }
+        ],
+        "workflows": [
+          {
+            "criterion_id": "w2-workflow",
+            "path": ".github/workflows/product-context-evaluation.yml",
+            "source": {
+              "predecessor": "adp-8149/epic-8149/w2/s16"
+            },
+            "definition": {
+              "predecessor": "adp-8149/epic-8149/w2/s16"
+            },
+            "dispatch_only": true,
+            "required_jobs": [
+              "Evaluate Product Context"
+            ],
+            "artifacts": [
+              {
+                "name": "product-context-evaluation",
+                "path": "report.json",
+                "predicates": [
+                  {
+                    "criterion_id": "w2-schema_version",
+                    "pointer": "/schema_version",
+                    "operation": "equals",
+                    "expected": 1
+                  },
+                  {
+                    "criterion_id": "w2-mode",
+                    "pointer": "/mode",
+                    "operation": "equals",
+                    "expected": "integration"
+                  },
+                  {
+                    "criterion_id": "w2-wave",
+                    "pointer": "/wave",
+                    "operation": "equals",
+                    "expected": "w2"
+                  },
+                  {
+                    "criterion_id": "w2-accepted",
+                    "pointer": "/accepted",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "w2-required_runs",
+                    "pointer": "/required_runs",
+                    "operation": "equals",
+                    "expected": 1
+                  },
+                  {
+                    "criterion_id": "w2-run-accepted",
+                    "pointer": "/runs/0/accepted",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "w2-run-cleanup_status",
+                    "pointer": "/runs/0/cleanup_status",
+                    "operation": "equals",
+                    "expected": "passed"
+                  },
+                  {
+                    "criterion_id": "w2-run-counts",
+                    "pointer": "/runs/0/counts",
+                    "operation": "equals",
+                    "expected": {
+                      "required": 54,
+                      "passed": 54,
+                      "failed": 0,
+                      "blocked": 0,
+                      "skipped": 0,
+                      "not_run": 0
+                    }
+                  },
+                  {
+                    "criterion_id": "w2-cases",
+                    "pointer": "/runs/0/results",
+                    "operation": "records",
+                    "expected": [
+                      "s1-SCN-01",
+                      "s1-SCN-02",
+                      "s1-SCN-03",
+                      "s1-SCN-04",
+                      "s11-SCN-01",
+                      "s11-SCN-02",
+                      "s11-SCN-03",
+                      "s11-SCN-04",
+                      "s14-SCN-01",
+                      "s14-SCN-02",
+                      "s14-SCN-03",
+                      "s14-SCN-04",
+                      "s9-SCN-01",
+                      "s9-SCN-02",
+                      "s9-SCN-03",
+                      "s9-SCN-04",
+                      "s2-SCN-01",
+                      "s2-SCN-02",
+                      "s2-SCN-03",
+                      "s2-SCN-04",
+                      "s6-SCN-01",
+                      "s6-SCN-02",
+                      "s6-SCN-03",
+                      "s6-SCN-04",
+                      "s10-SCN-01",
+                      "s10-SCN-02",
+                      "s10-SCN-03",
+                      "s10-SCN-04",
+                      "s3-SCN-01",
+                      "s3-SCN-02",
+                      "s3-SCN-03",
+                      "s3-SCN-04",
+                      "s4-SCN-01",
+                      "s4-SCN-02",
+                      "s4-SCN-03",
+                      "s4-SCN-04",
+                      "s5-SCN-01",
+                      "s5-SCN-02",
+                      "s5-SCN-03",
+                      "s5-SCN-04",
+                      "s7-SCN-01",
+                      "s7-SCN-02",
+                      "s7-SCN-03",
+                      "s7-SCN-04",
+                      "s8-SCN-01",
+                      "s8-SCN-02",
+                      "s8-SCN-03",
+                      "s8-SCN-04",
+                      "s15-SCN-01",
+                      "s15-SCN-02",
+                      "s15-SCN-03",
+                      "s16-SCN-01",
+                      "s16-SCN-02",
+                      "s16-SCN-03"
+                    ],
+                    "id_field": "case_id",
+                    "required_fields": {
+                      "status": [
+                        "passed"
+                      ],
+                      "assertions": [
+                        {
+                          "selector_executed": true,
+                          "no_skip_or_failure": true,
+                          "process_succeeded": true
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "criterion_id": "w2-runs",
+                    "pointer": "/runs",
+                    "operation": "records",
+                    "expected": [
+                      true
+                    ],
+                    "id_field": "accepted"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_age_seconds": 604800
+      }
+    },
+    {
+      "address": "adp-8149/epic-8149/w3/readiness",
+      "kind": "gate",
+      "title": "Existing target and deployment authorization"
+    },
+    {
+      "address": "adp-8149/epic-8149/w3/s12",
+      "kind": "story",
+      "title": "[Context S12] Control grouped rollout and qualify the complete Product experience",
+      "issue_ref": "9801",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "file_groups": [
+        {
+          "group": "Promotion and build control",
+          "purpose": "Early batch hold, dependency coverage and exact candidates",
+          "modify": [
+            ".github/workflows/agent-context-images-build.yml",
+            ".github/workflows/agent-context-deploy.yml",
+            "modules/agent-context/scripts/select-auto-deployment.py",
+            "codebuild/bs-agent-context-image.yml",
+            ".github/workflows/agent-context-ci.yml",
+            "modules/agent-context/deployment-policy.json",
+            "modules/agent-context/scripts/select-build-images.py"
+          ],
+          "create": [
+            "modules/agent-context/scripts/product-context-release.py"
+          ]
+        },
+        {
+          "group": "Rollout and recovery",
+          "purpose": "Compatible migrations/readers/workers with pinned artifacts",
+          "modify": [
+            "modules/agent-context/deploy.sh",
+            "modules/agent-context/manifests/migration-job.yaml",
+            "docs/product-context/deployment-and-recovery.md"
+          ],
+          "create": []
+        },
+        {
+          "group": "Qualification",
+          "purpose": "Promotion controls and full installed behavior",
+          "modify": [
+            "modules/agent-context/tests/unit/test_auto_deployment_selection.py",
+            "modules/agent-context/tests/unit/test_personal_context_build_matrix.py"
+          ],
+          "create": [
+            "modules/agent-context/tests/test_product_context_release.py"
+          ],
+          "modify_after": [
+            {
+              "path": ".github/workflows/product-context-evaluation.yml",
+              "created_by": "s11"
+            },
+            {
+              "path": "modules/agent-context/eval/product_context/cases.json",
+              "created_by": "s11"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w3/evidence",
+      "kind": "eval",
+      "title": "[Context #8149] Wave 3 Evaluation — installed Product experience and recovery",
+      "issue_ref": "9804",
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "evaluation": {
+        "schema_version": 1,
+        "acceptance_mode": "machine",
+        "evidence_schema": "repository-evaluation/v1",
+        "runner": {
+          "adapter": "engine-repository-evidence-v1",
+          "repository": "aws-e/adp",
+          "repository_id": 1186991269,
+          "harness_sha256": "1e71b1325fda900974aa32ec7a49c3fe54df82f06041dadb4f31916114c693ea"
+        },
+        "predecessors": [
+          {
+            "address": "adp-8149/epic-8149/w3/s12",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368
+              }
+            ]
+          }
+        ],
+        "workflows": [
+          {
+            "criterion_id": "w3-workflow",
+            "path": ".github/workflows/product-context-evaluation.yml",
+            "source": {
+              "predecessor": "adp-8149/epic-8149/w3/s12"
+            },
+            "definition": {
+              "predecessor": "adp-8149/epic-8149/w3/s12"
+            },
+            "dispatch_only": true,
+            "required_jobs": [
+              "Evaluate Product Context"
+            ],
+            "artifacts": [
+              {
+                "name": "product-context-evaluation",
+                "path": "report.json",
+                "predicates": [
+                  {
+                    "criterion_id": "w3-schema_version",
+                    "pointer": "/schema_version",
+                    "operation": "equals",
+                    "expected": 1
+                  },
+                  {
+                    "criterion_id": "w3-mode",
+                    "pointer": "/mode",
+                    "operation": "equals",
+                    "expected": "live"
+                  },
+                  {
+                    "criterion_id": "w3-wave",
+                    "pointer": "/wave",
+                    "operation": "equals",
+                    "expected": "w3"
+                  },
+                  {
+                    "criterion_id": "w3-accepted",
+                    "pointer": "/accepted",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "w3-required_runs",
+                    "pointer": "/required_runs",
+                    "operation": "equals",
+                    "expected": 1
+                  },
+                  {
+                    "criterion_id": "w3-run-accepted",
+                    "pointer": "/runs/0/accepted",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "w3-run-cleanup_status",
+                    "pointer": "/runs/0/cleanup_status",
+                    "operation": "equals",
+                    "expected": "passed"
+                  },
+                  {
+                    "criterion_id": "w3-run-counts",
+                    "pointer": "/runs/0/counts",
+                    "operation": "equals",
+                    "expected": {
+                      "required": 58,
+                      "passed": 58,
+                      "failed": 0,
+                      "blocked": 0,
+                      "skipped": 0,
+                      "not_run": 0
+                    }
+                  },
+                  {
+                    "criterion_id": "w3-cases",
+                    "pointer": "/runs/0/results",
+                    "operation": "records",
+                    "expected": [
+                      "s1-SCN-01",
+                      "s1-SCN-02",
+                      "s1-SCN-03",
+                      "s1-SCN-04",
+                      "s11-SCN-01",
+                      "s11-SCN-02",
+                      "s11-SCN-03",
+                      "s11-SCN-04",
+                      "s14-SCN-01",
+                      "s14-SCN-02",
+                      "s14-SCN-03",
+                      "s14-SCN-04",
+                      "s9-SCN-01",
+                      "s9-SCN-02",
+                      "s9-SCN-03",
+                      "s9-SCN-04",
+                      "s2-SCN-01",
+                      "s2-SCN-02",
+                      "s2-SCN-03",
+                      "s2-SCN-04",
+                      "s6-SCN-01",
+                      "s6-SCN-02",
+                      "s6-SCN-03",
+                      "s6-SCN-04",
+                      "s10-SCN-01",
+                      "s10-SCN-02",
+                      "s10-SCN-03",
+                      "s10-SCN-04",
+                      "s3-SCN-01",
+                      "s3-SCN-02",
+                      "s3-SCN-03",
+                      "s3-SCN-04",
+                      "s4-SCN-01",
+                      "s4-SCN-02",
+                      "s4-SCN-03",
+                      "s4-SCN-04",
+                      "s5-SCN-01",
+                      "s5-SCN-02",
+                      "s5-SCN-03",
+                      "s5-SCN-04",
+                      "s7-SCN-01",
+                      "s7-SCN-02",
+                      "s7-SCN-03",
+                      "s7-SCN-04",
+                      "s8-SCN-01",
+                      "s8-SCN-02",
+                      "s8-SCN-03",
+                      "s8-SCN-04",
+                      "s12-SCN-01",
+                      "s12-SCN-02",
+                      "s12-SCN-03",
+                      "s12-SCN-04",
+                      "s15-SCN-01",
+                      "s15-SCN-02",
+                      "s15-SCN-03",
+                      "s16-SCN-01",
+                      "s16-SCN-02",
+                      "s16-SCN-03"
+                    ],
+                    "id_field": "case_id",
+                    "required_fields": {
+                      "status": [
+                        "passed"
+                      ],
+                      "assertions": [
+                        {
+                          "selector_executed": true,
+                          "no_skip_or_failure": true,
+                          "process_succeeded": true
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "criterion_id": "w3-runs",
+                    "pointer": "/runs",
+                    "operation": "records",
+                    "expected": [
+                      true
+                    ],
+                    "id_field": "accepted"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_age_seconds": 604800
+      }
+    },
+    {
+      "address": "adp-8149/epic-8149/w1/s15",
+      "kind": "story",
+      "title": "[Context S15] Use cited Product answers through Ask, Chat, MCP and CLI",
+      "issue_ref": "9831",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Ask and citations",
+          "purpose": "Existing Product Chat plus source drill-down",
+          "create": [
+            "modules/gateway/frontend/src/services/productUnderstanding.ts"
+          ],
+          "modify": [
+            "modules/gateway/frontend/src/pages/Knowledge.tsx",
+            "modules/gateway/frontend/src/pages/AgentChat.tsx",
+            "modules/gateway/frontend/src/components/chat/ChatMessageRenderer.tsx",
+            "modules/gateway/frontend/src/types/chat.ts"
+          ]
+        },
+        {
+          "group": "Client mediation",
+          "purpose": "Actual explain discovery/call and Chat generation",
+          "modify": [
+            "modules/gateway/src/agentauth/product_knowledge.py",
+            "modules/gateway/src/internal/tools_knowledge.py",
+            "modules/gateway/src/agentauth/chat_answer_evidence.py",
+            "modules/gateway/cli/adp-knowledge.py",
+            "modules/gateway/src/agentauth/chat_tools.py",
+            "modules/gateway/src/agentauth/chat_platform_tools.py",
+            "modules/gateway/frontend/src/__tests__/pages/Knowledge.test.tsx",
+            "modules/tools/facade/tools_facade/server.py",
+            "modules/agent-context/door/server.py"
+          ],
+          "create": [
+            "modules/gateway/tests/knowledge/test_product_answer_clients.py"
+          ],
+          "modify_after": [
+            {
+              "path": "modules/gateway/src/knowledge/understanding_routes.py",
+              "created_by": "s3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "address": "adp-8149/epic-8149/w2/s16",
+      "kind": "story",
+      "title": "[Context S16] Consume prepared Product evidence through existing task artifacts",
+      "issue_ref": "9832",
+      "executor": {
+        "schema_version": 1,
+        "kind": "agent",
+        "role": "develop",
+        "persona": "agent-codex-developer"
+      },
+      "repository_identity": "aws-e/adp",
+      "provider_repository_id": 1186991269,
+      "repository_connection": {
+        "provider": "github",
+        "installation_id": 1
+      },
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ],
+      "file_groups": [
+        {
+          "group": "Existing task artifact integration",
+          "purpose": "Bind before freezing; source revalidation at consumption and human read",
+          "create": [
+            "modules/agent-factory/agent-worker-image/lib/task_context.py",
+            "modules/gateway/tests/tasks/test_product_context_consumption.py"
+          ],
+          "modify": [
+            "modules/gateway/src/tasks/artifacts.py",
+            "modules/gateway/src/tasks/internal_artifacts.py",
+            "modules/gateway/src/tasks/dynamo_read_store.py",
+            "modules/agent-factory/agent-worker-image/lib/task_host.py",
+            "modules/agent-factory/codex-harness/src/task-adapter.ts",
+            "modules/agent-factory/agent-worker-image/tests/test_task_host.py",
+            "modules/agent-factory/codex-harness/src/task-adapter.test.ts"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from_address": "adp-8149/epic-8149/w1/s1",
+      "to_address": "adp-8149/epic-8149/w1/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s11",
+      "to_address": "adp-8149/epic-8149/w1/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s14",
+      "to_address": "adp-8149/epic-8149/w1/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s9",
+      "to_address": "adp-8149/epic-8149/w1/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s2",
+      "to_address": "adp-8149/epic-8149/w1/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s6",
+      "to_address": "adp-8149/epic-8149/w1/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s10",
+      "to_address": "adp-8149/epic-8149/w1/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s3",
+      "to_address": "adp-8149/epic-8149/w1/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/evidence",
+      "to_address": "adp-8149/epic-8149/w2/s4"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/evidence",
+      "to_address": "adp-8149/epic-8149/w2/s5"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/evidence",
+      "to_address": "adp-8149/epic-8149/w2/s7"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/evidence",
+      "to_address": "adp-8149/epic-8149/w2/s8"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s4",
+      "to_address": "adp-8149/epic-8149/w2/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s5",
+      "to_address": "adp-8149/epic-8149/w2/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s7",
+      "to_address": "adp-8149/epic-8149/w2/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s8",
+      "to_address": "adp-8149/epic-8149/w2/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/evidence",
+      "to_address": "adp-8149/epic-8149/w3/readiness"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w3/readiness",
+      "to_address": "adp-8149/epic-8149/w3/s12"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w3/s12",
+      "to_address": "adp-8149/epic-8149/w3/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s1",
+      "to_address": "adp-8149/epic-8149/w1/s14"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s1",
+      "to_address": "adp-8149/epic-8149/w1/s9"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s14",
+      "to_address": "adp-8149/epic-8149/w1/s9"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s1",
+      "to_address": "adp-8149/epic-8149/w1/s2"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s9",
+      "to_address": "adp-8149/epic-8149/w1/s2"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s11",
+      "to_address": "adp-8149/epic-8149/w1/s2"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s1",
+      "to_address": "adp-8149/epic-8149/w1/s6"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s9",
+      "to_address": "adp-8149/epic-8149/w1/s6"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s11",
+      "to_address": "adp-8149/epic-8149/w1/s6"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s1",
+      "to_address": "adp-8149/epic-8149/w1/s10"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s1",
+      "to_address": "adp-8149/epic-8149/w1/s3"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s10",
+      "to_address": "adp-8149/epic-8149/w1/s3"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s2",
+      "to_address": "adp-8149/epic-8149/w1/s3"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s6",
+      "to_address": "adp-8149/epic-8149/w1/s3"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s2",
+      "to_address": "adp-8149/epic-8149/w2/s4"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s3",
+      "to_address": "adp-8149/epic-8149/w2/s4"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s2",
+      "to_address": "adp-8149/epic-8149/w2/s5"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s3",
+      "to_address": "adp-8149/epic-8149/w2/s5"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s2",
+      "to_address": "adp-8149/epic-8149/w2/s7"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s3",
+      "to_address": "adp-8149/epic-8149/w2/s7"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s3",
+      "to_address": "adp-8149/epic-8149/w2/s8"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s10",
+      "to_address": "adp-8149/epic-8149/w2/s8"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s4",
+      "to_address": "adp-8149/epic-8149/w3/s12"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s5",
+      "to_address": "adp-8149/epic-8149/w3/s12"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s7",
+      "to_address": "adp-8149/epic-8149/w3/s12"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s8",
+      "to_address": "adp-8149/epic-8149/w3/s12"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s4",
+      "to_address": "adp-8149/epic-8149/w2/s8"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s5",
+      "to_address": "adp-8149/epic-8149/w2/s8"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s7",
+      "to_address": "adp-8149/epic-8149/w2/s8"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s3",
+      "to_address": "adp-8149/epic-8149/w1/s15"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w1/s15",
+      "to_address": "adp-8149/epic-8149/w1/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s8",
+      "to_address": "adp-8149/epic-8149/w2/s16"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s16",
+      "to_address": "adp-8149/epic-8149/w2/evidence"
+    },
+    {
+      "from_address": "adp-8149/epic-8149/w2/s16",
+      "to_address": "adp-8149/epic-8149/w3/s12"
+    }
+  ],
+  "proposed_execution_policy": {
+    "schema_version": 1,
+    "org_id": "aws-e",
+    "team_ids": [],
+    "repository_ids": [
+      "aws-e/adp"
+    ],
+    "environment_connection_ids": [],
+    "allowed_actions": [
+      "develop",
+      "review",
+      "repair",
+      "merge",
+      "evaluate",
+      "deploy",
+      "operate"
+    ],
+    "human_gates": [],
+    "evaluation_acceptance": {
+      "adp-8149/epic-8149/w1/evidence": "machine",
+      "adp-8149/epic-8149/w2/evidence": "machine",
+      "adp-8149/epic-8149/w3/evidence": "machine"
+    },
+    "expires_at": "2026-11-25T07:06:44Z",
+    "limits": {
+      "max_spend_usd": "1700",
+      "max_wall_clock_seconds": 1209600,
+      "max_attempts_per_node": 3,
+      "max_concurrent_actions": 5
+    }
+  },
+  "project_id": "00000000-0000-0000-0000-000000000001"
+}

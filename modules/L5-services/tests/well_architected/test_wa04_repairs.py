@@ -138,14 +138,11 @@ async def test_cancel_after_start_receipt_crash_recovers_one_generation(tmp_path
             async with sessions() as session:
                 run = await session.get(Run, (SCOPE["tenant_id"], "run-example"))
                 assert run.provider_state == "unknown" and run.monitoring["state"] == "recovery_blocked"
-            for index in range(2):
-                async with sessions() as session:
-                    await reconcile_and_dispatch(store_for(session), sessions, publish, "run-example",
-                                                 "recover original generation", f"late-recovery-000{index}", now=clock[0])
-                for _ in range(3):
-                    if not published:
-                        break
-                    assert await worker.execute(published.pop(0))
+            async with sessions() as session:
+                await reconcile_and_dispatch(store_for(session), sessions, publish, "run-example",
+                                             "recover original generation", "late-recovery-0001", now=clock[0])
+            for _ in range(3):
+                assert await worker.execute(published.pop(0))
         assert not published and len(provider.starts) == 1
         async with sessions() as session:
             run = await session.get(Run, (SCOPE["tenant_id"], "run-example"))
@@ -157,7 +154,7 @@ async def test_cancel_after_start_receipt_crash_recovers_one_generation(tmp_path
 
 @pytest.mark.parametrize("boundary_offset", [0, 1])
 @pytest.mark.parametrize("failed_step", ["list", "detail"])
-async def test_collection_timeout_at_recovery_boundary_allows_owner_resume(tmp_path, boundary_offset, failed_step):
+async def test_collection_window_exhaustion_allows_bounded_owner_resume(tmp_path, boundary_offset, failed_step):
     engine, sessions = await _database(tmp_path)
     clock, published = [NOW], []
     provider = CollectionProvider(clock, count=2 if failed_step == "detail" else 0)
@@ -170,18 +167,18 @@ async def test_collection_timeout_at_recovery_boundary_allows_owner_resume(tmp_p
             assert await worker.execute(published.pop(0))
             envelope = published.pop(0)
         clock[0] = NOW + timedelta(hours=1, seconds=300 + boundary_offset)
-        provider.fail_read = True
+        previous_reads = (list(provider.lists), list(provider.details))
         assert await worker.execute(envelope)
         assert not published
+        assert (provider.lists, provider.details) == previous_reads
         async with sessions() as session:
             run = await session.get(Run, (SCOPE["tenant_id"], "run-example"))
             assert run.state == "collecting" and run.provider_state == "completed"
             assert run.monitoring["state"] == "recovery_blocked"
-            assert run.monitoring["last_poll_error"] == {"code": "collection_read_failed"}
+            assert run.monitoring["last_poll_error"] == {"code": "recovery_window_exhausted"}
             with pytest.raises(HTTPException) as denied:
                 await store_for(session, "other-owner").reconcile("run-example", "restore", "other-owner-0001", now=clock[0])
             assert denied.value.status_code == 404
-        provider.fail_read = False
         async with sessions() as session:
             await reconcile_and_dispatch(store_for(session), sessions, publish, "run-example",
                                          "restore collection", "restore-collection-0001", now=clock[0])
@@ -190,7 +187,7 @@ async def test_collection_timeout_at_recovery_boundary_allows_owner_resume(tmp_p
                 break
             assert await worker.execute(published.pop(0))
         assert not published and not provider.starts
-        assert len(provider.lists) == (1 if failed_step == "detail" else 2)
+        assert len(provider.lists) == 1
         assert provider.details == [item["recommendationArn"] for item in provider.items]
         async with sessions() as session:
             assert (await session.scalars(select(AssessmentResult))).one().payload["native_job_ref"] == provider.native

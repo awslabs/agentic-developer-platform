@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from harness_jobs.execution_plan import admitted_steps
 from harness_jobs.identity import OperationRefused
 from harness_jobs.store import OperationStore
+from superplane_contracts.registered_request import is_registered_aws_request
 
 from .registry import AssignmentRegistry
 
@@ -39,10 +40,25 @@ class TaskRegistry(AssignmentRegistry):
                 for key in names
             ):
                 raise OperationRefused("paid task lease changed")
-        async with self.domain_pool.acquire() as connection:
+        async with (
+            self.domain_pool.acquire() as connection,
+            self.execution_pool.acquire() as operation_connection,
+        ):
             from .deployment_registry import require_deployment_registration
 
-            await require_deployment_registration(connection, operation)
+            await require_deployment_registration(
+                connection, operation, operation_connection=operation_connection
+            )
+            registered_binding = None
+            if is_registered_aws_request(operation.request.parameters):
+                from .registered_target import require_current
+
+                registered_binding = await require_current(
+                    connection,
+                    operation.request,
+                    org_id=lease.org_id,
+                    workspace_id=lease.workspace_id,
+                )
             row = await connection.fetchrow(
                 "SELECT w.id::text AS workspace_id,w.org_id::text AS domain_org_id,"
                 "w.namespace_name AS namespace,c.id::text AS cluster_id,"
@@ -51,15 +67,20 @@ class TaskRegistry(AssignmentRegistry):
                 "FROM workspaces w JOIN clusters c ON c.id=w.cluster_id AND c.org_id=w.org_id "
                 "JOIN observation_leases l ON l.scope='controller_management/' || w.org_id::text "
                 "WHERE w.id::text=$1 AND w.org_id::text=$2 AND l.expires_at>clock_timestamp() "
-                "AND (w.status IN ('Ready','active') OR ($3='teardown' AND w.status IN ('Teardown','retired'))) "
-                "AND c.status IN ('Ready','Active')",
+                "AND (((w.status IN ('Ready','active') OR ($3='teardown' AND w.status IN ('Teardown','retired'))) "
+                "AND c.status IN ('Ready','Active')) "
+                "OR ($4 AND w.status='registered' AND c.status='registered'))",
                 lease.workspace_id,
                 lease.org_id,
                 operation.request.action,
+                is_registered_aws_request(operation.request.parameters),
             )
         if row is None:
             raise OperationRefused("canonical workspace registration unavailable")
         target = dict(row)
+        if registered_binding is not None:
+            target["namespace_uid"] = registered_binding["namespace_uid"]
+            target["registered_binding"] = registered_binding
         if target.pop("shared_cluster_id") is not None:
             # Paid execution requires Node observation unavailable to shared
             # namespace credentials. Refuse before issuing an assignment or

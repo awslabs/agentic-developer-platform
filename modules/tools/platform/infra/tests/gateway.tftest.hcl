@@ -82,6 +82,34 @@ run "accept_public_oauth_return_url" {
   variables { oauth_return_url = "https://dashboard.example.invalid/api/auth/connections/oauth/return" }
 }
 
+run "customer_primary_verifier_replaces_only_legacy_default" {
+  command = apply
+  variables {
+    gateway_primary_verifier_role_arn = "arn:aws:iam::123456789012:role/example-deployment-operator"
+  }
+  assert {
+    condition = (
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.tools_facade_role_arn &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Principal.AWS == [var.gateway_primary_verifier_role_arn] &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Action == "bedrock-agentcore:InvokeGateway" &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[2].Condition.ArnNotEquals["aws:PrincipalArn"] == [var.tools_facade_role_arn, var.gateway_primary_verifier_role_arn]
+    )
+    error_message = "Explicit customer verifier must replace only the default, without extra caller or signing grants."
+  }
+}
+
+run "reject_foreign_primary_verifier" {
+  command = plan
+  variables { gateway_primary_verifier_role_arn = "arn:aws:iam::999999999999:role/example-deployment-operator" }
+  expect_failures = [var.gateway_primary_verifier_role_arn]
+}
+
+run "reject_wildcard_primary_verifier" {
+  command = plan
+  variables { gateway_primary_verifier_role_arn = "arn:aws:iam::123456789012:role/*" }
+  expect_failures = [var.gateway_primary_verifier_role_arn]
+}
+
 run "accept_direct_gateway_oauth_return_url" {
   command = plan
   variables { oauth_return_url = "https://gateway.example.invalid/auth/connections/oauth/return" }

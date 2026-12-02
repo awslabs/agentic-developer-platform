@@ -18,12 +18,13 @@ resource "aws_launch_template" "job" {
   instance_type = var.host_instance_type
   user_data = base64encode(templatefile("${path.module}/templates/job-network-activate.sh.tftpl", {
     host_sha256           = filesha256("${path.module}/templates/job-user-data.sh.tftpl")
+    buildkit_sha256       = filesha256("${path.module}/image/buildkit.py")
     image_verifier_sha256 = filesha256("${path.module}/bootstrap/verify_images.py")
     job_image             = var.job_image_digest
     helper_image          = try(local.release_lock.helper_image, "")
     gitlab_ip             = try(data.aws_network_interface.endpoint["${each.key}/gitlab"].private_ip, "0.0.0.0")
     cache_ip              = try(data.aws_network_interface.endpoint["${each.key}/cache"].private_ip, "0.0.0.0")
-    cache_host            = "s3.${var.aws_region}.amazonaws.com"
+    cache_host            = local.cache_hostname
     gitlab_host           = local.private_gitlab_hostname
   }))
   depends_on = [terraform_data.release_ready]

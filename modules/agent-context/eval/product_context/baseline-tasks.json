@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "adp-python-oracle",
+      "kind": "python",
+      "source": {"git_revision": "evaluated_source", "path": "modules/agent-context/eval/product_context/oracles.py"},
+      "expected": {"fact": "def evidence_assertions", "span": "source_revision", "edge": ["evidence_assertions", "citation_span"]}
+    },
+    {
+      "id": "requests-python-api",
+      "kind": "python",
+      "source": {"url": "https://raw.githubusercontent.com/psf/requests/3c7baaa05ab4aa49cc819ce3a819d260de19c157/src/requests/__init__.py", "revision": "3c7baaa05ab4aa49cc819ce3a819d260de19c157", "sha256": "80534322a1a3167d8775829ee220a6acf4fe455f3f778c4b8e94bcf7fadfa0b5"},
+      "expected": {"fact": "from .api import delete, get, head, options, patch, post, put, request", "span": "from .api import", "edge": [".api", "request"]}
+    },
+    {
+      "id": "p-limit-javascript-queue",
+      "kind": "ts-js",
+      "source": {"url": "https://raw.githubusercontent.com/sindresorhus/p-limit/a8a6fbec4e0e866d6d779b10889bb4f5567e70eb/index.js", "revision": "a8a6fbec4e0e866d6d779b10889bb4f5567e70eb", "sha256": "edde12a4a4dbdbe8d27161cdd0853db0bab435d5dc6c15f9f4dedc27ee9bca60"},
+      "expected": {"fact": "queue.dequeue().run();", "span": "activeCount++", "edge": ["queue.dequeue()", ".run()"]}
+    },
+    {
+      "id": "click-pinned-document",
+      "kind": "document",
+      "source_name": "owner",
+      "expected": {"fact": "Click is a Python package for creating beautiful command line interfaces", "span": "Click is a Python package"}
+    },
+    {
+      "id": "l5-synthetic-envelope",
+      "kind": "l5-fixture",
+      "source": {"git_revision": "evaluated_source", "path": "modules/L5-services/tests/deployment/test_devops_investigation_fixture.py"},
+      "expected": {"fact": "\"fixture\": \"l5-devops-investigation\"", "span": "\"schema_version\": 1", "edge": ["dependency_timeout", "recovered"]}
+    }
+  ]
+}

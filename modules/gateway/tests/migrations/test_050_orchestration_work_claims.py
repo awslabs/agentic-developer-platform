@@ -519,9 +519,12 @@ class TestModelMigrationParity:
     """
 
     @pytest.fixture
-    async def migrated_columns(self):
-        engine = await _bare_engine()
-        await _upgrade(engine)
+    async def migrated_columns(self, pg_head_url):
+        # Compare the current model with the actual current migration chain.
+        # The preceding tests still verify the immutable original revision.
+        from tests.migrations.conftest_postgres import to_async_url
+
+        engine = create_async_engine(to_async_url(pg_head_url))
         async with engine.connect() as conn:
             cols = await conn.run_sync(lambda c: {x["name"]: x for x in sa_inspect(c).get_columns(TABLE)})
         await engine.dispose()
@@ -544,9 +547,9 @@ class TestModelMigrationParity:
     async def test_column_types_match(self, migrated_columns):
         """Rendered types, not Python types: `Integer` vs `BigInteger` is the
         drift that matters here and both are `int` in the model annotation."""
-        from sqlalchemy.dialects import sqlite
+        from sqlalchemy.dialects import postgresql
 
-        dialect = sqlite.dialect()
+        dialect = postgresql.dialect()
         model = {c.name: str(c.type.compile(dialect=dialect)) for c in OrchestrationWorkClaim.__table__.columns}
         migrated = {name: str(col["type"].compile(dialect=dialect)) for name, col in migrated_columns.items()}
         assert model == migrated

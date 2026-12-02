@@ -25,9 +25,22 @@ def test_connector_registry_migrates_without_replacing_bindings(pg_url):
         with engine.connect() as connection:
             inspector = inspect(connection)
             for model in (ConnectorPolicyRealm, ConnectorCell, ConnectorCollectionGrant):
-                assert {column["name"] for column in inspector.get_columns(model.__tablename__)} == set(model.__table__.columns.keys())
+                expected_columns = set(model.__table__.columns.keys())
+                if model is ConnectorCell:
+                    # This optional authority is introduced later, in revision 208.
+                    expected_columns.remove("insights_controller_id")
+                assert {column["name"] for column in inspector.get_columns(model.__tablename__)} == expected_columns
             assert isinstance(next(col for col in inspector.get_columns("connector_policy_realms") if col["name"] == "descriptor")["type"], JSONB)
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "156_connector_cell_authority"
+            assert inspector.has_table("product_source_bindings")
+        upgrade(pg_url, GATEWAY_HEAD)
+        with engine.connect() as connection:
+            inspector = inspect(connection)
+            for model in (ConnectorPolicyRealm, ConnectorCell, ConnectorCollectionGrant):
+                assert {column["name"] for column in inspector.get_columns(model.__tablename__)} == set(model.__table__.columns.keys())
+            controller = next(col for col in inspector.get_columns("connector_cells") if col["name"] == "insights_controller_id")
+            assert controller["nullable"] is True
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert inspector.has_table("product_source_bindings")
     finally:
         engine.dispose()

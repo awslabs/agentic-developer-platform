@@ -21,6 +21,8 @@ from app.models.controller_deployment import ControllerDeploymentOperation
 from app.models.organization import Organization
 from app.models.workspace import Workspace
 from app.models.lifecycle import WorkspaceLifecycleControlOperation
+from app.models.operation_approval import OperationApproval
+from app.models.operation_reauthorization import OperationReauthorization
 from tests.test_operation_settlement_postgres import (
     installation_postgres_url as installation_postgres_url,
     ledger as ledger,
@@ -94,6 +96,17 @@ async def dispatch(settlement, installation_postgres_url, monkeypatch, tmp_path)
                 Deployment.__table__,
                 ControllerDeploymentOperation.__table__,
                 WorkspaceLifecycleControlOperation.__table__,
+                # #10260 Gap 1: recover_once now reads these to decide whether the
+                # operation's bound approval has expired. Both tables live in the
+                # shared schema in production (migrations 0xx and 046); every
+                # existing test in this module relied on the shared schema never
+                # being asked about an operation's approval row and so never
+                # created them. Creating them empty here keeps every existing test
+                # byte-for-byte unchanged (no approval row -> `_approval_expiry`
+                # returns `None` -> the new check is a no-op) while making a real
+                # table available for the tests that do seed one.
+                OperationApproval.__table__,
+                OperationReauthorization.__table__,
             ],
         )
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -364,7 +377,8 @@ async def test_expired_recovery_dispatch_survives_restart_with_original_paid_ids
 
 
 @pytest.mark.parametrize(
-    "ineligible", ["active", "unregistered", "wrong-adp", "closed"]
+    "ineligible",
+    ["active", "unregistered", "wrong-adp", "closed", "attempts-exhausted"],
 )
 async def test_recovery_does_not_schedule_ineligible_or_foreign_leases(
     dispatch, ineligible
@@ -381,6 +395,20 @@ async def test_recovery_does_not_schedule_ineligible_or_foreign_leases(
         elif ineligible == "closed":
             await connection.execute(
                 "UPDATE harness_operation_leases SET closed_at=now()"
+            )
+        elif ineligible == "attempts-exhausted":
+            # Was: this recovery path dispatches straight to Gateway's HTTP
+            # producer rather than through harness_jobs.leases.grant(), so it
+            # never checked attempts against the lease's own max_attempts --
+            # unlike grant()'s own acquisition path, which refuses once
+            # attempts>=max_attempts. A lease already at its ceiling (holder
+            # unset, as left by a recovery attempt that gave up) kept getting
+            # resent by every future sweep, unbounded. Confirmed live on
+            # workspace onboarding operation 6eac3a5a (attempts=4/max=5).
+            await connection.execute(
+                "UPDATE harness_operation_leases SET holder=NULL, "
+                "attempts=max_attempts, expires_at=NULL, runtime_deadline=NULL, "
+                "acquired_at=NULL, attempt_id=NULL"
             )
     assert await dispatcher.recover_once() == ()
     assert not transport.calls
@@ -433,24 +461,48 @@ async def test_recovery_released_claim_resumes_paid_execution_without_new_admiss
     assert await dispatcher.recover_once() == ()
 
 
-async def test_paid_dispatch_lost_before_lease_retries_and_cursor_wraps(dispatch):
+async def test_paid_dispatch_lost_before_lease_retries_and_cursor_wraps(
+    dispatch, monkeypatch
+):
+    import time as time_module
+
+    from app.adapters import operation_dispatch
+
     dispatcher, transport, _, identity, register = dispatch
     await register()
     assert (await dispatcher.drain_once()).delivered == 1
     transport.calls.clear()
     assert await dispatcher.recover_once(limit=1) == (identity["operation_id"],)
     assert await dispatcher.recover_once(limit=1) == ()
+    # A lost dispatch is still retried, but not before the per-operation
+    # recovery cooldown elapses -- otherwise every loop tick republishes a
+    # fresh attempt for the same operation while an earlier one is still
+    # outstanding (the production incident this cooldown fixes).
+    later = time_module.monotonic() + OperationDispatcher.RECOVERY_COOLDOWN_SECONDS
+    monkeypatch.setattr(operation_dispatch.time, "monotonic", lambda: later)
     assert await dispatcher.recover_once(limit=1) == (identity["operation_id"],)
     assert all(call[1]["mode"] == "execution" for call in transport.calls)
 
 
-async def test_recovery_mismatched_receipt_preserves_retryable_durable_lease(dispatch):
+async def test_recovery_mismatched_receipt_preserves_retryable_durable_lease(
+    dispatch, monkeypatch
+):
+    import time as time_module
+
+    from app.adapters import operation_dispatch
+
     dispatcher, transport, _, identity, register = dispatch
     await register()
     await execution_lease(dispatch)
     transport.alter = {"attempt_id": "foreign-attempt"}
     assert await dispatcher.recover_once() == ()
     transport.alter = {}
+    # Past the per-operation recovery cooldown (see
+    # test_paid_dispatch_lost_before_lease_retries_and_cursor_wraps): the first
+    # call already consumed this operation's cooldown window even though its
+    # receipt was mismatched.
+    later = time_module.monotonic() + OperationDispatcher.RECOVERY_COOLDOWN_SECONDS
+    monkeypatch.setattr(operation_dispatch.time, "monotonic", lambda: later)
     assert await dispatcher.recover_once() == (identity["operation_id"],)
 
 

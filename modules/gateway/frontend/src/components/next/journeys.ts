@@ -214,6 +214,20 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     });
   }
 
+  // Restored by #10192; see Navigation.tsx for why /chat is still absent. The gate mirrors
+  // the sidebar exactly, which is what the coverage guard (#5123) compares between them.
+  if (features.chat) {
+    work.push({
+      id: 'chats',
+      to: '/my-conversations',
+      // Not "and starting a new chat": this page lists past conversations and contains no
+      // navigation to /chat.
+      label: 'My conversations',
+      description: 'Your conversations across Claude Code, Codex, Kiro Crew and the web chat, newest first.',
+      currentUi: true,
+    });
+  }
+
   if (features.orchestration_engine) {
     work.push({
       id: 'flows',
@@ -230,6 +244,13 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
       to: '/setup',
       label: 'Apps & CLI setup',
       description: 'Set up Codex or Claude Code against ADP.',
+      currentUi: true,
+    },
+    {
+      id: 'my-tools',
+      to: '/settings/tools',
+      label: 'My Tools',
+      description: 'See available tools, manage your preferences and set up connections.',
       currentUi: true,
     },
   ];
@@ -281,6 +302,22 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
       label: 'Agent Models',
       description: 'Choose the certified model each agent persona uses.',
       currentUi: true,
+    });
+  }
+  // Restored by #9977. Hidden for the core release while GitLab was deferred; the
+  // instance, the SSO handoff and FEATURE_GITLAB_ENABLED are all live now, so the entry
+  // comes back on the same `features.gitlab` gate the sidebar uses. Mirroring that gate
+  // exactly is what the coverage guard (#5123) compares between the two surfaces, so
+  // changing it in one place alone would fail that guard.
+  if (features.gitlab) {
+    setup.push({
+      id: 'gitlab',
+      to: '/gitlab-launch',
+      label: 'GitLab',
+      description: 'Open the connected GitLab instance.',
+      currentUi: true,
+      // Server-owned path, not a react-router route — see `external` (#5123).
+      external: true,
     });
   }
 
@@ -408,6 +445,9 @@ function buildAdministration(
   }
   if (perms.canManageTools) {
     limits.push({ id: 'tool-entitlements', to: '/admin/tools', label: 'Tool access', description: 'Tenant and team tool grants and cost ceilings.', currentUi: true });
+  }
+  if (perms.isPlatformAdmin) {
+    limits.push({ id: 'smart-endpoint', to: '/admin/smart-endpoint', label: 'Smart Endpoint', description: 'Manage platform-wide Smart Endpoint provisioning.', currentUi: true, scope: 'platform' });
   }
 
   // Routing configuration stays platform-admin-only on its own Model access page.

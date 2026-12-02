@@ -12,6 +12,7 @@ that returns fake successful responses.
 import base64
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -23,6 +24,47 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+
+@pytest.fixture
+def path_without_aws(tmp_path):
+    """A real, minimal tool PATH: no aws binary, even on an operator's machine."""
+    directory = tmp_path / "no-aws-bin"
+    directory.mkdir()
+    for name in (
+        "bash",
+        "sh",
+        "env",
+        "curl",
+        "jq",
+        "python3",
+        "dirname",
+        "basename",
+        "readlink",
+        "mkdir",
+        "rmdir",
+        "chmod",
+        "mktemp",
+        "mv",
+        "cp",
+        "rm",
+        "cat",
+        "date",
+        "sleep",
+        "sed",
+        "head",
+        "tail",
+        "tr",
+        "cut",
+        "uname",
+        "stat",
+        "ps",
+    ):
+        executable = shutil.which(name)
+        assert executable, f"Test requires {name}"
+        (directory / name).symlink_to(executable)
+    assert shutil.which("aws", path=str(directory)) is None
+    return str(directory)
 
 
 @pytest.fixture(autouse=True)
@@ -229,6 +271,7 @@ def adp_bin(cli_dir: Path, tmp_path: Path) -> Path:
         "adp-mcp.py",
         "adp_mcp_config.py",
         "adp-admin.py",
+        "adp-login.py",
         "adp-bedrock.py",
         "adp-aws.py",
         "adp-github.py",

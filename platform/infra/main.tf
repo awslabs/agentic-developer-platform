@@ -249,6 +249,7 @@ module "eks" {
   eks_public_access_cidrs      = var.eks_public_access_cidrs
   endpoint_public_access       = var.eks_endpoint_public_access
   endpoint_private_access      = var.eks_endpoint_private_access
+  remote_network_config        = var.eks_remote_network_config
   cluster_admin_principal_arns = local.cluster_admin_principal_arns
 
   cluster_version           = var.eks_cluster_version
@@ -333,15 +334,16 @@ module "ecr" {
 module "codebuild" {
   source = "./modules/codebuild"
 
-  name_prefix                = local.name_prefix
-  state_bucket               = local.state_bucket
-  common_tags                = local.common_tags
-  security_scans_bucket_arn  = module.security_scans.bucket_arn
-  security_scans_bucket_name = module.security_scans.bucket_name
-  account_id                 = data.aws_caller_identity.current.account_id
-  aws_region                 = var.aws_region
-  ecr_registry               = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com"
-  enable_gitlab_runner_build = var.enable_gitlab_runner_build
+  name_prefix                           = local.name_prefix
+  state_bucket                          = local.state_bucket
+  common_tags                           = local.common_tags
+  security_scans_bucket_arn             = module.security_scans.bucket_arn
+  security_scans_bucket_name            = module.security_scans.bucket_name
+  account_id                            = data.aws_caller_identity.current.account_id
+  aws_region                            = var.aws_region
+  ecr_registry                          = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com"
+  enable_gitlab_runner_build            = var.enable_gitlab_runner_build
+  agent_runtime_build_base_repositories = var.agent_runtime_build_base_repositories
 }
 
 # -----------------------------------------------------------------------------

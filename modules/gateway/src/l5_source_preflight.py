@@ -7,9 +7,12 @@ from datetime import UTC, datetime
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from src.admin.connections.github_client import GitHubAppClient, github_account_id
+from src.gitlab.managed_source import ManagedGitlabConnection
+from src.product_onboarding.discovery import connection_fence
+from src.products import gitlab_snapshots
 from src.products.l5_branch_sources import branch_binding_identity, repository_owned_by_mapping
 from src.products.models import ProductSourceBinding
 from src.products.source_capture_metadata import (
@@ -44,6 +47,24 @@ async def metadata_json(client, path, headers, *, limit, params=None):
 
 
 async def read_repository_preflight(binding, mapping, reference, exclusions):
+    if isinstance(mapping, ManagedGitlabConnection):
+        try:
+            return await gitlab_snapshots.repository_preflight(binding, mapping, reference, exclusions)
+        except HTTPException as error:
+            code = error.detail.get("code") if isinstance(error.detail, dict) else None
+            if error.status_code in {409, 422} and code in {
+                "immutable_source_required",
+                "source_metadata_incomplete",
+                "source_metadata_invalid",
+                "unsupported_source_snapshot",
+                "source_metadata_unavailable",
+                "source_integrity_mismatch",
+            }:
+                reason = {"source_integrity_mismatch": "source_metadata_invalid", "unsupported_source_snapshot": "unsupported_source_entry"}.get(
+                    code, code
+                )
+                raise ValueError(reason) from None
+            raise denied() from None
     from src.admin.connections.service import _get_github_app_credentials
 
     revision = reference["record_revision"]
@@ -113,10 +134,16 @@ async def saved_selection(backend, product_id, project_id, expected_revision):
                 .where(
                     ProductSourceBinding.tenant_id == backend.actor.org_id,
                     ProductSourceBinding.project_id == project_id,
-                    ProductSourceBinding.installation_id == source.get("source_connection_id"),
+                    or_(
+                        and_(ProductSourceBinding.provider == "github", ProductSourceBinding.installation_id == source.get("source_connection_id")),
+                        and_(
+                            ProductSourceBinding.provider == "gitlab",
+                            ProductSourceBinding.managed_gitlab_product_id == product_id,
+                            ProductSourceBinding.managed_gitlab_product_id == source.get("source_connection_id"),
+                        ),
+                    ),
                     ProductSourceBinding.native_id == source.get("record_id"),
                     ProductSourceBinding.kind == "repository",
-                    ProductSourceBinding.provider == "github",
                     ProductSourceBinding.unlinked_at.is_(None),
                     ProductSourceBinding.status != "revoked",
                 )
@@ -128,15 +155,22 @@ async def saved_selection(backend, product_id, project_id, expected_revision):
         binding = rows[0]
         mapping = await connection_access(backend.db, backend.actor, binding)
         revision = (binding.observed or {}).get("source_revision") or (binding.desired or {}).get("source_revision")
-        if (
-            mapping is None
-            or not github_account_id(mapping.installation_id)
-            or not github_account_id(binding.native_id)
-            or revision != source.get("record_revision")
-        ):
+        if mapping is None or revision != source.get("record_revision"):
             raise denied()
+        if binding.provider == "gitlab":
+            if not isinstance(mapping, ManagedGitlabConnection) or source.get("record_type") != "repository_commit":
+                raise denied()
+            try:
+                gitlab_snapshots.location(binding, mapping)
+            except HTTPException:
+                raise denied() from None
+            identity = [binding.id, binding.generation, binding.native_id, binding.namespace, connection_fence(mapping)]
+        else:
+            if not github_account_id(mapping.installation_id) or not github_account_id(binding.native_id):
+                raise denied()
+            identity = branch_binding_identity(binding, mapping)
         targets.append((binding, mapping, dict(source)))
-        states.append([branch_binding_identity(binding, mapping), binding.revision, binding.status, binding.observed, binding.desired])
+        states.append([identity, binding.revision, binding.status, binding.observed, binding.desired])
     state = json.dumps([configuration.configuration_id, version.revision, version.hash, settings, states], sort_keys=True, separators=(",", ":"))
     return configuration.configuration_id, targets, settings.get("exclusions", []), state
 

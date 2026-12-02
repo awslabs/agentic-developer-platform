@@ -1,0 +1,17 @@
+{
+  "tool": "trivy",
+  "version": "0.76.2",
+  "created_at": "2026-11-19T06:54:01.865002019Z",
+  "raw_scan_sha256": "269b231bf786ceb8038e8fa4fc8c0d4e2a410ddb4039dd7fb589c0f77f139ae7",
+  "scanned_image_id": "sha256:565b3a3090688a4e325d7b8b13ec99207a935d858ed2e02bcf206af57e758636",
+  "raw_counts": {
+    "HIGH": 235,
+    "LOW": 843,
+    "MEDIUM": 364,
+    "UNKNOWN": 15,
+    "CRITICAL": 9
+  },
+  "target_package_matches": 0,
+  "publication_receipt": "docs/security/runs/2026-11-19/dependabot/skypilot-publication.json",
+  "scope": "Unsuppressed full image scan. Zero matches for the five dependency targets; unrelated matches and previously reviewed backports remain reported."
+}

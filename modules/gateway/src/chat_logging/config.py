@@ -35,6 +35,9 @@ class ChatLoggingSettings(BaseSettings):
     chat_logging_bucket: str = ""  # S3 bucket name for chat logs
     chat_logging_scrub_level: ScrubLevel = ScrubLevel.STANDARD  # Scrubbing level: off|basic|standard
     chat_logging_exclude_models: str = ""  # Comma-separated list of models to skip logging
+    # Billed Comprehend characters per org per UTC day, enforced per gateway pod.
+    # 0 = unlimited. Over budget, transcripts fail closed to the PII placeholder.
+    chat_logging_comprehend_daily_char_budget_per_org: int = 0
 
     # Issue #5672: resolve upward, never downward.
     #

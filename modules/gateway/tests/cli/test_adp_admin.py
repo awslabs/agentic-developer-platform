@@ -164,6 +164,17 @@ def test_setup_dry_run_does_not_write_state_or_configure(home, monkeypatch):
     assert not (home / ".adp/state/admin.json").exists()
 
 
+def test_setup_requires_admin_authorization_before_provider_setup(home, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise common.CliError("Admin privileges required", "insufficient_permissions", 3)
+
+    monkeypatch.setattr(common, "load_provider", lambda _: pytest.fail("Unauthorized setup loaded a provider"))
+    with pytest.raises(common.CliError) as failure:
+        admin.setup(admin.parser().parse_args(["setup", "--org", "example-org"]), SimpleNamespace(request=forbidden))
+    assert failure.value.exit_code == 3
+    assert not (home / ".adp/state/admin.json").exists()
+
+
 def test_state_writes_are_private_and_round_trip(home):
     common.write_state("fixture", {"destination_id": "destination"})
     path = common.state_path("fixture")

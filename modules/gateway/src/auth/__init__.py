@@ -29,7 +29,6 @@ from .exceptions import (
     STSClientError,
     TokenValidationError,
 )
-from .middleware import auth_middleware
 from .schemas import (
     ServiceAccountCreate,
     ServiceAccountResponse,
@@ -69,7 +68,13 @@ __all__ = [
 def __getattr__(name: str):
     # Admin audit depends on auth.dependencies; loading every HTTP router while
     # importing that dependency creates an audit -> auth -> ratelimit -> audit
-    # cycle. Defer only the router, preserving middleware startup validation.
+    # cycle. The engine also imports identity helpers without running an HTTP
+    # server. Validate session secrets when HTTP middleware is actually loaded.
+    if name == "auth_middleware":
+        from .middleware import auth_middleware
+
+        globals()[name] = auth_middleware
+        return auth_middleware
     if name == "router":
         from .routes import router
 

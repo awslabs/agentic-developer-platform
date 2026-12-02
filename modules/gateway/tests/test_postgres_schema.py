@@ -3,7 +3,7 @@
 import psycopg2
 import pytest
 
-from tests.migrations.conftest_postgres import postgres_database
+from tests.migrations.conftest_postgres import postgres_connections, postgres_database
 from tests.postgres_schema import PostgresSchemas, source_signature
 
 pytest_plugins = ("tests.migrations.conftest_postgres",)
@@ -29,6 +29,23 @@ def migrate(url):
     with psycopg2.connect(url) as connection, connection.cursor() as cursor:
         cursor.execute("CREATE TABLE items (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, value text UNIQUE NOT NULL)")
         cursor.execute("INSERT INTO items(value) VALUES ('seed')")
+
+
+def test_connection_factory_closes_committed_and_aborted_transactions(pg_url):
+    migrate(pg_url)
+    with pytest.raises(psycopg2.errors.DivisionByZero):
+        with postgres_connections(pg_url) as connect:
+            committed = connect()
+            with committed.cursor() as cursor:
+                cursor.execute("INSERT INTO items(value) VALUES ('committed')")
+            aborted = connect(autocommit=False)
+            with aborted.cursor() as cursor:
+                cursor.execute("INSERT INTO items(value) VALUES ('uncommitted')")
+                cursor.execute("SELECT 1 / 0")
+    assert committed.closed and aborted.closed
+    with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT value FROM items ORDER BY id")
+        assert cursor.fetchall() == [("seed",), ("committed",)]
 
 
 def test_clones_isolate_commits_ddl_sequences_and_leaked_connections(pg_server, source):

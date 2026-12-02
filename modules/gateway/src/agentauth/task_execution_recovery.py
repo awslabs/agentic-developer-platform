@@ -105,6 +105,10 @@ async def recover_execution(repository, runtime, *, work_id, lease_token):
     )
     if (identity.task_id, identity.invocation_id, identity.generation) != (work["task_id"], work["invocation_id"], int(work["generation"])):
         raise TaskStoreError("execution recovery identity changed")
+    if task["state"] in {"completed", "failed", "cancelled"}:
+        # The terminal commit may release execution capacity before artifact
+        # retention finishes. Drain it even when settlement would be skipped.
+        await run_in_threadpool(TaskCommands(repository)._reconcile_artifact_retention, identity.task_id)
     stopped = task.get("child_exit", {}).get("confirmed") or (
         task.get("server_workload_terminated") and task.get("stop_evidence", {}).get("workload_terminated")
     )

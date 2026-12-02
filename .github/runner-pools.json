@@ -3,6 +3,8 @@
   "arc-runner-deploy": [
     "_deploy-eks.yml",
     "agent-context-deploy.yml",
+    "agent-context-declaration-recovery.yml",
+    "agent-context-dns-repair.yml",
     "agent-gateway-deploy.yml",
     "arc-runner-image-deploy.yml",
     "chat-agent-deploy.yml",
@@ -12,12 +14,17 @@
     "gateway-deploy.yml",
     "gateway-smoke.yml",
     "github-auth-broker-deploy.yml",
+    "gitlab-flow-configuration.yml",
     "insights-deploy.yml",
     "platform-deploy-mgmt-infra-apply.yml",
     "run-gateway-migrations.yml",
     "tools-facade-deploy.yml"
   ],
   "arc-runner-deploy-jobs": {
+    "smart-endpoint.yml": [
+      "deploy",
+      "live-verify"
+    ],
     "gateway-product-recovery.yml": [
       "quiesce",
       "baseline",

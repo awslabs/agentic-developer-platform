@@ -9,7 +9,7 @@ from hashlib import sha256
 from l5_services.adapters.transform.cleanup import cleanup_resources, snapshot_resources
 from l5_services.adapters.transform.provenance import compare_source_trees
 from l5_services.adapters.transform.provider_runner import MAX_PAYLOAD_BYTES
-from l5_services.adapters.transform.pod_isolation import CHUNK_BYTES, input_sources, pod_manifest, validate_pod
+from l5_services.adapters.transform.pod_isolation import CHUNK_BYTES, input_sources, pod_manifest, validate_node, validate_pod
 from l5_services.adapters.transform.test_output import completed_test_count
 from l5_services.adapters.transform.verification import DetachedCheckPending
 from l5_services.workers.execution import AuthorityRevoked
@@ -63,7 +63,8 @@ class TransformCheckControl:
             if checkpoint.get("input_sha256") != identity:
                 raise AuthorityRevoked("Transform retained check input differs from current work")
             await cleanup_resources(self.api, snapshot=checkpoint["cleanup"], namespace=self.namespace,
-                                    name=name, labels=labels, authority=authority)
+                                    name=name, labels=labels, authority=authority,
+                                    node_name=self.pods.node_name, node_uid=self.pods.node_uid)
             return checkpoint["receipt"]
 
         def action():
@@ -76,10 +77,8 @@ class TransformCheckControl:
                 return self.api.request(method, path, timeout_seconds=min(timeout_seconds, remaining), **kwargs)
 
             authority.assert_current()
-            node = call("GET", "/api/v1/nodes/" + self.pods.node_name, timeout_seconds=2)
-            if (not isinstance(node, dict) or node.get("metadata", {}).get("uid") != self.pods.node_uid
-                    or node.get("metadata", {}).get("labels", {}).get("adp.dev/transform-isolation") != "v1"):
-                raise AuthorityRevoked("Transform check node qualification changed")
+            node = validate_node(call("GET", "/api/v1/nodes/" + self.pods.node_name, timeout_seconds=2),
+                                 name=self.pods.node_name, uid=self.pods.node_uid)
             network = call("GET", f"/apis/networking.k8s.io/v1/namespaces/{self.namespace}/networkpolicies/deny-all",
                                        timeout_seconds=2)
             spec = network.get("spec", {}) if isinstance(network, dict) else {}
@@ -124,9 +123,9 @@ class TransformCheckControl:
                         {"op": "replace", "path": "/data/next_chunk", "value": str(index + 1)}])
                 authority.assert_current()
                 created = call("POST", base + "/pods", timeout_seconds=2, body=expected)
-                validate_pod(created, expected)
+                validate_pod(created, expected, node=node)
                 raise DetachedCheckPending("Transform check launched")
-            validate_pod(pod, expected)
+            validate_pod(pod, expected, node=node)
             metadata = pod["metadata"]
             statuses = pod.get("status", {}).get("containerStatuses", [])
             if len(statuses) != 1 or statuses[0].get("name") != "check":
@@ -138,16 +137,18 @@ class TransformCheckControl:
                 raise AuthorityRevoked("Transform check runtime image differs")
             output = call("GET", base + "/pods/" + name + "/log", timeout_seconds=2,
                 params={"container": "check", "limitBytes": 1024 * 1024}, raw=True, maximum=1024 * 1024)
+            node = validate_node(call("GET", "/api/v1/nodes/" + self.pods.node_name, timeout_seconds=2),
+                                 name=self.pods.node_name, uid=self.pods.node_uid)
             latest = call("GET", base + "/pods/" + name, timeout_seconds=2)
-            validate_pod(latest, expected)
+            validate_pod(latest, expected, node=node)
             if latest is None or latest.get("metadata", {}).get("uid") != metadata["uid"]:
                 raise AuthorityRevoked("Transform check Pod changed during log read")
             if not isinstance(output, bytes) or len(output) >= 1024 * 1024:
                 raise ValueError("Transform check output is incomplete")
             authority.assert_current()
-            return terminated, output, pod
+            return terminated, output, pod, node
 
-        terminated, output, pod = await asyncio.wait_for(asyncio.to_thread(action), timeout=5)
+        terminated, output, pod, node = await asyncio.wait_for(asyncio.to_thread(action), timeout=5)
         reference = await self.artifacts.put(tenant_id=scope["tenant_id"], project_id=scope["project_id"], run_id=run_id,
             name=name + "-output", contents=output, media_type="text/plain", authority=authority)
         receipt = {key: payload[key] for key in ("stage", "source_tree", "image_digest", "bundle_sha256",
@@ -160,9 +161,10 @@ class TransformCheckControl:
                 "stream_layout": "kubernetes_combined",
                 "stdout": {key: reference[key] for key in ("artifact_id", "version", "sha256", "bytes")},
                 "stderr": {key: reference[key] for key in ("artifact_id", "version", "sha256", "bytes")}}
-        cleanup = await snapshot_resources(self.api, self.namespace, pod, labels, authority)
+        cleanup = await snapshot_resources(self.api, self.namespace, pod, labels, authority, node=node)
         await self.artifacts.save_checkpoint(name=name,
             value={"input_sha256": identity, "receipt": result, "cleanup": cleanup}, authority=authority)
         await cleanup_resources(self.api, snapshot=cleanup, namespace=self.namespace,
-                                name=name, labels=labels, authority=authority)
+                                name=name, labels=labels, authority=authority,
+                                node_name=self.pods.node_name, node_uid=self.pods.node_uid)
         return result

@@ -481,6 +481,24 @@ async def list_user_credentials(
     result = await db.execute(stmt)
     creds = result.scalars().all()
 
+    grant = getattr(request.state, "agent_broker_grant", None)
+    if grant is not None and service in (None, "aws") and invocation_id:
+        from src.auth.product_aws_authority import worker_product_scope
+        from src.products.models import ProjectRun
+
+        if await db.get(ProjectRun, (grant.tenant_id, invocation_id)) is not None:
+            scope = await worker_product_scope(db, grant=grant, invocation_id=invocation_id)
+            shared = await db.scalars(
+                select(UserCredential).where(
+                    UserCredential.org_id == scope.tenant_id,
+                    UserCredential.product_id == scope.product_id,
+                    UserCredential.service == "aws",
+                    UserCredential.agent_consent.is_(True),
+                    UserCredential.expires_at.is_(None),
+                )
+            )
+            creds.extend(shared.all())
+
     logger.debug("Listed %d credentials", len(creds))
     authority = getattr(request.state, "agent_user_credential_authority", None)
     gateway_authority = getattr(request.state, "agent_tools_credential_authority", None)

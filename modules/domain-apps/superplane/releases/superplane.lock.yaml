@@ -84,9 +84,9 @@ source_access:
 # Private installation inputs bind source_revision to the selected clean merged
 # checkout. Individual image revisions below retain their actual build identity.
 images:
-  skypilot-api: sha256:398c9bf405f449c9fcc51a2752e830c329e02c211cbc8bdf114b67c76a100851
+  skypilot-api: sha256:565b3a3090688a4e325d7b8b13ec99207a935d858ed2e02bcf206af57e758636
   superplane-controller: sha256:cb5dbf14eff53e665e00f7810f67a7a063dcb7f99fa7693853d35676aa769635
-  superplane-api: sha256:e837dfd7a879685291eaf8732f5986543b8981bd0875b3184fffa30901633da2
+  superplane-api: sha256:6b84515a1846843dfaa938acbd64bcab927d7e93554dc3366db224f428d15b4f
   superplane-platform-monitor: sha256:0b62e74cb32b93519476f85a6f7d10792c7084315f9b046ff1c21765bef32792
   superplane-executor: sha256:89504aee46365b40c67226ef73bb4224add695f27a0dfbb59ae57eeeddd91891
 
@@ -107,11 +107,11 @@ image_sources:
     repository: adp-superplane-skypilot
     ecr_repository: adp-superplane-skypilot
     source_revision: e589e06d171587a49daa2d2aeb51a4fd552394b2
-    tag: system-ca-skypilot-d6d040f86c15
-    maintenance_source_revision: d6d040f86c1580959954ec4398d73cb9f0f858fb
+    tag: dependabot-runtime-f4fbaf21d9bf
+    maintenance_source_revision: f4fbaf21d9bf4e45599787283509e922c915c6c5
     resolved_by: Exact tested configuration/rootfs and immutable registry manifest readback
-    publication_receipt: docs/security/runs/2026-10-25/system-ca/skypilot-publication.json
-    selected_because: Same SkyPilot application with persistent system CA distrust; exact published-image TLS and preserved backport checks passed
+    publication_receipt: docs/security/runs/2026-11-19/dependabot/skypilot-publication.json
+    selected_because: Patched Python and Ray dependencies; same SkyPilot application, preserved security backports, and exact-image API, restart, SSH, TLS and JWT checks
   superplane-controller:
     registry: 879318057152.dkr.ecr.us-east-1.amazonaws.com
     repository: adp-superplane-controller
@@ -128,10 +128,22 @@ image_sources:
     repository: adp-superplane-api
     ecr_repository: adp-superplane-api
     source_path: src/superplane-api
+    source_revision: f480c9ca2675e6e28781cdc11ad96d09cd58eaf2
     build_workflow: .github/workflows/superplane-api-build.yml
-    tag: security27-7f91b7107
-    resolved_by: ECR digest read-back, 2026-09-27; curl-removal-publication.json
-    selected_because: S02 retained plus unused curl removal and Debian updates; zero Critical candidate matches
+    tag: f480c9ca2675e6e28781cdc11ad96d09cd58eaf2
+    resolved_by: ECR digest read-back, 2026-11-21 (ADP commit f480c9ca2, built by superplane-api-build.yml)
+    selected_because: "Picks up PR 10265 (issue 10264): recover_once's cooldown
+      timer was only set right before a successful dispatch call, so any
+      candidate that failed an earlier gate (digest mismatch, no domain
+      registration, lifecycle not ready, etc.) or raised an exception on every
+      pass never got cooled down at all and was retried every single poll tick
+      instead of once per 90 seconds, while other operations sat frozen in a
+      cooldown that correctly applied but never got a second chance. Moves the
+      cooldown mark to apply uniformly as soon as a candidate clears the
+      initial check, before any gate runs. Needed live: this exact
+      inconsistency was observed via a live 100-second log capture while
+      trying to unblock a still-stuck cross-account workspace provisioning
+      operation, immediately after PR 10261 deployed."
   superplane-executor:
     registry: 879318057152.dkr.ecr.us-east-1.amazonaws.com
     repository: adp-superplane-executor
@@ -282,12 +294,12 @@ schema:
     # Explicit cluster scope children preserve maintained organization grant authority.
     # #5927 adds the original-instance native command journal.
     # #5928 records cleanup ownership and exact pre-POST workload specifications.
-    version_files: 72
+    version_files: 79
     # declared `revision =` id: number of files declaring it. NOT a filename-prefix count.
     # Empty since the repair; kept as a key so the contract test that derives this from the
     # tree keeps asserting it stays empty rather than skipping a missing field.
     duplicate_revision_ids: {}
-    head: 058_interrupted_planning
+    head: 065_capacity_requests
     base: 001_initial
   compatible_with: null
   blocked_by:

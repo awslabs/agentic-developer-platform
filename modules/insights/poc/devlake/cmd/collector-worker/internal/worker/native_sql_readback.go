@@ -56,6 +56,10 @@ func readNativeDomainRows(ctx context.Context, tx *sql.Tx, source collection.Sou
 			}
 		case "gitlab:pipeline":
 			err = appendNativeDomainRows[*devops.CICDPipeline](ctx, database, origin, "cicd_pipelines", &gathered)
+		case "github:workflow_run":
+			err = appendNativeDomainRows[*devops.CICDPipeline](ctx, database, origin, "cicd_pipelines", &gathered)
+		case "github:workflow_job":
+			err = appendNativeDomainRows[*devops.CICDTask](ctx, database, origin, "cicd_tasks", &gathered)
 		case "argocd:application":
 			err = appendNativeDomainRows[*devops.CicdScope](ctx, database, origin, "cicd_scopes", &gathered)
 		case "argocd:sync_operation":

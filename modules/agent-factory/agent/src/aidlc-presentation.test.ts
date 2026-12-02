@@ -148,6 +148,23 @@ describe('AI-DLC presentation delivered to hosted workers', () => {
       'EPIC', 'Story issues', 'Orchestrators', 'Evaluations', 'Artifact revision', 'Next', 'Evidence',
     ]);
   });
+
+  it('hands the default policy to the native engine before optional coordinator dispatch', () => {
+    const policy = JSON.parse(fs.readFileSync(path.resolve(__dirname,
+      '../../skills/_shared/policy.default.json'), 'utf8'));
+    expect(policy.allowed_actions).not.toContain('coordinate');
+    expect(policy.coordination).toBeUndefined();
+    const handoff = section(loadRules('aidlc'), '### After Loop-Proposal Gate Approval', '### Boundaries');
+    expect(handoff).toContain('Native engine execution');
+    expect(handoff.indexOf('and EXIT.')).toBeLessThan(handoff.indexOf('adp-trigger'));
+    expect(handoff).toContain('`@agent-aidlc approve` does not accept the engine plan');
+    expect(handoff).toContain('verified engine acceptance');
+    const mode = section(emitter, '#### Execution mode', '#### Pre-materialization lint');
+    expect(mode).toContain('report\n   registration as incomplete');
+    expect(mode).toContain('Post Step 9\'s summary and EXIT');
+    expect(mode).toContain('Never issue that\n   command as AI-DLC');
+    expect(mode).toContain('never add coordination authority');
+  });
 });
 
 

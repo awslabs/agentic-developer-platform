@@ -75,6 +75,54 @@ func TestAdmitRequiresCurrentAuthoritiesAndMigration(t *testing.T) {
 	}
 }
 
+func TestStoryHistoryAdmitRejectsMixedSourceBeforeAuthority(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	now := time.Now()
+	job := fixtureJob(now)
+	job.StoryHistory = true
+	authority := &fixtureAuthority{}
+	migration := &fixtureMigration{}
+	if err := Admit(context.Background(), job, authority, migration,
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", now); !errors.Is(err, ErrUnauthorized) || authority.reads != 0 || migration.reads != 0 {
+		t.Fatalf("mixed story sources reached authority: %v, %d, %d", err, authority.reads, migration.reads)
+	}
+	job.Sources = job.Sources[:1]
+	job.Sources[0].Scope = "42"
+	if err := Admit(context.Background(), job, authority, migration,
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", now); err != nil || authority.reads != 1 || migration.reads != 1 {
+		t.Fatalf("selected story source refused: %v, %d, %d", err, authority.reads, migration.reads)
+	}
+}
+
+func TestAdmitIndependentPipelineSelection(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	now := time.Now()
+	for _, tools := range [][]string{{"jenkins"}, {"gitlab"}, {"gitlab", "gitlab"}, {"gitlab", "jenkins"}} {
+		job := fixtureJob(now)
+		job.Sources = nil
+		for index, tool := range tools {
+			source := fixtureJob(now).Sources[0]
+			source.Tool = tool
+			source.Scope = string(rune('a' + index))
+			source.BindingID = "binding-" + source.Scope
+			source.GrantID = "grant-" + source.Scope
+			job.Sources = append(job.Sources, source)
+		}
+		authority := &fixtureAuthority{}
+		migration := &fixtureMigration{}
+		if err := Admit(context.Background(), job, authority, migration,
+			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", now); err != nil || authority.reads != len(tools) || migration.reads != 1 {
+			t.Fatalf("pipeline set %v: %v; authority reads %d", tools, err, authority.reads)
+		}
+		prepared, err := PrepareSourceBatch("aaaaaaaa-bbbb-cccc-dddd-ffffffffffff", "cell", 1, nil, job.Sources)
+		if err != nil || len(prepared.SourceKeys) != len(tools) || len(prepared.SourceBindings) != len(tools) {
+			t.Fatalf("prepared set %v: %v", tools, err)
+		}
+	}
+}
+
 func TestDisabledNeverReadsAuthority(t *testing.T) {
 	for _, flags := range [][2]string{{"", ""}, {"true", "false"}, {"false", "true"}, {"invalid", "true"}} {
 		t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", flags[0])

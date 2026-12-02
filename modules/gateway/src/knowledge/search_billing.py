@@ -37,6 +37,19 @@ TOOL = "knowledge___search"
 MAX_INPUT_TOKENS = 8192
 
 
+class SearchBudgetUnavailable(HTTPException):
+    def __init__(self):
+        super().__init__(
+            503,
+            detail={
+                "code": "context_search_budget_unavailable",
+                "message": (
+                    "Search is paused because spending could not be verified. Ask a platform administrator to check the budget and accounting status."
+                ),
+            },
+        )
+
+
 @dataclass(frozen=True)
 class SearchPrice:
     snapshot: object
@@ -167,7 +180,7 @@ class SearchAdmission:
 async def admit_search(request, context, *, human_id, subject, aliases=()):
     """The context is resolved from live membership, never a search-body field."""
     aliases = tuple(value for value in {context.user_id, human_id, *aliases} if value)
-    await require_ordinary_tool_identity(request, human_id=human_id, subject_id=subject, aliases=aliases)
+    await require_search_identity(request, context, human_id, subject, aliases)
     price = SearchPrice.load()
     # Refuse active/unknown metering modes before spending. The normal usage
     # writer performs this check again in its settlement transaction.
@@ -184,7 +197,11 @@ async def admit_search(request, context, *, human_id, subject, aliases=()):
     if not result.allowed:
         if result.deny_reason == DenyReason.BUDGET_EXCEEDED:
             raise HTTPException(429, "Context search budget is exhausted", headers={"Retry-After": "60"})
-        raise HTTPException(503, "Context search budget is unavailable")
+        logger.warning(
+            "Knowledge search budget unavailable before dispatch",
+            extra={"scope": result.scope, "deny_reason": result.deny_reason, "request_id": admission.request_id},
+        )
+        raise SearchBudgetUnavailable()
     try:
         await run_in_threadpool(
             admission.activity.record_tool_call,
@@ -195,11 +212,22 @@ async def admit_search(request, context, *, human_id, subject, aliases=()):
             request_id=admission.request_id,
         )
         admission.recorded = True
-        await require_ordinary_tool_identity(request, human_id=human_id, subject_id=subject, aliases=aliases)
+        await require_search_identity(request, context, human_id, subject, aliases)
     except BaseException:
         await finalize_search(admission)
         raise
     return admission
+
+
+async def require_search_identity(request, context, human_id, subject, aliases):
+    from src.agentauth.chat_capability import ChatLaunch
+
+    launch = getattr(request.state, "chat_launch", None)
+    if isinstance(launch, ChatLaunch):
+        if launch.user_id != human_id or launch.tenant_id != context.org_id:
+            raise HTTPException(403, "Context search identity changed")
+        return
+    await require_ordinary_tool_identity(request, human_id=human_id, subject_id=subject, aliases=aliases)
 
 
 async def finalize_search(admission):

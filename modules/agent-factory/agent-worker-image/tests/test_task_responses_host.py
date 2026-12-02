@@ -101,3 +101,37 @@ def test_worker_reasoning_is_inline_without_server_ids(assignment_and_bootstrap)
     reasoning["id"] = "foreign"
     with pytest.raises(TaskProtocolError):
         validate_child_frame(frame, assignment.task_id)
+
+
+@pytest.mark.parametrize("violation", [None, "partial_call", "other_reason", "wrong_usage", "no_usage", "wrong_stop", "unknown"])
+def test_worker_incomplete_receipt_never_forwards_partial_calls(assignment_and_bootstrap, violation):
+    assignment, _, bootstrap = assignment_and_bootstrap
+    client = FakeClient(bootstrap, [])
+    host = TaskHost(client=client)
+    frame = request_frame(assignment.task_id)
+    bound = host._binding(assignment, str(uuid.uuid4()))
+    prepared = host._model_request(assignment, bound, frame, 64)
+    output = {"id": "fixture", "status": "incomplete", "output": [],
+              "incomplete_details": {"reason": "max_output_tokens"},
+              "usage": {"input_tokens": 10, "output_tokens": 32}}
+    client.model_response = {"schema_version": "1.0", "task_id": assignment.task_id,
+        "turn_id": frame["turn_id"], "request_digest": prepared["request_digest"],
+        "automatic_replay_permitted": False, "operation_status": "confirmed", "handoff": "confirmed",
+        "content": [], "stop_reason": "max_output_tokens", "responses_response": output}
+    if violation == "partial_call":
+        output["output"] = [{"type": "function_call", "arguments": "{"}]
+    if violation == "other_reason":
+        output["incomplete_details"]["reason"] = "content_filter"
+    if violation == "wrong_usage":
+        output["usage"]["output_tokens"] = 31
+    if violation == "no_usage":
+        output["usage"] = None
+    if violation == "wrong_stop":
+        client.model_response["stop_reason"] = "completed"
+    if violation == "unknown":
+        client.model_response["operation_status"] = "unknown"
+    if violation:
+        with pytest.raises(TaskHostError):
+            host._model(assignment, bound, frame, 64, prepared=prepared)
+    else:
+        assert host._model(assignment, bound, frame, 64, prepared=prepared)["responses_response"] == output

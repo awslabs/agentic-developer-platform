@@ -85,7 +85,7 @@ export type CodexReviewEnvelope =
 
 const SHA_RE = /^[0-9a-f]{40}$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const AGENT_BRANCH_RE = /^agent\/issue-(\d+)(?:-[A-Za-z0-9._-]+)?$/;
+const AGENT_BRANCH_RE = /^agent\/(?:codex-)?issue-(\d+)(?:-[A-Za-z0-9._-]+)?$/;
 
 export function issueFromAgentBranch(branch: string): number | null {
   const match = AGENT_BRANCH_RE.exec(branch);
@@ -116,13 +116,16 @@ export function parseEnvelope(raw: string): CodexReviewEnvelope {
   const payload = value.payload as Record<string, unknown> | undefined;
   const sourceRef = value.source_ref as Record<string, unknown> | undefined;
   const repository = requiredString(sourceRef?.repo, "repository");
-  if (!REPO_RE.test(repository)) throw new Error("repository is invalid");
+  const gitlab = payload?.provider === "gitlab" && (value.channel === "gitlab"
+    || value.channel === "orchestration" && sourceRef?.provider === "gitlab");
+  if (!(gitlab ? /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/ : REPO_RE).test(repository)
+      || repository.split("/").some(part => part === "." || part === "..")) throw new Error("repository is invalid");
   const common = {
     version: "1.0" as const,
     message_id: requiredString(value.message_id, "message_id"),
     arrived_at: requiredString(value.arrived_at, "arrived_at"),
     tenant_id: requiredString(value.tenant_id, "tenant_id"),
-    installation_id: requiredPositiveInteger(
+    installation_id: gitlab ? 0 : requiredPositiveInteger(
       sourceRef?.installation_id,
       "installation_id",
     ),
@@ -132,6 +135,18 @@ export function parseEnvelope(raw: string): CodexReviewEnvelope {
         ? (value.correlation as CodexReviewEnvelope["correlation"])
         : undefined,
   };
+  if (gitlab && value.review_cycle_input === undefined) {
+    const bound = value.gitlab_review as Record<string, unknown> | undefined;
+    if (!bound) return { ...common, kind: "codex_issue_review", issue: { number: requiredPositiveInteger(sourceRef?.issue, "issue.number"), triggering_comment: requiredString((payload?.content as Record<string, unknown>)?.body, "review request") } };
+    const number = requiredPositiveInteger(bound.number, "merge request");
+    const branch = requiredString(bound.head_ref, "MR head branch");
+    const issue = issueFromAgentBranch(branch);
+    if (sourceRef?.pr !== number || sourceRef?.issue !== number || !SHA_RE.test(String(bound.expected_head_sha))) throw new Error("GitLab MR binding invalid");
+    const reviewOnly = bound.review_only as Record<string, unknown> | undefined;
+    if ((!issue && !reviewOnly) || (reviewOnly && (!SHA_RE.test(String(reviewOnly.base_sha)) || reviewOnly.merged !== false || reviewOnly.merge_sha !== null))) throw new Error("GitLab read-only binding invalid");
+    return { ...common, kind: "codex_pr_review", pull_request: { number, issue_number: issue ?? number,
+      ...(reviewOnly ? { review_only: { base_sha: String(reviewOnly.base_sha), merged: false, merge_sha: null } } : {}), head_ref: branch, base_ref: requiredString(bound.base_ref, "MR base branch"), expected_head_sha: String(bound.expected_head_sha), html_url: requiredString(bound.html_url, "MR URL"), triggering_comment: String((payload?.content as Record<string, unknown>)?.body ?? "") } };
+  }
   if (value.review_cycle_input !== undefined) {
     const cycle = value.review_cycle_input as Record<string, unknown>;
     const intent = value.intent as Record<string, unknown> | undefined;

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from l5_services.configuration_readiness import assess_readiness, effective_monitoring, execution_input_gaps
 from l5_services.run_input import ExecutionLimits, ExecutionSettings
@@ -19,9 +20,11 @@ LIMITS = {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 30,
 def test_runtime_limits_and_classification_follow_shared_contract():
     schema = json.loads((Path(__file__).resolve().parents[3] / "docs/l5-services/contracts/v1/schemas.json").read_text())["$defs"]
     runtime = ExecutionLimits.model_json_schema()
-    assert runtime["required"] == schema["Limits"]["required"]
+    assert schema["Limits"]["$ref"] == "#/$defs/LimitValues"
+    assert schema["Limits"]["required"] == ["policy_ref"]
+    assert runtime["required"] == schema["LimitValues"]["required"] + schema["Limits"]["required"]
     assert runtime["additionalProperties"] is False
-    for field, expected in schema["Limits"]["properties"].items():
+    for field, expected in schema["LimitValues"]["properties"].items():
         actual = runtime["properties"][field]
         if field == "policy_ref":
             assert actual["$ref"] == "#/$defs/RecordRef"
@@ -31,6 +34,19 @@ def test_runtime_limits_and_classification_follow_shared_contract():
             assert {key: actual[key] for key in expected} == expected
     assert (ExecutionSettings.model_json_schema()["properties"]["classification"]["enum"]
             == schema["LegacyConfigurationInput"]["properties"]["classification"]["enum"])
+
+
+@pytest.mark.parametrize("definition,policy_required", [("Limits", True), ("DevopsLimits", False)])
+def test_shared_limit_values_preserve_required_fields_and_bounds(definition, policy_required):
+    schema = json.loads((Path(__file__).resolve().parents[3] / "docs/l5-services/contracts/v1/schemas.json").read_text())
+    validator = Draft202012Validator({**schema, "$ref": "#/$defs/" + definition})
+    assert validator.is_valid(LIMITS)
+    for field in LIMITS:
+        candidate = {key: value for key, value in LIMITS.items() if key != field}
+        assert validator.is_valid(candidate) is (field == "policy_ref" and not policy_required)
+    for field, value in (("deadline_seconds", 59), ("concurrency", 11), ("max_cost", "-1"),
+                         ("currency", "EUR"), ("policy_ref", {}), ("unknown", True)):
+        assert not validator.is_valid({**LIMITS, field: value})
 
 
 @pytest.mark.parametrize("service_id", ["security", "well_architected"])

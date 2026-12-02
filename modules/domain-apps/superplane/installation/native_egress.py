@@ -5,7 +5,7 @@ import ipaddress
 import re
 
 from .api_adapters import closed
-from .config import require
+from .config import https_origin, require
 
 
 EXCLUDED = [
@@ -33,16 +33,50 @@ def enabled(env):
 
 def validate(env):
     require(
-        env["paid_worker"]["mode"] == "native-lifecycle",
-        "public HTTPS egress is native lifecycle only",
+        env["paid_worker"]["mode"] in {"native-lifecycle", "native-controller"},
+        "public HTTPS egress requires a native worker",
     )
     value = env["paid_worker"]["egress"]
     closed(
         value,
         {"mode", "database"}
+        | (
+            {"workspace"}
+            if env["paid_worker"]["mode"] == "native-controller"
+            else set()
+        )
         | ({"interface_endpoints"} if "interface_endpoints" in value else set()),
         "native public egress",
     )
+    if env["paid_worker"]["mode"] == "native-controller":
+        workspace = value["workspace"]
+        closed(workspace, {"endpoint", "ipv4_addresses"}, "native workspace transport")
+        require(
+            https_origin(workspace["endpoint"])
+            and workspace["endpoint"] != env["paid_worker"]["management_api_server"],
+            "controller transport requires the exact external cluster endpoint",
+        )
+        addresses = workspace["ipv4_addresses"]
+        require(
+            isinstance(addresses, list)
+            and 1 <= len(addresses) <= 6
+            and all(isinstance(address, str) for address in addresses)
+            and len(set(addresses)) == len(addresses),
+            "exact unique workspace IPv4 addresses required",
+        )
+        for address in addresses:
+            try:
+                parsed = ipaddress.ip_address(address)
+            except ValueError:
+                require(False, "invalid workspace IPv4 address")
+            require(
+                parsed.version == 4
+                and any(
+                    parsed in ipaddress.ip_network(cidr)
+                    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+                ),
+                "workspace transport requires private IPv4 addresses",
+            )
     if "interface_endpoints" in value:
         validate_interface_endpoints(value["interface_endpoints"])
     closed(value["database"], {"cidr", "port"}, "native database egress")
@@ -185,6 +219,38 @@ def rules(env, *, database=True):
                 "to": [{"ipBlock": {"cidr": peer["cidr"]}}],
                 "ports": [{"protocol": "TCP", "port": peer["port"]}],
             }
+        )
+    if env["paid_worker"]["mode"] == "native-controller":
+        workspace = env["paid_worker"]["egress"]["workspace"]
+        result.extend(
+            [
+                {
+                    "to": [
+                        {"ipBlock": {"cidr": address + "/32"}}
+                        for address in workspace["ipv4_addresses"]
+                    ],
+                    "ports": [{"protocol": "TCP", "port": 443}],
+                },
+                {
+                    "to": [
+                        {
+                            "namespaceSelector": {
+                                "matchLabels": {
+                                    "kubernetes.io/metadata.name": env[
+                                        "skypilot_namespace"
+                                    ]
+                                }
+                            },
+                            "podSelector": {
+                                "matchLabels": {
+                                    "app.kubernetes.io/name": "skypilot-api"
+                                }
+                            },
+                        }
+                    ],
+                    "ports": [{"protocol": "TCP", "port": 46581}],
+                },
+            ]
         )
     if env.get("recovery_transport"):
         from .config import LABEL, identity

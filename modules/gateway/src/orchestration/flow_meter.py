@@ -118,6 +118,7 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
     from sqlalchemy import select
 
     from src.budget.config import budget_config
+    from src.budget.enforcement_settings import BudgetAccountingGap, flow_key, read_enforcement
     from src.shared.models.budget import BudgetSettlementReceipt
 
     store = get_flow_reservations()
@@ -129,7 +130,17 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
         # This retains existing accounting only; an absent meter stays refused.
         if not await store.extend_flow_retention(target):
             return None
-        ids = await store.unresolved_requests(target)
+        gaps = {
+            gap.request_id: gap
+            for gap in await session.scalars(
+                select(BudgetAccountingGap).where(
+                    BudgetAccountingGap.scope_key == flow_key(org_id, flow_id), BudgetAccountingGap.resolved_at.is_(None)
+                )
+            )
+        }
+        # SQL retains discovery if Redis settled successfully but the process
+        # died before committing gap resolution. Never require a model replay.
+        ids = sorted(set(await store.unresolved_requests(target)) | gaps.keys())
         # Batch IDs rather than limit matching rows: legacy/untrusted receipts
         # must not starve a later recoverable request.
         for offset in range(0, len(ids), 200):
@@ -142,6 +153,55 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
             )
             for receipt in receipts:
                 if target.key() in (receipt.reservation_scope_keys or []):
+
+                    async def restore_missing(scope):
+                        # A missing initial observation has no Redis marker to
+                        # reconcile. Its durable gap plus a matching priced usage
+                        # row allow adding the receipt's charge, never guessing $0.
+                        from src.shared.models.usage import UsageLog
+
+                        gap = gaps.get(receipt.request_id)
+                        if gap is None:
+                            return False
+                        observed = list(
+                            await session.scalars(
+                                select(UsageLog.timestamp)
+                                .where(
+                                    UsageLog.org_id == org_id,
+                                    UsageLog.request_id == receipt.request_id,
+                                    UsageLog.user_id == receipt.user_id,
+                                    UsageLog.cost_usd == receipt.cost_usd,
+                                    UsageLog.flow_id == flow_id,
+                                    *([UsageLog.project_id == scope.entity_id] if scope.entity_type == "project" else []),
+                                )
+                                .limit(2)
+                            )
+                        )
+                        if len(observed) != 1:
+                            return False
+                        started = observed[0].replace(tzinfo=UTC) if observed[0].tzinfo is None else observed[0]
+                        discovered = gap.created_at.replace(tzinfo=UTC) if gap.created_at.tzinfo is None else gap.created_at
+                        if started > discovered:
+                            return False
+                        if scope.entity_type == "project":
+                            if started.timestamp() > store._clock():
+                                return False
+                            restored = await store.restore_missing_project_observation(receipt.request_id, receipt.cost_usd, scope)
+                        else:
+                            restored = await store.restore_missing_observation(
+                                receipt.request_id, receipt.cost_usd, scope, observed_at=started.timestamp()
+                            )
+                        if restored:
+                            logging.getLogger(__name__).info(
+                                "Restored missing observation from scoped settlement receipt org=%s flow=%s request_id=%s scope=%s cost_usd=%s",
+                                org_id,
+                                flow_id,
+                                receipt.request_id,
+                                scope.key(),
+                                receipt.cost_usd,
+                            )
+                        return restored
+
                     # Repair the related lifetime counters before clearing the
                     # flow marker that makes this receipt discoverable. Each key
                     # was captured by the gateway with the original admission.
@@ -149,22 +209,53 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
 
                     from src.budget.reservations import ReservationTarget
 
+                    related_settled = True
                     for key in receipt.reservation_scope_keys:
                         match = re.fullmatch(rf"budget:resv:\{{{re.escape(org_id)}\}}:(run|chain):(.+):run:lifetime", key)
                         if match:
-                            lifetime = ReservationTarget(org_id, match[1], match[2], "run", "lifetime", Decimal(0))
-                            await store.reconcile_receipt(receipt.request_id, receipt.cost_usd, lifetime, lifetime_receipt=True)
-                    await store.reconcile_receipt(receipt.request_id, receipt.cost_usd, target)
+                            lifetime = ReservationTarget(
+                                org_id, match[1], match[2], "run", "lifetime", Decimal(0), ttl_seconds=budget_config.budget_run_cap_ttl_seconds
+                            )
+                            repaired = await store.reconcile_receipt(receipt.request_id, receipt.cost_usd, lifetime, lifetime_receipt=True)
+                            if not repaired:
+                                repaired = await store.reconcile_observed_receipt(receipt.request_id, receipt.cost_usd, lifetime)
+                            if not repaired:
+                                repaired = await restore_missing(lifetime)
+                            related_settled &= repaired
+                        elif receipt.request_id in gaps:
+                            project_match = re.fullmatch(rf"budget:resv:\{{{re.escape(org_id)}\}}:project:(.+):run:1970-01-01", key)
+                            if project_match:
+                                from src.budget.project_budget import project_target
+
+                                project = project_target(org_id, project_match[1])
+                                # Verify attribution before touching either a
+                                # retained hold or a missing observation.
+                                related_settled &= await restore_missing(project)
+                    # Keep the flow marker discoverable if a related lifetime
+                    # counter could not be repaired. Missing scopes stay closed.
+                    if not related_settled:
+                        continue
+                    repaired = await store.reconcile_receipt(receipt.request_id, receipt.cost_usd, target)
+                    if not repaired:
+                        repaired = await store.reconcile_observed_receipt(receipt.request_id, receipt.cost_usd, target)
+                    if not repaired:
+                        repaired = await restore_missing(target)
+                    if repaired and receipt.request_id in gaps:
+                        gaps[receipt.request_id].resolved_at = datetime.now(UTC)
+                        await session.flush()
+        if any(gap.resolved_at is not None for gap in gaps.values()):
+            # Admission loaded this flag before reconciliation. Leaving the
+            # stale True would refuse and roll back the resolution on every try.
+            posture = await read_enforcement(session, org_id=org_id, flow_id=flow_id)
+            policy._budget_accounting_incomplete = posture.accounting_incomplete
         # A strict marker that expired with no receipt (the proxy never reached
         # _log_usage: pod rolled mid-stream, worker killed) is settled at its full
         # reserved bound and recorded as an accounting gap, instead of leaving the
         # whole meter unreadable and the flow refused forever (#7451).
-        from src.budget.enforcement_settings import BudgetAccountingGap
-
         for request_id in await store.expired_pending_requests(target):
             if await store.settle_expired_pending(request_id, target):
                 if await session.get(BudgetAccountingGap, request_id) is None:
-                    session.add(BudgetAccountingGap(request_id=request_id, scope_key=target.key()))
+                    session.add(BudgetAccountingGap(request_id=request_id, scope_key=target.key(), resolved_at=datetime.now(UTC)))
                     await session.flush()
                 logging.getLogger(__name__).warning(
                     "Flow meter settled an unreported request at its reserved bound org=%s flow=%s request_id=%s", org_id, flow_id, request_id

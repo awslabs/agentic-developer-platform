@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,9 @@ def gateway_fixture(environment: str, region: str, account: str, *, everything_o
         "var.enable_agent_context_sqs": True,
         "var.enable_l5_security": everything_on,
         "var.agent_context_ingestion_queue_arn": "",
+        "var.product_context_storage_session_role_arn": (
+            f"arn:aws:iam::{account}:role/adp-{environment}-agent-context-context-product-session" if everything_on else ""
+        ),
         "var.enable_mantle_passthrough": True,
         # off on dev today; on in the worst case
         "var.enable_xray_tracing": everything_on,
@@ -183,6 +187,47 @@ def other_stack_inline_policies(environment: str, region: str, account: str, *, 
 
 class TestConsolidatedManagedPolicies:
     @pytest.mark.parametrize("target", [WORST, DEV], ids=["worst-case", "dev"])
+    def test_identity_projection_updates_are_limited_to_the_user_index(self, target):
+        """Core-attribute and membership projections use UpdateItem, not PutItem."""
+        environment, region, account = target
+        documents = consolidated_documents(*target, everything_on=target is WORST)
+        grant = next(s for s in documents["identity"]["Statement"] if s["Sid"] == "UserIdentityIndexAccess")
+        assert grant["Effect"] == "Allow"
+        assert set(grant["Action"]) == {"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:DeleteItem"}
+        table = f"arn:aws:dynamodb:{region}:{account}:table/adp-{environment}-user-identity-index"
+        assert grant["Resource"] == table
+        for unrelated in (
+            table.replace(f"adp-{environment}-", "adp-other-"),
+            table.replace(f":{account}:", ":999999999999:"),
+            table.replace("user-identity-index", "agent-registry"),
+            table + "/index/by-user",
+        ):
+            assert not fnmatchcase(unrelated, grant["Resource"])
+
+    @pytest.mark.parametrize("target", [WORST, DEV], ids=["worst-case", "dev"])
+    def test_jira_managed_secret_access_preserves_the_adapter_boundary(self, target):
+        environment, region, account = target
+        documents = consolidated_documents(*target, everything_on=target is WORST)
+        grant = next(
+            statement
+            for document in documents.values()
+            for statement in document["Statement"]
+            if statement["Sid"] == "JiraSystemManagedSecretLifecycle"
+        )
+        assert set(grant["Action"]) == {"secretsmanager:CreateSecret", "secretsmanager:PutSecretValue", "secretsmanager:DeleteSecret"}
+        assert grant["Condition"] == {"ForAnyValue:StringEquals": {"aws:CalledVia": "bedrock-agentcore.amazonaws.com"}}
+        prefix = f"arn:aws:secretsmanager:{region}:{account}:secret:bedrock-agentcore-identity!default/apikey/"
+        provider = f"adp-tools-{environment}-atlassian-mcp-system-tenant-revision-12345678-AbCdEf"
+        assert fnmatchcase(prefix + provider, grant["Resource"])
+        for unrelated in (
+            prefix + provider.replace(f"-{environment}-", "-other-", 1),
+            prefix + provider.replace("-atlassian-mcp-system-", "-slack-system-", 1),
+            (prefix + provider).replace("/apikey/", "/oauth2/", 1),
+            (prefix + provider).replace(f":{account}:", ":999999999999:", 1),
+        ):
+            assert not fnmatchcase(unrelated, grant["Resource"])
+
+    @pytest.mark.parametrize("target", [WORST, DEV], ids=["worst-case", "dev"])
     def test_each_group_is_under_the_managed_policy_limit(self, target):
         documents = consolidated_documents(*target, everything_on=target is WORST)
         sizes = {group: hcl.policy_size(document) for group, document in documents.items()}
@@ -190,12 +235,18 @@ class TestConsolidatedManagedPolicies:
         over = {group: size for group, size in sizes.items() if size > MANAGED_POLICY_LIMIT}
         assert not over, f"managed policies over {MANAGED_POLICY_LIMIT} chars: {over} (all: {sizes})"
 
-    def test_groups_have_headroom_for_growth(self):
-        """A group within 1,024 characters of the limit needs to be split before the next grant."""
-        documents = consolidated_documents(*WORST, everything_on=True)
-        sizes = {group: hcl.policy_size(document) for group, document in documents.items()}
-        tight = {group: size for group, size in sizes.items() if size > MANAGED_POLICY_LIMIT - 1024}
-        assert not tight, f"consolidated policies within 1,024 chars of the limit: {tight}"
+    @pytest.mark.parametrize("storage_enabled", [False, True])
+    def test_groups_have_headroom_for_growth(self, storage_enabled):
+        """Default grants retain 1 KiB; opted-in storage consumes at most 512 bytes."""
+        fixture = gateway_fixture(*WORST, everything_on=True)
+        if not storage_enabled:
+            fixture["var.product_context_storage_session_role_arn"] = ""
+        scope = hcl.Scope(fixture, sorted(GATEWAY_INFRA.glob("*.tf")))
+        statements = scope.local("gateway_role_policy_statements")
+        sizes = {group: hcl.policy_size({"Version": "2012-10-17", "Statement": grants}) for group, grants in statements.items()}
+        reserves = {group: 512 if storage_enabled and group == "data" else 1024 for group in GROUPS}
+        tight = {group: size for group, size in sizes.items() if size > MANAGED_POLICY_LIMIT - reserves[group]}
+        assert not tight, f"consolidated policies exceed growth budgets: {tight} (reserves: {reserves})"
 
     def test_product_retirement_verifies_only_the_current_instance_role(self):
         documents = consolidated_documents(*DEV, everything_on=False)
@@ -224,6 +275,34 @@ class TestConsolidatedManagedPolicies:
         ]
         worst = consolidated_documents(*WORST, everything_on=True)
         assert not any(statement["Sid"] == "ProductLegacyEvaluatorRoleIdentity" for document in worst.values() for statement in document["Statement"])
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    @pytest.mark.parametrize("configured_queue", ["", "arn:aws:sqs:ap-southeast-2:123456789012:custom-ingestion"])
+    def test_ingestion_acknowledgement_uses_only_the_configured_ingestion_queue(self, enabled, configured_queue):
+        fixture = gateway_fixture(*WORST, everything_on=True)
+        fixture["var.enable_agent_context_sqs"] = enabled
+        fixture["var.agent_context_ingestion_queue_arn"] = configured_queue
+        scope = hcl.Scope(fixture, sorted(GATEWAY_INFRA.glob("*.tf")))
+        groups = scope.local("gateway_role_policy_statements")
+        grants = [
+            (group, statement) for group, statements in groups.items() for statement in statements if "sqs:DeleteMessage" in statement["Action"]
+        ]
+        queue = configured_queue or "arn:aws:sqs:ap-southeast-2:123456789012:adp-staging-eks-cluster-context-ingestion"
+        assert grants == (
+            [
+                (
+                    "data",
+                    {
+                        "Sid": "IngestionSQSPublish",
+                        "Effect": "Allow",
+                        "Action": ["sqs:SendMessage", "sqs:DeleteMessage", "sqs:GetQueueUrl"],
+                        "Resource": queue,
+                    },
+                )
+            ]
+            if enabled
+            else []
+        )
 
     @pytest.mark.parametrize("enabled", [True, False])
     def test_l5_grant_is_optional_send_only_on_its_work_queue(self, enabled):
@@ -471,18 +550,24 @@ class TestStatementsSurviveTheMove:
             sids = [statement["Sid"] for statement in documents[group]["Statement"]]
             # New app-registration grants were not part of the historical move.
             added = (
-                {"AtlassianMcpProviderSetup", "AtlassianMcpWorkloadSetup", "AtlassianMcpUserTokenAccess", "AtlassianMcpVaultBootstrap"}
+                {
+                    "AtlassianMcpProviderSetup",
+                    "AtlassianMcpWorkloadSetup",
+                    "AtlassianMcpUserTokenAccess",
+                    "AtlassianMcpVaultBootstrap",
+                    "ProductEvaluatorRoleIdentity",
+                }
                 if group == "identity"
                 else set()
             )
             if group == "agents":
                 added = {
-                    "ProductEvaluatorRoleIdentity",
                     "OauthAppExternalSecrets",
                     "OauthAppRegistration",
                     "OauthAppWorkloadSetup",
                     "SlackAppSetupProgress",
                     "JiraSystemProviderSetup",
+                    "JiraSystemManagedSecretLifecycle",
                 }
             elif group == "data":
                 added = {
@@ -494,6 +579,8 @@ class TestStatementsSurviveTheMove:
                     "AtlassianMcpPlanRead",
                     "AtlassianMcpClientState",
                     "JiraSystemWorkloadSetup",
+                    "ProductContextStorageSession",
+                    "ProductContextStorageKeyMetadata",
                 }
             assert sorted(sids) == sorted(expected | added), f"{group}: {sorted(set(sids) ^ (expected | added))}"
             assert len(sids) == len(set(sids)), f"{group} repeats a Sid: {sids}"
@@ -547,3 +634,37 @@ def test_budget_report(capsys):
         print(f"[{label}] inline aggregate:", sum(policy.size for policy in inline), {policy.name: policy.size for policy in inline})
     print("attached:", sum(DECLARED_ATTACHMENTS.values()), "declared +", sum(LIVE_ONLY_ATTACHMENTS.values()), "live-only")
     assert json.dumps(DECLARED_ATTACHMENTS)  # keep the report in the junit output
+
+
+@pytest.mark.parametrize("partition,region", [("aws", "us-east-1"), ("aws-us-gov", "us-gov-west-1")])
+def test_storage_broker_matches_native_policy_and_preserves_existing_grants(partition, region):
+    account = "123456789012"
+    role = f"arn:{partition}:iam::{account}:role/adp-dev-agent-context-context-product-session"
+    fixture = gateway_fixture("dev", region, account, everything_on=False)
+    fixture["data.aws_partition.current.partition"] = partition
+    files = sorted(GATEWAY_INFRA.glob("*.tf"))
+    before = hcl.Scope(fixture, files).local("gateway_role_policy_statements")
+    fixture = {**fixture, "var.product_context_storage_session_role_arn": role}
+    after = hcl.Scope(fixture, files).local("gateway_role_policy_statements")
+    assert after["identity"] == before["identity"]
+    assert after["agents"] == before["agents"]
+    assert after["data"][:-2] == before["data"]
+    grants = [{k: v for k, v in statement.items() if k != "Sid"} for statement in after["data"][-2:]]
+    native = REPO_ROOT / "modules/agent-context/terraform/modules/product-context-storage/main.tf"
+    native_fixture = {
+        **fixture,
+        "var.name_prefix": "adp-dev-agent-context",
+        "var.manage_gateway_broker_policy": True,
+        "var.deny_gateway_direct_access": False,
+        "aws_iam_role.product_session.arn": role,
+    }
+    policies = hcl.render_role_policies(
+        [native], hcl.Scope(native_fixture, [native]), role_matches=lambda expression: expression == "var.gateway_role_name"
+    )
+    assert len(policies) == 1
+    assert policies[0].document["Statement"] == grants
+    native_fixture["var.manage_gateway_broker_policy"] = False
+    assert (
+        hcl.render_role_policies([native], hcl.Scope(native_fixture, [native]), role_matches=lambda expression: expression == "var.gateway_role_name")
+        == []
+    )

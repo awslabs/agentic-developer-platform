@@ -173,6 +173,150 @@ def test_operator_pause_is_never_reopened(cutover):
     assert json.loads((cutover / 'webhook-ingress.tfvars.json').read_text()) == {'retained': 'keep'}
 
 
+def prepared_snapshot(directory):
+    intent = {'mode': 'admit-prepared-workers', 'state_lineage': 'original-lineage',
+              'state_serial': 12, 'scaledjob_uid': 'original-uid'}
+    rollout = {'prepared': True, 'active': False, 'admission_paused': True, 'legacy_admin_retired': False,
+               'service_account': 'agent-scaledjob-sa',
+               'worker_role_arn': f'arn:aws:iam::{ACCOUNT}:role/adp-dev-agent-scaledjob-role'}
+    original = {'lineage': 'original-lineage', 'serial': 12, 'outputs': {'worker_security_rollout': {'value': rollout}},
+                'resources': [{'mode': 'managed', 'type': 'terraform_data', 'name': 'worker_security_rollout',
+                               'instances': [{'attributes': {'input': {'value': {'prepared': True, 'active': False, 'paused': True}}}}]}]}
+    (directory / 'webhook-ingress-preflight.tfstate').write_text(json.dumps(original))
+    return intent, original
+
+
+def prepared_job():
+    value = job(True)
+    value['metadata'].update(name='agent-scaledjob', namespace='adp-agents')
+    value['spec'] = {'jobTargetRef': {'template': {'spec': {'serviceAccountName': 'agent-scaledjob-sa'}}}}
+    return value
+
+
+def test_initial_admission_requires_all_existing_live_qualification_checks(proof, tmp_path):
+    path, value = proof
+    intent, _ = prepared_snapshot(tmp_path)
+    value['initial_admission'] = intent
+    path.write_text(json.dumps(value))
+    assert qualified(path)['initial_admission'] == intent
+    del value['checks']['github_renewal_over_one_hour']
+    path.write_text(json.dumps(value))
+    with pytest.raises(ValueError, match='Missing live'):
+        qualified(path)
+
+
+@pytest.mark.parametrize('defect', ['extra_field', 'missing_uid', 'wrong_mode', 'boolean_serial',
+                                   'stale_lineage', 'stale_serial', 'active_state', 'unpaused_state',
+                                   'role_changed', 'resource_disagrees', 'different_uid', 'different_name',
+                                   'different_namespace', 'protected_template', 'extra_pause'])
+def test_initial_admission_refuses_unbound_or_nonprepared_target(cutover, defect):
+    intent, original = prepared_snapshot(cutover)
+    live = prepared_job()
+    if defect == 'extra_field':
+        intent['override_operator_pause'] = True
+    elif defect == 'missing_uid':
+        intent.pop('scaledjob_uid')
+    elif defect == 'wrong_mode':
+        intent['mode'] = 'resume-anything'
+    elif defect == 'boolean_serial':
+        intent['state_serial'] = True
+    elif defect == 'stale_lineage':
+        intent['state_lineage'] = 'different'
+    elif defect == 'stale_serial':
+        intent['state_serial'] += 1
+    elif defect == 'active_state':
+        original['outputs']['worker_security_rollout']['value']['active'] = True
+    elif defect == 'unpaused_state':
+        original['outputs']['worker_security_rollout']['value']['admission_paused'] = False
+    elif defect == 'role_changed':
+        original['outputs']['worker_security_rollout']['value']['worker_role_arn'] = f'arn:aws:iam::{ACCOUNT}:role/operator'
+    elif defect == 'resource_disagrees':
+        original['resources'][0]['instances'][0]['attributes']['input']['value']['active'] = True
+    elif defect == 'different_uid':
+        live['metadata']['uid'] = 'another-uid'
+    elif defect == 'different_name':
+        live['metadata']['name'] = 'another-worker'
+    elif defect == 'different_namespace':
+        live['metadata']['namespace'] = 'another-namespace'
+    elif defect == 'protected_template':
+        live['spec']['jobTargetRef']['template']['spec']['serviceAccountName'] = 'agent-authority-worker-sa'
+    else:
+        live['metadata']['annotations']['autoscaling.keda.sh/paused-replicas'] = '0'
+    (cutover / 'webhook-ingress-preflight.tfstate').write_text(json.dumps(original))
+    record = {**migration.read_record(cutover), 'initial_admission': intent}
+    with pytest.raises(ValueError):
+        migration.verify_initial_admission(record, cutover, live=live)
+
+
+def test_reviewed_initial_pause_admits_only_after_existing_verification(cutover):
+    intent, _ = prepared_snapshot(cutover)
+    record = migration.read_record(cutover)
+    record.update(initial_admission=intent, original_paused=True, scaledjob_uid='original-uid')
+    migration.save(cutover, record)
+    assert migration.verify_initial_admission(record, cutover, live=prepared_job()) == intent
+    with patch.object(migration, 'verify', side_effect=ValueError('runtime not qualified')):
+        with pytest.raises(ValueError, match='runtime not qualified'):
+            migration.admit(cutover)
+    assert json.loads((cutover / 'webhook-ingress.tfvars.json').read_text()) == {'retained': 'keep'}
+    with patch.object(migration, 'verify') as verify:
+        migration.admit(cutover)
+        verify.assert_called_once_with(cutover)
+    assert json.loads((cutover / 'webhook-ingress.tfvars.json').read_text()) == {
+        'retained': 'keep', 'agent_worker_admission_paused': False}
+    assert migration.read_record(cutover)['original_paused'] is True
+    assert migration.read_record(cutover)['phase'] == 'admitting'
+
+
+def test_initial_admission_does_not_reopen_a_replaced_object(cutover):
+    intent, _ = prepared_snapshot(cutover)
+    record = migration.read_record(cutover)
+    record.update(initial_admission=intent, original_paused=True, scaledjob_uid='another-uid')
+    migration.save(cutover, record)
+    with patch.object(migration, 'verify'):
+        with pytest.raises(ValueError, match='different worker object'):
+            migration.admit(cutover)
+
+
+@pytest.mark.parametrize('previous_intent', [None, {'mode': 'admit-prepared-workers', 'state_lineage': 'different',
+                                                 'state_serial': 12, 'scaledjob_uid': 'original-uid'}])
+def test_validation_cannot_add_or_change_admission_intent_on_resume(cutover, proof, previous_intent):
+    path, qualified_record = proof
+    intent, _ = prepared_snapshot(cutover)
+    qualified_record['initial_admission'] = intent
+    previous = migration.read_record(cutover)
+    if previous_intent is not None:
+        previous['initial_admission'] = previous_intent
+    migration.save(cutover, previous)
+    def aws(region, *args):
+        if args[:2] == ('sts', 'get-caller-identity'):
+            return {'Account': ACCOUNT}
+        return {'imageDetails': [{'imageDigest': args[-1].removeprefix('imageDigest=')}]}
+    with patch.object(migration, 'qualification', return_value=qualified_record), patch.object(migration, 'aws', side_effect=aws), \
+            patch.object(migration, 'scaledjob') as live:
+        with pytest.raises(ValueError, match='Cannot add or change'):
+            migration.validate(cutover, path, ACCOUNT, REGION, 'dev')
+        live.assert_not_called()
+    assert migration.read_record(cutover) == previous
+
+
+def test_validation_binds_initial_admission_before_saving_migration(cutover, proof):
+    path, qualified_record = proof
+    intent, _ = prepared_snapshot(cutover)
+    qualified_record['initial_admission'] = intent
+    (cutover / 'worker-migration.json').unlink()
+    def aws(region, *args):
+        if args[:2] == ('sts', 'get-caller-identity'):
+            return {'Account': ACCOUNT}
+        return {'imageDetails': [{'imageDigest': args[-1].removeprefix('imageDigest=')}]}
+    with patch.object(migration, 'qualification', return_value=qualified_record), patch.object(migration, 'aws', side_effect=aws), \
+            patch.object(migration, 'scaledjob', return_value=prepared_job()) as live:
+        migration.validate(cutover, path, ACCOUNT, REGION, 'dev')
+        live.assert_called_once()
+    record = migration.read_record(cutover)
+    assert record['initial_admission'] == intent and record['phase'] == 'validated'
+    assert 'original_paused' not in record and not record.get('pause_started')
+
+
 def test_unfinished_or_unlabeled_jobs_and_legacy_pods_block_drain():
     for jobs, pods in [([{'metadata': {'name': 'unlabeled'}}], []),
                        ([], [{'spec': {'serviceAccountName': 'agent-scaledjob-sa'}, 'status': {'phase': 'Running'}}])]:

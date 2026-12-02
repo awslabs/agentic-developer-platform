@@ -4,6 +4,7 @@
 ARG GO_SECURITY_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-arc-runner@sha256:5a51c41fe984154d7618ccce424e4bd5a5aff50b7e98c5a95f55da1475ed4c0b
 ARG CURL_SECURITY_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-deepwiki@sha256:782f7587ec1a803231eb0fa38518975842d1748df09a6b20f179af1caedf823b
 ARG PYTHON314_EXPAT_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-arc-runner@sha256:ed2730994a24bfb93595af2b67b769cec5305e497f6a7bbfffda06443527d79c
+ARG DOMAIN_ASSETS=core-domain-assets
 FROM ${GO_SECURITY_IMAGE} AS go-security
 FROM ${CURL_SECURITY_IMAGE} AS curl-security
 
@@ -116,7 +117,8 @@ COPY modules/agent-factory/task-agents/investigator/package.json modules/agent-f
 RUN npm ci --include=dev
 COPY modules/agent-factory/task-agents/investigator/tsconfig.json ./
 COPY modules/agent-factory/task-agents/investigator/src/ ./src/
-RUN npx tsc --project tsconfig.json && npm prune --omit=dev
+COPY modules/agent-factory/task-agents/investigator/skills/ ./skills/
+RUN npm run build && npm prune --omit=dev
 
 # Shared native Codex SDK harness. Packaged only; persona admission is separate.
 FROM public.ecr.aws/docker/library/node:24-bookworm-slim AS codex-harness-builder
@@ -142,6 +144,11 @@ RUN ADP_TASK_SDK_SOURCE=/task-sdk ADP_TASK_INCLUDE_CYBER=false npm run build && 
 # -----------------------------------------------------------------------------
 # Stage 4: Stage personas and skills
 # -----------------------------------------------------------------------------
+FROM scratch AS core-domain-assets
+COPY modules/agent-factory/agent-worker-image/empty-domain-assets/.keep /agent/.keep
+
+FROM ${DOMAIN_ASSETS} AS selected-domain-assets
+
 FROM public.ecr.aws/docker/library/debian:trixie-slim AS stager
 
 WORKDIR /stage
@@ -154,8 +161,11 @@ RUN chmod +x /stage/stage-personas.sh
 COPY modules/agent-factory/rules/personas/ /source/agent-factory/personas/
 COPY modules/agent-factory/skills/ /source/agent-factory/skills/
 
+ARG DOMAIN_ASSETS
+COPY --from=selected-domain-assets /agent/ /source/domain-apps/superplane/agent/
+
 # Run the staging script to assemble /stage/personas and /stage/skills
-RUN /stage/stage-personas.sh /source /stage
+RUN REQUIRED_DOMAIN_ASSETS="$DOMAIN_ASSETS" /stage/stage-personas.sh /source /stage
 
 # -----------------------------------------------------------------------------
 # Stage 5: Final runtime image
@@ -271,6 +281,11 @@ ARG CODEX_VERSION=0.157.0
 RUN npm install -g "@openai/codex@${CODEX_VERSION}" && \
     codex --version
 
+# Shell-only tool sessions still require the standard patch command. Delegate
+# to the same pinned Codex engine instead of maintaining a second diff parser.
+COPY modules/agent-factory/agent-worker-image/apply-patch-wrapper /usr/local/bin/apply_patch
+RUN chmod 0755 /usr/local/bin/apply_patch
+
 # Retain the reviewed GitHub CLI release, rebuilt with the patched Go toolchain.
 COPY --from=go-security /bin/gh /usr/local/bin/gh
 COPY --from=go-security /licenses/gh/ /usr/local/share/licenses/gh/
@@ -371,6 +386,12 @@ COPY --chown=agent:agent modules/agent-factory/rules/ /app/codex-harness/rules/
 COPY --chown=agent:agent modules/agent-factory/codex-harness/scripts/report-probe* /app/codex-harness/scripts/
 COPY --from=task-investigator-builder --chown=agent:agent /build/dist/ /app/task-agents/investigator/dist/
 COPY --from=task-investigator-builder --chown=agent:agent /build/package.json /app/task-agents/investigator/package.json
+RUN test -s /app/task-agents/investigator/dist/skills/l5-setup/SKILL.md
+RUN test -s /app/task-agents/investigator/dist/skills/l5-service-security-agent/SKILL.md \
+ && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/SKILL.md \
+ && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/references/release-readiness.md \
+ && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/references/release-verification.md \
+ && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/references/incident-response.md
 COPY --from=task-cyber-builder --chown=agent:agent /build/dist/ /app/task-agents/cyber/dist/
 COPY --from=task-cyber-builder --chown=agent:agent /build/package.json /app/task-agents/cyber/package.json
 COPY --from=task-cyber-builder --chown=agent:agent /build/node_modules/ /app/task-agents/cyber/node_modules/
@@ -401,9 +422,32 @@ COPY modules/agent-factory/agent-worker-image/codex-control-hook.py /app/codex-c
 COPY --chown=agent:agent modules/agent-factory/agent-worker-image/entrypoint.py /app/entrypoint.py
 COPY --chown=agent:agent modules/agent-factory/agent-worker-image/lib/ /app/lib/
 
+# Dependency-free shared validation contract; Gateway uses the same package.
+COPY --chown=agent:agent libs/python/adp-common/src/adp_platform_common/__init__.py libs/python/adp-common/src/adp_platform_common/task_validation.py libs/python/adp-common/src/adp_platform_common/worker_failure.py /app/adp_platform_common/
+RUN cd /app && python3 -c 'from adp_platform_common.task_validation import check_names; from adp_platform_common.worker_failure import valid_failure; assert check_names(["unit"]) == ["unit"]; assert valid_failure({"category": "transport", "exit_code": 1})'
+
 # Commit-scoped validation runner (implementation is included in lib/ above).
+RUN printf '#!/bin/sh\nexec python3 -m lib.flow_authoring "$@"\n' > /usr/local/bin/adp-flow-validate && \
+    chmod +x /usr/local/bin/adp-flow-validate
+RUN printf '#!/bin/sh\nexec python3 -m lib.flow_context "$@"\n' > /usr/local/bin/adp-flow-context && \
+    chmod +x /usr/local/bin/adp-flow-context
+
 RUN printf '#!/bin/sh\nexec python3 -m lib.validation "$@"\n' > /usr/local/bin/adp-validate && \
     chmod +x /usr/local/bin/adp-validate
+
+# Bound GitLab repository operations for the shared native Codex developer.
+RUN printf '#!/bin/sh\nexec node /app/codex-reviewer/dist/gitlab-cli.js "$@"\n' > /usr/local/bin/adp-gitlab && chmod +x /usr/local/bin/adp-gitlab
+
+# Ship the maintained Superplane CLI beside its standard-library transport.
+# Issue workers use the protected-run path; no laptop login helper is installed.
+COPY modules/gateway/cli/adp modules/gateway/cli/adp-superplane.py modules/gateway/cli/adp-superplane-lifecycle.py modules/gateway/cli/adp_common.py modules/gateway/cli/adp_deployments.py /opt/adp/
+RUN chmod +x /opt/adp/adp && ln -s /opt/adp/adp /usr/local/bin/adp \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy execution --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy preview --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy profiles --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane capacity --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane capacity preview --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane capacity receipt --help >/dev/null
 
 # Install adp-cred CLI (vault credential access for skills, #137).
 # /usr/local/bin/adp-cred is a small shell wrapper that execs the Python
@@ -467,6 +511,12 @@ ENV PYTHONPATH="/app:${PYTHONPATH}"
 # Bind-mounted tests and temporary compiled probes stay out of the image.
 RUN --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests,target=/app/tests,readonly \
     python3 -B -m unittest discover -s /app/tests -p test_task_network_exec.py -v
+RUN --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests,target=/app/tests,readonly \
+    python3 -B -m unittest discover -s /app/tests -p test_superplane_cli.py -v
+
+RUN --network=none \
+    --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests/container/apply-patch-runtime.sh,target=/tmp/apply-patch-runtime.sh,readonly \
+    sh /tmp/apply-patch-runtime.sh
 
 # Codex v2 gateway cutover (#2713): the custom `adp-gateway` provider in
 # codex-config.toml declares env_key=ADP_GATEWAY_PLACEHOLDER_KEY. Codex 0.142.5

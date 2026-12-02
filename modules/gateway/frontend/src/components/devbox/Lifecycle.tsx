@@ -3,7 +3,7 @@
  *
  * The provisioning timeline (requested → launching → running → installing Crew →
  * Crew ready) with the time each step was first observed, plus the live state of
- * the box: status / observed / desired, generation, lease countdown and the
+ * the box: status / observed / desired, generation, automatic-stop timing and the
  * retained resources the owner is paying for.
  */
 import { useEffect, useState } from 'react';
@@ -24,16 +24,16 @@ export function stepLabel(step: LifecycleStep, box: DevBox | null): string {
   return STEPS.find(candidate => candidate.step === step)?.label ?? step;
 }
 
-export function leaseRemaining(leaseExpiresAt: string | null | undefined, now: number): string | null {
-  if (!leaseExpiresAt) return null;
-  const expires = Date.parse(leaseExpiresAt);
+function stopRemaining(deadline: string | null | undefined, now: number, inactivity: boolean): string | null {
+  if (!deadline) return null;
+  const expires = Date.parse(deadline);
   if (Number.isNaN(expires)) return null;
   const remaining = expires - now;
-  if (remaining <= 0) return 'Lease expired';
+  if (remaining <= 0) return inactivity ? 'Inactivity deadline reached' : 'Lease expired';
   const minutes = Math.floor(remaining / 60_000);
   const hours = Math.floor(minutes / 60);
-  if (hours >= 1) return `Lease ends in ${hours} h ${minutes % 60} min`;
-  return `Lease ends in ${Math.max(minutes, 1)} min`;
+  const duration = hours >= 1 ? `${hours} h ${minutes % 60} min` : `${Math.max(minutes, 1)} min`;
+  return inactivity ? `In ${duration} without activity` : `Lease ends in ${duration}`;
 }
 
 function formatTime(iso: string): string {
@@ -48,14 +48,16 @@ export default function Lifecycle({ box, timeline, resources, phase, crewTarget 
   phase: string | null;
   crewTarget?: CrewTargetState;
 }) {
+  const inactivity = box?.lease_mode === 'inactivity';
+  const deadline = inactivity ? box?.inactivity_shutdown_at : box?.lease_expires_at;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!box?.lease_expires_at) return;
+    if (!deadline) return;
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
-  }, [box?.lease_expires_at]);
+  }, [deadline]);
 
-  const lease = leaseRemaining(box?.lease_expires_at, now);
+  const stop = stopRemaining(deadline, now, inactivity);
   const reached = new Map(timeline.map(event => [event.step, event]));
 
   return <section aria-label="Dev Box lifecycle" className="mt-6 border-t border-gray-200 pt-4 dark:border-gray-700">
@@ -81,7 +83,7 @@ export default function Lifecycle({ box, timeline, resources, phase, crewTarget 
         {box.crew_bootstrap_receipt.status ?? 'unknown'}{box.crew_bootstrap_receipt.profile_revision ? ` (profile ${box.crew_bootstrap_receipt.profile_revision})` : ''}
         {box.crew_bootstrap_receipt.error ? ` — ${box.crew_bootstrap_receipt.error}` : ''}</dd></>}
       {crewTarget !== 'unknown' && <><dt>Crew target</dt><dd data-testid="crew-target">{crewTarget} — {CREW_TARGET_SENTENCE[crewTarget]}</dd></>}
-      {lease && <><dt>Lease</dt><dd>{lease}{box.lease_expires_at ? <> (<time dateTime={box.lease_expires_at}>{new Date(box.lease_expires_at).toLocaleString()}</time>)</> : null}</dd></>}
+      {stop && <><dt>{inactivity ? 'Automatic stop' : 'Lease'}</dt><dd>{stop}{deadline ? <> (<time dateTime={deadline}>{new Date(deadline).toLocaleString()}</time>)</> : null}</dd></>}
     </dl>}
     {resources && resources.length > 0 && <>
       <h4 className="mt-4 font-medium text-gray-900 dark:text-gray-100">Resources</h4>

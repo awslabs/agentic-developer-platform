@@ -26,6 +26,37 @@ def worker(monkeypatch):
     return module
 
 
+def test_repository_stage_budget_fits_worker_job_and_queue_lease(worker, monkeypatch, tmp_path):
+    """The selected 2h Product budget starts after repository clone/search."""
+    import yaml
+    launch = MagicMock(return_value={})
+    monkeypatch.setattr(worker, "_run_subprocess", launch)
+    worker.ingest_repo("owner/repository", {})
+    process_seconds = launch.call_args.kwargs["timeout"]
+    assert process_seconds >= 1200 + 7200  # initial stages + maximum Product stage budget
+    manifest = next(row for row in yaml.safe_load_all(
+        (INGESTION.parents[1] / "manifests/ingestion-scaledjob.yaml").read_text()
+    ) if row and row.get("kind") == "ScaledJob")
+    job_seconds = manifest["spec"]["jobTargetRef"]["activeDeadlineSeconds"]
+    assert job_seconds >= process_seconds + 300  # report terminal status before Job termination
+    spec = importlib.util.spec_from_file_location("deadline_receive_job", INGESTION / "receive-job.py")
+    receiver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(receiver)
+    queue = MagicMock()
+    queue.receive_message.return_value = {"Messages": []}
+    monkeypatch.setattr(receiver.boto3, "client", lambda *a, **kw: queue)
+    monkeypatch.setenv("SQS_QUEUE_URL", "https://queue.example")
+    monkeypatch.setenv("INGESTION_JOB_FILE", str(tmp_path / "job.json"))
+    receiver.receive()
+    assert queue.receive_message.call_args.kwargs["VisibilityTimeout"] >= job_seconds + 300
+
+
+def test_silent_subprocess_still_has_a_hard_timeout(worker):
+    import subprocess
+    with pytest.raises(subprocess.TimeoutExpired):
+        worker._run_subprocess([sys.executable, "-c", "import time; time.sleep(30)"], 0.05)
+
+
 @pytest.mark.parametrize("status,steps,exit_code", [
     ("complete", {"clone": "verified", "deepwiki": "verified", "graphrag": "skipped"}, 0),
     ("partial", {"clone": "verified", "deepwiki": "failed", "graphrag": "skipped"}, 0),

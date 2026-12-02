@@ -335,7 +335,7 @@ def test_admission_and_receipt_fail_closed_on_real_route(metering_db, context, j
         asyncio.run(engine.dispose())
 
 
-async def test_delayed_receipt_keeps_terminal_withheld_and_pending_attempt_discoverable(metering_db, context, journal):
+async def test_delayed_receipt_keeps_terminal_withheld_and_pending_attempt_discoverable(metering_db, context, journal, metering_clock):
     from src.proxy.mantle_service import drain_usage_finalizers
 
     client, store = journal

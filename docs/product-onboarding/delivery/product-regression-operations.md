@@ -88,6 +88,103 @@ digest to the protected regression configuration, not to public docs. Retain
 private receipts under the authorized evidence store; dispose of the local
 scratch directory using the operator's approved retention procedure.
 
+## Repository creation fixture
+
+### Catalog acceptance for Product Context
+
+`product-catalog-regression-standalone.yml` accepts a verified named Product
+release and runs every #8273 functional selector, including the served catalog
+browser journey, plus the three-field Product baseline. It executes two passes
+with fresh owned fixtures and retains the same report hashes, release identity,
+repeatability and cleanup checks as the full regression. It uses the protected
+Product browser authorization, deployment identity and shared release/CLI locks.
+
+The signed `product-catalog-regression` artifact identifies scope
+`product-catalog-8273`. Its issue results and evidence index can support #8238
+and #8149 catalog acceptance. They cannot complete #8776, certify the broader
+Product onboarding inventory or replace engine delivery evidence. The normal
+`product-profile-regression-standalone.yml` continues to require its complete
+inventory, including repository creation below. Publish the catalog packet and
+retain its review decision before closing the catalog acceptance issue.
+
+The protected browser fixture secret also supplies `catalog_peer` and its
+ordinary login, `catalog_private_team.team_id`, and `catalog_work`. The work
+selection names a GitHub installation-backed repository, with `issues` containing
+two existing issue numbers in this workflow's own repository. Native reads use
+the workflow's repository-scoped token and pin the provider IDs and revisions;
+the suite never edits those issues. The private team must be a dedicated
+`eval-regression-catalog-*` team distinct from the editor's primary team.
+
+The fixture owner temporarily joins that second team to read both Products. The
+other actors remain on the first team. Catalog writes temporarily grant the
+owner organization-edit permission through the audited admin API, and restore
+the original ordinary role before access assertions. Encrypted journals retain
+all role/team changes and original Product/catalog mutation keys. Cleanup closes
+relationships, preserves their version history, restores Product team assignment,
+and retires only the run-owned Products. Both passes and the always-run recovery
+step verify that original membership and pre-existing Product discovery remain
+unchanged. Any unresolved cleanup prevents acceptance.
+
+### Full regression prerequisites
+
+The V08 repository recovery check uses an existing GitHub App installation and
+an existing template. In the protected GitHub environment variables, supply
+`PRODUCT_V08_GITHUB_APP_SECRET_ARN` (a Secrets Manager JSON document containing
+`app_id` and `private_key`), `PRODUCT_V08_INSTALLATION_ID`,
+`PRODUCT_V08_CONNECTION_ID` (the Product source connection), and
+`PRODUCT_V08_TEMPLATE_ID` (the native GitHub repository ID). The runner role
+must be able to read that secret. Neither its value nor the App/installation
+identities belong in public evidence.
+
+For installations that already store these values separately, leave the
+combined-secret variable empty and supply `PRODUCT_V08_GITHUB_APP_ID_SECRET_ARN`
+and `PRODUCT_V08_GITHUB_APP_KEY_SECRET_ARN` instead. The first secret contains
+the App ID as plain text and the second contains the PEM private key. Mixed or
+incomplete configurations fail before secret access. Verification only reads
+the selected existing secrets; it does not create a copy or change their access.
+
+Setup verifies all-repository installation access, administration and contents
+write permissions, and the selected template before creating any fixture data.
+Use an authorized fixture organization and a template with a supported branch
+protection policy. Setup does not change installations, permissions or shared
+templates. A selected-repository installation is insufficient for this check:
+creating a new repository does not establish that the installation can read or
+delete it afterward.
+
+The served browser previews and confirms one private repository. Its durable
+journal records the confirmation intent before dispatch, resolves a lost reply
+through the original preview, and retains cleanup ownership across interruption.
+Independent provider reads verify native identity and branch protections. The
+fixture deletes only the repository matching its saved operation marker and
+native ID, then retires its local Product records while retaining audit history.
+The separate adoption check starts a running Product, links the existing
+template as a read-only source, and unlinks it. It compares independent GitHub
+readbacks before and after unlink, deletes only the newly created test
+repository, and reads the retained creation/deletion receipts from the private
+fixture store. The installed CLI and served browser also read the Product.
+Interrupted setup can retire the owned Product at each completed stage;
+unrelated edits, unresolved creation or changed provider access prevent cleanup.
+Denied deletion, uncertain operations and changed provider access leave cleanup
+pending. Local tests of this adapter do not constitute live V08 acceptance.
+
+V08 also sends real authenticated callbacks to the completed repository
+operation. The protected regression job reuses its GitHub OIDC deployment
+identity and verifies the signed release and serving pod before and after the
+probe. Inside that pod, the existing callback producer issues a token for the
+exact run-owned operation; the token stays inside the process. Requests use the
+Gateway's loopback HTTP route. No test API, IAM change or database write is added.
+
+Repository creation is synchronous, so both the late callback and its exact
+duplicate must return `409 operation_resolved`. A wrong Project must return
+`409 callback_scope_mismatch`. The probe waits for the real token lifetime to
+expire, requires `403 callback_audience_denied`, then uses a fresh-token control
+to distinguish expiry from an unavailable operation. This tests terminal
+repository rejection, not the `ignored_older` sequence path used by asynchronous
+handoffs. Saved Product, Project, binding, session, history and operation
+fingerprints must remain unchanged. Independent GitHub reads must still find
+the same single private repository with the intended protections. The private
+fixture journal retains these observations before normal owned cleanup.
+
 ## Run and inspect regression
 
 Only the delivery engine may dispatch
@@ -170,6 +267,86 @@ Cleanup includes independent retirement, membership restoration and released
 ownership-lock readbacks. `evidence-index.json` lists the private files and
 hashes; a report validator is not a live producer.
 
+Before V10 AC-03, the executor retains the completed AC-01 and AC-02 attempts
+from that same pass in `v10-prior-attempts.json`. It checks the actual selected
+pytest command, JUnit, client observations, screenshots, operation readbacks,
+and suite cleanup. `PRODUCT_V10_PRIOR_ATTEMPTS` points the release selector to
+this private handoff; `product_v10_attempts.load_prior_attempts` rereads and
+hash-checks those files. A failed teardown, missing observation, changed file,
+or different run, requirements revision or pass prevents release acceptance.
+The registered `product_v10_release_fixture` consumes that handoff before
+creating a Product. It uses the existing release retirement lifecycle in its
+own suite namespace. It executes foreign and revoked-user denials, an accepted
+edit followed by a stale-revision denial, and replay of both the original
+creation and edit keys. Independent API reads compare Profile values, history
+and stored operation receipt fingerprints. CLI output and the resumed UI
+session must agree with those reads. The full selector links prior AC attempts,
+current execution, rollback and cleanup to the selected source and requirements.
+
+`product_v10_rollback.ReleaseRollback` provides the protected rollback control
+for that fixture. The protected environment must supply `ADP_DEPLOY_ROLE_ARN`
+and `PRODUCT_V10_ROLLBACK_BASELINE`, a JSON object containing the reviewed
+baseline's `source_revision`, `run_id`, and `run_attempt`. It verifies signed
+immutable candidate and baseline receipts, matching schema and target, source
+ancestry, immutable image tags, and current runtime before changing admissions.
+The artifact workflow revision is kept separate from the regression workflow
+revision. Deployment commands obtain this job's GitHub OIDC credentials directly
+and reuse the existing protected Kubernetes switch; they do not use an operator's
+ambient deployment credentials.
+
+Restoration intent is saved in the existing owned fixture journal before the
+first change. Independent snapshots retain the saved Profile, every history
+revision, operation receipt fingerprints, and any selected onboarding session.
+Rollback restores the candidate in a `finally` path. Retirement and ownership
+release remain blocked until candidate restoration and saved-data readback
+succeed. Autoscaling after the protected write is permitted only when all other
+configuration remains unchanged and the current desired replicas are ready.
+
+Both regression workflows acquire the Gateway deployment queue before the CLI
+evaluation queue, so rollback cannot race a backend release or invert the lock
+order. An always-run recovery step checks the two known AC-03 suite markers in
+the same job, reclaims an interrupted suite's original durable lease, restores
+the candidate, and verifies cleanup. It does not turn the failed test into a
+pass. A lost runner or exhausted job timeout can prevent this step from running;
+the durable journal and lease remain for explicit recovery. Fixture registration
+and local control tests do not establish deployed acceptance; both fresh live
+passes and the final evidence review are still required.
+
+The V10 deferred-peer fixture reuses an owned Idea Product in its separate suite
+namespace. It checks both unavailable reasons in the served UI, makes repeated
+authenticated requests, resumes the saved session through the installed CLI and
+UI, and compares Profile history and source lineage. Its revoked-access case
+temporarily withdraws the owned test user's membership through the existing
+protected control and restores it before further reads or cleanup. The same
+token is exercised before and during revocation; an invented revoked login
+cannot replace that transition.
+
+The independently read operation inventory must retain the same setup operations
+and receipt fingerprints, with no pending work, provider handles or callbacks.
+The saved session must contain no handoff operation or proposal. This is the
+implemented deferred-peer dispatch boundary: these routes return unavailable
+before creating work. Local transport-denial tests also cover that code path;
+the live fixture retains actual responses and persisted observations rather than
+manufacturing empty external peer logs. Membership, screenshots, CLI output,
+API observations and owned cleanup remain private evidence. Positive Context/L5
+integration remains deferred under the accepted scope.
+
+The V10 CLI journey fixture keeps the actual workflow run/attempt identity for
+all three starting points. It creates a separate Product and Project for each
+journey and verifies retirement before creating the next one. Each journey
+retains its browser capture, installed CLI results, API readbacks, source
+selection inventory and cleanup receipt. Distinct Product/Project identities
+prove fixture separation; invented workflow run IDs do not.
+
+The V06 source and V07 effect/resume cases also use separate, fixed fixture
+names and Project-scoped retry keys. Retrying one action reuses its key; another
+Project in the same workflow receives a different key. Protected retirement
+checks the original source selections, retained history and Product/Project
+ownership. It uses the normal source-unlink fence to cancel outstanding
+read-only verification, retains proposals and receipts, and never deletes a
+repository, cloud account, document or credential. Shared scopes, active
+execution budgets and unresolved model-call outcomes prevent retirement.
+
 | Original verification issue | Required regression checks | User surface and independent proof |
 |---|---|---|
 | [V04 #8250](https://github.com/aws-e/adp/issues/8250) | `issue-8250-ac-01`, `issue-8250-ac-02`, `issue-8250-ac-03` | Served UI, gateway and installed CLI scope isolation, denials and cleanup. |
@@ -227,3 +404,79 @@ The [inventory](../../../tests/e2e/product_onboarding/product_completion_invento
 [runner](../../../tests/e2e/product_onboarding/product_completion_runner.py) and
 [delivery adapter](../../../tests/e2e/product_onboarding/product_completion_delivery.py)
 are the executable source of the check/fixture mapping and refusal rules.
+
+### Controlled expiry of an owned financial proposal
+
+The `financial_expired` fixture imports a real authorized financial document,
+then retires only that suggestion through the existing protected
+`POST /internal/v1/product-evaluation/retire` endpoint. Its original owned Product
+manifest includes `proposal_retirement` with the exact `session_id`, `proposal_id`
+and current `revision`. The normal evaluator identity, retirement capability,
+verified caller role and complete fixture ownership checks still apply. This
+control is limited to the named expiry case; it cannot expire a normal Product's
+suggestions, choose an arbitrary clock, edit proposal values or remove the Product.
+
+The server records the expiry instant and an `expireFixtureProposal` operation
+with the original/new expiry and before/after proposal fingerprints. The runner
+persists intent before the request, recovers a lost response through the same
+operation, and independently checks its receipt fingerprint through the stored
+operation listing. The ordinary confirmation API must then return
+`410 proposal_expired` without changing saved financial values. Final fixture
+retirement retains the source, proposal and control receipt as audit history.
+
+The registered denial fixture uses a separate owned Product for each stale,
+expired, revoked and invalid-period case. It submits through the browser,
+installed CLI or API specified by AC-02 and compares independent reads before
+and after the rejection:
+
+- Saved Profile, session and provenance remain identical. Allocations retain
+  their exact `75.00 USD` amount, currency and dates, remain `proposed`, and carry
+  no enforcement or execution-policy reference. Unexpected financial or allocation
+  fields, including claimed actuals, fail the check.
+- The Project execution-budget and Product metered-spend APIs report no limit,
+  reserved or charged spend, or attributed usage, including zero-cost usage.
+  Missing or unavailable accounting fails; it is never replaced by zero.
+- The complete stored operation inventory remains identical and has no pending
+  operation, provider-operation handle or callback. The connected business-case
+  document retains the Git blob and content hashes observed through the
+  workflow's separate read-only GitHub credential.
+
+These are the financial records and provider boundary implemented by Product
+onboarding. The fixture does not manufacture empty external approval, FX or
+business-actuals ledgers. It retains the actual source, API and operation
+readbacks, client attempts and verified owned cleanup for the combined review.
+Invalid onboarding inputs use the same structured validation response as the
+Product API: a code and field reasons, without echoing submitted values.
+
+### Dedicated AWS source for V06
+
+The protected browser fixture configuration needs `source_status_connection`
+with `connection_id`, `account_id`, `role_arn`, `region`, `label` and `owner_id`.
+Use a personal connection belonging to the dedicated ordinary fixture owner.
+Its label starts with `eval-product-v06-`; its role is the matching
+`ADP-Agent-<label>` role created from that connection's setup. It must already be
+verified, have no expiry and be reserved for regression. Use an approved customer
+test account: the platform account is not eligible for personal connections.
+
+The account owner provisions the role using the existing connection setup, with
+its generated ExternalId and owner session tag. Independent verification also
+needs the protected checks role to assume this exact test role with that same
+ExternalId and `adp:user_id` tag. Configure that narrowly in the test account and
+checks-role policy; the regression does not write IAM or grant itself access.
+Do not attach platform-administration permissions to this fixture role.
+
+Before allocating a Product, the runner checks the configured connection and
+calls STS under its selected role. Source discovery must match its connection ID,
+account, region and role. The status case waits for the real 15-minute binding
+expiry (up to 1,200 seconds by default; `PRODUCT_V06_STATUS_WAIT_SECONDS` can set
+the wait bound without changing the server clock).
+
+The unavailable/revoked phases withdraw the connection's saved verification via
+the existing conditional metadata API. They preserve its visibility, fields and
+provider resources. This exercises withdrawal of ADP source authority, not an
+IAM-role deletion. Restoration calls the real fresh AWS verification API and
+checks unchanged connection fields. Intent and observations remain in the
+existing encrypted fixture journal; failed restoration prevents Product cleanup
+and lease release. Interrupted runs use the existing fixture recovery command.
+The private `v06-connection.json` artifact records both withdrawal phases and
+restoration without setup URLs, ExternalIds or AWS credentials.

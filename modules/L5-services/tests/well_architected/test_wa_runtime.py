@@ -22,7 +22,7 @@ from test_wa04 import NOW, PROFILE, SCOPE, _database
 from test_wa04_repairs import CollectionProvider
 
 
-async def assembled_worker(tmp_path):
+async def assembled_worker(tmp_path, *, aggregation="empty"):
     engine, sessions = await _database(tmp_path)
     provider = CollectionProvider([NOW])
     native_start = provider.start_agent_recommendation_generation
@@ -44,10 +44,14 @@ async def assembled_worker(tmp_path):
               "executionRoleArn": execution_role, "pillars": ["SECURITY"],
               "eligibleForArchitectureGeneration": True,
               "eligibleForScheduledGeneration": False, "fieldErrors": []}
+    if aggregation == "omitted":
+        native.pop("aggregationConfiguration")
+    elif aggregation != "empty":
+        native["aggregationConfiguration"] = aggregation
     provider.get_agent_profile = lambda **kwargs: native
     provider.list_agent_contexts = lambda **kwargs: {"items": []}
     provider.list_agent_recommendation_generations = lambda **kwargs: {"items": []}
-    evidence = {"arn": native["arn"], "aggregation": [], "role": execution_role,
+    evidence = {"arn": native["arn"], "aggregation": native.get("aggregationConfiguration"), "role": execution_role,
                 "pillars": ["SECURITY"], "contexts": [], "eligible": True,
                 "scheduled": False, "field_errors": []}
     profile_hash = sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
@@ -127,8 +131,9 @@ async def assembled_worker(tmp_path):
     return engine, sessions, worker, provider, native, source, archive
 
 
-async def test_assembly_executes_one_sql_owned_generation(tmp_path):
-    engine, sessions, worker, provider, native, source, archive = await assembled_worker(tmp_path)
+@pytest.mark.parametrize("aggregation", ["empty", "omitted", None])
+async def test_assembly_executes_one_sql_owned_generation(tmp_path, aggregation):
+    engine, sessions, worker, provider, native, source, archive = await assembled_worker(tmp_path, aggregation=aggregation)
     envelope = {"schema_version": "1.0", "work_id": "work-example", "generation": 1}
     try:
         assert await worker.execute(envelope) is True
@@ -152,6 +157,16 @@ async def test_assembly_executes_one_sql_owned_generation(tmp_path):
             attempt = (await session.scalars(select(WorkerAttempt))).one()
             assert attempt.prepared_request["profile_arn"] == provider.starts[0]["profileArn"]
             assert attempt.status == "accepted"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("aggregation", [{}, False, "", 0, [{}]])
+async def test_aggregation_scope_is_rejected_even_when_snapshot_matches(tmp_path, aggregation):
+    engine, sessions, worker, provider, *_ = await assembled_worker(tmp_path, aggregation=aggregation)
+    try:
+        assert await worker.execute({"schema_version": "1.0", "work_id": "work-example", "generation": 1})
+        assert not provider.starts
     finally:
         await engine.dispose()
 

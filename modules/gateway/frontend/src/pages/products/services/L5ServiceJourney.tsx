@@ -11,6 +11,12 @@ const steps: { id: ServiceStep; title: string; description: string }[] = [
   { id: 'results', title: 'Results', description: 'Review outputs and retained evidence from previous runs.' },
 ];
 
+const NavigateContext = createContext<(step: ServiceStep) => void>(() => undefined);
+export const useServiceNavigation = () => useContext(NavigateContext);
+const simplified = (service: L5Service) => service === 'security' || service === 'devops';
+const currentStep = (service: L5Service, step: ServiceStep): ServiceStep => simplified(service)
+  ? step === 'capabilities' ? 'setup' : step === 'runs' ? 'results' : step : step;
+
 const SectionContext = createContext<ServiceStep | null>(null);
 const CompactContext = createContext(false);
 const JourneyNavigationContext = createContext<((hash: string) => void) | undefined>(undefined);
@@ -21,7 +27,7 @@ export function CompactServiceJourney({ children, capability = null, onNavigate 
 }
 const stepFromHash = (service: L5Service): ServiceStep => {
   const step = steps.find(item => window.location.hash === `#l5-${service}-${item.id}`)?.id ?? 'setup';
-  return step === 'capabilities' ? service === 'security' ? 'setup' : service === 'devops' ? 'runs' : step : step;
+  return currentStep(service, step);
 };
 
 export function ServiceJourney({ service, children, compact: compactOverride }: { service: L5Service; children: ReactNode; compact?: boolean }) {
@@ -54,18 +60,21 @@ export function ServiceJourney({ service, children, compact: compactOverride }: 
     invalidField.focus();
     setValidation(current => current === validation ? { ...current, reveal: false } : current);
   }, [validation, invalidField, active, service]);
-  return <SectionContext.Provider value={active}><div className="l5-service-journey"
+  const navigate = (step: ServiceStep) => {
+    const next = currentStep(service, step);
+    setActive(next);
+    const hash = `#l5-${service}-${next}`;
+    if (navigateSection) navigateSection(hash);
+    else window.history.replaceState(window.history.state, '', hash);
+  };
+  return <NavigateContext.Provider value={navigate}><SectionContext.Provider value={active}><div className="l5-service-journey"
     onClickCapture={event => {
       if (!compact || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       const target = event.target instanceof Element ? event.target.closest('a') : null;
       const hash = target?.getAttribute('href');
       const step = steps.find(item => hash === `#l5-${service}-${item.id}`);
       if (!step || !hash) return;
-      event.preventDefault(); setActive(service === 'security' && step.id === 'capabilities' ? 'setup' : step.id);
-      // Keep the navigation visible; a native fragment jump would put these
-      // controls underneath ADP's fixed global header.
-      if (navigateSection) navigateSection(hash);
-      else window.history.replaceState(window.history.state, '', hash);
+      event.preventDefault(); navigate(step.id);
     }}
     onInputCapture={() => setValidation(null)}
     onInvalidCapture={event => {
@@ -76,15 +85,15 @@ export function ServiceJourney({ service, children, compact: compactOverride }: 
     }}>
     {capability && <p className="product-muted">Selected activity: {capability.title}. Review its saved setup and run requirements below.</p>}
     <nav aria-label={`${names[service]} service sections`} className="l5-journey-nav">
-      {steps.filter(step => step.id !== 'capabilities' || !compact && service !== 'security').map(step => <a key={step.id} href={`#l5-${service}-${step.id}`} aria-current={(active === step.id || compact && active === 'capabilities' && step.id === 'setup') ? 'location' : undefined}
+      {steps.filter(step => simplified(service) ? ['setup', 'results'].includes(step.id) : step.id !== 'capabilities' || !compact).map(step => <a key={step.id} href={`#l5-${service}-${step.id}`} aria-current={(active === step.id || compact && active === 'capabilities' && step.id === 'setup') ? 'location' : undefined}
         onClick={event => {
           if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-          event.preventDefault(); setActive(step.id);
+          event.preventDefault(); navigate(step.id);
         }}>{step.title}</a>)}
     </nav>
     {invalidField?.isConnected && <p role="alert">Check the highlighted field before saving. {invalidField.validationMessage}</p>}
     {children}
-  </div></SectionContext.Provider>;
+  </div></SectionContext.Provider></NavigateContext.Provider>;
 }
 
 export function ServiceSection({ service, step, description, children }: { service: L5Service; step: ServiceStep; description?: string; children: ReactNode }) {
@@ -189,8 +198,8 @@ export function ProfileSetupSummary({ configuration, productId, projectId }: { c
 }
 
 /** Details stay mounted so folding a panel cannot reset edits, receipts or pending work. */
-export function ServiceDisclosure({ title, hint, open, children }: { title: string; hint?: string; open?: boolean; children: ReactNode }) {
-  return <details className="l5-disclosure" open={open}><summary>{title}{hint && <span>{hint}</span>}</summary><div className="l5-disclosure-content">{children}</div></details>;
+export function ServiceDisclosure({ title, hint, open, onOpen, children }: { title: string; hint?: string; open?: boolean; onOpen?: () => void; children: ReactNode }) {
+  return <details className="l5-disclosure" open={open} onToggle={event => { if (event.currentTarget.open) onOpen?.(); }}><summary>{title}{hint && <span>{hint}</span>}</summary><div className="l5-disclosure-content">{children}</div></details>;
 }
 
 interface Capability { id: string; title: string; description: string; requirements: string; unavailable?: boolean }
@@ -236,7 +245,7 @@ export function CapabilitySummary({ service, capabilities, selected = [], unavai
 export function ScheduleAvailability({ service }: { service: L5Service }) {
   return <aside className="l5-schedule-availability" aria-label="Scheduling availability">
     <h3>Scheduling</h3>
-    {service === 'finops' ? <p>Scheduled inquiries: Not available yet. FinOps currently supports manual inquiries only.</p>
+    {service === 'finops' ? <p>Monthly inquiries cover the previous calendar month. Configure them in Setup; each occurrence requires current billing access, provider readiness, and owner consent.</p>
       : service === 'security' ? <p>Daily UTC schedules use the selected source revisions. Each occurrence needs a current ready setup and execution authorization.</p>
       : service === 'transform' ? <p>Scheduled transformations: Not available yet. Use manual runs after completing setup.</p>
       : service === 'devops' ? <p>Scheduled investigations: Not available yet. Investigations currently use manual triggers. Existing prevention policies retain separate pause controls.</p>

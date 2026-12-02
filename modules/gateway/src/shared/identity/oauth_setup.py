@@ -13,6 +13,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
+from src.admin.connections.github_app_provider import get_github_app_provider
 from src.shared.config import get_settings
 from src.shared.identity.oauth_providers import PROVIDER_SCOPES
 from src.shared.identity.slack_setup import AUTOMATION, SLACK_USER_METADATA, automate_slack, slack_manifest
@@ -368,7 +369,7 @@ class OAuthAppSetup:
             provider != "github"
             or not isinstance(app_id, str)
             or re.fullmatch(r"[1-9][0-9]{0,18}", app_id) is None
-            or getattr(self.settings, "github_app_id", "") != app_id
+            or get_github_app_provider().get_credentials()[0] != app_id
         ):
             raise HTTPException(400, detail={"error": "invalid_github_app_client"})
         if existing is not None and not replace:

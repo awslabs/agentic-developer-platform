@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -173,3 +174,115 @@ def test_model_id_validation_is_portable_and_bounded(model_id, valid):
             capture_output=True, text=True,
         )
         assert result.returncode == (0 if valid else 1), result.stderr
+
+
+STAGE_RUNTIME_SHIM = r'''#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+import yaml
+args = sys.argv[1:]
+state_path = Path(os.environ['STAGE_STATE'])
+state = json.loads(state_path.read_text())
+if Path(sys.argv[0]).name == 'aws':
+    assert args[:2] == ['ssm', 'get-parameter'], args
+    print(state['parameters'][args[args.index('--name') + 1].rsplit('/', 1)[1]])
+elif args[:2] == ['get', 'configmap']:
+    if '-o' in args:
+        print(json.dumps({'data': state['config']}))
+elif args[:3] == ['get', 'deploy', 'bedrockgateway']:
+    print('111122223333.dkr.ecr.us-east-1.amazonaws.com/gateway@sha256:' + 'b' * 64)
+elif args[:2] == ['get', 'namespace']:
+    pass
+elif args[:2] == ['patch', 'configmap']:
+    state['config'].update(json.loads(args[args.index('--patch') + 1])['data'])
+    state_path.write_text(json.dumps(state))
+elif args[:2] == ['create', 'configmap']:
+    print(json.dumps({'apiVersion': 'v1', 'kind': 'ConfigMap'}))
+elif args[0] == 'apply':
+    for document in yaml.safe_load_all(sys.stdin):
+        if document['kind'] == 'Deployment':
+            Path(os.environ['STAGE_DEPLOYMENT']).write_text(json.dumps(document))
+elif args[:2] == ['rollout', 'restart']:
+    assert args[2] == 'deploy/bedrockgateway', args
+elif args[:2] == ['rollout', 'status']:
+    pass
+else:
+    raise AssertionError('unexpected operation: ' + str(args))
+'''
+
+
+@pytest.mark.parametrize('limit,new_value', [
+    ('live-boxes', '100'), ('running-boxes', '2'), ('storage-gb', '600'),
+    ('running-hours', '20'), ('budget-usd', '50'),
+])
+@pytest.mark.parametrize('config_already_updated', [False, True])
+def test_capacity_only_update_rolls_controller_with_unchanged_release(tmp_path, limit, new_value, config_already_updated):
+    """Execute actual Step 5 and compare pod templates, including a retry after the CM update.
+
+    Kubernetes loads envFrom only when a pod starts. A changed policy output does not change
+    the release manifest, so it must independently change the applied controller pod template.
+    """
+    state = {
+        'parameters': {
+            'deployment-id': 'example-deployment', 'max-deployment-live-boxes': '1',
+            'max-deployment-running-boxes': '1', 'max-deployment-storage-gb': '150',
+            'max-deployment-running-hours': '3', 'max-deployment-budget-usd': '10',
+            'ssh-grant-role-arn': 'arn:aws:iam::111122223333:role/ssh-grant', 'crew-bootstrap': 'image',
+        },
+        'config': {'UNRELATED_SETTING': 'retained'},
+    }
+    state_path = tmp_path / 'state.json'
+    deployment_path = tmp_path / 'deployment.json'
+    outputs_path = tmp_path / 'outputs.json'
+    binaries = tmp_path / 'bin'
+    binaries.mkdir()
+    for command in ('aws', 'kubectl'):
+        executable = binaries / command
+        executable.write_text(STAGE_RUNTIME_SHIM)
+        executable.chmod(0o755)
+    script = (SCRIPTS / 'deploy-dev-box.sh').read_text()
+    block = script.split('step "[5/7] Gateway configuration and controller"', 1)[1]
+    block = block.split('step "[6/7] Seed admission policy and template through the gateway"', 1)[0]
+    prologue = 'set -euo pipefail\nok() { :; }; warn() { :; }; fail() { echo "$1" >&2; exit 1; }; inputs_missing() { fail "$1"; }\n'
+    env = {
+        **os.environ, 'PATH': f'{binaries}:{os.environ["PATH"]}',
+        'STAGE_STATE': str(state_path), 'STAGE_DEPLOYMENT': str(deployment_path),
+        'ENVIRONMENT': 'dev', 'AWS_REGION': 'us-east-1', 'GATEWAY_NAMESPACE': 'adp-gateway',
+        'MODULE_ROOT': str(SCRIPTS.parent), 'OUTPUTS_JSON': str(outputs_path),
+        'MANIFEST_JSON': str(tmp_path / 'release.json'), 'SOURCE_SHA': SOURCE,
+        'DEPLOYMENT_ID': 'example-deployment', 'CONTROLLER_NAMESPACE': 'adp-gateway',
+        'CONTROLLER_SA': 'dev-box-controller', 'SKIP_CONTROLLER': 'false',
+    }
+
+    def run_stage():
+        state_path.write_text(json.dumps(state))
+        values = outputs()
+        # These are separate outputs in the real foundation, not part of release_context.
+        values['policy_spec'] = {'value': {
+            'max_live_boxes': int(state['parameters']['max-deployment-live-boxes']),
+            'max_running_boxes': int(state['parameters']['max-deployment-running-boxes']),
+            'max_storage_gb': int(state['parameters']['max-deployment-storage-gb']),
+            'max_running_hours': int(state['parameters']['max-deployment-running-hours']),
+            'budget_usd': state['parameters']['max-deployment-budget-usd'],
+        }}
+        values['controller_runtime_role_arn'] = {'value': values['release_context']['value']['controller_principal_arn']}
+        outputs_path.write_text(json.dumps(values))
+        manifest = MODULE.build_manifest(values, source_revision=SOURCE, infra_sha256='d' * 64, module_sha256='e' * 64)
+        Path(env['MANIFEST_JSON']).write_text(json.dumps(manifest))
+        result = subprocess.run(['bash', '-c', prologue + block],
+                                env={**env, 'RELEASE_SHA': manifest['manifest_sha256']}, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr + result.stdout
+        state.update(json.loads(state_path.read_text()))
+        assert state['config']['UNRELATED_SETTING'] == 'retained'
+        return manifest, json.loads(deployment_path.read_text())['spec']['template']
+
+    original_manifest, original_template = run_stage()
+    state['parameters']['max-deployment-' + limit] = new_value
+    if config_already_updated:
+        # A prior attempt may have patched the ConfigMap before controller apply failed.
+        state['config']['BG_DEV_BOX_MAX_DEPLOYMENT_' + limit.upper().replace('-', '_')] = new_value
+    updated_manifest, updated_template = run_stage()
+    assert original_manifest == updated_manifest
+    assert updated_template != original_template, 'capacity changed, but existing controller pods keep their old envFrom values'
+    repeated_manifest, repeated_template = run_stage()
+    assert (repeated_manifest, repeated_template) == (updated_manifest, updated_template), 'unchanged capacity must not force another rollout'

@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "status": "registered-inert-not-accepted",
+  "base_public_proposal_sha256": "cdfe90a2660469c5cc36e59de0cfbfb7b6a6dc963334ce72ae7527e4f8b23863",
+  "proposed_public_proposal_sha256": "088789207126e2932858cdf419f055271cae500c4535e955f94fd6921cb3bfc1",
+  "requirements_revision": "4e56a2efcbeda81de98ff219a322d149ef416d77",
+  "added_story_issues": [
+    9831,
+    9832
+  ],
+  "author_nodes_before": 17,
+  "author_nodes_after": 19,
+  "edges_before": 48,
+  "edges_after": 53,
+  "preserved": [
+    "existing addresses",
+    "existing gates",
+    "execution policy",
+    "expiry",
+    "financial limits",
+    "private Product/Project/installation binding"
+  ],
+  "coordinator_action": "Revision saved and read back on the existing paused flow. Before original owner acceptance, reconcile final preparation usage and holds within the combined $2,000 ceiling; reduce proposed delivery bounds if necessary. Apply the scoped run/chain financial supplement only after acceptance while preserving pause. No gate was approved and no agent was dispatched.",
+  "case_counts": {
+    "w1": 35,
+    "w2": 54,
+    "w3": 58
+  },
+  "terminal_sources": {
+    "w1": "s15",
+    "w2": "s16",
+    "w3": "s12"
+  },
+  "registered_plan_version": 2,
+  "registered_nodes": 20,
+  "registered_edges": 55,
+  "verification": {
+    "gateway_preview_and_save": "passed",
+    "readback": "passed",
+    "execution_paused": true,
+    "execution_authorized": false,
+    "runs_started": 0,
+    "private_receipt": ".private/revision-verification.json"
+  }
+}

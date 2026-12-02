@@ -34,10 +34,13 @@ name: Superplane Platform Monitor Build
 # releases/build-image.sh), which keeps the provenance without pretending it is a version.
 
 on:
-  # Triggered by the lock AND by the maintained source, because after U22 either one can
-  # change what the image contains. Watching only the lock would mean a fix to the
-  # transferred code never produced a new image — the exact gap that makes an ADP-owned
-  # component drift from the image running in a cluster.
+  workflow_call:
+    inputs:
+      coordinated:
+        type: boolean
+        required: true
+  # Retain the historical push filter for visibility, but the job runs only on a
+  # coordinated call after domain checks, or an explicit manual dispatch.
   push:
     branches: [main]
     paths:
@@ -69,7 +72,7 @@ concurrency:
 jobs:
   build:
     name: Build Superplane Platform Monitor Image
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || inputs.coordinated == true)
     runs-on: arc-runner-org
     environment: adp-build-dev
     permissions:
@@ -90,10 +93,10 @@ jobs:
           git merge-base --is-ancestor HEAD FETCH_HEAD
 
       - name: Establish trusted build identity
-        uses: ./.github/actions/trusted-build
+        uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_BUILD_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          profile: superplane-build
+          environment: dev
 
       - name: Setup Python for the lock resolver
         uses: actions/setup-python@v7

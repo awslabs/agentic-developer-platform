@@ -216,11 +216,19 @@ class TaskBudget:
 
     async def reserve_model(self, *, task_id, operation_id, cap, amount):
         target = self._target(scope="task:" + task_id, cap=cap)
+        await self.reserve_model_target(operation_id=operation_id, target=target, amount=amount)
+        return target
+
+    async def reserve_model_target(self, *, operation_id, target, amount):
+        """Enforce an explicit Task allowance independently of hierarchy policy.
+
+        The caller supplies its existing target; changing a meter's namespace
+        here would discard spending already recorded by earlier Task turns.
+        """
         await self._initialize(target)
         result = await self.reservations.reserve(operation_id, Decimal(str(amount)), [target])
         if result is None or not result.admitted:
             raise TaskBudgetError("task model budget reservation refused")
-        return target
 
     async def settle_model(self, *, operation_id, target, actual_usd):
         await self.reservations.reconcile(operation_id, Decimal(str(actual_usd)), [target])

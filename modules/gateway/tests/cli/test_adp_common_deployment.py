@@ -240,3 +240,28 @@ class TestLegacyMachineUnchanged:
 
         assert not (isolated / ".adp" / "deployments.json").exists(), "a read adopted the legacy store"
         assert not (isolated / ".adp" / "deployments").exists()
+
+
+def test_identity_is_the_public_gateway_on_a_dev_box_not_the_boot_s_adapter(isolated, monkeypatch):
+    """What a process records on disk must survive the next boot (#9955).
+
+    In host-run mode `base` is the Crew adapter on loopback and its port is fresh every
+    boot, so anything stored under it would look like a different deployment tomorrow.
+    `identity()` answers with the gateway the owner session names, which is the same
+    string a laptop would record.
+    """
+    run_id = "11111111-2222-4333-8444-555555555555"
+    monkeypatch.setenv("ADP_CREW_TOOLS_URL", "http://127.0.0.1:41234")
+    monkeypatch.setenv("ADP_CREW_TOOLS_TOKEN", "f" * 64)
+    monkeypatch.setenv("ADP_CREW_RUN_ID", run_id)
+    monkeypatch.setattr(common, "owner_session", lambda binding, opener: {"gateway_url": "https://adp.example.test/api"})
+    api = common.Api()
+    assert api.base == "http://127.0.0.1:41234"
+    assert api.identity() == "https://adp.example.test/api"
+
+
+def test_identity_on_a_laptop_is_the_configured_gateway(registered, monkeypatch):
+    registered("dev", monkeypatch)
+    monkeypatch.setattr(common, "owner_session", lambda binding, opener: pytest.fail("no owner session on a laptop"))
+    api = common.Api()
+    assert api.identity() == api.base == "https://dev.example.com/api"

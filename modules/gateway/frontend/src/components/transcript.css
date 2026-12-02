@@ -43,7 +43,7 @@
 .transcript-document :is(.hljs-keyword, .hljs-selector-tag, .hljs-title) { color: #7e22ce; }
 .transcript-document :is(.hljs-string, .hljs-attr) { color: #047857; }
 .transcript-document :is(.hljs-number, .hljs-literal) { color: #b45309; }
-@media (prefers-color-scheme: dark) {
+.dark {
   .transcript-document { --transcript-border: #374151; --transcript-muted: #b6c2d2; --transcript-panel: #1e293b; --transcript-accent: #7dd3fc; color: #e2e8f0; }
   .transcript-document :is(.hljs-keyword, .hljs-selector-tag, .hljs-title) { color: #d8b4fe; }
   .transcript-document :is(.hljs-string, .hljs-attr) { color: #6ee7b7; }

@@ -89,7 +89,10 @@ def test_partial_webhook_retry_keeps_decommission_root():
 def test_fixture_refuses_unknown_state_and_recreated_role(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / 'platform/scripts'))
     module = load('fixture_teardown_tests', ROOT / 'platform/scripts/teardown_evaluator_fixtures.py')
-    attrs = {'id': 'role', 'unique_id': 'original'}
+    attrs = {'id': 'adp-test-browser-trusted-checks', 'unique_id': 'original',
+             'name': 'adp-test-browser-trusted-checks',
+             'arn': 'arn:aws:iam::123456789012:role/adp-test-browser-trusted-checks',
+             'tags_all': {'ManagedBy': 'evaluator-setup', 'Purpose': 'e2e-testing'}}
     state = {'resources': [{'mode': 'managed', 'type': 'aws_iam_role', 'name': 'browser',
                            'instances': [{'attributes': attrs}]}]}
     plan = {'resource_changes': [{'address': 'aws_iam_role.browser', 'type': 'aws_iam_role',

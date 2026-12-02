@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/celldb"
@@ -28,6 +30,7 @@ func run(arguments []string, output, errors io.Writer, gatewayFactory func(strin
 	flags.SetOutput(errors)
 	verifyPackage := flags.Bool("verify-package", false, "print linked source package inventory")
 	configuration := flags.String("config", "", "private registered cell and assigned job configuration")
+	pickup := flags.Bool("pickup", false, "poll admitted work for the registered cell")
 	if flags.Parse(arguments) != nil || flags.NArg() != 0 {
 		return 2
 	}
@@ -60,11 +63,25 @@ func run(arguments []string, output, errors io.Writer, gatewayFactory func(strin
 			fmt.Fprintln(errors, "collection_gateway_unavailable")
 			return 2
 		}
+		if *pickup {
+			if config.CellID == "" || config.CellID != os.Getenv("DEVLAKE_CELL_ID") ||
+				len(config.Cells) != 1 || config.Cells[0].ID != config.CellID {
+				fmt.Fprintln(errors, "collection_configuration_invalid")
+				return 2
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			if err := worker.Poll(ctx, config, gateway, open, 15*time.Second); err != nil {
+				fmt.Fprintln(errors, "collection_failed", worker.FailureStage(err))
+				return 1
+			}
+			return 0
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		result, err := worker.Run(ctx, config, gateway, open)
 		if err != nil {
-			fmt.Fprintln(errors, "collection_failed")
+			fmt.Fprintln(errors, "collection_failed", worker.FailureStage(err))
 			return 1
 		}
 		if json.NewEncoder(output).Encode(result) != nil {

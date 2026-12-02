@@ -170,29 +170,49 @@ def test_scan_pages_past_unresolved_exposure_to_receipted_attempt(metering_db, t
 
 
 def test_delayed_journal_respects_scan_deadline_and_next_page_progresses(metering_db, tmp_path):
+    before_attempts = datetime.now(UTC)
     kill_worker(metering_db, tmp_path, "before")
     kill_worker(metering_db, tmp_path, "after")
+    request_ids = ("killed-before", "killed-after")
+    initial_attempts = {request_id: read_attempt(metering_db, request_id) for request_id in request_ids}
 
     class DelayedJournal(ImmutableMeteringJournal):
+        entered = False
+        cancelled = False
+
         async def discover_final(self, admission, *, deadline):
             if admission.request_id == "killed-before":
-                await asyncio.sleep(1)
+                self.entered = True
+                try:
+                    await asyncio.sleep(1)
+                except asyncio.CancelledError:
+                    self.cancelled = True
+                    raise
             return await super().discover_final(admission, deadline=deadline)
 
     async def pages():
-        engine = create_async_engine(to_async_url(metering_db), poolclass=NullPool)
+        engine = create_async_engine(to_async_url(metering_db), pool_size=1, max_overflow=0)
         client = FileBackedS3(tmp_path)
         try:
             factory = async_sessionmaker(engine, expire_on_commit=False)
+            journal = DelayedJournal(BUCKET, region="us-east-1", client=client)
+            # Prime the real scan statement and asyncpg type metadata on the same
+            # pooled connection before timing journal cancellation. This earlier
+            # cutoff selects neither seeded attempt and cannot recover either.
+            assert await scan_metering_attempts(factory, journal, now=before_attempts, limit=1) == ([], None)
+            assert not journal.entered and not journal.cancelled
+            assert {request_id: read_attempt(metering_db, request_id) for request_id in request_ids} == initial_attempts
+            assert all(accounting(metering_db, request_id) == ([], [], []) for request_id in request_ids)
             started = time.monotonic()
             held, cursor = await scan_metering_attempts(
                 factory,
-                DelayedJournal(BUCKET, region="us-east-1", client=client),
+                journal,
                 now=datetime.now(UTC) + timedelta(hours=2),
                 limit=1,
                 budget_seconds=0.2,
             )
             assert time.monotonic() - started < 0.8
+            assert journal.entered and journal.cancelled
             assert held == ["held"] and cursor is not None
             settled, _ = await scan_metering_attempts(
                 factory,

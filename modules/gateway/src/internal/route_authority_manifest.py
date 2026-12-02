@@ -28,9 +28,18 @@ DIRECT_VERIFIERS = {
 
 
 INLINE_VERIFIERS = {
+    "/internal/v1/stories/publish": ("src.insights_results.publication.publish", "verify_publication_authority"),
+    "/internal/v1/pipelines/publish": ("src.insights_results.publication.publish", "verify_publication_authority"),
+    "/internal/v1/deployments/publish": ("src.insights_results.publication.publish", "verify_publication_authority"),
+    "/internal/v1/jira-snapshots/publish": ("src.insights_results.publication.publish", "verify_publication_authority"),
+    "/internal/v1/collection-jobs/{tenant}/{job_id}/publication-authority": (
+        "src.products.collection_jobs.publication_authority",
+        "verify_publication_authority",
+    ),
     "/internal/v1/l5/contribution-authority": ("src.internal.l5_consumer_routes.contribution_authority", "verify"),
     "/internal/v1/knowledge-assets/ingestion-control": ("src.internal.ingestion_control_routes.ingestion_control", "authorize_ingestion"),
     "/internal/v1/tools/knowledge/mcp": ("src.internal.tools_knowledge.knowledge_mcp", "require_transport"),
+    "/internal/v1/tools/disabled/mcp": ("src.internal.tools_disabled.disabled_mcp", "require_private_transport"),
     "/internal/v1/tools/github/mcp": ("src.internal.tools_github.github_mcp", "require_transport"),
     "/internal/v1/tools/jira/mcp": ("src.internal.tools_jira.jira_mcp", "require_transport"),
     "/internal/v1/tools/slack/mcp": ("src.internal.tools_slack.slack_mcp", "require_transport"),
@@ -42,6 +51,7 @@ INLINE_VERIFIERS = {
     "/internal/v1/agent/roots/admit": ("src.agentauth.external_roots.admit_root", "verify_producer"),
     "/internal/v1/agent/chat/model-decision": ("src.agentauth.chat_model.chat_model_decision", "verify"),
     "/internal/v1/agent/work/admit": ("src.agentauth.work_routes.admit_work", "verify_producer"),
+    "/internal/v1/agent/work/repository-context": ("src.agentauth.repository_context_routes.read_context", "verify_producer"),
     "/internal/v1/tasks/admit": ("src.agentauth.task_admission_routes.admit", "verify_admission_binding"),
     "/internal/v1/agent/arc/cyber/jobs": ("src.agentauth.cyber_jobs.create_job", "caller"),
     "/internal/v1/agent/arc/cyber/result": ("src.agentauth.cyber_jobs.result", "caller"),
@@ -120,4 +130,11 @@ def classify_internal_route(route: APIRoute) -> RouteAuthority:
         } or "authorize_vault_metadata" not in _called_verifiers(route.endpoint):
             raise AssertionError(f"vault metadata authority missing: {route.path}")
         return RouteAuthority(DIRECT_VERIFIERS[named.pop()], "verified_vault_metadata")
+    if route.path == "/internal/v1/insights/usage-export":
+        if (
+            route.methods != {"GET"}
+            or endpoint != "src.internal.insights_usage_export.usage_export"
+            or not {"service_actor", "require_service_operation", "service_product_scope", "export_page"} <= _called_verifiers(route.endpoint)
+        ):
+            raise AssertionError("usage export authority missing")
     return RouteAuthority(DIRECT_VERIFIERS[named.pop()], "route_specific")

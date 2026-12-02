@@ -34,6 +34,7 @@ def test_checks_bridge_preserves_safe_refusal(monkeypatch, capsys, tmp_path, sha
     (409, "spend_unknown", True),
     (409, "policy_expired", False),
     (503, "review_checks_unavailable", True),
+    (409, "review_publication_unverifiable", False),
     (409, "private secret body", False),
 ])
 def test_shared_transport_preserves_only_allowlisted_review_refusal(monkeypatch, status, detail, retryable):

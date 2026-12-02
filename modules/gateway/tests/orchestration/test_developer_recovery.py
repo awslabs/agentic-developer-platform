@@ -1121,3 +1121,32 @@ async def test_codex_developer_recovery_keeps_existing_expiry_fence(cycle, monke
             await db.flush()
         assert await recover_failed_developers(db) == (0 if expired else 1)
         assert (await db.get(OrchestrationNode, cycle.node.id)).state == ("failed" if expired else "ready")
+
+
+@pytest.mark.parametrize(
+    "code,category,allowed",
+    [
+        ("accounting_unavailable", "transport", True),
+        ("provider_throttled", "transport", True),
+        ("worker_identity_refused", "authentication", False),
+        ("budget_exceeded", "policy", False),
+        ("native_registry_unavailable", "contract", False),
+    ],
+)
+async def test_versioned_model_failure_preserves_cause_and_recovery_fences(cycle, monkeypatch, code, category, allowed):  # noqa: F811
+    failure = {"version": 2, "category": category, "code": code, "stage": "model_request", "exit_code": 1}
+    await settled(cycle, monkeypatch, failure)
+    async with cycle.factory() as db:
+        assert await recover_failed_developers(db) == int(allowed)
+        node = await db.get(OrchestrationNode, cycle.node.id)
+        context = await retry_context(db, node, 1)
+        if allowed:
+            assert context["failure_code"] == code
+            assert context["failure_stage"] == "model_request"
+            assert context["failure_category"] == category
+            assert context["preserve_existing_work"] is True
+            await db.commit()
+            assert await recover_failed_developers(db) == 0
+        else:
+            assert context is None
+            assert node.state == "failed"

@@ -5,8 +5,8 @@ This module is the integration layer between the existing ingestion pipeline
 
 1. **Fetch** (trusted): clone is already done by ingest-repo.py; this stage
    prepares dependencies via ``dep_preparation`` and builds the input manifest.
-2. **Parse** (isolated): launches a credential-free Docker container with
-   no network. Kubernetes job dispatch is not yet integrated.
+2. **Parse** (isolated): launches a credential-free Docker container, or a
+   Product-attempt-bound Kubernetes Job through the Gateway callback.
 3. **Validate** (trusted): freezes validated SCIP bytes. External publication
    requires a separate canonical asset/graph grant and remains unavailable.
 
@@ -17,7 +17,9 @@ Backend selection:
   as a subprocess with credential-scrubbed environment.
 - A backend must be selected explicitly; the subprocess seam is refused with
   ProductionAuthorizer even if it gains a production grant issuer in the future.
-- Kubernetes job manifests are templates only; there is no production job backend.
+- ``ProductParserBackend``: Product-only server-owned Jobs; requires separately
+  installed, qualified runtime configuration. Legacy ingestion does not acquire
+  this capability and ProductionAuthorizer continues to refuse it.
 
 When no backend is available, the runner returns a truthful
 ``structural_stage_unavailable`` result.  It NEVER falls back to in-process
@@ -409,6 +411,8 @@ class IsolatedParserRunner:
         *,
         allowed_languages: list[str] | None = None,
         resource_limits: ResourceLimits | None = None,
+        asset_id: str | None = None,
+        attempt_id: str | None = None,
     ) -> IsolatedParseResult:
         """Execute the full isolated parse pipeline.
 
@@ -435,8 +439,8 @@ class IsolatedParserRunner:
 
         # Generate invocation identity
         invocation_id = str(uuid.uuid4())
-        attempt_id = str(uuid.uuid4())
-        asset_id = org_repo
+        attempt_id = attempt_id or str(uuid.uuid4())
+        asset_id = asset_id or org_repo
 
         # Resolve server authority BEFORE dependency preparation or parser launch.
         # Request fields are selectors only; ProductionAuthorizer denies until
@@ -540,7 +544,7 @@ class IsolatedParserRunner:
         # --- Stage 1: Fetch (dependency preparation) ---
 
         # Detect languages from the clone
-        from scip_indexer import detect_languages
+        from scip_indexer import _consolidate_languages, detect_languages
 
         detected = detect_languages(clone_path)
         if not detected:
@@ -609,7 +613,7 @@ class IsolatedParserRunner:
         )
 
         # Prepare only authorized languages under validated grant bounds.
-        prepared = prepare_dependencies(
+        prepared = PreparedDeps() if getattr(self._backend, "source_only", False) else prepare_dependencies(
             clone_path,
             lang_list,
             scratch_base=os.path.join(work_dir, "deps"),
@@ -631,10 +635,10 @@ class IsolatedParserRunner:
             invocation_id=invocation_id,
             asset_id=asset_id,
             attempt_id=attempt_id,
-            source_dir="/source" if isinstance(self._backend, DockerBackend) else clone_path,
+            source_dir="/source" if isinstance(self._backend, DockerBackend) or getattr(self._backend, "container_paths", False) else clone_path,
             source_digest=source_digest,
             allowed_languages=lang_list,
-            output_dir="/output" if isinstance(self._backend, DockerBackend) else output_dir,
+            output_dir="/output" if isinstance(self._backend, DockerBackend) or getattr(self._backend, "container_paths", False) else output_dir,
             resource_limits=resource_limits,
         )
 
@@ -677,7 +681,9 @@ class IsolatedParserRunner:
                 duration_seconds=time.time() - start_time,
             )
 
-        if any(result.language not in lang_list for result in validated.languages):
+        # Output labels name shared indexer families; input grants remain raw languages.
+        admitted_families = set(_consolidate_languages(lang_list))
+        if any(result.language not in admitted_families for result in validated.languages):
             raise CapabilityDeniedError("Parser output contains a language outside its grant")
 
         # Collect validated .scip files

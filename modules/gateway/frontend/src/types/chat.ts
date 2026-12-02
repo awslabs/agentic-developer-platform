@@ -101,6 +101,22 @@ export interface AnswerEvidence {
   }>;
   sources?: Array<{ label: string; url: string }>;
   has_more?: boolean;
+  product_answer?: {
+    architecture_view?: { product_id: string; source_ids?: string[] };
+    sections: Array<{ claims: Array<{
+      text: string;
+      citation_id: string;
+      source_id: string;
+      kind: string;
+      native_revision: string;
+      analyzed_revision: string;
+      evidence: Array<{ label: string; url?: string }>;
+      corrections?: Array<{ revision: number; summary: string; conflicting_inference: boolean }>;
+    }> }>;
+    coverage: { status: 'complete' | 'partial'; missing_sources: string[]; unavailable_services: string[] };
+    mixed_revisions: Array<{ source_id: string; revisions: string[] }>;
+    truncation: { truncated: boolean };
+  };
 }
 
 export interface ChatMessage {

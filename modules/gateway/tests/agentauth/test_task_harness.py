@@ -183,8 +183,61 @@ def test_exported_codex_schemas_match_gateway_models():
         assert (ROOT / "docs/task-api/contracts/v1/schemas" / name).read_text() == content
 
 
+@pytest.mark.parametrize("chunked", [False, True])
+def test_setup_persona_freezes_pinned_skill_and_only_prepared_tools(chunked):
+    from src.agentauth.task_model_binding import TASK_RESPONSES_TOOLS_REQUEST_SHAPE
+    from src.agentauth.task_model_input import TASK_MODEL_INPUT_POLICY, TASK_MODEL_INPUT_REQUEST_SHAPE
+
+    persona = "agent-task-gpt-l5-service-setup"
+    catalogue = ROOT / "modules/gateway/src/agentauth/codex-task-catalogue.json"
+    arguments = {
+        "persona": persona,
+        "model_binding": {
+            **_request().model_binding,
+            "model_id": "openai.gpt-6-astra",
+            "transport": "openai_responses",
+            "request_shape_version": TASK_MODEL_INPUT_REQUEST_SHAPE if chunked else TASK_RESPONSES_TOOLS_REQUEST_SHAPE,
+        },
+        "limits": _request().run_limits,
+        "service_policy": {"allowed_personas": [persona], "allowed_tools": [], "limits": {"max_duration_minutes": 30}},
+        "tool_grants": ["l5_setup.inspect"],
+        "env": {"ADP_CODEX_PERSONA_CATALOG_FILE": str(catalogue)},
+    }
+    with pytest.raises(harness.TaskHarnessError):
+        harness.freeze_harness(**arguments)
+    value = harness.freeze_harness(**arguments, setup_tools={"l5_setup.inspect"})
+    assert [tool["permission"] for tool in value["tools"]] == ["l5_setup.inspect"]
+    definition = json.loads(value["snapshot"]["definition"])
+    assert definition["key"] == "gpt-l5-service-setup"
+    assert definition["skills"][0]["id"] == "l5-service-devops-agent"
+    assert value.get("model_input_transport") == (TASK_MODEL_INPUT_POLICY if chunked else None)
+    for layer in value["policy"]["capabilityLayers"].values():
+        assert "setup.inspect" in layer and "setup.execute" not in layer and "aws.mutate" not in layer
+        assert not any(capability.startswith("task_board.") for capability in layer)
+    harness.assert_bootstrap_size(
+        value, immutable_input={"instructions": "Discover the selected Product"}, model_binding=arguments["model_binding"], limits=arguments["limits"]
+    )
+    changed = copy.deepcopy(value)
+    changed["snapshot"]["skillSources"] = "[]"
+    with pytest.raises(harness.TaskHarnessError):
+        harness.validate_harness(changed, **{key: arguments[key] for key in ("persona", "model_binding", "limits")})
+
+
+def test_historical_and_native_setup_requests_keep_their_own_scoped_tools():
+    from src.agentauth.task_setup_policy import admitted_setup_tools
+
+    for persona in ["agent-task-l5-setup", "agent-task-gpt-l5-service-setup"]:
+        task = {"persona": persona, "input_payload": {"inputs": {"l5_setup": {"discovery": {"version": 2}}}}}
+        assert admitted_setup_tools(task) == {"l5_setup.inspect"}
+        task["input_payload"]["inputs"]["l5_setup"]["execution"] = {"mode": "configure_and_test"}
+        assert admitted_setup_tools(task) == {"l5_setup.inspect", "l5_setup.execute"}
+        task["persona"] = "agent-task-gpt-developer"
+        assert not admitted_setup_tools(task)
+
+
 @pytest.mark.asyncio
 async def test_admission_freezes_before_reservation_and_replay_ignores_changed_catalogue(client, store, frozen, monkeypatch):
+    monkeypatch.setenv("ADP_TASK_API_ADMISSION_ENABLED", "true")
     from src.agentauth.task_admission import TaskAdmission, TaskAdmissionError
 
     arguments, _, file = frozen
@@ -400,3 +453,43 @@ def test_legacy_context_allowance_does_not_reject_bound_instructions(persona):
     value["instructions"] = definition["instructions"]
     validated, _ = harness.validate_snapshot(value)
     assert validated.instructions == value["instructions"]
+
+
+@pytest.mark.parametrize("names", [["behavior"], ["z-check", "a-check"]])
+def test_validation_schema_discovers_enrolled_check_names(frozen, names):
+    from src.agentauth.task_model_binding import TASK_RESPONSES_TOOLS_REQUEST_SHAPE
+    from src.agentauth.task_tool_policy import codex_tool_name
+
+    arguments, _, file = frozen
+    catalogue = json.loads(file.read_text())
+    tool = {
+        "permission": "validation.run",
+        "capability": "tests.run",
+        "definition": {
+            "type": "function",
+            "name": codex_tool_name("validation.run"),
+            "description": "Run enrolled check.",
+            "parameters": {
+                "type": "object",
+                "properties": {"check": {"type": "string"}, "commit": {"type": "string"}},
+                "required": ["check", "commit"],
+                "additionalProperties": False,
+            },
+            "strict": False,
+        },
+    }
+    catalogue["tools"] = [tool]
+    file.write_text(json.dumps(catalogue))
+    args = {
+        **arguments,
+        "tool_grants": ["validation.run"],
+        "model_binding": {**arguments["model_binding"], "request_shape_version": TASK_RESPONSES_TOOLS_REQUEST_SHAPE},
+        "service_policy": {**arguments["service_policy"], "allowed_tools": ["validation.run"]},
+        "repository_binding": {"binding": {"validation_checks": [{"name": name} for name in names]}},
+    }
+    value = harness.freeze_harness(**args)
+    assert value["tools"][0]["definition"]["parameters"]["properties"]["check"]["enum"] == sorted(names)
+    assert json.loads(file.read_text()) == catalogue
+    for bad in [[], [{"name": "arbitrary command"}], [{"name": "duplicate"}] * 2]:
+        with pytest.raises(harness.TaskHarnessError):
+            harness.freeze_harness(**{**args, "repository_binding": {"binding": {"validation_checks": bad}}})

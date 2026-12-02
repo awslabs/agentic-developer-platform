@@ -74,7 +74,7 @@ async def capture(provider, operation, target, plan, known_references, authorize
     if plan.node_bootstrap is not None:
         from .node_command_inventory import require_completed
 
-        await require_completed(provider, operation, plan, authorize)
+        await require_completed(provider, operation, plan, authorize, target=target)
 
     async def get(path):
         response = await workspace.request(operation, target, "GET", path)
@@ -190,7 +190,7 @@ async def capture(provider, operation, target, plan, known_references, authorize
     ):
         raise OperationRefused("batch result placement changed during observation")
     if plan.node_bootstrap is not None:
-        await require_completed(provider, operation, plan, authorize)
+        await require_completed(provider, operation, plan, authorize, target=target)
     await authorize()
     text, redacted = content
     digest = hashlib.sha256(text.encode()).hexdigest()

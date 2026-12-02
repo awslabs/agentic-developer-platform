@@ -14,7 +14,7 @@ from src.admin.connections import oauth_apps
 from src.shared.identity import atlassian_client_registration, oauth_setup_worker
 from src.shared.identity.oauth_setup import OAuthAppSetup
 from src.shared.models.oauth_setup import OAuthRecoveryJob, OAuthSetupState
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 
 NOW = datetime(2026, 10, 22, tzinfo=UTC)
 CALLBACK = "https://bedrock-agentcore.us-east-1.amazonaws.com/identities/oauth2/callback/isolated"
@@ -22,9 +22,8 @@ CALLBACK = "https://bedrock-agentcore.us-east-1.amazonaws.com/identities/oauth2/
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["identity_update", "lost_update_reply", "secret_persistence"])
-async def test_real_producer_recovers_retained_client_without_reregistering(pg_url, monkeypatch, failure):
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_real_producer_recovers_retained_client_without_reregistering(pg_head_url, monkeypatch, failure):
+    engine = create_async_engine(to_async_url(pg_head_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     issuer = "https://auth.atlassian.com/isolated-issuer"
     protected = {"resource": "https://mcp.atlassian.com/v2/mcp", "authorization_servers": [issuer]}

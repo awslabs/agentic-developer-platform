@@ -20,8 +20,37 @@ class PreventionInput(BaseModel):
     action: Literal["enable", "pause", "resume"]
 
 
+class ResourceSelectionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    workload_kind: Literal["lambda", "ecs"]
+    resource_arn: str = Field(min_length=1, max_length=1024)
+    telemetry_arn: str = Field(min_length=1, max_length=1024)
+    manage_role: bool = False
+    diagnostic_access: bool = False
+    role_arn: str | None = Field(default=None, max_length=1024)
+
+
 def create_devops_access_router(backend_dependency):
     router = APIRouter()
+
+    @router.get("/bindings/{binding_id}/workload-options")
+    async def workload_options(product_id: str, project_id: str, service_id: str, binding_id: str,
+                               response: Response, backend=Depends(backend_dependency)):
+        response.headers["Cache-Control"] = "no-store"
+        if service_id != "devops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        return await backend.devops_workload_options(product_id, project_id, binding_id)
+
+    @router.post("/bindings/{binding_id}/resource-selection")
+    async def resource_selection(product_id: str, project_id: str, service_id: str, binding_id: str,
+                                 body: ResourceSelectionInput, response: Response,
+                                 if_match: str | None = Header(None, alias="If-Match"), backend=Depends(backend_dependency)):
+        response.headers["Cache-Control"] = "no-store"
+        if service_id != "devops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if if_match is None:
+            raise HTTPException(428, detail={"code": "precondition_required"})
+        return await backend.devops_resource_selection(product_id, project_id, binding_id, body.model_dump(), if_match)
 
     @router.get("/bindings/{binding_id}/access-policy", operation_id="getDevopsAccessPolicy")
     async def get_access_policy(product_id: str, project_id: str, service_id: str, binding_id: str,

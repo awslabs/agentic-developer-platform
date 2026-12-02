@@ -15,7 +15,7 @@ MAX_DIAGNOSTIC_PATHS = 20
 
 
 def validate_exclusions(exclusions):
-    if not isinstance(exclusions, list) or len(exclusions) > 100:
+    if not isinstance(exclusions, list) or len(exclusions) > 512:
         raise ValueError("invalid_exclusions")
     for excluded in exclusions:
         if not isinstance(excluded, str):
@@ -92,10 +92,15 @@ def canonical_archive_bytes(selected):
 
 def repository_capture_preflight(tree, tree_sha, exclusions, *, max_bytes=MAX_CONTENT, max_files=MAX_FILES):
     """Describe capture feasibility, never scan coverage or execution readiness."""
+    selected, excluded_count = selected_repository_metadata(tree, tree_sha, exclusions)
+    return selected_capture_preflight(selected, excluded_count, exclusions, max_bytes=max_bytes, max_files=max_files)
+
+
+def selected_capture_preflight(selected, excluded_count, exclusions, *, max_bytes=MAX_CONTENT, max_files=MAX_FILES):
+    """Summarize already validated provider metadata using the capture ZIP format."""
     if type(max_bytes) is not int or type(max_files) is not int or max_bytes < 1 or max_files < 1:
         raise ValueError("invalid_capture_limits")
     byte_limit, file_limit = min(max_bytes, REPOSITORY_MAX_BYTES), min(max_files, REPOSITORY_MAX_FILES)
-    selected, excluded_count = selected_repository_metadata(tree, tree_sha, exclusions)
     total_bytes = sum(item["size"] for item in selected)
     # canonical_repository writes a seekable ZIP_STORED archive with no extras.
     archive_bytes = canonical_archive_bytes(selected)

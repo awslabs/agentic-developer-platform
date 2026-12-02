@@ -66,7 +66,9 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    count, shard = config.getoption("ci_file_shards"), config.getoption("ci_file_shard")
+    # Catalog's local API scenarios also load these fixtures as a test-module
+    # plugin after option parsing. With no sharding flags they run unsharded.
+    count, shard = config.getoption("ci_file_shards", default=None), config.getoption("ci_file_shard", default=None)
     if (count is None) != (shard is None) or (count is not None and not 1 <= shard <= count):
         raise pytest.UsageError("--ci-file-shards and --ci-file-shard require 1 <= shard <= shards")
     if count is not None and config.getoption("splits", default=None):
@@ -134,7 +136,7 @@ class CISelection:
         if hasattr(self.config, "workerinput"):
             return
         for option, content in (("ci_timing_output", dict(self.timings)), ("ci_collection_output", self.nodeids)):
-            destination = self.config.getoption(option)
+            destination = self.config.getoption(option, default=None)
             if destination and content is not None:
                 path = Path(destination)
                 path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,20 +1,35 @@
 name: DevLake POC / offline qualification
+run-name: ADP deployment ${{ inputs.adp_correlation }}
 on:
   pull_request:
     paths:
       - 'modules/insights/poc/devlake/**'
       - 'modules/insights/tests/devlake_poc/test_s07.py'
+      - 'modules/insights/tests/devlake_poc/test_closure*.py'
+      - 'modules/insights/tests/devlake_poc/test_campaign_cleanup.py'
+      - 'modules/insights/tests/devlake_poc/test_optional*_cleanup.py'
+      - 'modules/insights/tests/devlake_poc/test_operating_batch_source.py'
+      - 'modules/insights/tests/devlake_poc/test_operating_criterion_source.py'
+      - 'modules/insights/tests/devlake_poc/test_registry_preservation_source.py'
+      - 'modules/insights/tests/devlake_poc/test_finalizer_ledger_transport.py'
+      - 'modules/insights/tests/devlake_poc/test_billing_source.py'
       - '.github/workflows/devlake-poc-qualify.yml'
       - '.github/workflows/_devlake-poc-window.yml'
+      - '.github/workflows/devlake-poc-operating-source.yml'
+      - '.github/workflows/insights-poc-finalize.yml'
   workflow_dispatch:
     inputs:
       phase:
         description: Qualification phase
         type: choice
-        options: [pilot]
+        options: [pilot, billing-reconciliation]
         required: true
       launch_manifest:
         description: Path to the approved private campaign manifest on the protected runner
+        type: string
+        required: true
+      campaign_id:
+        description: Pinned private campaign ID for cross-runner checkpoint restore
         type: string
         required: true
       adp_correlation:
@@ -35,6 +50,11 @@ on:
         required: true
 permissions:
   contents: read
+env:
+  ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER: github-oidc
+  ADP_DEVLAKE_SOURCE_BASE_ROLE: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+  ADP_DEVLAKE_SOURCE_ROLES: ${{ secrets.ADP_DEVLAKE_SOURCE_ROLES }}
+  ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
 jobs:
   contracts:
     if: github.event_name == 'pull_request'
@@ -49,103 +69,382 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p test_s07.py -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p test_provider_fixture_source.py -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p 'test_closure*.py' -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p test_campaign_cleanup.py -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p 'test_workload*.py' -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p 'test_optional*_cleanup.py' -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p test_operating_batch_source.py -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p test_operating_criterion_source.py -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p test_registry_preservation_source.py -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p test_finalizer_ledger_transport.py -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p test_billing_source.py -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p test_attributed_billing_source.py -q
+      - run: python3 -m unittest discover -s modules/insights/tests/devlake_poc -p test_criterion_inventory.py -q
+  authority:
+    if: github.event_name == 'workflow_dispatch' && inputs.phase == 'pilot' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 10
+    env:
+      ADP_DEVLAKE_AUTHORITY_CONFIG: ${{ secrets.ADP_DEVLAKE_AUTHORITY_CONFIG }}
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+      ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 modules/insights/poc/devlake/criterion_inventory.py --require-pilot-ready
+      - name: Require pilot configuration before authority publication
+        env:
+          ADP_DEVLAKE_AUTHORITY_CONFIG: ${{ secrets.ADP_DEVLAKE_AUTHORITY_CONFIG }}
+          ADP_DEVLAKE_FIXTURE_CONFIG: ${{ secrets.ADP_DEVLAKE_FIXTURE_CONFIG }}
+          ADP_DEVLAKE_NATIVE_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_NATIVE_SOURCE_CONFIG }}
+          ADP_DEVLAKE_CAMPAIGN_ROOT: ${{ secrets.ADP_DEVLAKE_CAMPAIGN_ROOT }}
+          ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+          ADP_DEVLAKE_BATCH_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_BATCH_SOURCE_CONFIG }}
+        run: |
+          test -n "$ADP_DEVLAKE_AUTHORITY_CONFIG"
+          test -n "$ADP_DEVLAKE_FIXTURE_CONFIG"
+          test -n "$ADP_DEVLAKE_NATIVE_SOURCE_CONFIG"
+          test -n "$ADP_DEVLAKE_CAMPAIGN_ROOT"
+          test -n "$ADP_DEVLAKE_STORE_CONFIG"
+          test -n "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG"
+      - run: |
+          python3 modules/insights/poc/devlake/authority_job.py \
+            --config "$ADP_DEVLAKE_AUTHORITY_CONFIG" --output "$RUNNER_TEMP/authority.json" \
+            --public-output "$RUNNER_TEMP/observation.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devlake-authority-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: devlake-authority-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/authority.json
+          if-no-files-found: error
+          retention-days: 7
+  fixture-recovery:
+    needs: [authority]
+    if: github.event_name == 'workflow_dispatch' && inputs.phase == 'pilot' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      actions: write
+      id-token: write
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 20
+    env:
+      ADP_DEVLAKE_FIXTURE_CONFIG: ${{ secrets.ADP_DEVLAKE_FIXTURE_CONFIG }}
+      ADP_DEVLAKE_NATIVE_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_NATIVE_SOURCE_CONFIG }}
+      ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+      ADP_DEVLAKE_BATCH_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_BATCH_SOURCE_CONFIG }}
+      CAMPAIGN_ID: ${{ inputs.campaign_id }}
+      INPUT_LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 modules/insights/poc/devlake/criterion_inventory.py --require-pilot-ready
+      - name: Select fresh private campaign directory
+        run: |
+          [[ "$CAMPAIGN_ID" =~ ^[A-Za-z0-9_-]{1,80}$ ]]
+          [[ "$INPUT_LAUNCH_MANIFEST" == */"$CAMPAIGN_ID"/manifest.json ]]
+          echo "ADP_DEVLAKE_CAMPAIGN_ROOT=$RUNNER_TEMP/campaign" >> "$GITHUB_ENV"
+          echo "LAUNCH_MANIFEST=$RUNNER_TEMP/campaign/$CAMPAIGN_ID/manifest.json" >> "$GITHUB_ENV"
+      - name: Require pilot configuration before fixture recovery
+        run: |
+          test -n "$ADP_DEVLAKE_FIXTURE_CONFIG"
+          test -n "$ADP_DEVLAKE_NATIVE_SOURCE_CONFIG"
+          test -n "$ADP_DEVLAKE_CAMPAIGN_ROOT"
+          test -n "$ADP_DEVLAKE_STORE_CONFIG"
+          test -n "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG"
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - name: Restore pinned private inputs before fixture preflight
+        run: |
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          printf '%s' "$ADP_DEVLAKE_FIXTURE_CONFIG" > "$RUNNER_TEMP/fixture.json"
+          printf '%s' "$ADP_DEVLAKE_NATIVE_SOURCE_CONFIG" > "$RUNNER_TEMP/native.json"
+          mkdir -m 700 "$ADP_DEVLAKE_CAMPAIGN_ROOT"
+          python3 modules/insights/poc/devlake/checkpoint_store.py restore-initial \
+            --config "$RUNNER_TEMP/store.json" --root "$ADP_DEVLAKE_CAMPAIGN_ROOT" \
+            --campaign-id "$CAMPAIGN_ID" --revision "${{ inputs.adp_source_revision }}"
+      - run: |
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG" > "$RUNNER_TEMP/batch-source.json"
+          python3 modules/insights/poc/devlake/operating_batch_source.py \
+            --preflight --config "$RUNNER_TEMP/batch-source.json" \
+            --campaign-id "$CAMPAIGN_ID" --revision "${{ inputs.adp_source_revision }}"
+      - run: |
+          python3 modules/insights/poc/devlake/native_recovery.py \
+            --config "$RUNNER_TEMP/native.json" --manifest "$LAUNCH_MANIFEST" \
+            --fixture-config "$RUNNER_TEMP/fixture.json" --preflight
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
+      - run: |
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          python3 modules/insights/poc/devlake/checkpoint_store.py publish-initial \
+            --config "$RUNNER_TEMP/store.json" --root "$ADP_DEVLAKE_CAMPAIGN_ROOT" \
+            --campaign-id "$CAMPAIGN_ID" --revision "${{ inputs.adp_source_revision }}"
+          python3 modules/insights/poc/devlake/operating_batch_source.py \
+            --pin-inventory --config "$RUNNER_TEMP/batch-source.json" \
+            --store-config "$RUNNER_TEMP/store.json" \
+            --campaign-id "$CAMPAIGN_ID" --revision "${{ inputs.adp_source_revision }}"
+      - run: |
+          test -n "$ADP_DEVLAKE_CAMPAIGN_ROOT" && test -d "$ADP_DEVLAKE_CAMPAIGN_ROOT"
+          python3 modules/insights/poc/devlake/fixture_recovery.py \
+            --config "$RUNNER_TEMP/fixture.json" --manifest "$LAUNCH_MANIFEST" \
+            --journal "$ADP_DEVLAKE_CAMPAIGN_ROOT/fixture-recovery-journal.json" \
+            --store-config "$RUNNER_TEMP/store.json" --campaign-id "$CAMPAIGN_ID" \
+            --output "$RUNNER_TEMP/fixture-recovery.json"
+      - run: |
+          python3 modules/insights/poc/devlake/native_recovery.py \
+            --config "$RUNNER_TEMP/native.json" --manifest "$LAUNCH_MANIFEST" \
+            --fixture-config "$RUNNER_TEMP/fixture.json" --output "$RUNNER_TEMP/native-recovery.json"
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
+      - run: |
+          umask 077
+          python3 modules/insights/poc/devlake/checkpoint_store.py publish-initial \
+            --config "$RUNNER_TEMP/store.json" --root "$ADP_DEVLAKE_CAMPAIGN_ROOT" \
+            --campaign-id "$CAMPAIGN_ID" --revision "${{ inputs.adp_source_revision }}"
   window-00:
+    permissions:
+      contents: read
+      id-token: write
+    needs: [fixture-recovery]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 0
   window-01:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-00]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 1
   window-02:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-01]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 2
   window-03:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-02]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 3
   window-04:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-03]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 4
   window-05:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-04]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 5
   window-06:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-05]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 6
   window-07:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-06]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 7
   window-08:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-07]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 8
   window-09:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-08]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 9
   window-10:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-09]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 10
   window-11:
+    permissions:
+      contents: read
+      id-token: write
     needs: [window-10]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/_devlake-poc-window.yml
     with:
       launch_manifest: ${{ inputs.launch_manifest }}
+      campaign_id: ${{ inputs.campaign_id }}
+      source_revision: ${{ inputs.adp_source_revision }}
       window: 11
+  billing-reconciliation:
+    if: github.event_name == 'workflow_dispatch' && inputs.phase == 'billing-reconciliation' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 20
+    env:
+      ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+      ADP_DEVLAKE_BATCH_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_BATCH_SOURCE_CONFIG }}
+      CAMPAIGN_ID: ${{ inputs.campaign_id }}
+      ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
+      - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - run: |
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          printf '%s' "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG" > "$RUNNER_TEMP/batch-source.json"
+          mkdir -m 700 "$RUNNER_TEMP/billing"
+          python3 modules/insights/poc/devlake/operating_batch_source.py \
+            --config "$RUNNER_TEMP/batch-source.json" --store-config "$RUNNER_TEMP/store.json" \
+            --root "$RUNNER_TEMP/billing" --campaign-id "$CAMPAIGN_ID" \
+            --revision "$ADP_SOURCE_REVISION" --reconcile-billing
   qualify:
     if: github.event_name == 'workflow_dispatch' && inputs.phase == 'pilot' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: [window-11]
     permissions:
       contents: read
       actions: read
+      id-token: write
     runs-on: arc-runner-org
     environment: adp-devlake-campaign
     timeout-minutes: 20
     env:
       ADP_DEVLAKE_CAMPAIGN_ROOT: ${{ secrets.ADP_DEVLAKE_CAMPAIGN_ROOT }}
+      ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+      CAMPAIGN_ID: ${{ inputs.campaign_id }}
       LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
       ADP_DEVLAKE_WORKFLOW_SHA: ${{ github.workflow_sha }}
       ADP_DEVLAKE_SOURCE_BINDINGS: ${{ secrets.ADP_DEVLAKE_SOURCE_BINDINGS }}
+      ADP_DEVLAKE_AUTHORITY_CONFIG: ${{ secrets.ADP_DEVLAKE_AUTHORITY_CONFIG }}
+      ADP_DEVLAKE_NATIVE_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_NATIVE_SOURCE_CONFIG }}
       ADP_DEVLAKE_DELIVERY_TARGET: ${{ secrets.ADP_DEVLAKE_DELIVERY_TARGET }}
       adp_correlation: ${{ inputs.adp_correlation }}
       adp_source_revision: ${{ inputs.adp_source_revision }}
@@ -159,14 +458,35 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - run: |
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          mkdir -m 700 "$RUNNER_TEMP/campaign"
+          python3 modules/insights/poc/devlake/checkpoint_store.py restore-final \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$adp_source_revision"
           python3 modules/insights/poc/devlake/resume_campaign.py \
-            --root "$ADP_DEVLAKE_CAMPAIGN_ROOT" --launch-manifest "$LAUNCH_MANIFEST" \
-            --revision "$GITHUB_SHA" --qualify
+            --root "$RUNNER_TEMP/campaign" --campaign-id "$CAMPAIGN_ID" \
+            --revision "$adp_source_revision" --qualify
+          python3 modules/insights/poc/devlake/operating_report.py \
+            --root "$RUNNER_TEMP/campaign" --campaign-id "$CAMPAIGN_ID" \
+            --revision "$adp_source_revision"
+          python3 modules/insights/poc/devlake/checkpoint_store.py publish-final-index \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$adp_source_revision"
       - run: |
           python3 modules/insights/poc/devlake/verify_campaign.py \
-            --phase pilot --manifest "$LAUNCH_MANIFEST" \
+            --phase pilot --manifest "$RUNNER_TEMP/campaign/$CAMPAIGN_ID/manifest.json" \
             --plan docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json \
             --output "$RUNNER_TEMP/summary.json"
       # The repository evaluator reads this exact run/attempt summary archive.
@@ -178,7 +498,7 @@ jobs:
           retention-days: 7
       - run: |
           python3 modules/insights/poc/devlake/delivery_receipt.py \
-            --manifest "$LAUNCH_MANIFEST" \
+            --manifest "$RUNNER_TEMP/campaign/$CAMPAIGN_ID/manifest.json" \
             --plan docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json \
             --summary "$RUNNER_TEMP/summary.json" \
             --output "$RUNNER_TEMP/delivery.json"

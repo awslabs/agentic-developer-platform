@@ -1,11 +1,14 @@
+import { getProductMap, getProductContextConfiguration } from '@/services/knowledge';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from '@/App';
+import { HttpResponse, http } from 'msw';
+import { server } from '@/mocks/server';
 import { fetchFeatures } from '@/services/features';
-import { createProduct, getProduct, listProducts, listProductScopes, type ProductProfile } from '@/services/products';
+import { createProduct, getProduct, listProducts, listProductScopes, getOnboarding, startOnboarding, listSourceBindings, type ProductProfile } from '@/services/products';
 import * as l5 from '@/services/l5Services';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({
@@ -28,6 +31,7 @@ vi.mock('@/services/features', async (importOriginal) => ({
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
   createProduct: vi.fn(), getProduct: vi.fn(), listProducts: vi.fn(), listProductScopes: vi.fn(),
+  getOnboarding: vi.fn(), startOnboarding: vi.fn(), listSourceBindings: vi.fn(),
 }));
 vi.mock('@/services/l5Services', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/l5Services')>(),
@@ -38,6 +42,8 @@ vi.mock('@/services/l5Services', async (importOriginal) => ({
   getWellArchitectedOptions: vi.fn(), getWellArchitectedConfiguration: vi.fn(),
   submitSecurityRun: vi.fn(), submitDevOpsRun: vi.fn(), submitFinOpsRun: vi.fn(), submitTransformRun: vi.fn(), submitWellArchitectedRun: vi.fn(),
 }));
+
+vi.mock('@/services/knowledge', async (original) => ({ ...await original<typeof import('@/services/knowledge')>(), getProductMap: vi.fn(), getProductContextConfiguration: vi.fn() }));
 
 const profile: ProductProfile = { product_id: 'product-1', project_id: 'project-1', tenant_id: 'tenant-a', configuration: {}, revision: 1, product: {
   name: 'Example Planner', purpose: 'Coordinate small releases', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-a' },
@@ -84,6 +90,50 @@ describe('production Product routes', () => {
     for (const read of [l5.getSecurityConfiguration, l5.getDevOpsConfiguration, l5.getFinOpsConfiguration, l5.getTransformConfiguration, l5.getWellArchitectedConfiguration]) {
       vi.mocked(read).mockRejectedValue({ status: 404 });
     }
+  });
+
+  it('lets an ordinary Product member discover guided onboarding and resume the same session', async () => {
+    vi.mocked(fetchFeatures).mockResolvedValue({ product_profile: true, product_onboarding: true } as Awaited<ReturnType<typeof fetchFeatures>>);
+    vi.mocked(getProduct).mockResolvedValue(profile);
+    vi.mocked(listProducts).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
+    const session = { id: 'saved-guided-session', product_id: profile.product_id, project_id: profile.project_id,
+      revision: 1, state: 'open', steps: { information: { status: 'complete' }, basic: { status: 'not_started' },
+        advanced: { status: 'not_started' }, financials: { status: 'not_started' } },
+      progress: { completed: 2, applicable: 2, percentage: 100, maturity: 'saved' } };
+    vi.mocked(startOnboarding).mockResolvedValue(session);
+    vi.mocked(getOnboarding).mockResolvedValue(session);
+    await renderApp('/products/product-1/projects/project-1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Start or resume guided onboarding' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Start or resume onboarding' }));
+    expect(await screen.findByLabelText('Ask for guidance')).toBeVisible();
+    expect(startOnboarding).toHaveBeenCalledWith('product-1', 'project-1', 1, expect.any(String), 'guided');
+    expect(await screen.findByText(/Session saved-guided-session · Revision 1/)).toBeVisible();
+    await act(async () => { go('/products'); });
+    await act(async () => { go('/products/product-1/projects/project-1#product-onboarding'); });
+    expect(await screen.findByText(/Session saved-guided-session · Revision 1/)).toBeVisible();
+    expect(startOnboarding).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens Architecture through the production route and preserves it across project scopes', async () => {
+    vi.mocked(getProduct).mockImplementation(async (_id, projectId) => ({ ...profile, project_id: projectId }));
+    vi.mocked(listProductScopes).mockResolvedValue(['project-1', 'project-2']);
+    vi.mocked(getProductMap).mockResolvedValue({ schema_version: 1, product_id: 'product-1', groups: [], components: [], edges: [],
+      coverage: { status: 'partial', omissions: ['no_current_publications'], source_count: 0, analyzed_revisions: [], max_nodes: 200, truncated: false } });
+    vi.mocked(getProductContextConfiguration).mockResolvedValue({ product_id: 'product-1', availability: { structure: false } } as Awaited<ReturnType<typeof getProductContextConfiguration>>);
+    await renderApp('/products/product-1/projects/project-1/architecture');
+    expect(await screen.findByRole('heading', { name: 'Architecture' })).toBeVisible();
+    expect(await screen.findByText(/Architecture indexing is unavailable in this deployment/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Architecture', exact: true })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'View sources and indexing status' })).toHaveAttribute('href', '/products/product-1/projects/project-1/knowledge?view=sources');
+    await userEvent.selectOptions(screen.getByLabelText('Project'), 'project-2');
+    await waitFor(() => expect(getProduct).toHaveBeenLastCalledWith('product-1', 'project-2'));
+    expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-1/projects/project-2/architecture');
+    expect(getProductMap).toHaveBeenCalledWith('product-1', expect.any(AbortSignal), { overview: true, directory: '', source_id: undefined });
+    expect(screen.queryByRole('button', { name: 'Architecture indexing settings' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Profile', exact: true }));
+    await userEvent.click(screen.getByRole('button', { name: 'Architecture', exact: true }));
+    expect(await screen.findByRole('heading', { name: 'Architecture' })).toBeVisible();
   });
 
   it('ui_minimal_save: reaches the real create screen and reads a persisted Product independently', async () => {
@@ -157,15 +207,23 @@ describe('production Product routes', () => {
     await waitFor(() => expect(read).toHaveBeenCalledWith('product-1', 'project-1'));
     expect(screen.getByLabelText('Current route')).toHaveTextContent(`/products/product-1/projects/project-1/agents/${id}`);
     const sections = within(screen.getByRole('navigation', { name: `${name} service sections` }));
-    for (const section of ['Setup', 'Runs & schedules', 'Results']) {
+    const simplified = ['devops', 'security'].includes(id);
+    const expectedSections = simplified ? ['Setup', 'Results'] : ['Setup', 'Runs & schedules', 'Results'];
+    expect(sections.getAllByRole('link').map(link => link.textContent)).toEqual(expectedSections);
+    for (const section of expectedSections) {
       await userEvent.click(sections.getByRole('link', { name: section, exact: true }));
       expect(screen.getByRole('region', { name: section, exact: true })).toBeVisible();
       expect(document.querySelectorAll('.l5-service-section:not([hidden])')).toHaveLength(section === 'Setup' && !['devops', 'security'].includes(id) ? 2 : 1);
-      expect(document.querySelectorAll('.l5-service-section')).toHaveLength(['devops', 'security'].includes(id) ? 3 : 4);
+      expect(document.querySelectorAll('.l5-service-section')).toHaveLength(simplified ? 2 : 4);
     }
     await userEvent.click(sections.getByRole('link', { name: 'Setup' }));
     expect(screen.queryByRole('navigation', { name: 'Product services' })).not.toBeInTheDocument();
-    if (id === 'security') expect(screen.getByText('Pen testing · Not available yet')).toBeVisible();
+    if (id === 'security') {
+      for (const capability of ['Code vulnerabilities', 'Threat modeling', 'Code scanning']) {
+        expect(screen.getByRole('region', { name: `${capability} setup` })).toBeVisible();
+      }
+      expect(screen.queryByText(/Penetration testing/)).not.toBeInTheDocument();
+    }
     if (id === 'finops') expect(within(screen.getByRole('article', { name: 'Cost inquiry' })).getByText('Not available yet')).toBeVisible();
     assertNoRuns();
   });
@@ -207,5 +265,24 @@ describe('production Product routes', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Product unavailable or you do not have access');
     expect(screen.queryByRole('navigation', { name: 'Choose a Product service' })).not.toBeInTheDocument();
     for (const [, , read] of services) expect(read).not.toHaveBeenCalled();
+  });
+
+  it('opens the optional AI Superplane tab using the current Product and project', async () => {
+    vi.mocked(fetchFeatures).mockResolvedValue({ product_profile: true, superplane: true } as Awaited<ReturnType<typeof fetchFeatures>>);
+    vi.mocked(getProduct).mockResolvedValue(profile);
+    server.use(http.get('/api/superplane/v1/workspaces', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      expect(params.get('product_id')).toBe('product-1');
+      expect(params.get('project_id')).toBe('project-1');
+      return HttpResponse.json({ product_id: 'product-1', project_id: 'project-1', workspaces: [], total: 0 });
+    }));
+    await renderApp('/products/product-1/projects/project-1/superplane');
+    expect(await screen.findByRole('heading', { name: 'AI Superplane' })).toBeVisible();
+    expect(await screen.findByText('No workspaces yet.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'AI Superplane', exact: true })).toHaveAttribute('aria-current', 'page');
+    await userEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+    expect(screen.getByLabelText('Workspace name')).toBeVisible();
+    expect(screen.queryByLabelText('AWS account')).not.toBeInTheDocument();
+    assertNoRuns();
   });
 });

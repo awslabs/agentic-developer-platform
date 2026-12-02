@@ -16,10 +16,17 @@ deploy_checkpoint_init() {
   local flags=()
   [ "$RESUME" = false ] || flags+=(--resume)
   [ -z "$FROM_PHASE" ] || flags+=(--from "$FROM_PHASE")
+  [ -z "${RECOVER_PREAPPLY_FROM:-}" ] || flags+=(--recover-preapply-from "$RECOVER_PREAPPLY_FROM")
   # Confirmation and pricing recovery flags may change when retrying a failure.
   # The chat rollout mode is part of the binding: resuming a run under a different
   # mode would mix delegated activation with legacy retirement.
   local options="$UPDATE_MODE:$LOCAL_MODE:$GATEWAY_ONLY:$AGENT_FACTORY_ONLY:$AGENT_CONTEXT_ONLY:$SKIP_AGENT_CONTEXT:$AGENT_CONTEXT_ENABLED:$SKIP_FRONTEND:$SKIP_BROKER:$SKIP_ADMIN_BOOTSTRAP:$SKIP_WEBHOOK_INGRESS:${CHAT_MODE:-retire}:${CHAT_EXCEPTION:-}:${DEV_BOX_MODE:-off}:${DEV_BOX_ONLY:-false}"
+  options+=":${PRODUCT_PROFILE_MODE:-preserve}"
+  options+=":${PRODUCT_ONBOARDING_MODE:-preserve}"
+  options+=":${GITLAB_MODE:-off}"
+  # State serial/hash changes after a successful apply. Bind stable ownership
+  # and selection here; the Door stage verifies a fresh state hash before use.
+  options+=":${INCLUDE_WORKER_DOOR:-false}:${WORKER_DOOR_MODE:-off}:${WORKER_DOOR_LINEAGE:--}"
   deploy_checkpoint init --root "$ROOT_DIR" --account "$ACCOUNT_ID" --region "$AWS_REGION" \
     --environment "$ENVIRONMENT" --source "$(git -C "$ROOT_DIR" rev-parse HEAD)" \
     --options "$options" "${flags[@]}" || fail "Cannot initialize deployment checkpoints"
@@ -42,6 +49,10 @@ deploy_checkpoint_init() {
 }
 deploy_checkpoint_exit() {
   local result="$1"
+  if [ "$result" -ne 0 ] && [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+    python3 "$SCRIPT_DIR/worker_installation.py" fail_closed --directory "$ADP_WORKER_INSTALLATION_DIR" \
+      || echo "Worker startup recovery could not verify its pause; inspect the retained installation receipt" >&2
+  fi
   if [ "$result" -ne 0 ] && [ "${WORKER_MIGRATION:-false}" = true ] && [ -n "${UPGRADE_RUN_DIR:-}" ]; then
     python3 "$SCRIPT_DIR/upgrade-workers.py" fail_closed --directory "$UPGRADE_RUN_DIR" \
       || echo "Worker migration recovery could not verify its pause; inspect the retained migration receipt" >&2

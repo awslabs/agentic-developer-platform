@@ -45,11 +45,12 @@ type discoveryItem struct {
 }
 
 type discoveryPage struct {
-	ContractVersion int             `json:"contract_version"`
-	Items           []discoveryItem `json:"items"`
-	NextCursor      string          `json:"next_cursor"`
-	Coverage        string          `json:"coverage"`
-	Reason          string          `json:"reason,omitempty"`
+	ContractVersion int                   `json:"contract_version"`
+	Items           []discoveryItem       `json:"items"`
+	NextCursor      string                `json:"next_cursor"`
+	Coverage        string                `json:"coverage"`
+	Reason          string                `json:"reason,omitempty"`
+	Execution       *executionAttribution `json:"execution,omitempty"`
 }
 
 var errUnsupportedCapability = errors.New("unsupported_capability")
@@ -414,6 +415,7 @@ func brokerDiscoveryHandler(broker *profileBroker) http.HandlerFunc {
 		}
 		response.Header().Set("Content-Type", "application/json")
 		response.Header().Set("Cache-Control", "no-store")
+		page.Execution = attribution(input)
 		_ = json.NewEncoder(response).Encode(page)
 	}
 }

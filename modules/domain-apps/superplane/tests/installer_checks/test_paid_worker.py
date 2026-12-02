@@ -1,4 +1,4 @@
-"""Inert native projection and explicit unavailable activation boundary."""
+"""Paused native projections and live-proof activation boundaries."""
 
 import copy
 from types import SimpleNamespace
@@ -8,7 +8,10 @@ import pytest
 
 from installation import paid_worker
 from installation.config import LABEL, Refusal
+from installation.controller_profiles import DIRECTORY, PATH, projection
 from installation.runner import Installer
+
+from .test_controller_profiles import _with_registered_profile
 
 
 @pytest.fixture
@@ -33,6 +36,10 @@ def native(environment, release):
             "api_id": "abcdefghij",
             "region": region,
             "stage": "dev",
+            "operation_database_secret_ref": {
+                "name": "api-operation-database",
+                "key": "dsn",
+            },
         },
         "verification": {
             "workspace_id": environment["workspace_id"],
@@ -52,7 +59,8 @@ def native(environment, release):
         "database_secret": "paid-database",
         "workspace_credentials_secret": "paid-workspaces",
         "provider_secret": "paid-provider",
-        "operation_schema": environment["database"]["schema"],
+        "provider_role_arn": "arn:aws:iam::000000000002:role/example",
+        "operation_schema": "superplane_operations",
         "skypilot_url": f"http://skypilot-api.{environment['skypilot_namespace']}.svc.cluster.local:46580",
         "management_api_server": "https://management.example.test",
         "node_selector": {"kubernetes.io/arch": "amd64"},
@@ -182,6 +190,69 @@ def test_native_source_projection_is_paused_without_lifecycle_mounts(native):
     assert paid_worker.preparation_report(env, lock)["activation_available"] is False
 
 
+def test_registered_profiles_reach_only_the_native_worker_read_only(native):
+    env, lock = native
+    _with_registered_profile(env)
+    from installation.manifests import render
+
+    docs = render(env, lock)
+    profile = projection(env)
+    api = next(
+        doc
+        for doc in docs
+        if doc["kind"] == "Deployment" and doc["metadata"]["name"] == "superplane-api"
+    )
+    worker = next(doc for doc in docs if doc["kind"] == "ScaledJob")
+    pod = worker["spec"]["jobTargetRef"]["template"]["spec"]
+    volume = next(
+        item for item in pod["volumes"] if item["name"] == "controller-profiles"
+    )
+    mount = next(
+        item
+        for item in pod["containers"][0]["volumeMounts"]
+        if item["name"] == "controller-profiles"
+    )
+    assert volume["configMap"] == {
+        "name": profile["name"],
+        "optional": False,
+        "items": [{"key": "profiles.json", "path": "profiles.json"}],
+    }
+    assert mount == {
+        "name": "controller-profiles",
+        "mountPath": DIRECTORY,
+        "readOnly": True,
+    }
+    assert {item["name"]: item.get("value") for item in pod["containers"][0]["env"]}[
+        "SUPERPLANE_CONTROLLER_PROFILES_FILE"
+    ] == PATH
+    assert next(
+        item
+        for item in api["spec"]["template"]["spec"]["volumes"]
+        if item["name"] == "controller-profiles"
+    )["configMap"] == {"defaultMode": 420, **volume["configMap"]}
+    assert all(
+        item["name"] != "controller-profiles"
+        for item in pod["initContainers"][0]["volumeMounts"]
+    )
+    assert worker["metadata"]["annotations"]["autoscaling.keda.sh/paused"] == "true"
+
+
+def test_registered_profiles_do_not_enter_lifecycle_worker(native):
+    env, lock = native
+    _with_registered_profile(env)
+    lifecycle_config(env)
+    docs = [{"metadata": {"labels": {LABEL: "owned"}}}]
+    paid_worker.project(env, lock, docs)
+    pod = next(doc for doc in docs if doc.get("kind") == "ScaledJob")["spec"][
+        "jobTargetRef"
+    ]["template"]["spec"]
+    assert not any(item["name"] == "controller-profiles" for item in pod["volumes"])
+    assert not any(
+        item["name"] == "SUPERPLANE_CONTROLLER_PROFILES_FILE"
+        for item in pod["containers"][0]["env"]
+    )
+
+
 def test_valid_native_installer_plan_remains_preparation_only(native, tmp_path):
     env, lock = native
     commands = Mock()
@@ -195,20 +266,16 @@ def test_valid_native_installer_plan_remains_preparation_only(native, tmp_path):
     )
     assert report["activation_available"] is False
     assert report["shared_binding_verified"] is False
-    with pytest.raises(Refusal, match=paid_worker.UNAVAILABLE):
-        installer.preflight()
+    paid_worker.require_activation_available(env)
     commands.call.assert_not_called()
 
 
-def test_preflight_refuses_missing_shared_contract_before_tools(native):
+def test_native_modes_require_valid_configuration_before_external_work(native):
     env, _ = native
-    installer = SimpleNamespace(
-        env=env,
-        phase=Mock(side_effect=AssertionError("must refuse before external phases")),
-    )
-    with pytest.raises(Refusal, match=paid_worker.UNAVAILABLE):
-        Installer.preflight(installer)
-    installer.phase.assert_not_called()
+    paid_worker.require_activation_available(env)
+    env["paid_worker"]["operation_schema"] = env["database"]["schema"]
+    with pytest.raises(Refusal, match="separate domain and operation schemas"):
+        paid_worker.require_activation_available(env)
 
 
 @pytest.mark.parametrize(
@@ -227,11 +294,11 @@ def test_verified_caller_receipt_cannot_bypass_worker_activation_gate(native):
     env, _ = native
     installer = SimpleNamespace(
         env=env,
-        receipt={"adapter_stage": {"state": "verified-disabled"}},
+        receipt={"adapter_stage": {"state": "unverified"}},
         apply=Mock(),
         save=Mock(),
     )
-    with pytest.raises(Refusal, match=paid_worker.UNAVAILABLE):
+    with pytest.raises(Refusal, match="fresh unchanged verification"):
         adapter_staging.activate(installer)
     installer.apply.assert_not_called()
     installer.save.assert_not_called()
@@ -240,6 +307,7 @@ def test_verified_caller_receipt_cannot_bypass_worker_activation_gate(native):
 def lifecycle_config(env):
     env["paid_worker"].pop("workspace_credentials_secret", None)
     env["paid_worker"].pop("provider_secret", None)
+    env["paid_worker"].pop("provider_role_arn", None)
     env["paid_worker"].update(
         mode="native-lifecycle",
         operation_schema="superplane_operations",
@@ -301,6 +369,30 @@ def test_lifecycle_projection_preserves_reviewed_mounts_and_separates_schemas(na
     assert by_kind["NetworkPolicy"]["spec"]["egress"] == []
 
 
+def test_temporary_volume_has_room_for_terraform_provider_downloads(native):
+    # Issue #10260's investigation: the worker's /tmp is Terraform's own working
+    # directory, including `terraform init`'s provider plugin downloads (the
+    # hashicorp/aws provider alone is well over 64Mi uncompressed). A blanket
+    # 64Mi/Memory default sized for the small token/credential scratch files the
+    # *other* emptyDir volumes hold left every real-account workspace
+    # provisioning attempt failing with "no space left on device" partway
+    # through `terraform init` -- confirmed live.
+    env, lock = native
+    lifecycle_config(env)
+    paid_worker.validate(env, lock)
+    docs = [{"metadata": {"labels": {LABEL: "owned"}}}]
+    paid_worker.project(env, lock, docs)
+    job = next(d for d in docs[1:] if d["kind"] == "ScaledJob")
+    pod = job["spec"]["jobTargetRef"]["template"]["spec"]
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    temporary = volumes["temporary"]["emptyDir"]
+    assert temporary.get("medium") != "Memory"
+    assert temporary["sizeLimit"] == "1Gi"
+    # The small-file volumes are untouched by this fix.
+    for name in ("task", "private"):
+        assert volumes[name]["emptyDir"] == {"medium": "Memory", "sizeLimit": "64Mi"}
+
+
 @pytest.mark.parametrize(
     "key,value",
     [
@@ -318,11 +410,21 @@ def test_lifecycle_requires_separated_schemas_and_pinned_policy(native, key, val
         paid_worker.validate(env, lock)
 
 
-def test_native_activation_repeats_proof_before_worker_enable(native, monkeypatch):
+@pytest.mark.parametrize("mode", ["native-lifecycle", "native-controller"])
+def test_native_activation_repeats_proof_before_worker_enable(
+    native, monkeypatch, mode
+):
     from installation import lifecycle_worker
 
+    from installation import activation_write
+
+    monkeypatch.setattr(
+        activation_write, "apply", lambda i, before, after: i.apply(after)
+    )
+
     env, lock = native
-    lifecycle_config(env)
+    if mode == "native-lifecycle":
+        lifecycle_config(env)
     events = []
     installer = SimpleNamespace(
         env=env,
@@ -399,15 +501,20 @@ def test_native_activation_refuses_replaced_preparation_before_mutation(
 
 
 @pytest.mark.parametrize(
-    "change", [None, "stale", "wrong-role", "caller-receipt", "nonquiescent"]
+    "change",
+    [None, "stale", "wrong-role", "caller-receipt", "nonquiescent", "wrong-mode"],
 )
-def test_live_proof_requires_current_exact_protected_response(native, change):
+@pytest.mark.parametrize("mode", ["native-lifecycle", "native-controller"])
+def test_live_proof_requires_current_exact_protected_response(native, change, mode):
     from datetime import UTC, datetime, timedelta
+
     from installation import lifecycle_worker
 
     env, lock = native
-    lifecycle_config(env)
+    if mode == "native-lifecycle":
+        lifecycle_config(env)
     report = {
+        "worker_mode": mode,
         **lifecycle_worker.expected_binding(env, lock),
         "version": 1,
         "binding_sha256": "a" * 64,
@@ -420,6 +527,10 @@ def test_live_proof_requires_current_exact_protected_response(native, change):
         "adp_org_id": env["adp_org_id"],
         "domain_schema": env["database"]["schema"],
     }
+    if change == "wrong-mode":
+        report["worker_mode"] = (
+            "native-controller" if mode == "native-lifecycle" else "native-lifecycle"
+        )
     if change == "stale":
         report["checked_at"] = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
     if change == "wrong-role":
@@ -474,7 +585,14 @@ def test_api_admission_waits_for_executable_worker_and_restores_on_failure(
     native, monkeypatch, worker_ready
 ):
     from datetime import UTC, datetime, timedelta
+
     from installation import adapter_staging, lifecycle_worker
+
+    from installation import activation_write
+
+    monkeypatch.setattr(
+        activation_write, "apply", lambda i, before, after: i.apply(after)
+    )
 
     env, lock = native
     lifecycle_config(env)
@@ -528,6 +646,7 @@ def test_shared_quiescence_uses_new_image_without_old_api_or_worker_mutation(
     native, monkeypatch
 ):
     from datetime import UTC, datetime
+
     from installation import adapter_staging, lifecycle_worker
 
     env, lock = native
@@ -619,6 +738,7 @@ def test_upgrade_checks_shared_store_after_role_plan_before_worker_resources(
     native, monkeypatch, tmp_path
 ):
     from contextlib import nullcontext
+
     from installation import adapter_staging, lifecycle_worker
 
     env, _ = native
@@ -697,4 +817,258 @@ def test_native_controller_retains_real_workload_secret_contract(native):
     }
     del env["paid_worker"]["provider_secret"]
     with pytest.raises(Refusal):
+        paid_worker.validate(env, lock)
+
+
+def test_controller_api_uses_shared_operation_schema_without_lifecycle_storage(native):
+    from installation import api_adapters, lifecycle_worker
+    import json
+
+    env, lock = native
+    docs = [
+        {
+            "kind": "Deployment",
+            "metadata": {
+                "name": "superplane-api",
+                "namespace": env["namespace"],
+                "labels": {LABEL: "owned"},
+            },
+            "spec": {"template": {"spec": {"containers": [{"env": []}]}}},
+        }
+    ]
+    api_adapters.project(env, docs)
+    lifecycle_worker.project_api(env, lock, docs)
+    pod = docs[0]["spec"]["template"]["spec"]
+    values = {v["name"]: v for v in pod["containers"][0]["env"]}
+    assert values["SUPERPLANE_PAID_WORKER_MODE"]["value"] == "native-controller"
+    assert values["SUPERPLANE_OPERATION_DB_SCHEMA"]["value"] == "superplane_operations"
+    assert values["CURRENT_IDENTITY_ENFORCED"]["value"] == "true"
+    assert values["SUPERPLANE_OPERATION_DISPATCH_ENABLED"]["value"] == "false"
+    assert (
+        values["SUPERPLANE_OPERATION_DATABASE_URL"]["valueFrom"]["secretKeyRef"]["name"]
+        == "api-operation-database"
+    )
+    assert "SUPERPLANE_LIFECYCLE_CONFIG_FILE" not in values
+    assert {v["name"] for v in pod["volumes"]} == {"paid-worker-binding"}
+    assert json.loads(
+        docs[1]["data"]["binding.json"]
+    ) == lifecycle_worker.expected_binding(env, lock)
+
+
+@pytest.fixture
+def mixed_nebius_management(native):
+    from .test_controller_profiles import _with_nebius_profile
+    from .test_management_workspace import configured
+
+    env, lock, authority, *_ = configured(*native)
+    env["api_adapters"]["dispatcher"]["role_arn"] = env["management_workspace"][
+        "bootstrap_role_arn"
+    ]
+    old = copy.deepcopy(
+        _with_registered_profile(env)["registered_profiles"]["approved-spot"]
+    )
+    profile = _with_nebius_profile(env)
+    target = authority["target"]
+    authority["issuer"]["access_entry_arn"] = authority["issuer"][
+        "access_entry_arn"
+    ].replace("access-entry/shared/", f"access-entry/{target['cluster_name']}/")
+    profile["selector"] = {
+        key: value
+        for key, value in profile.pop("binding").items()
+        if key
+        in {
+            "aws_account_id",
+            "product_id",
+            "project_id",
+            "credential_reference_id",
+            "role_arn",
+        }
+    }
+    profile["selector"].update(
+        aws_account_id=target["account_id"],
+        role_arn=f"arn:aws:iam::{target['account_id']}:role/management-product",
+    )
+    profile["plan"].update(
+        cluster_id=authority["cluster_id"],
+        cluster_arn=target["cluster_arn"],
+        provider_account_id=target["account_id"],
+        endpoint=target["endpoint"],
+        certificate_authority=target["certificate_authority_data"],
+        namespace=env["namespace"],
+        credential_reference={
+            "credential_service": "aws",
+            "credential_label": "management",
+            "credential_id": profile["selector"]["credential_reference_id"],
+        },
+        hybrid={"role_arn": f"arn:aws:iam::{target['account_id']}:role/hybrid-node"},
+    )
+    env["controller_profiles"]["tenants"][env["org_id"]]["registered_profiles"][
+        "approved-spot"
+    ] = old
+    return env, lock, profile, old
+
+
+@pytest.mark.parametrize("retain_worker", [False, True])
+def test_nebius_join_identity_is_not_aws_compute_identity(
+    mixed_nebius_management, retain_worker
+):
+    from installation.config import validate
+
+    env, lock, profile, old = mixed_nebius_management
+    before = copy.deepcopy(env["paid_worker"])
+    assert profile["selector"]["role_arn"] != before["provider_role_arn"]
+    assert old["binding"]["role_arn"] == before["provider_role_arn"]
+    # The ordinary automatic-release path and paused maintenance use this same
+    # full environment validation; neither needs a new bypass/retention flag.
+    validate(
+        env,
+        lock,
+        control_plane_only=env.get("control_plane_only", False),
+        retain_worker=retain_worker,
+    )
+    assert env["paid_worker"] == before
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "aws-role",
+        "compute-credential",
+        "aws-account",
+        "aws-credential",
+        "aws-credential-shape",
+        "hybrid-role",
+        "management-endpoint",
+        "management-cluster-id",
+    ],
+)
+def test_mixed_profiles_retain_compute_and_hybrid_binding_checks(
+    mixed_nebius_management, fault
+):
+    env, lock, profile, old = mixed_nebius_management
+    if fault == "aws-role":
+        old["binding"]["role_arn"] = "arn:aws:iam::000000000002:role/other"
+    elif fault == "compute-credential":
+        profile["plan"]["compute_connection"]["credential_id"] = "invalid"
+    elif fault == "aws-account":
+        profile["plan"]["provider_account_id"] = "000000000003"
+    elif fault == "aws-credential":
+        profile["plan"]["credential_reference"]["credential_id"] = "wrong"
+    elif fault == "aws-credential-shape":
+        profile["plan"]["credential_reference"] = []
+    elif fault == "hybrid-role":
+        profile["plan"]["hybrid"]["role_arn"] = "arn:aws:iam::000000000003:role/foreign"
+    elif fault == "management-endpoint":
+        profile["plan"]["endpoint"] = "https://other.example.test"
+    else:
+        profile["plan"]["cluster_id"] = "00000000-0000-4000-8000-000000000099"
+    with pytest.raises(Refusal, match="provider identity"):
+        paid_worker.validate(env, lock)
+
+
+def test_nebius_dedicated_target_remains_valid_beside_management(
+    mixed_nebius_management,
+):
+    env, lock, profile, _ = mixed_nebius_management
+    plan = profile["plan"]
+    plan.update(
+        cluster_id="00000000-0000-4000-8000-000000000099",
+        cluster_arn=f"arn:aws:eks:us-west-2:{plan['provider_account_id']}:cluster/other",
+        endpoint="https://other.example.test",
+    )
+    paid_worker.validate(env, lock)
+
+
+def test_nebius_full_binding_must_match_its_target(mixed_nebius_management):
+    env, lock, profile, _ = mixed_nebius_management
+    plan = profile["plan"]
+    profile["binding"] = {
+        **profile.pop("selector"),
+        "region": env["region"],
+        "cluster_arn": plan["cluster_arn"],
+        "endpoint": plan["endpoint"],
+        "namespace": plan["namespace"],
+        "namespace_uid": "00000000-0000-4000-8000-000000000001",
+        "cluster_created_at": "2026-01-01T00:00:00+00:00",
+    }
+    paid_worker.validate(env, lock)
+    profile["binding"]["endpoint"] = "https://other.example.test"
+    with pytest.raises(Refusal, match="provider identity"):
+        paid_worker.validate(env, lock)
+
+
+@pytest.fixture
+def mixed_aws_management(mixed_nebius_management):
+    env, lock, profile, old = mixed_nebius_management
+    env["direct_execution"] = True
+    plan = profile["plan"]
+    plan.pop("compute_connection")
+    plan.pop("region")
+    plan.update(
+        provider="aws",
+        spot=True,
+        bootstrap_mode="skypilot-hybrid",
+        aws_native_placement={"version": 1, "instance_profile": "management-compute"},
+    )
+    return env, lock, profile, old
+
+
+@pytest.mark.parametrize("retain_worker", [False, True])
+def test_aws_hybrid_uses_product_identity_beside_existing_worker(
+    mixed_aws_management, retain_worker
+):
+    from installation.config import validate
+
+    env, lock, profile, old = mixed_aws_management
+    before = copy.deepcopy(env["paid_worker"])
+    assert profile["selector"]["role_arn"] != before["provider_role_arn"]
+    assert old["binding"]["role_arn"] == before["provider_role_arn"]
+    validate(
+        env,
+        lock,
+        control_plane_only=env.get("control_plane_only", False),
+        retain_worker=retain_worker,
+    )
+    assert env["paid_worker"] == before
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "aws-role",
+        "aws-account",
+        "aws-credential",
+        "hybrid-role",
+        "management-endpoint",
+        "management-cluster-id",
+        "purchase-mode",
+    ],
+)
+def test_aws_hybrid_retains_product_and_management_binding_checks(
+    mixed_aws_management, fault
+):
+    env, lock, profile, old = mixed_aws_management
+    plan = profile["plan"]
+    if fault == "aws-role":
+        old["binding"]["role_arn"] = "arn:aws:iam::000000000002:role/other"
+    elif fault == "aws-account":
+        plan["provider_account_id"] = "000000000003"
+    elif fault == "aws-credential":
+        plan["credential_reference"]["credential_id"] = "wrong"
+    elif fault == "hybrid-role":
+        plan["hybrid"]["role_arn"] = "arn:aws:iam::000000000003:role/foreign"
+    elif fault == "management-endpoint":
+        plan["endpoint"] = "https://other.example.test"
+    elif fault == "management-cluster-id":
+        plan["cluster_id"] = "00000000-0000-4000-8000-000000000099"
+    else:
+        plan["spot"] = False
+    with pytest.raises(Refusal, match="provider identity"):
+        paid_worker.validate(env, lock)
+
+
+def test_aws_hybrid_other_identity_requires_direct_execution(mixed_aws_management):
+    env, lock, _, _ = mixed_aws_management
+    env["direct_execution"] = False
+    with pytest.raises(Refusal, match="provider identity"):
         paid_worker.validate(env, lock)

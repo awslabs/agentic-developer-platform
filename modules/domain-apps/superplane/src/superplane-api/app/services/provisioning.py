@@ -358,26 +358,56 @@ async def _start(
 
     if not isinstance(operation_id, str) or not operation_id.strip():
         raise ProvisioningRefused("A stable request identity is required")
-    progress = await facade.open_operation(
-        action=action,
-        workspace_id=workspace_id,
-        org_id=org_id,
-        permission=REQUIRED_PERMISSION,
-        parameters={**parameters, "idempotency_key": operation_id},
-    )
+    # Admission is where the operation row and its dispatch-outbox row are written,
+    # together, in one transaction (`harness_jobs.store.OperationStore.admit`). A
+    # returned report therefore means both rows committed; a raise means neither
+    # did. Both outcomes are logged here, keyed on the client's idempotency key,
+    # because this is the last point where an operation that never reached the
+    # dispatcher can be told apart from one the dispatcher received and dropped.
+    try:
+        progress = await facade.open_operation(
+            action=action,
+            workspace_id=workspace_id,
+            org_id=org_id,
+            permission=REQUIRED_PERMISSION,
+            parameters={**parameters, "idempotency_key": operation_id},
+        )
+    except Exception as error:
+        # Type only: a refusal's text is caller-facing and is returned to the
+        # caller by the router; it is not needed to tell which side failed.
+        logger.warning(
+            "Operation admission failed; no operation or dispatch-outbox row was "
+            "committed: action=%s idempotency_key=%s workspace_id=%s error_type=%s",
+            action,
+            operation_id,
+            workspace_id,
+            type(error).__name__,
+        )
+        raise
     if not isinstance(progress, OperationProgress):
         # A facade returning something else is a contract breach on B's side, and
         # it must surface here rather than being handed to a caller who would read
         # `.state` off an arbitrary object.
+        logger.warning(
+            "Operation admission returned an unusable report: action=%s "
+            "idempotency_key=%s workspace_id=%s report_type=%s",
+            action,
+            operation_id,
+            workspace_id,
+            type(progress).__name__,
+        )
         raise ProvisioningError("facade progress report is not an OperationProgress")
     # The facade derives its operation ID from admitted approval state. The
     # client's request identity is an idempotency key, not that server-owned ID.
+    # Both are logged so a stuck operation_id can be traced back to its request.
     logger.info(
-        "Opened %s operation %s for workspace %s (state=%s)",
+        "Opened %s operation %s for workspace %s (state=%s, idempotency_key=%s); "
+        "operation and dispatch-outbox rows committed",
         action,
         progress.operation_id,
         workspace_id,
         progress.state,
+        operation_id,
     )
     return progress
 

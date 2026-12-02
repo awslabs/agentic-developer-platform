@@ -269,7 +269,9 @@ run "grant_is_gone_once_authority_is_on" {
   assert {
     condition = alltrue([
       for action in ["sts:AssumeRole", "iam:DeleteRolePermissionsBoundary", "eks:CreateAccessEntry", "lambda:InvokeFunction", "ssm:GetParameter", "sqs:SendMessage", "dynamodb:PutItem"] :
-      !contains(one([for statement in jsondecode(aws_iam_policy.agent_authority_boundary[0].policy).Statement : statement.NotAction if statement.Sid == "DenyUnlistedActions"]), action)
+      # Logging/metric Sids are optional in the compact document. The exact
+      # DenyUnlistedActions statement and all excluded actions remain required.
+      !contains(one([for statement in jsondecode(aws_iam_policy.agent_authority_boundary[0].policy).Statement : statement.NotAction if try(statement.Sid, "") == "DenyUnlistedActions"]), action)
     ])
     error_message = "Privilege escalation and alternate authority publishers must be explicitly denied despite AdministratorAccess."
   }

@@ -57,6 +57,7 @@ class Preparation(WireModel):
             self.bindings.assertion_key_arn,
             self.bindings.gateway_role_arn,
             self.bindings.reconciler_role_arn,
+            self.bindings.reconciler_key_arn,
         )
         prefix = self.bindings.identity_workload.removesuffix("-atlassian-mcp-oauth-user")
         if (
@@ -68,6 +69,12 @@ class Preparation(WireModel):
             )
             or (self.enable_reads and self.bindings.gateway_role_arn is None)
             or ((self.enable_writes or self.enable_system_context) and not self.enable_reads)
+            or (
+                self.enable_writes
+                and not all(
+                    (self.bindings.reconciler_role_arn, self.bindings.reconciler_key_arn, self.bindings.reconcile_url)
+                )
+            )
         ):
             raise ValueError("adapter_observation_authority_mismatch")
         return self

@@ -1,0 +1,398 @@
+{
+  "tool": {
+    "name": "scip-typescript",
+    "version": "0.4.0"
+  },
+  "documents": [
+    {
+      "relative_path": "helper.ts",
+      "language": "",
+      "source_sha256": "0b8e9e9414c5d0062fabc5bd5a49aff3b0a856651b4a711f3b1564ac07002c53",
+      "occurrences": [
+        {
+          "range": [
+            0,
+            0,
+            0
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            0,
+            16,
+            22
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 1
+        }
+      ]
+    },
+    {
+      "relative_path": "main.ts",
+      "language": "",
+      "source_sha256": "a37a67215cb2f6b7fca6b04145de3b5600ed0b086705afc271f9d824b6cbf6d8",
+      "occurrences": [
+        {
+          "range": [
+            0,
+            0,
+            0
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            0,
+            8,
+            14
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            0,
+            21,
+            31
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            1,
+            12,
+            17
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            1,
+            23,
+            33
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            3,
+            16,
+            21
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/value().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            3,
+            33,
+            39
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            5,
+            16,
+            21
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/outer().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            6,
+            13,
+            18
+          ],
+          "symbol": "local 0",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            6,
+            30,
+            36
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            7,
+            10,
+            16
+          ],
+          "symbol": "local 3",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            7,
+            19,
+            24
+          ],
+          "symbol": "local 0",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            8,
+            11,
+            17
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            11,
+            16,
+            20
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/over().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            11,
+            21,
+            26
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/over().(input)",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            12,
+            16,
+            20
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/over().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            12,
+            21,
+            26
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/over().(input)",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            13,
+            16,
+            20
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/over().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            13,
+            21,
+            26
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/over().(input)",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            13,
+            71,
+            76
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/over().(input)",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            15,
+            6,
+            11
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/emoji.",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            15,
+            36,
+            41
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/parse().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            15,
+            53,
+            59
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            17,
+            16,
+            24
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/indirect().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            18,
+            10,
+            18
+          ],
+          "symbol": "local 6",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            18,
+            21,
+            27
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            19,
+            11,
+            19
+          ],
+          "symbol": "local 6",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            22,
+            16,
+            26
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/methodCall().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            22,
+            38,
+            43
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            22,
+            44,
+            50
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            23,
+            16,
+            23
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/useOver().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            23,
+            35,
+            39
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `main.ts`/over().",
+          "symbol_roles": 0
+        }
+      ]
+    },
+    {
+      "relative_path": "functions.js",
+      "language": "",
+      "source_sha256": "9eb6b1048e7e9f93247819c1adc837afb5f3eb40cb775ce78736dcb1e8f2543e",
+      "occurrences": [
+        {
+          "range": [
+            0,
+            0,
+            0
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `functions.js`/",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            0,
+            8,
+            14
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            0,
+            21,
+            31
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            2,
+            16,
+            23
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `functions.js`/jsValue().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            2,
+            35,
+            41
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 0
+        },
+        {
+          "range": [
+            3,
+            16,
+            22
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `functions.js`/jsCall().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            3,
+            34,
+            40
+          ],
+          "symbol": "scip-typescript npm structure-fixture 1.0.0 `helper.ts`/target().",
+          "symbol_roles": 0
+        }
+      ]
+    }
+  ]
+}

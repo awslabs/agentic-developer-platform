@@ -8,6 +8,25 @@ The worker's `--verify-package` inventories linked code. Insights owns the
 [admitted collection runtime](../../../docs/engineering-insights/devlake-poc/collector-worker.md);
 the generic native decoders remain in this connector module.
 
+Profile discovery uses the existing Product operation and selected ADP connection.
+The gateway permits dispatch only with `CONNECTOR_PROFILE_DISCOVERY_URL` set to
+the internal `connector-api.<namespace>.svc.cluster.local:8080/v1/profile-discovery`
+service and `CONNECTOR_PROFILE_DISCOVERY_CONSUMER` set to its registered IAM
+service identity. The Go service needs the protected HTTPS gateway base URL,
+AWS region, exact Profile-page invoke ARN and bounded egress CIDRs supplied to
+the connector Terraform root (`gateway_api_url`, `gateway_api_arn`,
+`gateway_api_egress_cidrs`). The ARN admits only the two fixed Profile page
+reads; the gateway validates the current actor, attempt, binding and connection
+again before each provider read. Neither URL nor successful health checks grant
+source access, and these configuration inputs must come from approved private
+launch settings rather than example values or published evidence.
+
+The served Profile page retains the provider's revision as `upstream_revision`
+and emits an `observation_only` `source_revision` derived from its selected
+kind, namespace, native ID and name. This compatibility digest is not a
+provider revision or criterion pass. Profile binding verification pins a
+separate revision; comparing the two as equal cannot prove source continuity.
+
 The source lock fetches official Docker Library base images through Google's
 `mirror.gcr.io` cache to avoid Docker Hub's shared unauthenticated pull limit.
 Both images retain their reviewed SHA-256 digests; a missing or different

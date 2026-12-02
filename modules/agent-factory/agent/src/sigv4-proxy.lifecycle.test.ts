@@ -4,6 +4,10 @@ import * as http from 'node:http';
 import * as vm from 'node:vm';
 import { AddressInfo } from 'node:net';
 import * as ts from 'typescript';
+import { ExecutionHeartbeat } from './lib/executionHeartbeat';
+import { ModelPolicyRefused, nativeCodexModelPolicyApplies } from './model-policy-runtime';
+
+jest.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: jest.fn() }));
 
 const production = ts.transpileModule(fs.readFileSync(require.resolve('./sigv4-proxy.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -15,13 +19,15 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function fixture(handler: http.RequestListener, env: Record<string, string> = {}) {
+async function fixture(handler: http.RequestListener, env: Record<string, string> = {},
+  modelAdmission?: (body: Buffer) => Promise<{ body: Buffer; evidenceId: string }>, heartbeatIntervalMs = 60_000) {
   const upstream = http.createServer(handler);
   await new Promise<void>(r => upstream.listen(0, '127.0.0.1', r));
   let proxy!: http.Server;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const logger = { log: jest.fn(), error: jest.fn() };
   const signed: string[] = [];
+  const signedBodies: string[] = [];
   const progressRequests = new Set<http.ClientRequest>();
   const dependencies: Record<string, unknown> = {
     http: { ...http, createServer: (handler: http.RequestListener) => (proxy = http.createServer(handler)) },
@@ -34,12 +40,21 @@ async function fixture(handler: http.RequestListener, env: Record<string, string
       }
       return request;
     } },
-    '@smithy/signature-v4': { SignatureV4: class { async sign(value: { headers: Record<string, string> }) { signed.push(value.headers['x-adp-run-credential']); return value; } } },
+    '@smithy/signature-v4': { SignatureV4: class { async sign(value: { headers: Record<string, string>; body?: Buffer }) {
+      signed.push(value.headers['x-adp-run-credential']); signedBodies.push(value.body?.toString() ?? ''); return value;
+    } } },
     '@smithy/hash-node': { Hash: function () {} },
     './lib/runIdentity': { gatewaySigningRegion: () => 'us-east-1', workerIdentityHeaders: () => ({ 'X-Adp-Run-Credential': `credential-${signed.length + 1}` }) },
+    './lib/executionHeartbeat': { ExecutionHeartbeat: class extends ExecutionHeartbeat {
+      constructor(...args: ConstructorParameters<typeof ExecutionHeartbeat>) { super(args[0], args[1], heartbeatIntervalMs); }
+    } },
     './lib/knowledgeBridge': { handleKnowledgeBridge: async () => false },
     './lib/proxyPort': { proxyPort: () => '0' },
     './lib/responsesOutputBound': { responsesOutputDefault: () => 1, withResponsesOutputBound: (_path: string, body: Buffer) => body },
+    './model-policy-runtime': { ModelPolicyRefused,
+      nativeCodexModelPolicyApplies: (method: string, path: string) => nativeCodexModelPolicyApplies(method, path,
+        modelAdmission ? { ...env, ADP_REPOSITORY_PROVIDER: 'gitlab', AGENT_TYPE: 'agent-codex-reviewer' } : env),
+      prepareNativeCodexRequest: modelAdmission },
   };
   vm.runInNewContext(production, {
     exports: {}, require: (name: string) => dependencies[name] ?? require(name), Buffer,
@@ -53,7 +68,7 @@ async function fixture(handler: http.RequestListener, env: Record<string, string
   if (!proxy.listening) await new Promise<void>(r => proxy.once('listening', r));
   return {
     options: { host: '127.0.0.1', port: (proxy.address() as AddressInfo).port, path: '/openai/v1/responses' },
-    timers, logger, signed, socketTimeout: proxy.timeout,
+    timers, logger, signed, signedBodies, socketTimeout: proxy.timeout,
     progressDrained: () => Promise.all([...progressRequests].map(request => new Promise<void>(resolve => request.once('close', resolve)))),
     close: async () => {
       for (const timer of timers) clearTimeout(timer);
@@ -124,7 +139,8 @@ test('aborted upstream closes downstream and clears the watchdog', async () => {
 });
 
 
-test('a pre-provider budget hold waits for Retry-After, re-signs, and forwards only the admitted response', async () => {
+test.each(['budget_reservations_pending', 'rate_limited'])(
+  'a pre-provider %s waits for Retry-After, re-signs, and forwards only the admitted response', async error => {
   const arrivals: number[] = [];
   const bodies: string[] = [];
   const f = await fixture((req, res) => {
@@ -134,8 +150,9 @@ test('a pre-provider budget hold waits for Retry-After, re-signs, and forwards o
     req.on('end', () => {
       bodies.push(Buffer.concat(chunks).toString());
       if (arrivals.length === 1) {
-        res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1.4', 'x-amzn-errortype': 'ThrottlingException' });
-        res.end(JSON.stringify({ error: 'budget_reservations_pending', details: { scope: 'flow' } }));
+        res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1.4',
+          ...(error === 'rate_limited' ? { 'x-adp-admission-rejected': 'rate_limit' } : {}) });
+        res.end(JSON.stringify({ error, details: { scope: 'flow' } }));
       } else {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.end('data: completed\n\n');
@@ -158,7 +175,8 @@ test('a pre-provider budget hold waits for Retry-After, re-signs, and forwards o
     expect(arrivals[1] - arrivals[0]).toBeGreaterThanOrEqual(1300);
     expect(bodies).toEqual(['{"input":"test"}', '{"input":"test"}']);
     expect(f.signed).toEqual(['credential-1', 'credential-2']);
-    expect(f.logger.log).toHaveBeenCalledWith(expect.stringContaining('waiting for budget holds'));
+    expect(f.logger.log).toHaveBeenCalledWith(expect.stringContaining(
+      error === 'rate_limited' ? 'waiting for gateway rate limit' : 'waiting for budget holds'));
     expect(f.timers.size).toBe(0);
   } finally { await f.close(); }
 });
@@ -315,6 +333,7 @@ test.each([
 });
 
 test.each([
+  [429, 'rate_limited', 'application/json'], // no pre-provider marker
   [429, 'rate_limit_exceeded', 'application/json'],
   [402, 'budget_exceeded', 'application/json'],
   [503, 'service_unavailable', 'application/json'],
@@ -556,5 +575,189 @@ test.each(['admitted', 'deadline'])('older Gateway refusing optional diagnostics
     expect(reports).toEqual(['budget_reservations_pending', 'not_waiting']);
     expect(f.timers.size).toBe(0);
     expect(f.logger.error).toHaveBeenCalledTimes(2);
+  } finally { await f.close(); }
+});
+
+test('local rate limit retries are bounded and preserve the final refusal', async () => {
+  let calls = 0;
+  const payload = JSON.stringify({ error: 'rate_limited' });
+  const f = await fixture((_req, res) => {
+    calls += 1;
+    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0',
+      'x-adp-admission-rejected': 'rate_limit' });
+    res.end(payload);
+  });
+  try {
+    expect(await responseFor(f.options)).toMatchObject({ status: 429, body: payload });
+    expect(calls).toBe(4);
+    expect(f.timers.size).toBe(0);
+  } finally { await f.close(); }
+}, 12000);
+
+test('a rate-limit wait cannot cross the accepted policy expiry', async () => {
+  let calls = 0;
+  const payload = JSON.stringify({ error: 'rate_limited' });
+  const f = await fixture((_req, res) => {
+    calls += 1;
+    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '5',
+      'x-adp-admission-rejected': 'rate_limit' });
+    res.end(payload);
+  }, { ADP_ACCEPTED_POLICY_EXPIRES_AT: new Date(Date.now() + 3000).toISOString() });
+  try {
+    expect(await responseFor(f.options)).toMatchObject({ status: 429, body: payload });
+    expect(calls).toBe(1);
+    expect(f.timers.size).toBe(0);
+  } finally { await f.close(); }
+});
+
+test('disconnect during local rate-limit wait cancels the pending retry', async () => {
+  const arrived = deferred();
+  let calls = 0;
+  const f = await fixture((_req, res) => {
+    calls += 1;
+    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1',
+      'x-adp-admission-rejected': 'rate_limit' });
+    res.end(JSON.stringify({ error: 'rate_limited' }));
+    arrived.resolve();
+  });
+  try {
+    const client = http.get(f.options);
+    client.on('error', () => {});
+    await arrived.promise;
+    await new Promise(r => setTimeout(r, 50));
+    client.destroy();
+    await new Promise(r => setTimeout(r, 1200));
+    expect(calls).toBe(1);
+    expect(f.timers.size).toBe(0);
+  } finally { await f.close(); }
+});
+
+test.each(['budget_reservations_pending', 'rate_limited'])(
+  'native Codex refreshes model authority and signs final bytes after %s', async error => {
+  const original = '{ "model":"openai.gpt-5.6-sol", "input":"review", "max_output_tokens":256 }';
+  const captures: { body: string; headers: http.IncomingHttpHeaders }[] = [];
+  let decisions = 0;
+  const admission = jest.fn(async (body: Buffer) => {
+    decisions++;
+    return {
+      // Simulate a verified enforcing decision followed by live rollback. The
+      // production signed-response verifier is exercised in model-policy-runtime.
+      body: decisions === 1
+        ? Buffer.from(JSON.stringify({ ...JSON.parse(body.toString()), model: 'openai.gpt-6-luna' })) : body,
+      evidenceId: String(decisions).repeat(64),
+    };
+  });
+  const f = await fixture(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    captures.push({ body: Buffer.concat(chunks).toString(), headers: req.headers });
+    if (captures.length === 1) {
+      res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1',
+        ...(error === 'rate_limited' ? { 'x-adp-admission-rejected': 'rate_limit' } : {}) });
+      res.end(JSON.stringify({ error }));
+    } else res.end('reviewed');
+  }, { ADP_AGENT_AUTHORITY_ENABLED: 'true', ADP_BUDGET_WAIT_MAX_SECONDS: '5' }, admission);
+  try {
+    const response = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const request = http.request({ ...f.options, method: 'POST', headers: {
+        'content-type': 'application/json', 'content-length': Buffer.byteLength(original),
+        'x-adp-model-evidence': 'forged',
+      } }, res => {
+        let body = ''; res.on('data', chunk => { body += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode!, body }));
+      });
+      request.on('error', reject); request.end(original);
+    });
+    expect(response).toEqual({ status: 200, body: 'reviewed' });
+    expect(admission.mock.calls.map(([body]) => body.toString())).toEqual([original, original]);
+    expect(captures.map(c => JSON.parse(c.body).model)).toEqual(['openai.gpt-6-luna', 'openai.gpt-5.6-sol']);
+    expect(captures.map(c => c.headers['x-adp-model-evidence'])).toEqual(['1'.repeat(64), '2'.repeat(64)]);
+    expect(f.signedBodies).toEqual(captures.map(c => c.body));
+    for (const capture of captures) expect(capture.headers['content-length']).toBe(String(Buffer.byteLength(capture.body)));
+  } finally { await f.close(); }
+}, 10000);
+
+test('native Codex refusal and encoded input never reach provider transport', async () => {
+  let upstreamCalls = 0;
+  const admission = jest.fn(async () => { throw new ModelPolicyRefused(); });
+  const f = await fixture((_req, res) => { upstreamCalls++; res.end('unexpected'); },
+    { ADP_AGENT_AUTHORITY_ENABLED: 'true' }, admission);
+  try {
+    for (const encoded of [false, true]) {
+      const response = await new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+        const request = http.request({ ...f.options, method: 'POST', headers: {
+          'content-type': 'application/json', ...(encoded ? { 'content-encoding': 'gzip' } : {}),
+        } }, res => {
+          let body = ''; res.on('data', chunk => { body += chunk; });
+          res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }));
+        });
+        request.on('error', reject); request.end('{"model":"legacy"}');
+      });
+      expect(response.status).toBe(503);
+      expect(response.headers['x-should-retry']).toBe('false');
+      expect(JSON.parse(response.body)).toEqual({ error: 'model_policy_unavailable' });
+    }
+    expect(admission).toHaveBeenCalledTimes(1);
+    expect(upstreamCalls).toBe(0);
+    expect(f.signedBodies).toEqual([]);
+  } finally { await f.close(); }
+});
+
+test('production native model path guard rejects aliases and preserves progress/Tools routing', async () => {
+  const upstreamPaths: string[] = [];
+  const admission = jest.fn(async (body: Buffer) => ({ body, evidenceId: 'a'.repeat(64) }));
+  const f = await fixture((req, res) => { upstreamPaths.push(req.url!); res.end('ok'); }, {
+    ADP_AGENT_AUTHORITY_ENABLED: 'true', ADP_TOOLS_GATEWAY_URL: 'https://test.invalid/api/agent/tools',
+  }, admission);
+  const send = (path: string) => new Promise<number>((resolve, reject) => {
+    const req = http.request({ ...f.options, path, method: 'POST' }, res => {
+      res.resume(); res.on('end', () => resolve(res.statusCode!));
+    });
+    req.on('error', reject); req.end('{"model":"openai.gpt-5.6-sol"}');
+  });
+  try {
+    for (const path of ['/openai/v1/%72esponses', '/%6fpenai/v1/responses', '/openai%2fv1%2fresponses',
+      '/openai/v1/%2572esponses', '/openai/v1/./responses', '/../agent/openai/v1/responses',
+      '/openai//v1/responses', '/openai/v1/responses/', '/openai\\v1\\responses']) {
+      expect(await send(path)).toBe(503);
+    }
+    expect(admission).not.toHaveBeenCalled();
+    expect(upstreamPaths).toEqual([]);
+    for (const path of ['/openai/v1/responses?trace=literal%2fvalue', '/internal/v1/agent/self/status',
+      '/tools/call', '/tools/openai/v1/responses']) expect(await send(path)).toBe(200);
+    expect(admission).toHaveBeenCalledTimes(1);
+    expect(upstreamPaths).toEqual(['/agent/openai/v1/responses?trace=literal%2fvalue',
+      '/agent/internal/v1/agent/self/status', '/api/agent/tools/call', '/api/agent/tools/openai/v1/responses']);
+  } finally { await f.close(); }
+});
+
+
+test('execution response starts authenticated automatic renewal without another agent request', async () => {
+  const operationId = '11111111-1111-4111-8111-111111111111';
+  const path = '/superplane/v1/workspaces/22222222-2222-4222-8222-222222222222/deployments/33333333-3333-4333-8333-333333333333/execution';
+  const renewed = deferred();
+  const calls: { method?: string; body: string; credential?: string | string[] }[] = [];
+  const f = await fixture((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      expect(req.url).toBe(path);
+      const body = Buffer.concat(chunks).toString();
+      calls.push({ method: req.method, body, credential: req.headers['x-adp-run-credential'] });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ operation_id: operationId,
+        operation_state: req.method === 'POST' ? 'succeeded' : 'running' }));
+      if (req.method === 'POST') renewed.resolve();
+    });
+  }, { ADP_AGENT_AUTHORITY_ENABLED: 'true' }, undefined, 20);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      http.get({ ...f.options, path }, res => { res.resume(); res.once('end', resolve); }).once('error', reject);
+    });
+    await within(renewed.promise);
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(calls[1].body)).toEqual({ action: 'heartbeat', operation_id: operationId });
+    expect(calls[1].credential).not.toBe(calls[0].credential);
+    expect(f.logger.log.mock.calls.some(([message]) => String(message).includes('execution heartbeat started'))).toBe(true);
   } finally { await f.close(); }
 });

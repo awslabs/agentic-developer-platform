@@ -242,7 +242,15 @@ class EngineAuthorityWriter:
             now=now,
             execution_metadata={
                 "issue_number": {"N": str(source["issue"])},
-                "installation_id": {"N": str(source["installation_id"])},
+                **(
+                    {
+                        "gitlab_binding": {"S": json.dumps(envelope["gitlab_binding"], sort_keys=True)},
+                        "provider": {"S": "gitlab"},
+                        "provider_instance": {"S": source["instance"]},
+                    }
+                    if source.get("provider") == "gitlab"
+                    else {"installation_id": {"N": str(source["installation_id"])}}
+                ),
                 "chain_depth": {"N": str(chain_depth)},
                 **revision_metadata,
                 **correction_metadata,
@@ -533,6 +541,10 @@ async def validate_engine_authority(
                 or metadata.get("authority_reference_id") != grant.authority.reference_id
             ):
                 raise BootstrapRefusedError("workflow dispatch is not committed")
+        if execution.get("gitlab_binding"):
+            from src.orchestration.gitlab_flow import validate_flow_binding
+
+            await validate_flow_binding(session, node=node, execution=execution, grant=grant)
         # Issue #4898. Reached only after every check above passed, so the address
         # reports a node this caller is *currently* authorized for at *this*
         # attempt — not one it was dispatched for at some point. Composed here,

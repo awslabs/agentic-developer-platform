@@ -134,3 +134,119 @@ async def test_invalid_source_cannot_publish_or_change_budget(monkeypatch, chang
             dispatcher, original, expected_version=6, expected_fence=11
         )
     dispatcher.transport.post.assert_not_awaited()
+
+
+async def test_management_http_observer_preserves_authorization_and_pause(
+    client, monkeypatch
+):
+    import uuid
+
+    from superplane_auth.policy import Permission
+
+    from app.models.workspace import Workspace
+    from app.models.workspace_grant import WorkspaceGrantRecord
+    from app.routers import provider_recovery
+    from tests.conftest import async_session_test
+    from tests.test_organization_grants import seed
+
+    org, _, headers = await seed(monkeypatch)
+    workspace = uuid.uuid4()
+    async with async_session_test() as db:
+        db.add(
+            Workspace(
+                id=workspace,
+                org_id=org,
+                name="stopped-bootstrap",
+                isolation_mode="dedicated",
+                status="Provisioning",
+            )
+        )
+        await db.flush()
+        db.add(
+            WorkspaceGrantRecord(
+                workspace_id=workspace,
+                org_id=org,
+                principal="verified-human",
+                principal_type="human",
+                permissions=Permission.PROVISION.value,
+            )
+        )
+        await db.commit()
+    dispatcher, row, _ = setup(monkeypatch)
+    row.update(org_id=str(org), workspace_id=str(workspace))
+    original = AsyncMock(return_value=(None, row))
+    monkeypatch.setattr(
+        provider_recovery,
+        "bootstrap_service",
+        lambda request: SimpleNamespace(
+            original=original, composition=SimpleNamespace(dispatcher=dispatcher)
+        ),
+    )
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", "true")
+    path = f"/workspaces/{workspace}/bootstrap-recovery/observe"
+    body = {"expected_version": 6, "expected_fence": 11}
+    assert (await client.post(path, json=body)).status_code == 401
+    foreign = path.replace(str(workspace), str(uuid.uuid4()))
+    assert (await client.post(foreign, headers=headers, json=body)).status_code == 403
+    original.assert_not_awaited()
+    response = await client.post(path, headers=headers, json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["observation_only"] is True
+    assert dispatcher.transport.post.await_args.args[1]["mode"] == "recovery"
+    assert dispatcher.enabled is False
+    assert settings.superplane_operation_dispatch_enabled is False
+    dispatcher.transport.post.reset_mock()
+    stale = await client.post(
+        path, headers=headers, json={**body, "expected_fence": 10}
+    )
+    assert stale.status_code == 403
+    dispatcher.transport.post.assert_not_awaited()
+    resume = path.removesuffix("observe") + "resume"
+    assert (
+        await client.post(
+            resume, headers=headers, json={"reauthorization_id": str(uuid.uuid4())}
+        )
+    ).status_code == 503
+
+    recovery = SimpleNamespace(
+        request=AsyncMock(return_value={"review": "native-review"}),
+        decide=AsyncMock(return_value={"decision": "native-decision"}),
+        resume=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        provider_recovery, "settled_bootstrap_service", lambda _: recovery
+    )
+    base = f"/workspaces/{workspace}/settled-bootstrap-recovery/"
+    for suffix, payload, method in [
+        (
+            "review",
+            {
+                "expected_version": 7,
+                "idempotency_key": str(uuid.uuid4()),
+                "max_runtime_seconds": 10800,
+            },
+            recovery.request,
+        ),
+        (
+            "decision",
+            {"reauthorization_id": str(uuid.uuid4()), "result": "allowed-once"},
+            recovery.decide,
+        ),
+    ]:
+        assert (await client.post(base + suffix, json=payload)).status_code == 401
+        foreign = base.replace(str(workspace), str(uuid.uuid4())) + suffix
+        assert (
+            await client.post(foreign, headers=headers, json=payload)
+        ).status_code == 403
+        method.assert_not_awaited()
+        accepted = await client.post(base + suffix, headers=headers, json=payload)
+        assert accepted.status_code == 200, accepted.text
+        assert method.await_count == 1
+    blocked = await client.post(
+        base + "resume",
+        headers=headers,
+        json={"reauthorization_id": str(uuid.uuid4())},
+    )
+    assert blocked.status_code == 503
+    recovery.resume.assert_not_awaited()
+    assert settings.superplane_operation_dispatch_enabled is False

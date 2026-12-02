@@ -20,9 +20,14 @@ spec:
       app: gitlab-home-reconciler
   template:
     metadata:
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
       labels:
         app: gitlab-home-reconciler
     spec:
+      # Credential refresh needs private AWS endpoints on the native node network.
+      nodeSelector:
+        karpenter.sh/nodepool: general-purpose
       serviceAccountName: gitlab-home-reconciler
       securityContext:
         runAsNonRoot: true
@@ -38,9 +43,25 @@ spec:
           envFrom:
             - configMapRef:
                 name: bedrockgateway-config
+            - configMapRef:
+                name: adp-gitlab-runtime
+                optional: true
+            - configMapRef:
+                name: adp-gitlab-credential-preparation
+                optional: true
           env:
             - name: FEATURE_GITLAB_ENABLED
               value: "true"
+            - name: AWS_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: bedrockgateway-config
+                  key: BG_AWS_REGION
+            - name: AWS_DEFAULT_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: bedrockgateway-config
+                  key: BG_AWS_REGION
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -707,6 +707,7 @@ def test_protected_recovery_orders_private_cross_job_readbacks_and_compensation(
     assert "--hold-for-rollback" in str(jobs["hold"]["steps"])
     assert "product_recovery_handoff" in str(jobs["handoff"]["steps"])
     assert jobs["handoff"]["needs"] == "hold"
+    assert jobs["handoff"]["outputs"]["product_onboarding_enabled"] == "${{ steps.binding.outputs.product_onboarding_enabled }}"
     for phase, upstream in (("quiesce", "handoff"), ("baseline", ["handoff", "read_quiesced"]), ("restore", ["handoff", "prepare_restore"])):
         job = jobs[phase]
         assert job["environment"] == "adp-gateway-deploy-dev"

@@ -15,27 +15,33 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 from l5_services.adapters.security.binding import SecurityBindingAdapter
 from l5_services.api.bindings import view_binding
 from l5_services.api.configuration import view
 from l5_services.configuration_readiness import assess_readiness, effective_monitoring
-from l5_services.events.schedules import SCHEDULE_CAPABILITIES, security_configured
+from l5_services.continuum_target import BRANCH_SELECTORS, branch_selection, target_capability
+from l5_services.events.schedules import SCHEDULE_CAPABILITIES, schedule_window_reason, security_configured
 from l5_services.events.sources import _verify_security_schedule
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
-from l5_services.models.event import semantic_key
-from l5_services.security_registration import current_model, current_registration
+from l5_services.models.event import EventReceipt, semantic_key
+from l5_services.security_registration import current_continuum, current_model, current_registration
 from sqlalchemy import select
 
+from src.auth import l5_continuum_branch_scope as branch
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
 from src.auth.l5_delegation import issue_l5_work_delegation
 from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_schedule_scope import schedule_product_scope, schedule_worker_id
+from src.auth.product_aws_authority import credential_owner_access, product_session_tags
 from src.internal.sts_assume_service import assume_role
+from src.l5_readiness import profile_input_gaps
+from src.l5_security_source_modes import assessment_exclusions
 from src.l5_service_identity import worker_id
 from src.products.l5_admission_capture import GatewayAdmissionSourceClient
-from src.products.models import ProductProjectBinding
+from src.products.models import Product, ProductProjectBinding, Project
 from src.products.source_routes import service_visible_bindings, source_ref_authorized
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 from src.shared.services.secrets_manager import SecretsManagerHelper
@@ -107,6 +113,36 @@ async def current_selection(backend, receipt):
     ):
         raise denied
     settings = version.settings
+    try:
+        selection = branch_selection(settings, receipt.tenant_id, receipt.project_id, capability) if capability in BRANCH_SELECTORS else None
+    except (ValueError, TypeError):
+        raise HTTPException(409, detail={"code": "configuration_disabled"}) from None
+    target = None
+    if receipt.run_input.get(branch.TARGET) is not None:
+        target = await branch.resolve(
+            db,
+            tenant_id=receipt.tenant_id,
+            product_id=receipt.product_id,
+            project_id=receipt.project_id,
+            owner_id=configuration.owner_id,
+            ref=receipt.run_input[branch.TARGET],
+        )
+        if (
+            selection is None
+            or target_capability(target) != capability
+            or target != (receipt.target or {}).get(branch.TARGET)
+            or target["idempotency_key"] != receipt.idempotency_key
+            or target["binding_id"] != receipt.run_input.get("binding_id")
+            or (target["configuration_id"], target["configuration_revision"], target["configuration_hash"])
+            != (configuration.configuration_id, version.revision, version.hash)
+            or sources != [target["source_ref"]]
+        ):
+            raise branch.denied()
+    elif (receipt.target or {}).get(branch.TARGET) is not None:
+        raise branch.denied()
+    authority_sources = [selection["original_source_ref"]] if selection is not None else sources
+    if selection is not None and target is None and sources != authority_sources:
+        raise branch.denied()
     triggers = [item for item in settings.get("triggers", []) if item.get("trigger_id") == receipt.trigger_id]
     if (
         not security_configured(version)
@@ -115,7 +151,7 @@ async def current_selection(backend, receipt):
         or triggers[0].get("kind") != "schedule"
         or triggers[0].get("enabled") is not True
         or triggers[0].get("capability") != capability
-        or triggers[0].get("source_refs") != sources
+        or triggers[0].get("source_refs") != authority_sources
         or triggers[0].get("binding_id") != receipt.run_input.get("binding_id")
     ):
         raise HTTPException(409, detail={"code": "configuration_disabled"})
@@ -143,9 +179,10 @@ async def current_selection(backend, receipt):
         or identity.get("region") != SECURITY_REGION
         or identity.get("account_id") != (credential.scopes or {}).get("account_id")
         or identity.get("role_arn") != (credential.scopes or {}).get("role_arn")
-        # Native admission stays with the configuration owner's own connection.
-        or (credential.id, credential.org_id, credential.user_id, credential.service, credential.credential_type, credential.aws_verified_version_id)
-        != (connection.get("source_connection_id"), receipt.tenant_id, configuration.owner_id, "aws", "aws_role", connection.get("record_revision"))
+        # Native admission retains the configuration owner's current connection access.
+        or not await credential_owner_access(db, credential, configuration.owner_id, receipt.project_id)
+        or (credential.id, credential.org_id, credential.service, credential.credential_type, credential.aws_verified_version_id)
+        != (connection.get("source_connection_id"), receipt.tenant_id, "aws", "aws_role", connection.get("record_revision"))
     ):
         raise denied
     verified_connection_evidence(credential)
@@ -197,7 +234,7 @@ async def current_selection(backend, receipt):
     # Retained, unrevoked and unexpired owner grants are narrowed to this tick's
     # exact scope before any ambiguity is judged, so a valid consent for another
     # scheduled binding cannot mask this binding's consent.
-    eligible = [item for item in parents if _eligible_consent(item, configuration, binding, capability, connection, sources)]
+    eligible = [item for item in parents if _eligible_consent(item, configuration, binding, capability, connection, authority_sources)]
     if len(eligible) > 1:
         # Two indistinguishable exact-scope grants are refused, never guessed.
         raise HTTPException(403, detail={"code": "delegation_denied"})
@@ -214,10 +251,16 @@ async def current_selection(backend, receipt):
         or parent.binding_generation != binding.generation
         or capability not in (parent.capabilities or [])
         or not {"credential:session", "product:read", "source:pin"} <= set(parent.operations or [])
-        or any(source not in parent.sources for source in [{**connection, "record_type": "credential"}, *sources])
+        or any(source not in parent.sources for source in [{**connection, "record_type": "credential"}, *authority_sources])
         or await schedule_product_scope(db, actor, parent.id, receipt.product_id, receipt.project_id, "product:read") is None
     ):
         raise HTTPException(403, detail={"code": "delegation_denied"})
+    if selection is not None and (
+        (parent.execution_scope or {}).get(branch.consent_key(capability)) != selection
+        or target is not None
+        and target["parent_delegation_id"] != parent.id
+    ):
+        raise HTTPException(403, detail={"code": "continuum_branch_consent_required"})
     await require_execution_scope(db, parent, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
     relationship = await db.scalar(
         select(ProductProjectBinding).where(
@@ -229,8 +272,17 @@ async def current_selection(backend, receipt):
     )
     if relationship is None or str(relationship.relationship_revision) != configuration.relationship_revision:
         raise denied
+    # Owner consent permits this current Product read without changing the
+    # scheduler's service identity. Recheck after native readback as well.
+    product = await db.get(Product, (receipt.tenant_id, receipt.product_id), populate_existing=True)
+    project = await db.get(Project, (receipt.tenant_id, receipt.project_id), populate_existing=True)
+    if product is None or project is None or product.archived_at is not None or project.archived_at is not None:
+        raise denied
+    gaps = await profile_input_gaps(db, configuration, version, "security", {"revision": product.revision, "configuration": project.configuration})
+    if gaps:
+        raise HTTPException(409, detail={"code": gaps[0], "gaps": gaps})
     visible = await service_visible_bindings(db, parent)
-    if any(not any(source_ref_authorized(parent, item, source) for item in visible) for source in sources):
+    if any(not any(source_ref_authorized(parent, item, source) for item in visible) for source in authority_sources):
         raise denied
     verified = {
         "scope": scope,
@@ -261,10 +313,12 @@ async def current_selection(backend, receipt):
         "visibility": settings["visibility"],
         "classification": settings["classification"],
         "causal_origin": "schedule",
-        "exclusions": settings.get("exclusions", []),
+        "exclusions": assessment_exclusions(settings, capability),
         "monitoring_policy": effective_monitoring(settings),
-        "max_bytes": 1024 * 1024 * 1024 if receipt.run_input["capability"] == "code_review" else 6 * 1024 * 1024,
-        "max_files": 100000 if receipt.run_input["capability"] == "code_review" else 1000,
+        "max_bytes": 1024 * 1024 * 1024 if capability in {"code_review", "vulnerability_remediation"} else 6 * 1024 * 1024,
+        "max_files": 100000 if capability in {"code_review", "vulnerability_remediation"} else 1000,
+        **({"continuum": deepcopy(settings["continuum"])} if capability == "vulnerability_remediation" else {}),
+        **({branch.TARGET: deepcopy(target)} if target is not None else {}),
     }
     return configuration, version, binding, credential, parent, verified
 
@@ -293,6 +347,7 @@ async def _provider_session(backend, credential, identity, parent, audit_id):
                 user_id=parent.created_by,
                 agent_id="l5-security-schedule",
                 task_id=audit_id,
+                **product_session_tags(credential, parent.project_id, audit_id),
                 label=credential.label,
             )
             require_assumed_identity(assumed, role)
@@ -360,12 +415,38 @@ async def _refresh_native_rights(backend, binding, credential, parent, verified,
             if isinstance(item, dict) and item.get("kind") in {"threat_model", "threat_model_outcome_unknown", "threat_model_selection_required"}
         ][:1]
     )
+    # Keep the owner's selected integration for code/threat assessment; only a
+    # Continuum scan refreshes it with a read-only native integration check.
+    integrations = [deepcopy(item) for item in binding.readiness or [] if isinstance(item, dict) and item.get("kind") == "continuum_integration"]
+    if capability == "vulnerability_remediation":
+        from l5_services.adapters.security.continuum import verify_integration
+        from l5_services.source_manifest import SourceIntegrityError
+
+        try:
+            async with asyncio.timeout(30):
+                await asyncio.to_thread(
+                    verify_integration,
+                    session.client("continuum", region_name=identity["region"]),
+                    verified["continuum"],
+                    identity,
+                    verified["scope"],
+                )
+        except (SourceIntegrityError, KeyError, TypeError, ValueError) as error:
+            raise HTTPException(409, detail={"code": "continuum_integration_unqualified"}) from error
+        except (BotoCoreError, ClientError, TimeoutError) as error:
+            raise HTTPException(503, detail={"code": "continuum_integration_refresh_unavailable"}) from error
+        integrations = [{"kind": "continuum_integration", "selection": deepcopy(verified["continuum"]), "observed_at": datetime.now(UTC).isoformat()}]
     binding.state, binding.gaps = observed["state"], []
-    binding.readiness = [*deepcopy(observed["readiness"]), *deepcopy(retained)]
+    binding.readiness = [*deepcopy(observed["readiness"]), *deepcopy(retained), *integrations]
     await backend.db.flush()
     registration = current_registration(binding)
     model = current_model(binding) if capability == "threat_model" else None
-    if registration is None or (capability == "threat_model" and model is None):
+    if (
+        registration is None
+        or (capability == "threat_model" and model is None)
+        or capability == "vulnerability_remediation"
+        and current_continuum(binding, {"continuum": verified["continuum"]}) is None
+    ):
         raise HTTPException(409, detail={"code": "native_unqualified"})
     if capability == "threat_model" and model != selected_model:
         # The owner's selected persistent threat model is never swapped silently.
@@ -373,8 +454,67 @@ async def _refresh_native_rights(backend, binding, credential, parent, verified,
     return registration, model
 
 
+async def freeze_branch_occurrence(backend, receipt):
+    """Freeze once per existing UTC occurrence before capture or paid admission."""
+    if not isinstance(receipt.run_input, dict) or receipt.run_input.get("capability") not in BRANCH_SELECTORS:
+        return
+    configuration, version, _binding, _credential, _parent, _verified = await current_selection(backend, receipt)
+    capability = receipt.run_input["capability"]
+    if branch_selection(version.settings, receipt.tenant_id, receipt.project_id, capability) is None:
+        return
+    if receipt.run_input.get(branch.TARGET) is not None:
+        return
+    tick = datetime.fromisoformat(receipt.event_id.removeprefix("schedule:").replace("Z", "+00:00"))
+    now = datetime.now(UTC)
+    if now < tick:
+        raise HTTPException(409, detail={"code": "schedule_not_due"})
+    reason = schedule_window_reason(receipt.target or {}, tick, now)
+    if reason:
+        raise HTTPException(409, detail={"code": reason})
+    from src.l5_security_branch import TargetRequest, prepare_validated
+
+    async def validate():
+        current = await backend.db.get(EventReceipt, key, populate_existing=True)
+        selected = await current_selection(backend, current)
+        return selected[0], selected[1], selected[5]
+
+    frozen_input, frozen_target = deepcopy(receipt.run_input), deepcopy(receipt.target)
+    key = tuple(getattr(receipt, field) for field in ("tenant_id", "product_id", "project_id", "service_id", "trigger_id", "event_id"))
+    prepared = await prepare_validated(
+        backend.db,
+        tenant_id=receipt.tenant_id,
+        product_id=receipt.product_id,
+        project_id=receipt.project_id,
+        owner_id=configuration.owner_id,
+        request=TargetRequest(configuration_revision=receipt.configuration_revision, binding_id=frozen_input["binding_id"], capability=capability),
+        idempotency_key=receipt.idempotency_key,
+        validate=validate,
+    )
+    target = await branch.resolve(
+        backend.db, tenant_id=key[0], product_id=key[1], project_id=key[2], owner_id=configuration.owner_id, ref=prepared["input"][branch.TARGET]
+    )
+    current = await backend.db.get(EventReceipt, key, with_for_update=True, populate_existing=True)
+    if current.run_input.get(branch.TARGET) is not None:
+        # The first committed journal and receipt win every duplicate delivery.
+        if current.run_input[branch.TARGET] != branch.target_ref(target):
+            raise branch.denied()
+        return
+    if current.state != "pending" or current.run_input != frozen_input or current.target != frozen_target:
+        raise branch.denied()
+    current.run_input = {**frozen_input, "sources": [target["source_ref"]], branch.TARGET: branch.target_ref(target)}
+    current.target = {**frozen_target, branch.TARGET: deepcopy(target)}
+    await backend.db.commit()
+
+
 async def schedule_authority(backend, receipt):
     configuration, version, binding, credential, parent, verified = await current_selection(backend, receipt)
+    capability = receipt.run_input["capability"]
+    if (
+        capability in BRANCH_SELECTORS
+        and branch_selection(version.settings, receipt.tenant_id, receipt.project_id, capability) is not None
+        and verified.get(branch.TARGET) is None
+    ):
+        raise HTTPException(409, detail={"code": "continuum_branch_target_required"})
     frozen = deepcopy(verified)
     frozen_settings = deepcopy(version.settings)
     native_ref, provider_identity = deepcopy(binding.native_resource_ref), deepcopy(binding.provider_identity)
@@ -404,6 +544,7 @@ async def schedule_authority(backend, receipt):
         verified["limits"]["deadline_seconds"],
         "submit",
         receipt.idempotency_key,
+        continuum_branch_occurrence=verified.get(branch.TARGET),
     )
     verified.update(
         delegation_id=child.id,
@@ -415,6 +556,10 @@ async def schedule_authority(backend, receipt):
     )
     _verify_security_schedule(receipt, verified)
     await backend.db.flush()
+    # Receipt verification compares the saved anchor trigger. Capture receives
+    # the exact immutable source that common admission stores in preparation.
+    capture_verified = deepcopy(verified)
+    capture_verified["trigger"]["source_refs"] = deepcopy(receipt.run_input["sources"])
     return verified, GatewayAdmissionSourceClient(
-        backend.db, backend.actor, child.id, verified, "submit", receipt.idempotency_key, service_id="security", run_input=receipt.run_input
+        backend.db, backend.actor, child.id, capture_verified, "submit", receipt.idempotency_key, service_id="security", run_input=receipt.run_input
     )

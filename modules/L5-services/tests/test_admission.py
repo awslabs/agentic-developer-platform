@@ -109,6 +109,36 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 await persist_admission(session, run, receipt, work)
         self.assertEqual(await self.counts(), [0, 0, 0])
 
+    async def test_host_fence_rejects_after_capture_before_dispatch(self):
+        from unittest.mock import AsyncMock
+
+        inputs, verified = self.submission()
+        captured = []
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                captured.append(request)
+                artifact = {"artifact_id": "snapshot-example", "version": "1", "sha256": "a" * 64,
+                            "media_type": "application/json", "bytes": 10}
+                return {"snapshot_id": "snapshot-example", "source_ref": request["source_ref"],
+                        "content": artifact, "file_manifest": artifact, "file_count": 1,
+                        "exclusions": request["exclusions"], "expires_at": request["retain_until"]}
+
+        async def revoked(session, run):
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(len(run.admission["source_snapshots"]), 1)
+            self.assertEqual(await session.scalar(select(func.count()).select_from(Run)), 0)
+            raise HTTPException(409, detail={"code": "security_admission_authority_changed"})
+
+        publish = AsyncMock()
+        async with self.sessions() as session:
+            with self.assertRaises(HTTPException) as rejected:
+                await submit_and_dispatch(session, self.sessions, Capturer(), publish, inputs, verified,
+                                          "host-fence-rejected-0001", now=self.now, admission_guard=revoked)
+        self.assertEqual(rejected.exception.detail["code"], "security_admission_authority_changed")
+        self.assertEqual(await self.counts(), [0, 0, 0])
+        publish.assert_not_awaited()
+
     def submission(self):
         source = {"tenant_id": "tenant-a", "project_id": "project-a", "source_connection_id": "connection-a",
                   "record_type": "document", "record_id": "source-a", "record_revision": "revision-1"}
@@ -175,6 +205,43 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
         source.pin_source.assert_not_awaited()
         publish.assert_not_awaited()
         self.assertEqual(await self.counts(), [1, 1, 1])
+
+    async def test_code_scan_retains_verified_branch_target_through_admission(self):
+        from hashlib import sha256
+        from unittest.mock import AsyncMock
+
+        inputs, verified = self.submission()
+        source = {**inputs["sources"][0], "record_type": "repository_commit", "record_revision": "a" * 40}
+        target = {"target_id": str(uuid4()), "capability": "code_review", "source_ref": source,
+                  "selector": {**source, "record_type": "repository_branch", "record_revision": "release"}}
+        proof = {"target_id": target["target_id"], "target_sha256": sha256(
+            json.dumps(target, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+        inputs.update(capability="code_review", sources=[source], continuum_target=proof)
+        verified["trigger"].update(capability="code_review", source_refs=[source])
+        verified["continuum_target"] = target
+        captured = []
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                captured.append(deepcopy(request["source_ref"]))
+                artifact = {"artifact_id": "snapshot-example", "version": "1", "sha256": "a" * 64,
+                            "media_type": "application/json", "bytes": 10}
+                return {"snapshot_id": "snapshot-example", "source_ref": request["source_ref"],
+                        "content": artifact, "file_manifest": artifact, "file_count": 1,
+                        "exclusions": request["exclusions"], "expires_at": request["retain_until"]}
+
+        publish = AsyncMock()
+        async with self.sessions() as session:
+            admitted = await submit_and_dispatch(session, self.sessions, Capturer(), publish,
+                                                 inputs, verified, "code-branch-admission-001", now=self.now)
+        async with self.sessions() as session:
+            stored = await session.get(Run, ("tenant-a", admitted.run_id))
+            self.assertEqual(stored.admission["continuum_target"], target)
+            self.assertEqual(stored.input["continuum_target"], proof)
+            self.assertEqual(stored.admission["source_snapshots"][0]["source_ref"], source)
+            self.assertNotIn("continuum", stored.admission)
+        self.assertEqual(captured, [source])
+        publish.assert_awaited_once()
 
     async def test_replay_only_missing_receipt_cannot_create_native_work(self):
         from unittest.mock import AsyncMock
@@ -266,6 +333,7 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 legacy = deepcopy(envelope)
                 legacy["data"]["input"] = self.submission()[0]
                 legacy["data"]["admission"].pop("service_id")
+                legacy["data"]["admission"].pop("actor_type")
                 legacy["data"]["admission"].pop("native_agent_ref")
                 legacy["data"]["admission"].pop("billing_scope")
                 legacy["data"]["admission"].pop("provider_identity")
@@ -273,8 +341,13 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 if not with_context:
                     devops = deepcopy(legacy["data"]["admission"])
                     devops["service_id"] = "devops"
-                    Draft202012Validator({"$ref": "#/$defs/Admission",
-                                          "$defs": tools[operation]["outputSchema"]["$defs"]}).validate(devops)
+                    output = tools[operation]["outputSchema"]
+                    run_ref = output["properties"]["data"]["$ref"]
+                    run_schema = output["$defs"][run_ref.removeprefix("#/$defs/")]
+                    # Admission is an internal definition; follow the public
+                    # Run contract instead of depending on its compact alias.
+                    Draft202012Validator({**run_schema["properties"]["admission"],
+                                          "$defs": output["$defs"]}).validate(devops)
 
     async def test_transform_admits_pinned_inputs_and_dispatches_only_committed_work(self):
         async with self.sessions() as session:
@@ -477,7 +550,7 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
         intent = adapter._intent(run, attempt)
         native = {key: intent[key] for key in ("tenant_id", "project_id", "executor_name", "attempt_token", "input_hash")}
         native.update(executor_uid="executor", native_id="session")
-        with patch("l5_services.adapters.transform.execution.compare_dependency_upgrade",
+        with patch("l5_services.adapters.transform.dependency_oracle.compare_dependency_upgrade",
                    wraps=compare_dependency_upgrade) as parser:
             result = (await adapter.collect(run, native, attempt, object())).result
         parser.assert_called_once_with(base, candidate, run.input["transform_input"]["goal"]["target"],

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "validation-results.schema.json",
+  "$defs": {
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Read-only projection of confirmed validation tool receipts and verified immutable evidence for this Task attempt. Tool completion alone is not validation success. Counts are not inferred from runner output.",
+      "required": ["task_id", "invocation_id", "generation", "runtime_attempt_id", "observed_sequence", "task_version", "status", "items", "omitted_count"],
+      "properties": {
+        "task_id": { "$ref": "common.schema.json#/$defs/task_id" },
+        "invocation_id": { "$ref": "common.schema.json#/$defs/invocation_id" },
+        "generation": { "$ref": "common.schema.json#/$defs/generation" },
+        "runtime_attempt_id": { "$ref": "common.schema.json#/$defs/runtime_attempt_id" },
+        "task_version": { "$ref": "common.schema.json#/$defs/task_version" },
+        "observed_sequence": { "type": "integer", "minimum": 0 },
+        "status": { "enum": ["available", "unavailable"] },
+        "items": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/result" } },
+        "omitted_count": { "type": "integer", "minimum": 0, "maximum": 128 }
+      },
+      "allOf": [{
+        "if": { "properties": { "status": { "const": "unavailable" } }, "required": ["status"] },
+        "then": { "properties": { "items": { "maxItems": 0 }, "omitted_count": { "const": 0 } } }
+      }]
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call_id", "check", "commit", "status", "reason", "exit_code", "completed_at", "evidence"],
+      "properties": {
+        "call_id": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "check": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+        "commit": { "type": "string", "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$" },
+        "status": { "enum": ["passed", "failed"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "exit_code": { "type": ["integer", "null"], "minimum": -2147483648, "maximum": 2147483647,
+          "description": "Null only for a confirmed timeout, cancellation or output-limit stop without a reported process exit. It never establishes success." },
+        "completed_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "evidence": {
+          "type": "object", "additionalProperties": false,
+          "required": ["artifact_id", "content_sha256"],
+          "properties": {
+            "artifact_id": { "$ref": "common.schema.json#/$defs/artifact_id" },
+            "content_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+          }
+        }
+      },
+      "allOf": [{
+        "if": { "properties": { "status": { "const": "passed" } }, "required": ["status"] },
+        "then": { "properties": { "exit_code": { "const": 0 }, "reason": { "const": "completed" } } }
+      }, {
+        "if": { "properties": { "exit_code": { "type": "null" } }, "required": ["exit_code"] },
+        "then": { "properties": { "status": { "const": "failed" }, "reason": { "enum": ["timeout", "cancelled", "output_limit"] } } }
+      }]
+    }
+  }
+}

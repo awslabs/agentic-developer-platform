@@ -51,13 +51,18 @@ def test_dev_box_migration_constraints_and_rollback(pg_url):
                 },
                 "dev_box_devices": {"sealed_enrollment"},
                 "dev_box_operations": {"retention_choice"},
-                "dev_boxes": {"assistant_activity_at", "assistant_busy_until_at", "assistant_consolidated_at"},
+                # 192 records the host's own checkpoint refusal so a failed capture
+                # can reach the box owner instead of only operators (#9869).
+                "dev_box_events": {"detail"},
+                # 211 adds renewable authorizations; these were not part of 088.
+                "dev_boxes": {"assistant_activity_at", "assistant_busy_until_at", "assistant_consolidated_at", "lease_renewal"},
                 "dev_box_policies": {
                     "max_storage_gb",
                     "max_running_hours",
                     "instance_hour_rate_usd",
                     "disk_gb_hour_rate_usd",
                     "snapshot_gb_hour_rate_usd",
+                    "lease_mode",  # 211; existing 088 policies still have no mode column.
                 },
                 "dev_box_resources": {
                     "last_observed_at",
@@ -148,9 +153,8 @@ def test_dev_box_migration_constraints_and_rollback(pg_url):
         engine.dispose()
 
 
-def test_dev_box_head_schema_matches_current_models(pg_url):
-    upgrade(pg_url, "head")
-    engine = create_engine(pg_url)
+def test_dev_box_head_schema_matches_current_models(pg_head_url):
+    engine = create_engine(pg_head_url)
     try:
         with engine.connect() as connection:
             inspector = inspect(connection)

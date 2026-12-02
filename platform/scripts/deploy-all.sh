@@ -22,7 +22,7 @@ set -euo pipefail
 #   ./platform/scripts/deploy-all.sh --skip-admin-bootstrap     # Skip first-admin DB seeding (step 8)
 #   ./platform/scripts/deploy-all.sh --skip-webhook-ingress     # Skip webhook-ingress stack (step 9)
 #   ./platform/scripts/deploy-all.sh --dev-box on               # Also run the optional Dev Box module (step 12)
-#   ./platform/scripts/deploy-all.sh --dev-box-only             # Platform + Dev Box only (existing environment)
+#   ./platform/scripts/deploy-all.sh --dev-box-only             # Add Dev Box and selected gateway dependencies
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,14 +62,32 @@ UPDATE_MODE=false
 CONFIRM_DESTRUCTIVE=false
 RESUME=false
 FROM_PHASE=""
+RECOVER_PREAPPLY_FROM=""
 ALLOW_KNOWN_CLAUDE_GAP=false
 # Chat rollout mode (#7899): retire (default, today's behaviour) | delegated | keep-legacy.
 CHAT_MODE="${ADP_CHAT_MODE:-retire}"
 CHAT_EXCEPTION="${ADP_CHAT_EXCEPTION:-}"
 # Dev Box (#7998): OPTIONAL module. on | off | "" (decide from the environment's
-# dev-box.tfvars stage_enabled); --dev-box-only runs platform + Dev Box alone.
+# dev-box.tfvars stage_enabled); dashboards also select the gateway dependency.
 DEV_BOX_MODE="${ADP_DEV_BOX:-}"
 DEV_BOX_ONLY=false
+DEV_BOX_CONFIG=""
+INCLUDE_WORKER_DOOR=false
+WORKER_DOOR_MODE=off
+WORKER_DOOR_LINEAGE=-
+GITLAB_MODE="${ADP_GITLAB:-}"
+GITLAB_ONLY=false
+GITLAB_PLAN_ONLY=false
+GITLAB_CONFIG=""
+GITLAB_CORE_OPTIONS=false
+GITLAB_STATIC_VALIDATED=false
+# Internal output of the selected GitLab preparation stage, never a caller
+# override that can inject configuration into unrelated deployment scopes.
+export ADP_GITLAB_AUTOMATION_DIR=""
+PRODUCT_PROFILE_MODE=""
+PRODUCT_ONBOARDING_MODE=""
+GATEWAY_PRODUCT_ARGS=()
+GATEWAY_CREW_ARGS=()
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -94,13 +112,25 @@ while [ "$#" -gt 0 ]; do
     --ci) CI_MODE=true ;;
     --resume) RESUME=true ;;
     --from) FROM_PHASE="${2:?--from requires a phase}"; RESUME=true; shift ;;
-    --allow-known-claude-gap) ALLOW_KNOWN_CLAUDE_GAP=true ;;
+    --recover-preapply-from) RECOVER_PREAPPLY_FROM="${2:?--recover-preapply-from requires a checkpoint}"; shift ;;
+    --allow-known-claude-gap) ALLOW_KNOWN_CLAUDE_GAP=true; GITLAB_CORE_OPTIONS=true ;;
     --update) UPDATE_MODE=true ;;
     --confirm-destructive) CONFIRM_DESTRUCTIVE=true ;;
-    --chat) CHAT_MODE="${2:?--chat requires retire, delegated or keep-legacy}"; shift ;;
-    --chat-exception) CHAT_EXCEPTION="${2:?--chat-exception requires a qualification/exception record reference}"; shift ;;
-    --dev-box) DEV_BOX_MODE="${2:?--dev-box requires on or off}"; shift ;;
+    --chat) CHAT_MODE="${2:?--chat requires retire, delegated or keep-legacy}"; GITLAB_CORE_OPTIONS=true; shift ;;
+    --chat-exception) CHAT_EXCEPTION="${2:?--chat-exception requires a qualification/exception record reference}"; GITLAB_CORE_OPTIONS=true; shift ;;
+    --dev-box) DEV_BOX_MODE="${2:?--dev-box requires on or off}"; GITLAB_CORE_OPTIONS=true; shift ;;
     --dev-box-only) DEV_BOX_ONLY=true; DEV_BOX_MODE=on ;;
+    --include-worker-door) INCLUDE_WORKER_DOOR=true ;;
+    --dev-box-config) DEV_BOX_CONFIG="${2:?--dev-box-config requires a private JSON file}"; GITLAB_CORE_OPTIONS=true; shift ;;
+    --gitlab) GITLAB_MODE="${2:?--gitlab requires on or off}"; shift ;;
+    --gitlab-only) GITLAB_ONLY=true ;;
+    --gitlab-plan-only) GITLAB_PLAN_ONLY=true ;;
+    --gitlab-config) GITLAB_CONFIG="${2:?--gitlab-config requires a private JSON file}"; shift ;;
+    --product-profile) PRODUCT_PROFILE_MODE="${2:?--product-profile requires on or off}"; GITLAB_CORE_OPTIONS=true; shift ;;
+    --product-onboarding) PRODUCT_ONBOARDING_MODE="${2:?--product-onboarding requires on or off}"; GITLAB_CORE_OPTIONS=true; shift ;;
+    --l5-source-config)
+      ADP_L5_SOURCE_SETUP_CONFIG="${2:?--l5-source-config requires a private manifest}"
+      export ADP_L5_SOURCE_SETUP_CONFIG; shift ;;
     --help)
       echo "Usage: $0 [OPTIONS]"
       echo ""
@@ -115,19 +145,29 @@ while [ "$#" -gt 0 ]; do
       echo ""
       echo "  --resume               Resume completed named phases for this source and target"
       echo "  --from PHASE           Rerun PHASE and later phases (requires matching checkpoints)"
+      echo "  --recover-preapply-from FILE  New full update retaining a reviewed pre-apply context"
       echo "  --allow-known-claude-gap Accept the reviewed pricing gap across accounts"
-      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize frontend verify"
+      echo "  Phases: bootstrap platform gateway-infra worker-door gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend product-profile gitlab verify"
       echo "Target: --env <dev|staging|prod> --region <aws-region> (AWS_PROFILE selects account)"
       echo ""
       echo "Scope:"
       echo "  --gateway-only         Platform + gateway only"
       echo "  --agent-factory-only   Platform + agent-factory only"
       echo "  --agent-context-only   Platform + agent-context only"
-      echo "  --dev-box-only         Platform + Dev Box only (add the optional module to an existing environment)"
+      echo "  --dev-box-only         Add Dev Box to an existing environment (includes gateway rollout for dashboards)"
+      echo "  --include-worker-door  Include the installed stored-content Door with --update --dev-box-only"
+      echo "                         Full updates discover it automatically; absent modules stay uninstalled"
+      echo "  --gitlab-only          Add/update GitLab on an existing gateway; requires --update"
+      echo "  --gitlab-plan-only     Save private GitLab plans without applying; requires --gitlab-only"
+      echo "  --gitlab on|off        Optional GitLab (fresh default off; omitted updates retain selection)"
+      echo "  --gitlab-config FILE   Private JSON sizing, DNS and backup options"
       echo "  --insights-only        Deploy isolated Insights infrastructure only"
       echo "  --tools-only           Deploy the independently gated tools module"
       echo "  --tools-adapters-only  Install adapter foundations using ADP_TOOLS_ADAPTERS_CONFIG"
       echo "                         --ci plans only; runtime deployment remains in the tools workflow"
+      echo "  --l5-source-config FILE Install selected Product source roles using operator authority"
+      echo "  --product-profile on|off Select Product profiles (default off for fresh installs; preserved on updates)"
+      echo "  --product-onboarding on|off Select guided Product onboarding; on also selects profiles"
       echo ""
       echo "Skip:"
       echo "  --skip-frontend        Skip frontend build and deploy"
@@ -150,6 +190,7 @@ while [ "$#" -gt 0 ]; do
       echo "                         recorded in the deployment journal"
       echo ""
       echo "Dev Box (Step 12, optional module; ADP_DEV_BOX sets the same value):"
+      echo "  --dev-box-config FILE  Private JSON target, network, Crew model and admission limits"
       echo "  --dev-box on|off       Run modules/user-services/dev-box/scripts/deploy-dev-box.sh after the"
       echo "                         agent factory (default: off unless environments/<env>/modules/dev-box.tfvars"
       echo "                         sets stage_enabled = true, as dev does). Off deploys exactly today's platform."
@@ -160,12 +201,121 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 export AWS_DEFAULT_REGION="$AWS_REGION" ADP_REGION="$AWS_REGION"
+if [ -n "$RECOVER_PREAPPLY_FROM" ]; then
+  [ "$UPDATE_MODE" = true ] || { echo "--recover-preapply-from requires --update" >&2; exit 2; }
+  for excluded in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$GITLAB_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
+    [ "$excluded" = false ] || { echo "--recover-preapply-from requires a full update" >&2; exit 2; }
+  done
+  [ -z "${ADP_WORKER_MIGRATION_EVIDENCE:-}" ] || { echo "Pre-apply recovery does not transfer worker migrations" >&2; exit 2; }
+  RECOVER_PREAPPLY_FROM=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$RECOVER_PREAPPLY_FROM") || exit 2
+fi
+if [ "$INCLUDE_WORKER_DOOR" = true ]; then
+  [ "$UPDATE_MODE" = true ] || { echo "--include-worker-door requires --update" >&2; exit 2; }
+  for excluded in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$GITLAB_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
+    [ "$excluded" = false ] || { echo "--include-worker-door requires full or --dev-box-only update scope" >&2; exit 2; }
+  done
+fi
+case "$GITLAB_MODE" in
+  on|off|"") ;;
+  *) echo "--gitlab requires on or off" >&2; exit 2 ;;
+esac
+if [ "$GITLAB_ONLY" = true ]; then
+  [ "$UPDATE_MODE" = true ] && [ "$GITLAB_MODE" != off ] || { echo "--gitlab-only requires --update and cannot combine with --gitlab off" >&2; exit 2; }
+  for excluded in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE" "$LOCAL_MODE" "$CONFIRM_DESTRUCTIVE" "$GITLAB_CORE_OPTIONS" "$SKIP_FRONTEND" "$SKIP_BROKER" "$SKIP_ADMIN_BOOTSTRAP" "$SKIP_WEBHOOK_INGRESS" "$SKIP_AGENT_CONTEXT"; do
+    [ "$excluded" = false ] || { echo "--gitlab-only cannot combine with another scope, build, destroy, or destructive-plan option" >&2; exit 2; }
+  done
+  [ -z "$FROM_PHASE" ] || [ "$FROM_PHASE" = gitlab ] || { echo "--gitlab-only accepts only --from gitlab" >&2; exit 2; }
+  [ -z "${ADP_RELEASE_DIR:-}${ADP_WORKER_MIGRATION_EVIDENCE:-}${ADP_L5_SOURCE_SETUP_CONFIG:-}" ] || { echo "--gitlab-only cannot combine with full-release artifacts, worker migration or Product source setup" >&2; exit 2; }
+  GITLAB_MODE=on
+fi
+if [ "$GITLAB_PLAN_ONLY" = true ] && [ "$GITLAB_ONLY" = false ]; then
+  echo "--gitlab-plan-only requires --gitlab-only --update" >&2; exit 2
+fi
+if [ "$GITLAB_MODE" = on ] && [ "$GITLAB_ONLY" = false ]; then
+  for excluded in "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE" "$SKIP_FRONTEND"; do
+    [ "$excluded" = false ] || { echo "--gitlab on requires a Gateway and frontend installation/update or --gitlab-only" >&2; exit 2; }
+  done
+fi
+if [ -n "$GITLAB_CONFIG" ]; then
+  [ "$GITLAB_MODE" != off ] || { echo "--gitlab-config cannot combine with --gitlab off" >&2; exit 2; }
+  GITLAB_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$GITLAB_CONFIG") || exit 2
+  export ADP_GITLAB_CONFIG="$GITLAB_CONFIG"
+fi
+case "$PRODUCT_ONBOARDING_MODE" in
+  on)
+    [ "$PRODUCT_PROFILE_MODE" != off ] || { echo "--product-onboarding on conflicts with --product-profile off" >&2; exit 2; }
+    PRODUCT_PROFILE_MODE=on ;;
+  off|"") ;;
+  *) echo "--product-onboarding requires on or off" >&2; exit 2 ;;
+esac
+if [ -n "$PRODUCT_ONBOARDING_MODE" ]; then
+  for excluded in "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$GITLAB_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
+    [ "$excluded" = false ] || { echo "--product-onboarding requires a Gateway installation or update" >&2; exit 2; }
+  done
+fi
+if [ "$GITLAB_MODE" = on ] && [ "$UPDATE_MODE" = false ]; then
+  PRODUCT_PROFILE_MODE=$(python3 "$SCRIPT_DIR/gitlab_inputs.py" --check-product --mode on \
+    --product-mode "$PRODUCT_PROFILE_MODE" --env "$ENVIRONMENT" --region "$AWS_REGION") || exit 2
+fi
+case "$PRODUCT_PROFILE_MODE" in
+  on) GATEWAY_PRODUCT_ARGS=(-var product_profile_enabled=true) ;;
+  off) GATEWAY_PRODUCT_ARGS=(-var product_profile_enabled=false) ;;
+  "") ;;
+  *) echo "--product-profile requires on or off" >&2; exit 2 ;;
+esac
+if [ -n "$PRODUCT_PROFILE_MODE" ]; then
+  for excluded in "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$GITLAB_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
+    [ "$excluded" = false ] || { echo "--product-profile requires a Gateway installation or update" >&2; exit 2; }
+  done
+  [ "$PRODUCT_PROFILE_MODE" != on ] || [ "$SKIP_FRONTEND" = false ] || { echo "Product activation requires the matching frontend stage" >&2; exit 2; }
+fi
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
 step() { echo -e "\n${BLUE}━━━ $1 ━━━${NC}\n"; }
 ok()   { echo -e "${GREEN}✓ $1${NC}"; }
 warn() { echo -e "${YELLOW}⚠ $1${NC}"; }
 fail() { echo -e "${RED}✗ $1${NC}"; exit 1; }
+
+validate_gitlab_static() {
+  local args=(--validate-config --env "$ENVIRONMENT" --region "$AWS_REGION")
+  [ -z "$GITLAB_CONFIG" ] || args+=(--config "$GITLAB_CONFIG")
+  python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab.py" "${args[@]}" \
+    || fail "GitLab configuration or installer dependencies are invalid"
+  GITLAB_STATIC_VALIDATED=true
+}
+if [ "$GITLAB_MODE" = on ] || [ -n "$GITLAB_CONFIG" ]; then
+  validate_gitlab_static
+fi
+
+# A GitLab-only invocation keeps the installed core and its images in place.
+# Discovery retains the original gateway inputs and integration snapshot;
+# the module driver owns its saved plans, state reconciliation and receipts.
+if [ "$GITLAB_ONLY" = true ]; then
+  ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text) || fail "AWS CLI not configured"
+  [ -z "$ADP_ACCOUNT_ID" ] || [ "$ADP_ACCOUNT_ID" = "$ACCOUNT_ID" ] || fail "Configured account differs from caller identity"
+  GITLAB_WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/adp-gitlab-${ACCOUNT_ID}.XXXXXX")
+  export UPGRADE_RUN_DIR="$GITLAB_WORK_DIR/preservation"
+  echo "GitLab plans and receipts: $GITLAB_WORK_DIR"
+  python3 "$SCRIPT_DIR/upgrade-state.py" prepare --directory "$UPGRADE_RUN_DIR" \
+    --account "$ACCOUNT_ID" --environment "$ENVIRONMENT" --region "$AWS_REGION" \
+    || fail "Cannot retain the existing gateway configuration for GitLab"
+  export ADP_GATEWAY_UPDATE_TFVARS="$UPGRADE_RUN_DIR/gateway.tfvars.json"
+  GITLAB_ARGS=(--env "$ENVIRONMENT" --region "$AWS_REGION" --update --work-dir "$GITLAB_WORK_DIR")
+  [ -z "$GITLAB_CONFIG" ] || GITLAB_ARGS+=(--config "$GITLAB_CONFIG")
+  [ "$GITLAB_PLAN_ONLY" = false ] || GITLAB_ARGS+=(--plan-only)
+  python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab.py" "${GITLAB_ARGS[@]}" \
+    || fail "GitLab stage failed; inspect the private receipt and rerun after resolving its finding"
+  if [ "$GITLAB_PLAN_ONLY" = false ]; then
+    python3 "$SCRIPT_DIR/upgrade-state.py" verify --directory "$UPGRADE_RUN_DIR" --region "$AWS_REGION" \
+      --require-module gateway || fail "Existing integration preservation check failed"
+    ok "GitLab hosting and existing integration preservation verified"
+    echo "This hosting-only scope does not configure or verify GitLab agent execution."
+    echo "For hosted agents and automatic Product repository setup, run the full --update --gitlab on command without --gitlab-only."
+  else
+    ok "GitLab plans prepared; no deployment was executed"
+  fi
+  exit 0
+fi
 
 # =============================================================================
 # Chat rollout mode (#7899) — decided before preflight, builds or any apply.
@@ -225,6 +375,13 @@ fi
 # An empty mode is decided by that tfvars file: `stage_enabled = true` turns the
 # stage on (dev), anything else leaves it off.
 DEV_BOX_TFVARS="$ROOT_DIR/environments/$ENVIRONMENT/modules/dev-box.tfvars"
+if [ -n "$DEV_BOX_CONFIG" ]; then
+  [ "$DEV_BOX_MODE" = on ] || fail "--dev-box-config requires --dev-box on or --dev-box-only"
+  DEV_BOX_ACCOUNT=$(aws sts get-caller-identity --query Account --output text) || fail "AWS CLI not configured"
+  python3 "$ROOT_DIR/modules/user-services/dev-box/scripts/prepare-config.py" \
+    --root "$ROOT_DIR" --env "$ENVIRONMENT" --region "$AWS_REGION" --account-id "$DEV_BOX_ACCOUNT" \
+    --config "$DEV_BOX_CONFIG" || fail "Dev Box configuration is invalid; refusing before any apply"
+fi
 if [ -z "$DEV_BOX_MODE" ]; then
   DEV_BOX_MODE=off
   if [ -f "$DEV_BOX_TFVARS" ] && grep -Eq '^[[:space:]]*stage_enabled[[:space:]]*=[[:space:]]*true' "$DEV_BOX_TFVARS"; then
@@ -233,12 +390,20 @@ if [ -z "$DEV_BOX_MODE" ]; then
 fi
 case "$DEV_BOX_MODE" in
   on)
-    [ -f "$DEV_BOX_TFVARS" ] || fail "--dev-box on requires environments/$ENVIRONMENT/modules/dev-box.tfvars (copy environments/dev/modules/dev-box.tfvars and set the platform-account values); refusing before any apply"
+    [ -f "$DEV_BOX_TFVARS" ] || fail "--dev-box on requires --dev-box-config FILE with this target's reviewed inputs; see docs/adp-platform-deployment/dev-box-setup.md; refusing before any apply"
     ok "Dev Box: on — Step 12 runs modules/user-services/dev-box/scripts/deploy-dev-box.sh ($DEV_BOX_TFVARS)" ;;
   off) [ "$DEV_BOX_ONLY" = false ] || fail "--dev-box-only cannot combine with --dev-box off"
        echo "Dev Box: off (optional module not selected; --dev-box on or stage_enabled = true in environments/$ENVIRONMENT/modules/dev-box.tfvars enables it)" ;;
   *) fail "--dev-box must be on or off (got: $DEV_BOX_MODE)" ;;
 esac
+
+# The module's dashboard selection includes its existing gateway dependency.
+# Resolve it before scope/preflight; off never changes gateway feature flags.
+DEV_BOX_DASHBOARD=false
+if [ "$DEV_BOX_MODE" = on ]; then
+  DEV_BOX_DASHBOARD=$(python3 "$SCRIPT_DIR/crew_dashboard_inputs.py" --requested "$DEV_BOX_TFVARS") \
+    || fail "Invalid Dev Box dashboard selection"
+fi
 
 # =============================================================================
 # Mutual exclusion checks
@@ -254,6 +419,16 @@ for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_
   [ "$_scope" != true ] || _SCOPE_COUNT=$((_SCOPE_COUNT + 1))
 done
 [ "$_SCOPE_COUNT" -le 1 ] || fail "Choose only one scope flag"
+if [ -n "${ADP_L5_SOURCE_SETUP_CONFIG:-}" ]; then
+  [ "$DESTROY" = false ] && [ "$_SCOPE_COUNT" -eq 0 ] \
+    || fail "Product source setup requires a full fresh/update deployment or the standalone module installer"
+  ADP_L5_SOURCE_SETUP_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$ADP_L5_SOURCE_SETUP_CONFIG") \
+    || fail "Cannot resolve the private Product source installer manifest"
+  export ADP_L5_SOURCE_SETUP_CONFIG
+  python3 "$ROOT_DIR/modules/L5-services/scripts/setup-product-sources.py" validate \
+    --config "$ADP_L5_SOURCE_SETUP_CONFIG" --platform-account "$ADP_ACCOUNT_ID" --environment "$ENVIRONMENT" \
+    || fail "Product source installer manifest does not match the explicit platform/Product target"
+fi
 if [ -n "${ADP_TOOLS_ADAPTERS_CONFIG:-}" ] && [ "$DESTROY" = false ] \
   && { [ "$_SCOPE_COUNT" -eq 0 ] || [ "$TOOLS_ADAPTERS_ONLY" = true ]; }; then
   ADP_TOOLS_ADAPTERS_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$ADP_TOOLS_ADAPTERS_CONFIG") \
@@ -306,6 +481,12 @@ fi
 worker_migration() {
   python3 "$SCRIPT_DIR/upgrade-workers.py" "$1" --directory "$UPGRADE_RUN_DIR" \
     || fail "Worker migration stopped; retain the upgrade directory and retry with the same evidence"
+}
+worker_installation() {
+  local stage="$1"
+  shift
+  python3 "$SCRIPT_DIR/worker_installation.py" "$stage" --directory "$ADP_WORKER_INSTALLATION_DIR" "$@" \
+    || fail "Worker startup is incomplete; resume the same deployment after resolving the reported finding"
 }
 
 # Prepared releases only enter through release/upgrade.py, which checks the
@@ -361,8 +542,44 @@ if [ -n "$ADP_ACCOUNT_ID" ] && [ "$ADP_ACCOUNT_ID" != "$ACCOUNT_ID" ]; then
 fi
 
 ok "AWS Account: $ACCOUNT_ID | Region: $AWS_REGION | Env: $ENVIRONMENT"
+# Read selection only for a gateway-capable deployment. Unrelated module-only
+# maintenance does not acquire a new GitLab dependency or change its settings.
+if [ "$DESTROY" = false ] && [ "$CI_MODE" = false ] && [ "$AGENT_FACTORY_ONLY" = false ] && \
+   [ "$AGENT_CONTEXT_ONLY" = false ] && [ "$DEV_BOX_ONLY" = false ]; then
+  GITLAB_SELECTION_ARGS=(--mode "$GITLAB_MODE" --env "$ENVIRONMENT" --region "$AWS_REGION")
+  [ "$UPDATE_MODE" = false ] || GITLAB_SELECTION_ARGS+=(--update)
+  GITLAB_MODE=$(python3 "$SCRIPT_DIR/gitlab_inputs.py" "${GITLAB_SELECTION_ARGS[@]}") || fail "Cannot safely resolve the GitLab selection"
+else
+  GITLAB_MODE=off
+fi
+if [ "$GITLAB_MODE" = on ] && [ "$SKIP_FRONTEND" = true ]; then
+  fail "Installed GitLab requires the matching frontend stage; use --gitlab off to leave its existing runtime untouched"
+fi
+[ -z "$GITLAB_CONFIG" ] || [ "$GITLAB_MODE" = on ] || fail "--gitlab-config requires --gitlab on or an installed GitLab module"
+if [ "$GITLAB_MODE" = on ] && [ "$GITLAB_STATIC_VALIDATED" = false ]; then
+  validate_gitlab_static
+fi
+if [ "$GITLAB_MODE" = on ] && [ "$UPDATE_MODE" = true ]; then
+  python3 "$SCRIPT_DIR/gitlab_inputs.py" --check-product --mode on --update \
+    --product-mode "$PRODUCT_PROFILE_MODE" --env "$ENVIRONMENT" --region "$AWS_REGION" >/dev/null \
+    || fail "Resolve the GitLab Product profile dependency before updating this account"
+fi
 if [ "$RESUME" = true ] && { [ "$DESTROY" = true ] || [ "$CI_MODE" = true ]; }; then
   fail "--resume/--from cannot be combined with --destroy or --ci"
+fi
+# Discover only the independent stored-content Door, using its original state.
+# Bind selection and lineage before checkpoints; each execution reads fresh state.
+if [ "$UPDATE_MODE" = true ] && { [ "$_SCOPE_COUNT" -eq 0 ] || [ "$INCLUDE_WORKER_DOOR" = true ]; }; then
+  WORKER_DOOR_SELECTION_DIR=$(mktemp -d "${TMPDIR:-/tmp}/adp-worker-door-selection.XXXXXX")
+  WORKER_DOOR_SELECTION="$WORKER_DOOR_SELECTION_DIR/selection.json"
+  WORKER_DOOR_ARGS=(--update --scope full)
+  [ "$DEV_BOX_ONLY" = false ] || WORKER_DOOR_ARGS=(--update --scope dev-box)
+  [ "$INCLUDE_WORKER_DOOR" = false ] || WORKER_DOOR_ARGS+=(--include)
+  WORKER_DOOR_SELECTION_RESULT=$(python3 "$SCRIPT_DIR/upgrade-worker-door.py" select \
+    --account "$ACCOUNT_ID" --env "$ENVIRONMENT" --region "$AWS_REGION" \
+    --selection "$WORKER_DOOR_SELECTION" "${WORKER_DOOR_ARGS[@]}") \
+    || fail "Cannot safely discover the installed worker Door"
+  IFS=: read -r WORKER_DOOR_MODE WORKER_DOOR_LINEAGE <<< "$WORKER_DOOR_SELECTION_RESULT"
 fi
 if [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
   source "$SCRIPT_DIR/deploy-checkpoints.sh"
@@ -377,6 +594,10 @@ if [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
   # binding, so a resumed run cannot flip it).
   if [ "$DEV_BOX_MODE" = on ]; then
     deploy_checkpoint note dev-box-mode "$DEV_BOX_MODE" || fail "Cannot record the Dev Box mode in the deployment journal"
+  fi
+  deploy_checkpoint note gitlab-mode "$GITLAB_MODE" || fail "Cannot record the GitLab selection"
+  if [ "$WORKER_DOOR_MODE" = on ]; then
+    deploy_checkpoint note worker-door-selection "$WORKER_DOOR_SELECTION" || fail "Cannot record the Door selection"
   fi
 fi
 
@@ -422,12 +643,22 @@ if [ "$UPDATE_MODE" = true ]; then
 
   export UPGRADE_RUN_DIR="${UPGRADE_RUN_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/adp-upgrade-${ACCOUNT_ID}.XXXXXX")}"
   if [ "${UPGRADE_REUSE_CONTEXT:-false}" = false ]; then
-    python3 "$SCRIPT_DIR/upgrade-state.py" prepare --directory "$UPGRADE_RUN_DIR" \
-      --account "$ACCOUNT_ID" --environment "$ENVIRONMENT" --region "$AWS_REGION" \
-      || fail "Cannot safely discover the existing deployment"
+    if [ -n "$RECOVER_PREAPPLY_FROM" ]; then
+      python3 "$SCRIPT_DIR/upgrade-preapply-recovery.py" prepare --checkpoint "$RECOVER_PREAPPLY_FROM" \
+        --current-checkpoint "$DEPLOY_CHECKPOINT_FILE" --directory "$UPGRADE_RUN_DIR" \
+        || fail "Cannot reconcile the original pre-apply context; no provisioning was started"
+    else
+      python3 "$SCRIPT_DIR/upgrade-state.py" prepare --directory "$UPGRADE_RUN_DIR" \
+        --account "$ACCOUNT_ID" --environment "$ENVIRONMENT" --region "$AWS_REGION" \
+        || fail "Cannot safely discover the existing deployment"
+    fi
     printf '%s\n' "$UPGRADE_RUN_DIR" > "$DEPLOY_CHECKPOINT_FILE.upgrade-path"
   else
     ok "Resuming with the original upgrade preservation snapshot: $UPGRADE_RUN_DIR"
+  fi
+  if [ -n "$RECOVER_PREAPPLY_FROM" ]; then
+    python3 "$SCRIPT_DIR/upgrade-state.py" verify --directory "$UPGRADE_RUN_DIR" --region "$AWS_REGION" \
+      || fail "Original integration preservation changed before recovery"
   fi
   source "$UPGRADE_RUN_DIR/context.env"
   resolve_deploy_scope
@@ -451,6 +682,9 @@ if [ "$UPDATE_MODE" = true ]; then
   [ "$DEPLOY_GATEWAY" = true ] || COMPATIBILITY_ARGS+=(--skip-gateway)
   [ "$DEPLOY_WEBHOOK" = true ] || COMPATIBILITY_ARGS+=(--skip-webhook)
   [ "$WORKER_MIGRATION" = false ] || COMPATIBILITY_ARGS+=(--worker-migration)
+  if [ "$WORKER_MIGRATION" = false ] && [ "$DEPLOY_GATEWAY" = true ] && [ "$DEPLOY_WEBHOOK" = true ]; then
+    COMPATIBILITY_ARGS+=(--automatic-workers)
+  fi
   python3 "$SCRIPT_DIR/upgrade-preflight.py" --directory "$UPGRADE_RUN_DIR" \
     --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
     "${COMPATIBILITY_ARGS[@]}" || fail "Resolve upgrade compatibility findings before changing this account"
@@ -470,7 +704,7 @@ if [ "$UPDATE_MODE" = true ]; then
       || fail "Cannot reach the existing gateway namespace. Verify network reachability and operator EKS access; see platform_upgrades.md (operator access)."
   fi
 
-  if [ "$DEPLOY_WEBHOOK" = true ]; then
+  if [ "$DEPLOY_WEBHOOK" = true ] && { [ "$DEPLOY_GATEWAY" = false ] || [ "$WORKER_MIGRATION" = true ]; }; then
     python3 "$SCRIPT_DIR/upgrade-preflight.py" --directory "$UPGRADE_RUN_DIR" \
       --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" --verify-live-workers \
       || fail "Live worker identity differs from the preserved upgrade configuration"
@@ -504,6 +738,35 @@ fi
 SOURCE_SHA=$(git -C "$ROOT_DIR" rev-parse HEAD) || fail "Cannot pin deployment to a source commit"
 export IMAGE_TAG="$SOURCE_SHA"
 ok "Image tag for this deployment: $IMAGE_TAG"
+# Agent selection includes its complete startup. Explicit scope exclusions and
+# the maintainer certification path retain their existing behavior.
+if [ "$WORKER_MIGRATION" = false ] && [ "$DEPLOY_GATEWAY" = true ] && [ "$DEPLOY_WEBHOOK" = true ] && \
+   [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
+  WORKER_PREPARE_ARGS=(--account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT")
+  if [ "$UPDATE_MODE" = true ]; then
+    ADP_WORKER_INSTALLATION_DIR="$UPGRADE_RUN_DIR"
+  else
+    if [ "$RESUME" = true ] && [ -f "$DEPLOY_CHECKPOINT_FILE.worker-path" ]; then
+      ADP_WORKER_INSTALLATION_DIR=$(cat "$DEPLOY_CHECKPOINT_FILE.worker-path")
+    else
+      ADP_WORKER_INSTALLATION_DIR=$(mktemp -d "$ROOT_DIR/.adp-deploy-checkpoints/workers-${ACCOUNT_ID}.XXXXXX")
+      printf '%s\n' "$ADP_WORKER_INSTALLATION_DIR" > "$DEPLOY_CHECKPOINT_FILE.worker-path"
+    fi
+    WORKER_PREPARE_ARGS+=(--fresh)
+  fi
+  export ADP_WORKER_INSTALLATION_DIR
+  WORKER_PREPARE_ARGS+=(--task-selection-file "${ADP_WEBHOOK_UPDATE_TFVARS:-$ROOT_DIR/environments/$ENVIRONMENT/modules/webhook-ingress.tfvars}")
+  WORKER_PREPARE_ARGS+=(--gateway-selection-file "${ADP_GATEWAY_UPDATE_TFVARS:-$ROOT_DIR/environments/$ENVIRONMENT/modules/gateway.tfvars}")
+  worker_installation prepare "${WORKER_PREPARE_ARGS[@]}"
+fi
+GATEWAY_WORKER_HOLD_ARGS=()
+if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ] && \
+   [ -f "$ADP_WORKER_INSTALLATION_DIR/worker-installation-gateway.tfvars.json" ]; then
+  # A resumed fresh install can have applied worker authority before its engine
+  # pass. Updates consume the same internal overlay via terraform_update_apply.
+  GATEWAY_WORKER_HOLD_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-gateway.tfvars.json")
+fi
+[ -z "${ADP_WORKER_INSTALLATION_DIR:-}" ] || GATEWAY_WORKER_HOLD_ARGS+=(-var orchestration_tick_upgrade_hold=true)
 GATEWAY_IMAGE="${ADP_RELEASE_GATEWAY_IMAGE:-${REGISTRY}/adp-gateway:${IMAGE_TAG}}"
 GATEWAY_UPDATE_VAR_FILE="$ROOT_DIR/environments/$ENVIRONMENT/modules/gateway.tfvars"
 if [ "$UPDATE_MODE" = true ] && [ "$DEPLOY_GATEWAY" = true ]; then
@@ -512,6 +775,45 @@ if [ "$UPDATE_MODE" = true ] && [ "$DEPLOY_GATEWAY" = true ]; then
     "${ADP_GATEWAY_UPDATE_TFVARS:-}" "$ACCOUNT_ID") \
     || fail "Gateway update needs target-specific tfvars"
   ok "Gateway update tfvars: $GATEWAY_UPDATE_VAR_FILE"
+fi
+if [ "$DEPLOY_GATEWAY" = true ] && [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
+  GATEWAY_CREW_ARGS=()
+  if [ "$DEV_BOX_DASHBOARD" = true ] && [ "$UPDATE_MODE" = true ]; then
+    CREW_INPUT_ARGS=(--var-file "$GATEWAY_UPDATE_VAR_FILE")
+    [ "$UPDATE_MODE" = false ] || CREW_INPUT_ARGS+=(--preserved "$UPGRADE_RUN_DIR/gateway.tfvars.json")
+    GATEWAY_CREW_EDGE=$(python3 "$SCRIPT_DIR/crew_dashboard_inputs.py" "${CREW_INPUT_ARGS[@]}") \
+      || fail "Cannot select the target's Crew dashboard dependency"
+    GATEWAY_CREW_ARGS=(-var crew_dashboard_enabled=true -var "crew_dashboard_edge=$GATEWAY_CREW_EDGE")
+    ok "Dev Box dashboard: gateway Crew edge $GATEWAY_CREW_EDGE (chat settings retained)"
+  fi
+  PRODUCT_INPUT_ARGS=()
+  [ "$UPDATE_MODE" = false ] || PRODUCT_INPUT_ARGS+=(--preserved "$UPGRADE_RUN_DIR/gateway.tfvars.json")
+  PRODUCT_PROFILE_INPUT_ARGS=("${PRODUCT_INPUT_ARGS[@]}")
+  if [ "$RESUME" = true ]; then
+    PRODUCT_SELECTION_MODE=$(deploy_checkpoint selection-mode product-profile) || fail "Cannot recover Product profile selection"
+    [ "$PRODUCT_SELECTION_MODE" = initialize ] || PRODUCT_PROFILE_INPUT_ARGS+=(--resume)
+  fi
+  PRODUCT_PROFILE_SELECTED=$(python3 "$SCRIPT_DIR/product_profile_inputs.py" \
+    --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+    --var-file "$GATEWAY_UPDATE_VAR_FILE" \
+    --mode "$PRODUCT_PROFILE_MODE" --receipt "$DEPLOY_CHECKPOINT_FILE.product-profile.json" \
+    ${PRODUCT_PROFILE_INPUT_ARGS[@]+"${PRODUCT_PROFILE_INPUT_ARGS[@]}"}) || fail "Cannot preserve Product profile selection"
+  GATEWAY_PRODUCT_ARGS=(-var "product_profile_enabled=$PRODUCT_PROFILE_SELECTED")
+  PRODUCT_ONBOARDING_INPUT_ARGS=("${PRODUCT_INPUT_ARGS[@]}")
+  if [ "$RESUME" = true ]; then
+    PRODUCT_SELECTION_MODE=$(deploy_checkpoint selection-mode product-onboarding) || fail "Cannot recover Product onboarding selection"
+    [ "$PRODUCT_SELECTION_MODE" = initialize ] || PRODUCT_ONBOARDING_INPUT_ARGS+=(--resume)
+  fi
+  PRODUCT_ONBOARDING_SELECTED=$(python3 "$SCRIPT_DIR/product_onboarding_inputs.py" \
+    --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+    --var-file "$GATEWAY_UPDATE_VAR_FILE" --product-profile-selected "$PRODUCT_PROFILE_SELECTED" \
+    --mode "$PRODUCT_ONBOARDING_MODE" --receipt "$DEPLOY_CHECKPOINT_FILE.product-onboarding.json" \
+    ${PRODUCT_ONBOARDING_INPUT_ARGS[@]+"${PRODUCT_ONBOARDING_INPUT_ARGS[@]}"}) || fail "Cannot preserve guided Product onboarding selection"
+  GATEWAY_PRODUCT_ARGS+=(-var "product_onboarding_enabled=$PRODUCT_ONBOARDING_SELECTED")
+  [ "$PRODUCT_PROFILE_SELECTED" != true ] || [ "$SKIP_FRONTEND" = false ] \
+    || fail "Enabled Product profiles require the matching frontend stage; omit --skip-frontend"
+  deploy_checkpoint note product-profile-selection "$PRODUCT_PROFILE_SELECTED"
+  deploy_checkpoint note product-onboarding-selection "$PRODUCT_ONBOARDING_SELECTED"
 fi
 
 # ---------------------------------------------------------------------------
@@ -962,6 +1264,15 @@ if [ "$CI_MODE" = true ]; then
   if [ "$CI_FAILURES" -gt 0 ]; then
     fail "$CI_FAILURES module(s) missing outputs. Run the listed GitHub Actions workflows first."
   fi
+  if [ -n "${ADP_L5_SOURCE_SETUP_CONFIG:-}" ]; then
+    step "Plan selected Product source prerequisites (operator authority)"
+    L5_SOURCE_PLAN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/adp-l5-source-plan.XXXXXX")
+    echo "Private Product source plans and receipts: $L5_SOURCE_PLAN_DIR"
+    python3 "$ROOT_DIR/modules/L5-services/scripts/setup-product-sources.py" plan \
+      --config "$ADP_L5_SOURCE_SETUP_CONFIG" --platform-account "$ACCOUNT_ID" --environment "$ENVIRONMENT" \
+      --receipt-dir "$L5_SOURCE_PLAN_DIR" \
+      || fail "Product source planning failed; inspect its private receipt and original operator authority"
+  fi
   ok "All modules have outputs. Infrastructure is managed via GitHub Actions CI."
   exit 0
 fi
@@ -1087,7 +1398,9 @@ if [ "$UPDATE_MODE" = true ]; then
   fi
   terraform_update_apply "platform" "../../environments/$ENVIRONMENT/platform.tfvars" ${PLATFORM_FIRST_ARGS[@]+"${PLATFORM_FIRST_ARGS[@]}"}
 else
-  terraform apply -var-file="../../environments/$ENVIRONMENT/platform.tfvars" -auto-approve
+  PLATFORM_WORKER_ARGS=()
+  [ -z "${ADP_WORKER_INSTALLATION_DIR:-}" ] || PLATFORM_WORKER_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-platform.tfvars.json")
+  terraform apply -var-file="../../environments/$ENVIRONMENT/platform.tfvars" ${PLATFORM_WORKER_ARGS[@]+"${PLATFORM_WORKER_ARGS[@]}"} -auto-approve
   ok "Platform deployed"
 fi
 
@@ -1104,6 +1417,10 @@ refresh_credentials
 # =============================================================================
 # Step 3: Gateway infra
 # =============================================================================
+ADP_GATEWAY_CONTROL_INPUTS="$DEPLOY_CHECKPOINT_FILE.agent-control.tfvars.json"
+# A resumed fresh run may skip infrastructure and continue at ALB wiring. Keep
+# its already-selected opt-out in every later plan as well.
+[ ! -f "$ADP_GATEWAY_CONTROL_INPUTS" ] || GATEWAY_PRODUCT_ARGS+=(-var-file="$ADP_GATEWAY_CONTROL_INPUTS")
 if deploy_phase_begin gateway-infra; then
 step "Step 3/11: Deploy gateway infrastructure"
 
@@ -1175,12 +1492,25 @@ PYENGINE
   # Gateway infra runs directly — no CodeBuild needed.
   cd "$ROOT_DIR/modules/gateway/infra"
   terraform init -backend-config="../../../environments/$ENVIRONMENT/modules/gateway-backend.tfvars" -input=false -reconfigure
+  # Retain the exact legacy/live control selection before canonical adoption.
+  # This is read-only; the original gateway backend owns import and apply.
+  CONTROL_INPUT_ARGS=()
+  [ -z "${ADP_WORKER_INSTALLATION_DIR:-}" ] || CONTROL_INPUT_ARGS+=(--worker-installation-directory "$ADP_WORKER_INSTALLATION_DIR")
+  terraform show -json | python3 "$SCRIPT_DIR/agent_control_inputs.py" \
+    --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+    --var-file "$GATEWAY_UPDATE_VAR_FILE" "${CONTROL_INPUT_ARGS[@]}" > "$ADP_GATEWAY_CONTROL_INPUTS" \
+    || fail "Cannot retain live control settings before gateway adoption"
+  chmod 600 "$ADP_GATEWAY_CONTROL_INPUTS"
+  GATEWAY_PRODUCT_ARGS+=(-var-file="$ADP_GATEWAY_CONTROL_INPUTS")
   # Chief-of-Staff flag parameters (#7197) were first set by an operator on dev;
   # adopt any that already exist so the declared value takes over (#7892).
   GATEWAY_ADOPT_VAR_FILE="../../../environments/$ENVIRONMENT/modules/gateway.tfvars"
   [ "$UPDATE_MODE" = true ] && GATEWAY_ADOPT_VAR_FILE="$GATEWAY_UPDATE_VAR_FILE"
   for pair in \
+    "aws_ssm_parameter.feature_agent_control=/adp/${ENVIRONMENT}/gateway/feature-agent-control" \
     "aws_ssm_parameter.feature_chat=/adp/${ENVIRONMENT}/gateway/feature-chat" \
+    "aws_ssm_parameter.product_profile_enabled=/adp/${ENVIRONMENT}/gateway/product-profile-enabled" \
+    "aws_ssm_parameter.product_onboarding_enabled=/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" \
     "aws_ssm_parameter.feature_assistant_ui=/adp/${ENVIRONMENT}/gateway/feature-assistant-ui" \
     "aws_ssm_parameter.feature_crew_dashboard=/adp/${ENVIRONMENT}/gateway/feature-crew-dashboard" \
     "aws_ssm_parameter.crew_proxy_enabled=/adp/${ENVIRONMENT}/gateway/crew-proxy-enabled" \
@@ -1194,7 +1524,8 @@ PYENGINE
     "aws_ssm_parameter.github_user_access_enabled=/adp/${ENVIRONMENT}/gateway/github-user-access-enabled"; do
     tf_adopt_existing "${pair%%=*}" "${pair#*=}" \
       aws ssm get-parameter --name "${pair#*=}" --region "$AWS_REGION" \
-      -- -var-file="$GATEWAY_ADOPT_VAR_FILE" -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST"
+      -- -var-file="$GATEWAY_ADOPT_VAR_FILE" -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST" \
+      ${GATEWAY_PRODUCT_ARGS[@]+"${GATEWAY_PRODUCT_ARGS[@]}"}
   done
   # Issue #3789: enable_webhook_secrets_kms_grant removed — the CMK now lives in
   # platform infra (applied Step 2) so the gateway grant is unconditional.
@@ -1215,6 +1546,8 @@ PYENGINE
     # so this first pass does not delete routes and recreate the VPC origin.
     gateway_alb_vars true
     terraform apply -var-file="../../../environments/$ENVIRONMENT/modules/gateway.tfvars" \
+      ${GATEWAY_PRODUCT_ARGS[@]+"${GATEWAY_PRODUCT_ARGS[@]}"} \
+      ${GATEWAY_WORKER_HOLD_ARGS[@]+"${GATEWAY_WORKER_HOLD_ARGS[@]}"} \
       "${GATEWAY_ALB_ARGS[@]+"${GATEWAY_ALB_ARGS[@]}"}" \
       -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST" \
       -auto-approve
@@ -1223,6 +1556,21 @@ PYENGINE
 fi
 
 deploy_phase_complete
+fi
+
+refresh_credentials
+# Migrate and verify the retained Door before newer Gateway writers roll out.
+# This calls only the original image-builder preview and stored-content installer.
+if deploy_phase_begin worker-door; then
+  if [ "$WORKER_DOOR_MODE" = on ]; then
+    step "Update installed stored-content worker Door"
+    python3 "$SCRIPT_DIR/upgrade-worker-door.py" run --account "$ACCOUNT_ID" \
+      --env "$ENVIRONMENT" --region "$AWS_REGION" --selection "$WORKER_DOOR_SELECTION" \
+      || fail "Worker Door migration or readiness failed; Gateway rollout has not started"
+  else
+    echo "Skipping worker Door (not selected)"
+  fi
+  deploy_phase_complete
 fi
 
 refresh_credentials
@@ -1512,8 +1860,8 @@ print(json.dumps(v, separators=(",", ":")))')
   MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST//\\/\\\\}
   MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//&/\\&}
   MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//|/\\|}
-  MODEL_PROBE_EVIDENCE_TTL_HOURS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-evidence-ttl-hours" "24")
-  [[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="24"
+  MODEL_PROBE_EVIDENCE_TTL_HOURS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-evidence-ttl-hours" "48")
+  [[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="48"
   # Dev Box (#7998, optional module): /adp/${ENVIRONMENT}/dev-box/* exists only
   # where modules/user-services/dev-box/scripts/deploy-dev-box.sh ran. Absent =>
   # "" / "0": admission disabled, bounds fail closed, no desktop option in the UI.
@@ -1543,18 +1891,12 @@ print(json.dumps(v, separators=(",", ":")))')
   CHAT_MODEL_POLICY_POSTURE=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/chat-model-policy-posture" "advisory")
   case "$CHAT_MODEL_POLICY_POSTURE" in off|advisory|enforced) ;; *) CHAT_MODEL_POLICY_POSTURE="advisory" ;; esac
 
-  # Issue #3960: CIDRs the gateway may dial an in-pod control listener in.
-  # This is the SSRF allowlist for the one outbound path that deliberately
-  # targets PRIVATE addresses, so it cannot be defaulted to something
-  # convenient — the default is EMPTY, which fails closed (every control
-  # request answers 409 "not configured"). An operator who forgets the SSM
-  # param gets a clear misconfiguration instead of a gateway willing to
-  # dial arbitrary private addresses.
-  #
-  # Not discovered from the cluster at deploy time on purpose: reading the
-  # live pod CIDR would silently re-widen the allowlist whenever the VPC
-  # changed, which is exactly the kind of change nobody reviews.
-  AGENT_CONTROL_CLUSTER_POD_CIDRS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/agent-control-cluster-pod-cidrs" "")
+  # Issue #3960: CIDRs for authenticated worker listeners.
+  # Preserve an explicit listener allowlist; otherwise use this target's
+  # verified EKS VPC ranges so ordinary installations can stream immediately.
+  AGENT_CONTROL_CLUSTER_POD_CIDRS=$(python3 "$ROOT_DIR/modules/gateway/scripts/live-explanation-config.py" cidrs \
+    --environment "$ENVIRONMENT" --region "$AWS_REGION" --account "$ACCOUNT_ID" --cluster "$EKS_CLUSTER") \
+    || fail "Cannot resolve gateway listener network"
   # The authority configuration parameters are encrypted at rest.
   get_authority_ssm() { aws ssm get-parameter --with-decryption --name "$1" --query Parameter.Value --output text 2>/dev/null || echo "${2:-}"; }
   ATLASSIAN_CONFIG_REF=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-config-ref" "")
@@ -1582,6 +1924,7 @@ print(json.dumps(v, separators=(",", ":")))')
   AGENT_AUTHORITY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-authority-enabled" "false")
   ADP_WORK_CLAIMS_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claims-enabled" "false")
   ADP_PRODUCT_STORY_DISPATCH_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-story-dispatch-enabled" "false")
+  ADP_GITLAB_FLOW_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/gitlab-flow-enabled" "false")
   ADP_WORK_CLAIM_PRODUCER_ROLES=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claim-producer-roles" "")
   # The table name is published as a SecureString by webhook-ingress; a renderer
   # identity without kms:Decrypt on that key must not blank it (an empty value
@@ -1594,6 +1937,10 @@ print(json.dumps(v, separators=(",", ":")))')
   ADP_TASK_API_WORKER_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-worker-enabled" "false")
   ADP_TASK_API_RECOVERY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-recovery-enabled" "false")
   TASK_ARTIFACT_BUCKET_NAME=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-artifact-bucket-name" "")
+  ADP_VALIDATION_TABLE=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-validation-table-name" "")
+  if [[ -n "$ADP_VALIDATION_TABLE" && ! "$ADP_VALIDATION_TABLE" =~ ^[A-Za-z0-9_.-]{3,255}$ ]]; then
+    fail "Invalid Task validation inventory table name"
+  fi
   PRODUCT_SOURCE_SNAPSHOT_BUCKET=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-source-snapshot-bucket" "")
   [[ "$PRODUCT_SOURCE_SNAPSHOT_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || PRODUCT_SOURCE_SNAPSHOT_BUCKET=""
   # Delegated chat memory/artifact stores (#8028): agent-factory publishes the table
@@ -1620,12 +1967,11 @@ print(json.dumps(v, separators=(",", ":")))')
   ADP_MODEL_ROOT_BINDINGS_SED=$(printf '%s' "$ADP_MODEL_ROOT_BINDINGS_RAW" | python3 "$ROOT_DIR/platform/scripts/render-model-root-config.py" bindings)
   ADP_ARC_MODEL_BINDINGS_RAW=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/arc-model-bindings" "[]")
   ADP_ARC_MODEL_BINDINGS_SED=$(printf '%s' "$ADP_ARC_MODEL_BINDINGS_RAW" | python3 "$ROOT_DIR/platform/scripts/render-model-root-config.py" bindings)
-  # Chat intake, chat queues and tools-plane identities (parity with
-  # gateway-deploy.yml; the SSM parameters are published by the agent-factory
-  # and tools stacks). Empty values leave the corresponding surface disabled.
-  ADP_TOOLS_GATEWAY_ROLE_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/target-role-arn" "")
-  ADP_TOOLS_FACADE_ROLE_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/caller-role-arn" "")
-  ADP_TOOLS_ASSERTION_KEY_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/assertion-signing-key-arn" "")
+  # Published Tools parameters take precedence. An installed, prepared Tools
+  # runtime has no release parameters yet; retain only its verified binding.
+  TOOLS_GATEWAY_VALUES=$(python3 "$ROOT_DIR/modules/gateway/scripts/tools-gateway-config.py" "$ENVIRONMENT" "$AWS_REGION" "$ACCOUNT_ID") \
+    || fail "Cannot resolve Tools runtime bindings"
+  read -r ADP_TOOLS_GATEWAY_ROLE_ARN ADP_TOOLS_FACADE_ROLE_ARN ADP_TOOLS_ASSERTION_KEY_ARN ADP_TOOLS_RECONCILER_ROLE_ARN <<< "$TOOLS_GATEWAY_VALUES"
   NATIVE_CREDENTIALS_VALUES=$(python3 "${ROOT_DIR}/modules/gateway/scripts/native-credential-config.py" "$ENVIRONMENT" "$AWS_REGION" "${ACCOUNT_ID}")
   read -r ADP_NATIVE_CREDENTIALS_ENABLED ADP_NATIVE_CREDENTIALS_ISSUER ADP_NATIVE_CREDENTIALS_APPROVAL_ORIGIN ADP_NATIVE_CREDENTIALS_KEY_ID ADP_NATIVE_CREDENTIALS_KEY_ARN <<< "$NATIVE_CREDENTIALS_VALUES"
   BG_INTAKE_SESSIONS_TABLE=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/sessions-table" "adp-${ENVIRONMENT}-agent-gateway-sessions")
@@ -1717,12 +2063,14 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \
       -e "s|__ADP_WORK_CLAIMS_ENABLED__|${ADP_WORK_CLAIMS_ENABLED}|g" \
       -e "s|__ADP_PRODUCT_STORY_DISPATCH_ENABLED__|${ADP_PRODUCT_STORY_DISPATCH_ENABLED}|g" \
+      -e "s|__ADP_GITLAB_FLOW_ENABLED__|${ADP_GITLAB_FLOW_ENABLED}|g" \
       -e "s|__ADP_WORK_CLAIM_PRODUCER_ROLES__|${ADP_WORK_CLAIM_PRODUCER_ROLES}|g" \
       -e "s|__AGENT_AUTHORITY_TABLE__|${AGENT_AUTHORITY_TABLE}|g" \
       -e "s|__WEBHOOK_EVENTS_TABLE__|${WEBHOOK_EVENTS_TABLE}|g" \
       -e "s|__ADP_TOOLS_GATEWAY_ROLE_ARN__|${ADP_TOOLS_GATEWAY_ROLE_ARN}|g" \
       -e "s|__ADP_TOOLS_FACADE_ROLE_ARN__|${ADP_TOOLS_FACADE_ROLE_ARN}|g" \
       -e "s|__ADP_TOOLS_ASSERTION_KEY_ARN__|${ADP_TOOLS_ASSERTION_KEY_ARN}|g" \
+      -e "s|__ADP_TOOLS_RECONCILER_ROLE_ARN__|${ADP_TOOLS_RECONCILER_ROLE_ARN}|g" \
       -e "s|__ADP_NATIVE_CREDENTIALS_ENABLED__|${ADP_NATIVE_CREDENTIALS_ENABLED}|g" \
       -e "s|__ADP_NATIVE_CREDENTIALS_ISSUER__|${ADP_NATIVE_CREDENTIALS_ISSUER}|g" \
       -e "s|__ADP_NATIVE_CREDENTIALS_APPROVAL_ORIGIN__|${ADP_NATIVE_CREDENTIALS_APPROVAL_ORIGIN}|g" \
@@ -1741,6 +2089,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__ADP_TASK_API_WORKER_ENABLED__|${ADP_TASK_API_WORKER_ENABLED}|g" \
       -e "s|__ADP_TASK_API_RECOVERY_ENABLED__|${ADP_TASK_API_RECOVERY_ENABLED}|g" \
       -e "s|__TASK_ARTIFACT_BUCKET_NAME__|${TASK_ARTIFACT_BUCKET_NAME}|g" \
+      -e "s|__ADP_VALIDATION_TABLE__|${ADP_VALIDATION_TABLE}|g" \
       -e "s|__PRODUCT_SOURCE_SNAPSHOT_BUCKET__|${PRODUCT_SOURCE_SNAPSHOT_BUCKET}|g" \
       -e "s|__MEMORY_TABLE__|${MEMORY_TABLE}|g" \
       -e "s|__ARTIFACTS_TABLE__|${ARTIFACTS_TABLE}|g" \
@@ -1801,7 +2150,10 @@ print(json.dumps(v, separators=(",", ":")))')
   FEATURE_INDEXING_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-indexing" "true")
   FEATURE_TENANT_ORG_LINKS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-tenant-org-links" "false")
   FEATURE_ORCHESTRATION_ENGINE_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-orchestration-engine" "true")
-  FEATURE_AGENT_EXPLANATIONS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-explanations" "false")
+  # Read-only explanations default on; an explicit SSM false stays off. This
+  # reader distinguishes missing configuration from denied/unavailable reads.
+  FEATURE_AGENT_EXPLANATIONS_ENABLED=$(python3 "$ROOT_DIR/modules/gateway/scripts/live-explanation-config.py" feature \
+    --environment "$ENVIRONMENT" --region "$AWS_REGION") || fail "Cannot resolve live explanation setting"
   FEATURE_AGENT_CONTROL_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-control" "false")
   FEATURE_NEW_UI_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-new-ui" "false")
   BG_INSIGHTS_RESULTS_BUCKET=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/insights-results-bucket" "")
@@ -1809,15 +2161,21 @@ print(json.dumps(v, separators=(",", ":")))')
     fail "Invalid Insights results bucket setting"
   fi
   L5_WORK_QUEUE_URL=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-work-queue-url" "")
+  L5_TRANSFORM_ARTIFACT_BUCKET=$(python3 "$ROOT_DIR/modules/gateway/scripts/l5-transform-config.py" validate --field L5_TRANSFORM_ARTIFACT_BUCKET)
+  L5_TRANSFORM_QUALIFICATION_REF=$(python3 "$ROOT_DIR/modules/gateway/scripts/l5-transform-config.py" validate --field L5_TRANSFORM_QUALIFICATION_REF)
+  L5_TRANSFORM_OPERATOR_CANDIDATE_REF=$(python3 "$ROOT_DIR/modules/gateway/scripts/l5-transform-config.py" validate --field L5_TRANSFORM_OPERATOR_CANDIDATE_REF)
   [[ "$L5_WORK_QUEUE_URL" =~ ^https://sqs\.[a-z0-9-]+\.amazonaws\.com/[0-9]{12}/adp-${ENVIRONMENT}-l5-work$ ]] || L5_WORK_QUEUE_URL=""
+  L5_ARCHIVE_BUCKET=$(python3 "$ROOT_DIR/modules/gateway/scripts/l5-archive-config.py" validate)
   L5_CONSUMER_TARGETS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-consumer-targets" "{}")
   L5_CONSUMER_TARGETS=$(printf '%s' "$L5_CONSUMER_TARGETS" | python3 "$ROOT_DIR/modules/gateway/src/l5_consumer_config.py")
   L5_FINOPS_ADMISSION_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-finops-admission-enabled" "false")
   [[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"
-  BG_PRODUCT_PROFILE_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
-  BG_PRODUCT_ONBOARDING_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" "false")
-  [[ "$BG_PRODUCT_PROFILE_ENABLED" == "true" ]] || BG_PRODUCT_PROFILE_ENABLED="false"
-  [[ "$BG_PRODUCT_ONBOARDING_ENABLED" == "true" ]] || BG_PRODUCT_ONBOARDING_ENABLED="false"
+  source "$ROOT_DIR/platform/scripts/load-profile-connector-settings.sh"
+  load_profile_connector_settings _get_ssm "$ENVIRONMENT" || fail "Invalid Gateway profile/connector settings"
+  # A matching schema, served CLI and frontend must precede new admissions.
+  # The desired value remains Terraform-owned in SSM for the final checkpoint.
+  BG_PRODUCT_PROFILE_ENABLED=false
+  BG_PRODUCT_ONBOARDING_ENABLED=false
   FEATURE_AGENT_MODELS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-models" "$PERSONA_MODEL_MAPPING_ENABLED")
   # Chief-of-Staff surfaces (#7197): same parameters as gateway-deploy.yml; absent => off.
   FEATURE_CHAT_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-chat" "false")
@@ -1852,12 +2210,21 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__FEATURE_AGENT_CONTROL_ENABLED__|${FEATURE_AGENT_CONTROL_ENABLED}|g" \
       -e "s|__FEATURE_NEW_UI_ENABLED__|${FEATURE_NEW_UI_ENABLED}|g" \
       -e "s|__L5_DEPLOYMENT_ENV__|${ENVIRONMENT}|g" \
+      -e "s|__L5_TRANSFORM_ARTIFACT_BUCKET__|${L5_TRANSFORM_ARTIFACT_BUCKET}|g" \
+      -e "s|__L5_TRANSFORM_QUALIFICATION_REF__|${L5_TRANSFORM_QUALIFICATION_REF}|g" \
+      -e "s|__L5_TRANSFORM_OPERATOR_CANDIDATE_REF__|${L5_TRANSFORM_OPERATOR_CANDIDATE_REF}|g" \
               -e "s|__L5_WORK_QUEUE_URL__|${L5_WORK_QUEUE_URL}|g" \
+      -e "s|__L5_ARCHIVE_BUCKET__|${L5_ARCHIVE_BUCKET}|g" \
       -e "s|__L5_FINOPS_ADMISSION_ENABLED__|${L5_FINOPS_ADMISSION_ENABLED}|g" \
       -e "s|__L5_CONSUMER_TARGETS__|${L5_CONSUMER_TARGETS}|g" \
       -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
+      -e "s|__BG_CATALOG_ENABLED__|${BG_CATALOG_ENABLED}|g" \
       -e "s|__BG_INSIGHTS_RESULTS_BUCKET__|${BG_INSIGHTS_RESULTS_BUCKET}|g" \
       -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \
+      -e "s|__FEATURE_DEVLAKE_CONNECTORS_ENABLED__|${FEATURE_DEVLAKE_CONNECTORS_ENABLED}|g" \
+      -e "s|__DEVLAKE_COLLECTION_ENABLED__|${DEVLAKE_COLLECTION_ENABLED}|g" \
+      -e "s|__CONNECTOR_PROFILE_DISCOVERY_URL__|${CONNECTOR_PROFILE_DISCOVERY_URL}|g" \
+      -e "s|__CONNECTOR_PROFILE_DISCOVERY_CONSUMER__|${CONNECTOR_PROFILE_DISCOVERY_CONSUMER}|g" \
       -e "s|__FEATURE_AGENT_MODELS_ENABLED__|${FEATURE_AGENT_MODELS_ENABLED}|g" \
       -e "s|__FEATURE_CHAT_ENABLED__|${FEATURE_CHAT_ENABLED}|g" \
       -e "s|__FEATURE_ASSISTANT_UI_ENABLED__|${FEATURE_ASSISTANT_UI_ENABLED}|g" \
@@ -1928,6 +2295,11 @@ print(json.dumps(v, separators=(",", ":")))')
     # Fresh deployments require the same release-image readiness as updates.
     wait_for_gateway_rollout || fail "Gateway rollout not complete"
   fi
+
+  python3 "$ROOT_DIR/modules/gateway/scripts/l5-archive-config.py" verify --namespace adp-gateway \
+    || fail "Gateway L5 archive selection does not match the installed declaration"
+  python3 "$ROOT_DIR/modules/gateway/scripts/l5-transform-config.py" verify --namespace adp-gateway \
+    || fail "Gateway Transform declaration does not match protected configuration"
 
   # Enforce the restricted namespace policy only after the hardened image and
   # pod spec are Ready, then prove the API server rejects a privileged pod.
@@ -2049,6 +2421,8 @@ if [ "$DEPLOY_GATEWAY" = true ]; then
     else
       terraform apply \
         -var-file="../../../environments/$ENVIRONMENT/modules/gateway.tfvars" \
+        ${GATEWAY_PRODUCT_ARGS[@]+"${GATEWAY_PRODUCT_ARGS[@]}"} \
+        ${GATEWAY_WORKER_HOLD_ARGS[@]+"${GATEWAY_WORKER_HOLD_ARGS[@]}"} \
         -var "orchestration_tick_image_digest=${GATEWAY_IMAGE##*@}" \
         -var "orchestration_tick_image_tag=$IMAGE_TAG" \
         -var "internal_alb_arn=$ALB_ARN" \
@@ -2195,6 +2569,23 @@ refresh_credentials
 # Runs after webhook-ingress which installs KEDA (CRD + operator role).
 # GitHub App secrets (ARC runner) are optional — enable_github_apps=false on
 # fresh deploys where Apps haven't been registered yet.
+if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+  step "Configure protected workers and their engine"
+  WORKER_IMAGE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["worker_image"])' \
+    "$ADP_WORKER_INSTALLATION_DIR/worker-installation.json")
+  worker_installation configure --worker-image "$WORKER_IMAGE" --gateway-image "$GATEWAY_IMAGE"
+  WORKER_WEBHOOK_ARGS=(--skip-image --skip-lambda)
+  [ "$UPDATE_MODE" = false ] || WORKER_WEBHOOK_ARGS+=(--update)
+  bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \
+    --env "$ENVIRONMENT" --region "$AWS_REGION" "${WORKER_WEBHOOK_ARGS[@]}"
+  worker_installation tick
+  (
+    cd "$ROOT_DIR/modules/gateway/infra"
+    gateway_alb_vars
+    terraform_update_apply gateway-worker-authority "$GATEWAY_UPDATE_VAR_FILE" "${GATEWAY_ALB_ARGS[@]}" \
+      -var "orchestration_tick_image_digest=${GATEWAY_IMAGE##*@}" -var "orchestration_tick_image_tag=$IMAGE_TAG"
+  )
+fi
 if [ "$WORKER_MIGRATION" = true ]; then
   worker_migration tick
   (
@@ -2722,6 +3113,19 @@ fi
 deploy_phase_complete
 fi
 
+if deploy_phase_begin l5-sources; then
+  if [ -n "${ADP_L5_SOURCE_SETUP_CONFIG:-}" ]; then
+    step "Install selected Product source prerequisites (operator authority)"
+    python3 "$ROOT_DIR/modules/L5-services/scripts/setup-product-sources.py" apply \
+      --config "$ADP_L5_SOURCE_SETUP_CONFIG" --platform-account "$ACCOUNT_ID" --environment "$ENVIRONMENT" \
+      --receipt-dir "${DEPLOY_CHECKPOINT_FILE%.json}.l5-sources" \
+      || fail "Product source setup failed; inspect its private receipt and original operator authority"
+  else
+    echo "Product source prerequisites not selected for this deployment"
+  fi
+  deploy_phase_complete
+fi
+
 if deploy_phase_begin frontend; then
 if [ "$SKIP_FRONTEND" = false ] && [ "$DEPLOY_GATEWAY" = true ]; then
   step "Step 6/11: Publish frontend and both account-connection templates"
@@ -2733,6 +3137,87 @@ fi
 deploy_phase_complete
 fi
 
+if deploy_phase_begin product-profile; then
+  if [ "$DEPLOY_GATEWAY" = true ]; then
+    step "Verify matching Product schema and clients before opening selected admissions"
+    python3 "$SCRIPT_DIR/activate-product-profile.py" --root "$ROOT_DIR" \
+      --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+      --source "$SOURCE_SHA" --image "$GATEWAY_IMAGE" --checkpoint "$DEPLOY_CHECKPOINT_FILE" \
+      --require-onboarding-selection \
+      || fail "Product profile activation is incomplete; inspect its checkpoint"
+  fi
+  deploy_phase_complete
+fi
+
+if deploy_phase_begin gitlab; then
+  if [ "$GITLAB_MODE" = on ]; then
+    step "Install and verify optional GitLab"
+    GITLAB_ARGS=(--env "$ENVIRONMENT" --region "$AWS_REGION" --work-dir "${DEPLOY_CHECKPOINT_FILE%.json}.gitlab")
+    [ "$UPDATE_MODE" = false ] || GITLAB_ARGS+=(--update)
+    [ -z "$GITLAB_CONFIG" ] || GITLAB_ARGS+=(--config "$GITLAB_CONFIG")
+    ADP_GATEWAY_UPDATE_TFVARS="${ADP_GATEWAY_UPDATE_TFVARS:-$GATEWAY_UPDATE_VAR_FILE}" \
+      python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab.py" "${GITLAB_ARGS[@]}" \
+      || fail "GitLab stage failed; inspect its private receipt before resuming"
+    if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+      python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab-automation.py" \
+        --account "$ACCOUNT_ID" --env "$ENVIRONMENT" --region "$AWS_REGION" \
+        --work-dir "${DEPLOY_CHECKPOINT_FILE%.json}.gitlab-automation" \
+        || fail "GitLab agent preparation failed; inspect its original-backend plan and access receipt"
+    fi
+  else
+    echo "GitLab stage not selected; existing GitLab resources remain unchanged"
+  fi
+  deploy_phase_complete
+fi
+
+# Reconstruct the internal selection on resume without changing customer inputs.
+# The subsequent canonical webhook/gateway plans consume the prepared fragments.
+if [ "$GITLAB_MODE" = on ] && [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+  export ADP_GITLAB_AUTOMATION_DIR="${DEPLOY_CHECKPOINT_FILE%.json}.gitlab-automation"
+  for module in gateway webhook-ingress; do
+    [ -f "$ADP_GITLAB_AUTOMATION_DIR/$module.tfvars.json" ] \
+      || fail "GitLab agent preparation is missing; resume from the gitlab phase to generate its canonical inputs"
+  done
+fi
+
+if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+  step "Prepare internal human Task execution in its original Terraform owners"
+  python3 "$SCRIPT_DIR/internal_tasks.py" prepare --directory "$ADP_WORKER_INSTALLATION_DIR"
+  python3 "$SCRIPT_DIR/internal_tasks.py" prepare_destination --directory "$ADP_WORKER_INSTALLATION_DIR"
+  (
+    cd "$ROOT_DIR/modules/gateway/infra"
+    gateway_alb_vars
+    terraform_update_apply gateway-worker-authority "$GATEWAY_UPDATE_VAR_FILE" "${GATEWAY_ALB_ARGS[@]}" \
+      -var "orchestration_tick_image_digest=${GATEWAY_IMAGE##*@}" -var "orchestration_tick_image_tag=$IMAGE_TAG"
+  )
+  bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \
+    --env "$ENVIRONMENT" --region "$AWS_REGION" "${WORKER_WEBHOOK_ARGS[@]}"
+  step "Verify and start protected agents"
+  MODEL_DEFAULT_ARGS=(--expected-account "$ACCOUNT_ID" --region "$AWS_REGION")
+  [ -z "${ADP_INSTALL_AGENT_MODEL:-}" ] || MODEL_DEFAULT_ARGS+=(--model "$ADP_INSTALL_AGENT_MODEL")
+  python3 "$SCRIPT_DIR/bootstrap-model-defaults.py" "${MODEL_DEFAULT_ARGS[@]}" \
+    || fail "Default agent model configuration is incomplete"
+  worker_installation admit
+  bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \
+    --env "$ENVIRONMENT" --region "$AWS_REGION" "${WORKER_WEBHOOK_ARGS[@]}"
+  worker_installation complete
+  python3 "$SCRIPT_DIR/internal_tasks.py" verify --directory "$ADP_WORKER_INSTALLATION_DIR"
+  python3 "$SCRIPT_DIR/task_model_readiness.py" --directory "$ADP_WORKER_INSTALLATION_DIR"
+  python3 "$SCRIPT_DIR/internal_tasks.py" admit --directory "$ADP_WORKER_INSTALLATION_DIR"
+  bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \
+    --env "$ENVIRONMENT" --region "$AWS_REGION" "${WORKER_WEBHOOK_ARGS[@]}"
+  python3 "$SCRIPT_DIR/internal_tasks.py" complete --directory "$ADP_WORKER_INSTALLATION_DIR"
+  (
+    cd "$ROOT_DIR/modules/gateway/infra"
+    gateway_alb_vars
+    # Release only the installer hold. The canonical gateway inputs retain a
+    # genuinely operator-disabled engine schedule.
+    terraform_update_apply gateway-final "$GATEWAY_UPDATE_VAR_FILE" "${GATEWAY_ALB_ARGS[@]}" \
+      -var orchestration_agent_authority_enabled=true \
+      -var "orchestration_tick_image_digest=${GATEWAY_IMAGE##*@}" -var "orchestration_tick_image_tag=$IMAGE_TAG"
+  )
+  python3 "$SCRIPT_DIR/internal_tasks.py" complete --directory "$ADP_WORKER_INSTALLATION_DIR"
+fi
 if [ "$WORKER_MIGRATION" = true ]; then
   worker_migration admit
   bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \
@@ -2746,6 +3231,14 @@ if [ "$WORKER_MIGRATION" = true ]; then
   )
 fi
 if deploy_phase_begin verify; then
+if [ -n "${ADP_GITLAB_AUTOMATION_DIR:-}" ]; then
+  step "Activate and verify Product GitLab agents"
+  python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab-automation.py" \
+    --account "$ACCOUNT_ID" --env "$ENVIRONMENT" --region "$AWS_REGION" \
+    --work-dir "$ADP_GITLAB_AUTOMATION_DIR/activation" --activate-runtime \
+    --worker-installation-directory "$ADP_WORKER_INSTALLATION_DIR" \
+    || fail "Product GitLab agent activation is incomplete; inspect its retained runtime receipt"
+fi
 if [ "$UPDATE_MODE" = true ]; then
   REQUIRED_MODULE_ARGS=()
   [ "$DEPLOY_FACTORY" != true ] || REQUIRED_MODULE_ARGS+=(--require-module agent-factory)
@@ -2795,7 +3288,12 @@ echo "Gateway:   kubectl get pods -n adp-gateway (configure kubectl: aws eks upd
 
 CF_DOMAIN=$(aws ssm get-parameter --name "/adp/$ENVIRONMENT/gateway/cloudfront-domain" --query "Parameter.Value" --output text 2>/dev/null) || true
 [ -n "$CF_DOMAIN" ] && [ "$CF_DOMAIN" != "None" ] && echo "Frontend:  https://${CF_DOMAIN}" && echo "API:       https://${CF_DOMAIN}/api/health"
-[ "$DEPLOY_WEBHOOK" = true ] && echo "Hosted agents: kubectl get scaledjobs -n adp-agents (check admission pause status)"
+if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+  python3 -c 'import json,sys; state=json.load(open(sys.argv[1])); print("Hosted agents: ready; existing maintenance pause preserved" if state["phase"] == "maintenance" else "Hosted agents: ready to run jobs")' \
+    "$ADP_WORKER_INSTALLATION_DIR/worker-installation.json"
+elif [ "$DEPLOY_WEBHOOK" = true ]; then
+  echo "Hosted agents: retained by the selected maintenance scope"
+fi
 [ "$DEPLOY_FACTORY" = true ] && echo "Factory workers: kubectl get scaledjobs -n adp-gateway-agents"
 [ "$DEPLOY_AGENT_CONTEXT" = true ] && echo "Context:   kubectl get pods -n agent-context"
 [ "$DEV_BOX_MODE" = on ] && echo "Dev Box:   kubectl -n adp-gateway logs deploy/dev-box-controller; acceptance: modules/user-services/dev-box/scripts/verify-dev-box.py --env $ENVIRONMENT"
@@ -2823,8 +3321,7 @@ if [ "$UPDATE_MODE" = false ] && [ "$GATEWAY_ONLY" = false ] && [ "$AGENT_CONTEX
   echo "  2. Or CLI fallback:"
   echo "     modules/agent-factory/webhook-ingress/scripts/register-github-app.sh <org> --env $ENVIRONMENT"
   echo "  3. Install the App on target repo(s)"
-  echo "  4. Complete worker-security activation and admission checks: docs/security/terraform-worker-rollout.md"
-  echo "  5. With approval for a live GitHub test, comment '@agent-developer <task>' on an issue"
+  echo "  4. Connect a Product repository and comment '@agent-developer <task>' on an issue"
   echo ""
   echo "Sign in with your selected administrator; see docs/adp-platform-deployment/bootstrap-administrator.md"
 fi

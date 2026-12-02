@@ -62,7 +62,7 @@ locals {
       }
       hostAliases = [{
         ip        = try(data.aws_network_interface.endpoint["${group_id}/cache"].private_ip, "0.0.0.0")
-        hostnames = ["s3.${var.aws_region}.amazonaws.com"]
+        hostnames = [local.cache_hostname]
       }]
       deploymentInitContainers = [{
         name            = "manager-plugin"
@@ -169,12 +169,14 @@ locals {
           group_id     = group_id
           aws_region   = var.aws_region
           asg_name     = "adp-${var.environment}-gitlab-job-${group_id}"
-          cache_bucket = "adp-${var.environment}-gitlab-runners-${data.aws_caller_identity.current.account_id}"
+          cache_bucket = aws_s3_bucket.cache.bucket
           image        = var.job_image_digest
           helper_image = try(local.release_lock.helper_image, "")
           gitlab_host  = local.private_gitlab_hostname
           gitlab_ip    = try(data.aws_network_interface.endpoint["${group_id}/gitlab"].private_ip, "0.0.0.0")
           cache_ip     = try(data.aws_network_interface.endpoint["${group_id}/cache"].private_ip, "0.0.0.0")
+          cache_host   = local.cache_hostname
+          gateway_url  = data.aws_ssm_parameter.gateway_url.value
         })
         cache = { disableGlobalCredentialsExport = true }
       }

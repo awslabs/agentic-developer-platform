@@ -104,7 +104,7 @@ export function skipReasonLabel(reason: string | null | undefined): string | nul
 }
 
 /** Statuses for which a `skip_reason` is meaningful to display. */
-export const NON_RUN_STATUSES = ['no_op', 'blocked', 'skipped'] as const;
+export const NON_RUN_STATUSES = ['no_op', 'blocked', 'skipped', 'tool_denied'] as const;
 
 /** Whether a status means "this delivery produced no agent run". */
 export function isNonRunStatus(status: string | null | undefined): boolean {

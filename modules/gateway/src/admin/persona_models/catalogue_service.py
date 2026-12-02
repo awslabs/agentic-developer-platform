@@ -55,6 +55,7 @@ from .native_probe_contract import NATIVE_PROBE_PERSONAS, native_request_shape
 # derived from docs/agent-catalogue.md.
 
 _PERSONA_DISPLAY: dict[str, tuple[str, str]] = {
+    "agent-task-flow-supervisor": ("Delivery Flow Supervisor", "Flow-wide monitoring and guidance for delivery agents"),
     "developer": ("Developer", "Code implementation, unit tests, and PRs"),
     "pm": ("PM", "Project management, planning and coordination"),
     "operations": ("Operations", "Infrastructure and deployment operations"),

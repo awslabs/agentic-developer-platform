@@ -85,8 +85,13 @@ class TestValidateSourceRef:
         assert validate_source_ref("repo", "git@github.com:acme/my-service") is True
         assert validate_source_ref("repo", "git@github.com:org/repo.git") is True
 
-    def test_repo_rejects_non_github(self):
-        assert validate_source_ref("repo", "https://gitlab.com/acme/repo") is False
+    def test_repo_accepts_provider_https_syntax(self):
+        # Registration and worker capabilities separately require a saved native binding.
+        assert validate_source_ref("repo", "https://gitlab.com/acme/repo") is True
+        assert validate_source_ref("repo", "https://gitlab.example.test/group/nested/repo") is True
+
+    def test_repo_rejects_unsupported_transports(self):
+        assert validate_source_ref("repo", "git@gitlab.com:acme/repo") is False
         assert validate_source_ref("repo", "http://github.com/acme/repo") is False
         assert validate_source_ref("repo", "s3://bucket/path") is False
 

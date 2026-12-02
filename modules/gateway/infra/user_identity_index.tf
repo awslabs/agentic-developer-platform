@@ -52,7 +52,7 @@ resource "aws_ssm_parameter" "user_identity_index_table" {
   tags = local.common_tags
 }
 
-# IAM: the gateway service role gets PutItem/GetItem/DeleteItem on this table
+# IAM: the gateway service role gets item reads/writes on this table
 # through the consolidated identity policy in gateway-role-policies.tf
 # (aws_iam_policy.gateway_role["identity"]). The table's KMS grant is the shared
 # "DynamoDBKMSAccess" statement there.
@@ -63,6 +63,7 @@ locals {
       Effect = "Allow"
       Action = [
         "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
         "dynamodb:GetItem",
         "dynamodb:DeleteItem"
       ]

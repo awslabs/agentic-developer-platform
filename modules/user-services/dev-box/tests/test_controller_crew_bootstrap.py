@@ -338,7 +338,7 @@ def test_generation_pins_prefer_the_instance_row_and_fall_back_to_the_release():
 def test_release_image_matches_judges_a_pinned_generation_by_its_own_release():
     box = SimpleNamespace(profile="crew", template_revision="r1")
     current = user_data_template(image_id="ami-newer")
-    pinned = SimpleNamespace(profile_revision=PROFILE, image_ref="ami-base")
+    pinned = SimpleNamespace(profile_revision=PROFILE, template_revision="r1", image_ref="ami-base")
     legacy = SimpleNamespace(profile_revision=None, image_ref="ami-base")
     assert release_image_matches(box, pinned, current)
     assert not release_image_matches(box, legacy, current)

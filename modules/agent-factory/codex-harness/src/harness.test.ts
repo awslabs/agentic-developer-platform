@@ -145,10 +145,14 @@ test("all shipped persona candidates load through the same declarative parser", 
   const { readdir, readFile } = await import("node:fs/promises");
   const folder = new URL("../personas/", import.meta.url);
   const files = (await readdir(folder)).filter(file => file.endsWith(".json"));
-  assert.equal(files.length, 9);
+  assert.equal(files.length, 10);
   const names = new Set<string>();
   for (const file of files) {
-    const snapshot = snapshotPersona(await readFile(new URL(file, folder), "utf8"), new Map());
+    const raw = await readFile(new URL(file, folder), "utf8");
+    const skills = new Map<string, string>();
+    for (const skill of JSON.parse(raw).skills) skills.set(skill.id, await readFile(
+      new URL(`../../task-agents/investigator/skills/${skill.id}/SKILL.md`, import.meta.url), 'utf8'));
+    const snapshot = snapshotPersona(raw, skills);
     const parsed = JSON.parse(snapshot.definition) as Persona;
     assert.equal(names.has(parsed.key), false);
     names.add(parsed.key);
@@ -190,4 +194,19 @@ test('SDK receives the complete prompt beyond the legacy input allowance', async
   } }, prompt, context(), async () => {});
   assert.equal(received, prompt);
   assert.equal(result.response, 'done');
+});
+
+
+test("signed Task board turn allowance preserves ordinary limits and policy ceilings", () => {
+  const snapshot = snapshotPersona(JSON.stringify({ ...definition, taskBoardMaxTurns: 100,
+    limits: { ...definition.limits, maxTurns: 20 } }), new Map());
+  const grant = policy(snapshot.digest);
+  grant.limits.maxTurns = 100;
+  assert.equal(planVerifiedRun(snapshot, grant, source, undefined, [], 1000).limits.maxTurns, 20);
+  assert.equal(planVerifiedRun(snapshot, grant, source, undefined, [], 1000, true).limits.maxTurns, 100);
+  grant.limits.maxTurns = 37;
+  assert.equal(planVerifiedRun(snapshot, grant, source, undefined, [], 1000, true).limits.maxTurns, 37);
+  assert.throws(() => planVerifiedRun(snapshot, grant, { kind: "github", eventId: "event" }, undefined, [], 1000, true), /requires Task API/);
+  assert.throws(() => snapshotPersona(JSON.stringify({ ...definition, taskBoardMaxTurns: 101 }), new Map()));
+  assert.throws(() => snapshotPersona(JSON.stringify({ ...definition, taskBoardMaxTurns: true }), new Map()));
 });

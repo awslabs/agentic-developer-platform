@@ -230,7 +230,7 @@ async def test_existing_manual_field_is_never_replaced_even_when_source_changes(
     assert updated == {"basic": {}} and not provenance and not conflicts and suggestions == [partial]
 
 
-async def setup_enrichment(test_client, db_session, source_member, monkeypatch):
+async def setup_enrichment(test_client, db_session, source_member, monkeypatch, *, native_id=None):
     from datetime import timedelta
 
     from src.product_onboarding.discovery import connection_fence
@@ -241,6 +241,8 @@ async def setup_enrichment(test_client, db_session, source_member, monkeypatch):
 
     monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
     path, selected = await setup_source(test_client, db_session, source_member)
+    if native_id is not None:
+        selected["native_id"] = native_id
     created = await test_client.post(path, json=selected, headers=mutation(1, "enrichment_binding_123"))
     assert created.status_code == 201, created.text
     root = path.removesuffix("/bindings")
@@ -567,13 +569,94 @@ async def test_apply_refuses_missing_or_changed_verified_revision(test_client, d
 
 
 @pytest.mark.asyncio
+async def test_cursor_child_keeps_execution_pages_bound_to_its_own_operation(test_client, db_session, source_member, monkeypatch):
+    from src.product_onboarding.discovery_evidence import record_broker
+    from src.products.models import ProductOperation
+    from tests.products.test_i08_api import mutation
+
+    root, session_id, parent_id, item = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
+    monkeypatch.setenv("CONNECTOR_PROFILE_DISCOVERY_URL", "http://connector-api.fixture.svc.cluster.local:8080/v1/profile-discovery")
+    monkeypatch.setenv("CONNECTOR_PROFILE_DISCOVERY_CONSUMER", "registered-connector-api")
+    parent = await db_session.get(ProductOperation, (source_member.org_id, parent_id))
+    parent.request = {**parent.request, "consumer": "registered-connector-api"}
+    parent_work = {
+        "tenant_id": source_member.org_id,
+        "product_id": parent.product_id,
+        "project_id": parent.project_id,
+        "operation_id": parent_id,
+        "attempt_id": "parent-attempt",
+    }
+    parent_pages = [{"runtime": {"request": parent_work}, "broker": {"work": parent_work}, "page": {"items": [item]}}]
+    parent.receipt = {
+        **parent.receipt,
+        "coverage": "partial",
+        "cursor": True,
+        "index": 0,
+        "execution_pages": parent_pages,
+        "execution_status": "recorded",
+        "seen": [],
+        "seen_cursors": [],
+        "page": {
+            "contract_version": 1,
+            "cursor": "v1:github:100:2",
+            "binding_id": parent.request["binding_ids"][0],
+            "generation": parent.request["generations"][0],
+            "namespace": item["namespace"],
+        },
+    }
+    await db_session.commit()
+    child_attempt = None
+
+    async def child_page(db, actor, binding, connection, page, limit, operation):
+        nonlocal child_attempt
+        child_attempt = operation.lease_owner
+        request = {
+            "tenant_id": operation.tenant_id,
+            "product_id": operation.product_id,
+            "project_id": operation.project_id,
+            "operation_id": operation.id,
+            "attempt_id": child_attempt,
+            "binding_id": binding.id,
+            "cursor": page["cursor"],
+            "limit": limit,
+            "provider": "github",
+        }
+        operation._devlake_page_evidence = {"runtime": {"request": request}, "page": {"items": [item]}}
+        await record_broker(db, request, [item])
+        return [item], None, "complete"
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_devlake_page", child_page)
+    resumed = await test_client.post(
+        root + f"/onboarding-sessions/{session_id}/discoveries",
+        json={"adapter": "devlake", "binding_ids": parent.request["binding_ids"], "cursor": parent_id},
+        headers=mutation(2, "execution_cursor_child_123456"),
+    )
+    assert resumed.status_code == 202, resumed.text
+    child_id = resumed.json()["id"]
+    assert child_id != parent_id and child_attempt != "parent-attempt"
+    child = await db_session.get(ProductOperation, (source_member.org_id, child_id), populate_existing=True)
+    assert len(child.receipt["execution_pages"]) == 1
+    assert child.receipt["execution_pages"][0]["runtime"]["request"]["operation_id"] == child_id
+    child_url = root + f"/operations/{child_id}/execution"
+    result = await test_client.get(child_url, params={"attempt_id": child_attempt})
+    assert result.status_code == 200, result.text
+    assert parent_id not in result.text and "parent-attempt" not in result.text
+    assert (await test_client.get(child_url, params={"attempt_id": "parent-attempt"})).status_code == 404
+    retained = await test_client.get(root + f"/operations/{parent_id}/execution", params={"attempt_id": "parent-attempt"})
+    assert retained.status_code == 200 and retained.json()["pages"] == parent_pages
+
+
+@pytest.mark.asyncio
 async def test_resumed_partial_discovery_is_scoped_and_not_complete(test_client, db_session, source_member, monkeypatch):
     from sqlalchemy import func, select
 
     from src.products.models import ProductOnboardingSession, ProductOperation, ProductSourceBinding
     from src.shared.models.vault import ChannelTenantMap
 
-    root, session_id, operation_id, item = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
+    # A short source ID such as 0035 can occur inside an unrelated UUID. Keep
+    # the full-response non-disclosure assertion, using a valid numeric source
+    # sentinel longer than any contiguous UUID component.
+    root, session_id, operation_id, item = await setup_enrichment(test_client, db_session, source_member, monkeypatch, native_id="950000000000000035")
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
     checkpoint = {
         "contract_version": 1,
@@ -794,3 +877,68 @@ async def test_connector_resume_uses_bound_checkpoint_after_restart(test_client,
     assert calls[0] == (page, operation.request["connection_fences"], binding.generation)
     await db_session.refresh(operation)
     assert operation.receipt["consumed"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("writer", ["step", "project"])
+@pytest.mark.parametrize("provider,kind,field", [("jenkins", "ci_job", "pipelines"), ("argocd", "deployment_application", "deployments")])
+async def test_manual_advanced_clear_survives_selected_source_refresh(
+    test_client, db_session, source_member, monkeypatch, provider, kind, field, writer
+):
+    from src.product_onboarding.enrichment import source_changes
+    from src.products.models import Project
+    from tests.products.test_i08_api import mutation
+
+    root, session_id, _, _ = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
+    project = await db_session.get(Project, (source_member.org_id, root.split("/")[5]))
+    binding = selection(provider, kind)
+    binding.tenant_id = source_member.org_id
+    binding.project_id = project.id
+    binding.credential_id = "registered-connection"
+    if provider == "jenkins":
+        binding.namespace, binding.native_id = "team", "team/api"
+    else:
+        binding.namespace, binding.native_id = "team/ns", "api"
+    item = observed(kind, binding.namespace, binding.native_id)
+    if provider == "jenkins":
+        item["full_name"] = binding.native_id
+        item["source_revision"] = (
+            "observation-sha256:"
+            + hashlib.sha256("\x00".join((kind, item["namespace"], item["native_id"], item["name"], item["full_name"])).encode()).hexdigest()
+        )
+    monkeypatch.setattr("src.product_onboarding.enrichment.connection_access", AsyncMock(return_value=object()))
+    fact = await selected_source_fact(None, SimpleNamespace(org_id=source_member.org_id), binding, item, "complete")
+    assert fact is not None and fact["field_path"] == f"/configuration/advanced/{field}"
+    baseline, _, _, _ = source_changes({}, [], [fact])
+    assert baseline["advanced"][field] == [fact["value"]]
+
+    # Saving this step must not silently confirm fields in another step.
+    project.configuration = {**project.configuration, "basic": {"repositories": [], "trackers": []}}
+    await db_session.commit()
+
+    configuration = {"advanced": {field: []}}
+    if writer == "step":
+        saved = await test_client.put(
+            root + f"/onboarding-sessions/{session_id}/steps/advanced",
+            json={"action": "save", "configuration": configuration},
+            headers=mutation(2, f"selected_step_manual_{field}_123"),
+        )
+    else:
+        saved = await test_client.patch(
+            root + "/configuration", json={"configuration": configuration}, headers=mutation(2, f"selected_project_manual_{field}_123")
+        )
+    assert saved.status_code == 200, saved.text
+    await db_session.refresh(project)
+    assert project.configuration["advanced"][field] == []
+    proof = next(item for item in project.provenance if fact["field_path"] in item.get("paths", []))
+    assert proof["method"] == "manual" and proof["state"] == "accepted"
+    if writer == "step":
+        assert not any(
+            path.startswith("/configuration/basic/")
+            for proof in project.provenance
+            if proof.get("method") == "manual"
+            for path in proof.get("paths", [])
+        )
+    updated, _, conflicts, suggestions = source_changes(project.configuration, project.provenance, [fact])
+    assert updated == project.configuration and suggestions == []
+    assert conflicts == [{"field_path": fact["field_path"], "reason": "confirmed_or_changed"}]

@@ -14,6 +14,34 @@ import (
 	"github.com/apache/devlake/core/models/common"
 )
 
+func TestStoryStagingRetainsBytesInPinnedRawTables(t *testing.T) {
+	for _, scenario := range []struct {
+		tool, kind, table string
+	}{
+		{"github", "story_issue", "_raw_github_api_issues"},
+		{"github", "story_event", "_raw_github_api_events"},
+		{"github", "story_review", "_raw_github_api_pull_request_reviews"},
+		{"github", "story_merge", "_raw_github_api_pull_requests"},
+		{"gitlab", "story_issue", "_raw_gitlab_api_issues"},
+		{"gitlab", "story_event", "_raw_gitlab_api_issue_state_events"},
+		{"gitlab", "story_merge", "_raw_gitlab_api_merge_requests"},
+		{"gitlab", "story_note", "_raw_gitlab_api_merge_request_notes"},
+	} {
+		source := collection.Source{Tool: scenario.tool, TenantID: "tenant", ProjectID: "project", CellID: "cell", ConnectionID: "binding", Scope: "42"}
+		key := collection.NativeKey{Tool: source.Tool, TenantID: source.TenantID, ProjectID: source.ProjectID, CellID: source.CellID,
+			ConnectionID: source.ConnectionID, Scope: source.Scope, Kind: scenario.kind, NativeID: "19"}
+		payload := []byte(`{"id":19,"state":"closed"}`)
+		row, err := stageSpec(source, 17, collection.NativeRecord{Key: key, Revision: "revision-1", Payload: payload})
+		if err != nil || row.table != scenario.table || string(row.record.Payload) != string(payload) {
+			t.Fatalf("incorrect scoped story staging for %s/%s: %+v, %v", scenario.tool, scenario.kind, row, err)
+		}
+		key.ProjectID = "foreign"
+		if _, err := stageSpec(source, 17, collection.NativeRecord{Key: key, Revision: "revision-1", Payload: payload}); err == nil {
+			t.Fatalf("foreign %s story accepted", scenario.tool)
+		}
+	}
+}
+
 func TestStageSpecPinsNativeTablesAndScopes(t *testing.T) {
 	for _, scenario := range []struct {
 		tool, kind, scope, table, params string
@@ -25,6 +53,8 @@ func TestStageSpecPinsNativeTablesAndScopes(t *testing.T) {
 		{"argocd", "application", "api", "_raw_argocd_api_applications", `{"ConnectionId":17,"Name":"api"}`},
 		{"argocd", "sync_operation", "api", "_raw_argocd_api_sync_operations", `{"ConnectionId":17,"Name":"api"}`},
 		{"gitlab", "pipeline", "901", "_raw_gitlab_api_pipeline_details", `{"ConnectionId":17,"ProjectId":901}`},
+		{"github", "workflow_run", "42", "_raw_github_api_runs", `{"ConnectionId":17,"Name":"42"}`},
+		{"github", "workflow_job", "42", "_raw_github_api_jobs", `{"ConnectionId":17,"Name":"42"}`},
 		{"pagerduty", "service", "api", "_raw_pagerduty_services", `{"ConnectionId":17,"ScopeId":"api"}`},
 		{"pagerduty", "incident", "api", "_raw_pagerduty_incidents", `{"ConnectionId":17,"ScopeId":"api"}`},
 		{"linear", "team", "api", "_raw_linear_teams", `{"ConnectionId":17,"TeamId":"api"}`},
@@ -36,13 +66,23 @@ func TestStageSpecPinsNativeTablesAndScopes(t *testing.T) {
 			source := collection.Source{Tool: scenario.tool, TenantID: "tenant", ProjectID: "project", CellID: "cell", ConnectionID: "opaque", Scope: scenario.scope}
 			key := collection.NativeKey{Tool: source.Tool, TenantID: source.TenantID, ProjectID: source.ProjectID,
 				CellID: source.CellID, ConnectionID: source.ConnectionID, Scope: source.Scope, Kind: scenario.kind, NativeID: "native"}
-			record := collection.NativeRecord{Key: key, Revision: "r1", Payload: []byte(`{"native":true}`)}
+			payload := []byte(`{"native":true}`)
+			if scenario.tool == "github" {
+				payload = []byte(`{"id":11,"status":"completed","conclusion":"success"}`)
+			}
+			record := collection.NativeRecord{Key: key, Revision: "r1", Payload: payload}
 			result, err := stageSpec(source, 17, record)
 			if err != nil || result.table != scenario.table || result.params != scenario.params {
 				t.Fatalf("wrong native raw table or params: %+v, %v", result, err)
 			}
 			if scenario.tool == "slack" && scenario.kind == "channel_message" && string(result.input) != `{"channel_id":"C123"}` {
 				t.Fatalf("Slack channel message lost selected input: %s", result.input)
+			}
+			if scenario.tool == "github" && scenario.kind == "workflow_run" &&
+				(!strings.Contains(string(result.record.Payload), `"status":"COMPLETED"`) ||
+					!strings.Contains(string(result.record.Payload), `"conclusion":"SUCCESS"`) ||
+					!strings.Contains(string(record.Payload), `"status":"completed"`)) {
+				t.Fatalf("run staging changed source bytes or lost native status mapping: %s %s", result.record.Payload, record.Payload)
 			}
 			for _, mutate := range []func(*collection.NativeRecord){
 				func(value *collection.NativeRecord) { value.Key.CellID = "foreign" },

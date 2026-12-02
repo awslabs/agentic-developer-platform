@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { listProducts, type ProductSummary } from '@/services/products';
-import { deriveIntakePlan, getIntakeSession, sendIntakeTurn, startFlowIntake, type DerivedIntakePlan, type IntakeSession, type IntakeStartRequest } from '@/services/orchestration';
+import { deriveIntakePlan, getIntakeSession, listGitlabPlanningRepositories, sendIntakeTurn, startFlowIntake, type GitlabPlanningRepository, type DerivedIntakePlan, type IntakeSession, type IntakeStartRequest } from '@/services/orchestration';
 import { Alert, Button, Input, Select, Textarea } from '@/components/ui';
 
 interface SavedIntake {
@@ -35,6 +35,11 @@ export default function StartFlow() {
   const [productId, setProductId] = useState('');
   const [projectId, setProjectId] = useState('');
   const [repository, setRepository] = useState('');
+  const [provider, setProvider] = useState<'github' | 'gitlab'>('github');
+  const [gitlabRepos, setGitlabRepos] = useState<GitlabPlanningRepository[]>([]);
+  const [gitlabSelection, setGitlabSelection] = useState('');
+  const [gitlabLoading, setGitlabLoading] = useState(false);
+  const [gitlabError, setGitlabError] = useState<string | null>(null);
   const [issue, setIssue] = useState('');
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -64,6 +69,7 @@ export default function StartFlow() {
     setProductId(saved?.input.product_id ?? urlProduct);
     setProjectId(saved?.input.project_id ?? urlProject);
     setRepository(saved?.input.repository ?? '');
+    setProvider(saved?.input.repository_connection?.provider ?? 'github');
     setIssue(saved?.input.issue ?? '');
     setMessage(saved?.input.message ?? '');
     setScopeKey(storageKey);
@@ -126,10 +132,31 @@ export default function StartFlow() {
     return () => { active = false; };
   }, [storageKey]);
 
+  useEffect(() => {
+    let active = true;
+    setGitlabRepos([]);
+    setGitlabSelection('');
+    setGitlabError(null);
+    setGitlabLoading(false);
+    if (provider !== 'gitlab' || !productId || pending || !storageKey) return;
+    setRepository('');
+    setGitlabLoading(true);
+    listGitlabPlanningRepositories(productId, projectId || undefined).then(items => {
+      if (active) setGitlabRepos(items);
+    }).catch(() => {
+      if (active) setGitlabError('GitLab repositories could not be loaded for this Product.');
+    }).finally(() => { if (active) setGitlabLoading(false); });
+    return () => { active = false; };
+  }, [provider, productId, projectId, pending, storageKey]);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!storageKey || submitting || (!pending && (!productId || !repository || !issue || !message))) return;
-    const saved = pending ?? { input: { product_id: productId, ...(projectId ? { project_id: projectId } : {}), repository, issue, message, retry_token: crypto.randomUUID() } };
+    const selected = gitlabRepos.find(item => `${item.repository_connection.instance}:${item.repository_connection.project_id}` === gitlabSelection);
+    if (!pending && provider === 'gitlab' && !selected) return;
+    const saved = pending ?? { input: { product_id: productId, ...(projectId ? { project_id: projectId } : {}), repository, issue, message, retry_token: crypto.randomUUID(),
+      ...(selected && provider === 'gitlab' ? { project_id: selected.project_id, repository_connection: selected.repository_connection } : {}),
+    } };
     sessionStorage.setItem(storageKey, JSON.stringify(saved));
     setPending(saved);
     setSubmitting(true);
@@ -245,10 +272,23 @@ export default function StartFlow() {
           {productId && <Select id="flow-project" label="Project" value={projectId} disabled={Boolean(pending)} onChange={event => setProjectId(event.target.value)}
             options={[{ value: products.find(item => item.id === productId)?.base_project_id === projectId ? projectId : '', label: 'Base Project (default)' }, ...(products.find(item => item.id === productId)?.projects ?? []).filter(item => !item.is_base).map(item => ({ value: item.id, label: item.name }))]} />}
           {productId && <p className="text-sm text-gray-500">Planning and agent runs share this Project’s budget.</p>}
-          <Input name="epic-repository" label="Planning epic repository (owner/name)" value={repository} required disabled={Boolean(pending)} onChange={(event) => setRepository(event.target.value)} />
+          <Select id="flow-provider" label="Source control" value={provider} disabled={Boolean(pending)}
+            onChange={event => { setProvider(event.target.value as 'github' | 'gitlab'); setRepository(''); }}
+            options={[{ value: 'github', label: 'GitHub' }, { value: 'gitlab', label: 'GitLab' }]} />
+          {provider === 'gitlab' ? <>
+            {pending ? <p>GitLab repository: {repository}</p> : <Select id="gitlab-repository" label="Planning epic repository" value={gitlabSelection}
+              required disabled={gitlabLoading || !productId} onChange={event => {
+                setGitlabSelection(event.target.value);
+                const chosen = gitlabRepos.find(item => `${item.repository_connection.instance}:${item.repository_connection.project_id}` === event.target.value);
+                setRepository(chosen?.repository ?? '');
+              }} options={[{ value: '', label: gitlabLoading ? 'Loading repositories…' : 'Select a GitLab repository' },
+                ...gitlabRepos.map(item => ({ value: `${item.repository_connection.instance}:${item.repository_connection.project_id}`, label: item.repository }))]} />}
+            {gitlabError && <p role="alert">{gitlabError}</p>}
+            {!pending && productId && !gitlabLoading && !gitlabError && !gitlabRepos.length && <p>No GitLab repositories are registered for this Product and Project.</p>}
+          </> : <Input name="epic-repository" label="Planning epic repository (owner/name)" value={repository} required disabled={Boolean(pending)} onChange={(event) => setRepository(event.target.value)} />}
           <Input name="epic-issue" label="Planning epic issue number" value={issue} required disabled={Boolean(pending)} onChange={(event) => setIssue(event.target.value)} />
           <Textarea name="flow-goal" label="What should this flow achieve?" value={message} required disabled={Boolean(pending)} onChange={(event) => setMessage(event.target.value)} />
-          <Button type="submit" disabled={submitting || !productId || !repository || !issue || !message}>{submitting ? 'Starting…' : pending ? 'Retry same request' : 'Start planning'}</Button>
+          <Button type="submit" disabled={submitting || !productId || !repository || !issue || !message || (!pending && provider === 'gitlab' && !gitlabSelection)}>{submitting ? 'Starting…' : pending ? 'Retry same request' : 'Start planning'}</Button>
         </form>
       )}
       <Link to="/flows" className="underline">Back to delivery flows</Link>

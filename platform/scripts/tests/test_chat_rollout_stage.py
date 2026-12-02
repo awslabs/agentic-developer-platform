@@ -275,7 +275,7 @@ class ScaledJobGuardTests(unittest.TestCase):
             "ADP_CHAT_MODEL_POLICY_ENABLED": "false",
         })
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("model policy must be enabled", result.stderr)
+        self.assertIn("ADP_CHAT_MODEL_POLICY_ENABLED=true", result.stderr)
 
 
 
@@ -713,7 +713,8 @@ class VerifyChatRolloutTests(unittest.TestCase):
     def live(self, crew_origin="https://crew.example.test", sandbox_env=SANDBOX, prepull_sandbox=SANDBOX, prepull=SUPERVISOR,
              deadline="120000", ready="True", updated=3, cm_worker=SUPERVISOR_DIGEST, cm_sandbox=SANDBOX_DIGEST,
              cm_crew=SANDBOX_DIGEST, cm_service_account="adp-chat-supervisor", executor="sandbox-loop"):
-        scaledjob = {"kind": "ScaledJob", "spec": {"jobTargetRef": {"template": {"spec": {
+        scaledjob = {"kind": "ScaledJob", "spec": {"jobTargetRef": {"template": {
+            "metadata": {"annotations": {"karpenter.sh/do-not-disrupt": "true"}}, "spec": {
             "serviceAccountName": "adp-chat-supervisor",
             "containers": [{"name": "supervisor", "image": SUPERVISOR, "env": [
                 {"name": "ADP_CHAT_SANDBOX_IMAGE", "value": sandbox_env},
@@ -770,6 +771,13 @@ class VerifyChatRolloutTests(unittest.TestCase):
             child.update(env or {})
             result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, env=child)
             return result, calls.read_text()
+
+    def test_missing_consolidation_protection_is_reported_as_drift(self):
+        scaledjob, daemonset, configmap = self.live()
+        del scaledjob["spec"]["jobTargetRef"]["template"]["metadata"]["annotations"]
+        result, _ = self.run_verify(scaledjob, daemonset, configmap)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ScaledJob consolidation protection", result.stdout + result.stderr)
 
     def test_matching_live_objects_pass_and_the_expectation_comes_from_ssm(self):
         result, calls = self.run_verify(*self.live())

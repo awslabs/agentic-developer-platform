@@ -869,6 +869,12 @@ class UsageService(IUsageService):
         if "user_id" in filters:
             conditions.append(UsageLog.user_id == filters["user_id"])
 
+        if "start_date" in filters:
+            conditions.append(UsageLog.timestamp >= filters["start_date"])
+
+        if "end_date" in filters:
+            conditions.append(UsageLog.timestamp <= filters["end_date"])
+
         if "model" in filters:
             conditions.append(UsageLog.model == filters["model"])
 

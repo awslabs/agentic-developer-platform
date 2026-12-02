@@ -6,8 +6,9 @@ import { workloadName } from './DevOpsPresentation';
 import './runAccess.css';
 
 type Configuration = SecurityConfiguration | DevOpsConfiguration;
-export default function RunAccess({ service, configuration, bindingId, disabled, onReady }: {
+export default function RunAccess({ service, configuration, bindingId, disabled, onReady, label = 'Refresh run access', openRequest, hideTrigger = false }: {
   service: 'security' | 'devops'; configuration: Versioned<Configuration>; bindingId: string; disabled?: boolean;
+  label?: string; openRequest?: object; hideTrigger?: boolean;
   onReady: (configuration: Versioned<Configuration>) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -46,6 +47,8 @@ export default function RunAccess({ service, configuration, bindingId, disabled,
     } catch (failure) { if (epoch === generation.current) showError(failure); }
     finally { if (epoch === generation.current) setBusy(false); }
   }
+  const startRequest = useRef(start); startRequest.current = start;
+  useEffect(() => { if (openRequest) void startRequest.current(); }, [openRequest]);
   function showError(failure: unknown) {
     const detail = (failure as { detail?: { code?: string; message?: string } })?.detail;
     setError(failure instanceof Error ? failure.message : detail?.message ?? (detail?.code
@@ -80,9 +83,9 @@ export default function RunAccess({ service, configuration, bindingId, disabled,
   const config = journal?.original.value ?? configuration.value;
   const preview = progress?.kind === 'consent' ? progress.preview.value.scope : null;
   return <div className="run-access">
-    <button type="button" className="product-text-button" disabled={disabled || busy || !bindingId} onClick={() => void start()}>
-      {journal ? 'Continue access refresh' : 'Refresh run access'}
-    </button>
+    {!hideTrigger && <button type="button" className="product-text-button" disabled={disabled || busy || !bindingId} onClick={() => void start()}>
+      {journal ? 'Continue access refresh' : label}
+    </button>}
     {error && !open && <p role="alert">{error}</p>}
     <DevOpsSetupPanel title="Refresh run access" open={open} onClose={() => setOpen(false)} busy={busy}>
       <p>Review access to the target saved in Setup. Only the Product and configuration owner can approve it.</p>
@@ -105,7 +108,7 @@ export default function RunAccess({ service, configuration, bindingId, disabled,
       </>}
       {progress?.kind === 'consent' && <>
         <h3>{progress.purpose === 'controlGrant' ? 'Allow verification' : 'Allow runs'}</h3>
-        <p>{progress.purpose === 'controlGrant' ? 'Allow ADP to verify access to this saved target.' : 'Allow the saved activities to use this target. You will start each run from the run screen.'}</p>
+        <p>{progress.purpose === 'controlGrant' ? 'Allow ADP to verify access to this saved target.' : 'Allow the saved activities to use this target. Start runs from the capability card in Setup.'}</p>
         <label>Access duration<select value={hours} disabled={busy} onChange={event => { setHours(event.target.value); setReviewed(false); }}>
           <option value="1">1 hour</option><option value="8">8 hours</option><option value="24">24 hours</option>
         </select></label>

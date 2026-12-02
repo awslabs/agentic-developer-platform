@@ -30,6 +30,7 @@ from app.config import settings
 from app.models.cloud_account import CloudAccount
 from app.models.cluster import Cluster
 from app.models.workspace import STATUS_ACTIVE, Workspace
+from app.services.external_ownership import is_external_cluster
 from app.services.deployment_identity import has_create_binding, matches_create
 from app.services.eks_auth import (
     EksAuthError,
@@ -82,7 +83,7 @@ async def get_workspace_cluster(
     if workspace is None:
         raise ProxyError("Workspace not found", status_code=404)
 
-    if workspace.status not in {STATUS_ACTIVE, "Active"}:
+    if workspace.status not in {STATUS_ACTIVE, "Active", "registered"}:
         raise ProxyError(
             f"Workspace is not active (status: {workspace.status}). Proxy requires an active workspace.",
             status_code=400,
@@ -107,6 +108,17 @@ async def get_workspace_cluster(
 
     if cluster is None or not cluster.endpoint:
         raise ProxyError("Cluster endpoint not available", status_code=400)
+
+    if is_external_cluster(cluster):
+        raise ProxyError(
+            "External target execution consumer is not installed", status_code=503
+        )
+
+    if workspace.status not in {STATUS_ACTIVE, "Active"}:
+        raise ProxyError(
+            f"Workspace is not active (status: {workspace.status}). Proxy requires an active workspace.",
+            status_code=400,
+        )
 
     return workspace, cluster
 
@@ -404,6 +416,11 @@ def create_deployment_manifest(
     Returns:
         K8s Deployment manifest as dict.
     """
+    if serving_framework == "strands-decider":
+        raise ValueError(
+            "Strands Decider requires an installed registered serving profile"
+        )
+
     # Container image selection
     images = {
         "vllm": "vllm/vllm-openai:latest",

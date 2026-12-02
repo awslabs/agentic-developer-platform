@@ -9,7 +9,7 @@ else await writeFile(target, catalogue);
 const manifest = { schema_version: 1, sdk: '0.155.1', normalization: 'codex-report-probe-v2', personas: {} };
 for (const persona of Object.keys(REPORT_PROBE_PERSONAS)) {
   manifest.personas[persona] = {};
-  for (const model of ['openai.gpt-6-astra', 'openai.gpt-6-sol', 'openai.gpt-6-luna']) {
+  for (const model of ['openai.gpt-6-astra', 'openai.gpt-6-sol', 'openai.gpt-6-luna', 'openai.gpt-6.1-sol', 'openai.gpt-6.1-terra']) {
     const first = await captureReportProbe(persona, model), second = await captureReportProbe(persona, model);
     assert.equal(first.digest, second.digest, `Non-reproducible ${persona}/${model}`);
     manifest.personas[persona][model] = first.digest;

@@ -188,6 +188,13 @@ spec:
             - secretRef:
                 name: adp-tools-oauth-mediators
                 optional: true
+            - configMapRef:
+                name: adp-product-context-engines
+                optional: true
+            # The optional Insights rollout owns its private routes and flags.
+            - configMapRef:
+                name: adp-insights-runtime
+                optional: true
             # The fenced connector handoff owns this release configuration.
             - configMapRef:
                 name: adp-tool-adapter-runtime
@@ -199,6 +206,12 @@ spec:
                 configMapKeyRef:
                   name: adp-gitlab-runtime
                   key: FEATURE_GITLAB_ENABLED
+                  optional: true
+            - name: ADP_GITLAB_AUTOMATION_TABLE
+              valueFrom:
+                configMapKeyRef:
+                  name: adp-gitlab-runtime
+                  key: ADP_GITLAB_AUTOMATION_TABLE
                   optional: true
             # Published through protected Knowledge deployment configuration.
             # The default configuration leaves the mediator disabled; its private
@@ -504,16 +517,26 @@ spec:
             # environment; the API resolves assistant_ui and crew_dashboard strictly.
             - name: FEATURE_CHAT_ENABLED
               value: "__FEATURE_CHAT_ENABLED__"
+            - name: L5_TRANSFORM_ARTIFACT_BUCKET
+              value: "__L5_TRANSFORM_ARTIFACT_BUCKET__"
+            - name: L5_TRANSFORM_QUALIFICATION_REF
+              value: '__L5_TRANSFORM_QUALIFICATION_REF__'
+            - name: L5_TRANSFORM_OPERATOR_CANDIDATE_REF
+              value: '__L5_TRANSFORM_OPERATOR_CANDIDATE_REF__'
             - name: L5_DEPLOYMENT_ENV
               value: "__L5_DEPLOYMENT_ENV__"
             - name: L5_WORK_QUEUE_URL
               value: "__L5_WORK_QUEUE_URL__"
+            - name: L5_ARCHIVE_BUCKET
+              value: "__L5_ARCHIVE_BUCKET__"
             - name: L5_FINOPS_ADMISSION_ENABLED
               value: "__L5_FINOPS_ADMISSION_ENABLED__"
             - name: L5_CONSUMER_TARGETS
               value: '__L5_CONSUMER_TARGETS__'
             - name: BG_PRODUCT_PROFILE_ENABLED
               value: "__BG_PRODUCT_PROFILE_ENABLED__"
+            - name: BG_CATALOG_ENABLED
+              value: "__BG_CATALOG_ENABLED__"
             - name: BG_INSIGHTS_RESULTS_BUCKET
               value: "__BG_INSIGHTS_RESULTS_BUCKET__"
             - name: ADP_POD_UID
@@ -556,6 +579,14 @@ spec:
                   optional: true
             - name: BG_PRODUCT_ONBOARDING_ENABLED
               value: "__BG_PRODUCT_ONBOARDING_ENABLED__"
+            - name: FEATURE_DEVLAKE_CONNECTORS_ENABLED
+              value: "__FEATURE_DEVLAKE_CONNECTORS_ENABLED__"
+            - name: DEVLAKE_COLLECTION_ENABLED
+              value: "__DEVLAKE_COLLECTION_ENABLED__"
+            - name: CONNECTOR_PROFILE_DISCOVERY_URL
+              value: "__CONNECTOR_PROFILE_DISCOVERY_URL__"
+            - name: CONNECTOR_PROFILE_DISCOVERY_CONSUMER
+              value: "__CONNECTOR_PROFILE_DISCOVERY_CONSUMER__"
             - name: FEATURE_ASSISTANT_UI_ENABLED
               value: "__FEATURE_ASSISTANT_UI_ENABLED__"
             - name: FEATURE_CREW_DASHBOARD
@@ -595,26 +626,16 @@ spec:
             # the SPA.
             - name: FEATURE_BUDGET_SPEND_ENABLED
               value: "true"
-            # Issue #3960: the live-run control path (gateway proxy -> in-pod control
-            # listener). Rendered per environment from
-            # /adp/<env>/gateway/feature-agent-control, defaulting to "false" —
-            # same mechanism and same reason as the entry two above.
-            #
-            # Per-environment matters more here than for a UI screen. Turning this
-            # on opens an authenticated channel into a running agent pod, and the
-            # rollout invariant for this story is that ordinary workloads stay off:
-            # the one legitimate "true" is an operator-created isolated fixture
-            # (evaluation #3967), which is an `aws ssm put-parameter` against a
-            # single environment, not a committed literal every environment
-            # inherits on its next deploy.
-            #
-            # Note this flag does not make any control verb work — all four are
-            # unsupported in S1 and an authorized caller on a live run gets 501. It
-            # gates the route surface, the ping/state read path and the capability
-            # report. It also cannot start a listener in an agent pod: the worker
-            # reads its own copy of FEATURE_AGENT_CONTROL_ENABLED independently.
+            # Authenticated explanation reads default on through deployment
+            # configuration. An explicit operator false remains authoritative.
             - name: FEATURE_AGENT_EXPLANATIONS_ENABLED
               value: "__FEATURE_AGENT_EXPLANATIONS_ENABLED__"
+            # Render the Terraform-owned /adp/<env>/gateway/feature-agent-control
+            # setting. Normal installs provision true; explicit opt-outs persist.
+            # Missing runtime configuration still renders false. Each command
+            # requires owner/tenant authorization, signed authority and an actual
+            # worker capability. Gateway visibility cannot start a pod listener:
+            # the worker reads its own control setting independently.
             - name: FEATURE_AGENT_CONTROL_ENABLED
               value: "__FEATURE_AGENT_CONTROL_ENABLED__"
             # Issue #5079 (NUI-01 of EPIC #5078): the opt-in /next UI shell. Rendered

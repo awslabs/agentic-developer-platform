@@ -40,6 +40,31 @@ def check_worker_admission(scaled, name):
             f'{name} reports paused admission')
 
 
+def installed_workers_ready(directory, state, manifest, account):
+    path = directory / 'worker-installation.json'
+    if not path.exists():
+        return False
+    receipt = json.loads(path.read_text())
+    rollout = state.get('outputs', {}).get('worker_security_rollout', {}).get('value', {})
+    settings = state.get('outputs', {}).get('release_configuration', {}).get('value', {})
+    task = receipt.get('human_tasks', {})
+    tasks_ready = (settings.get('internal_human_tasks_enabled') is not True or (
+        task.get('selected') is True and task.get('phase') == 'ready' and task.get('runtime_checks')
+        and task.get('model_proof', {}).get('status') == 'ready'
+        and settings.get('internal_human_tasks_admission_ready') is True
+        and settings.get('task_api_worker_enabled') is True and settings.get('task_api_recovery_enabled') is True))
+    return (receipt.get('schema') == 1 and receipt.get('mode') == 'automatic-installation'
+            and receipt.get('phase') == 'ready' and receipt.get('account') == account
+            and receipt.get('region') == REGION and receipt.get('environment') == 'dev'
+            and receipt.get('source_sha') == manifest['source_sha']
+            and receipt.get('state_lineage') == state.get('lineage')
+            and receipt.get('worker_image') == image_uri(manifest, 'agent-runtime', account)
+            and receipt.get('gateway_image') == image_uri(manifest, 'gateway', account)
+            and rollout.get('active') is True and rollout.get('admission_paused') is False
+            and rollout.get('legacy_admin_retired') is True
+            and settings.get('agent_authority_runtime_ready') is True and tasks_ready)
+
+
 def check(directory, environment, upgrade_directory):
     manifest = load(directory)
     account = ACCOUNTS[environment]
@@ -81,7 +106,9 @@ def check(directory, environment, upgrade_directory):
     prior_rollout = before.get('outputs', {}).get('worker_security_rollout', {}).get('value', {})
     require(isinstance(worker_rollout.get('active'), bool), 'Worker identity mode is unknown')
     require(worker_rollout.get('active') is prior_rollout.get('active') or
-            (upgrade_directory / 'worker-migration.json').exists(), 'Worker identity changed outside the migration flow')
+            (upgrade_directory / 'worker-migration.json').exists() or
+            installed_workers_ready(upgrade_directory, state, manifest, account),
+            'Worker identity changed without completed canonical startup')
     worker_mode = 'protected' if worker_rollout.get('active') is True else 'legacy'
     checks.append('worker_identity_mode_' + worker_mode)
     if any(r['type'] == 'aws_lambda_function' and r['name'] == 'gitlab_webhook' and r.get('instances') for r in state['resources']):

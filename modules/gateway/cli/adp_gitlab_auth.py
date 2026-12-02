@@ -23,6 +23,22 @@ import adp_common as common
 
 MIN_GLAB = (1, 125, 0)  # Released subfolder refresh and credential persistence fixes.
 
+# A host run's gateway is the boot's loopback adapter and its port is fresh every boot, so
+# records written before #9955 cannot be matched against the gateway this process acts on.
+LOOPBACK_GATEWAY = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}\Z")
+
+
+def ours(entry, identity, host_run):
+    """Whether a stored host record belongs to the deployment this process acts against.
+
+    ``identity`` is the public gateway (``Api.identity()``), the value a laptop CLI records
+    and the value a host run now records too. A record holding a loopback address was
+    written by an earlier host run against this same box; only a host run may adopt it, and
+    adopting it means revoking that grant and minting a fresh one for this ADP login, never
+    reusing the old credential. A laptop never adopts such a record.
+    """
+    return entry["gateway"] == identity or bool(host_run and LOOPBACK_GATEWAY.fullmatch(entry["gateway"]))
+
 
 def run(args, *, env=None, data=None, cwd=None, allow_failure=False):
     result = subprocess.run(args, input=data, capture_output=True, text=True, env=env, cwd=cwd, timeout=120)
@@ -227,10 +243,11 @@ def setup():
     api = common.Api()
     handoff = api.request("POST", "/auth/gitlab-cli", {})
     parsed = validate_url(handoff["gitlab_url"])
+    identity = api.identity()
     with locked(config):
         entries = load_owners(config)
         old = entries.get(parsed.netloc)
-        if old and (old["gateway"] != api.base or old["gitlab_url"] != handoff["gitlab_url"]):
+        if old and (not ours(old, identity, api.binding) or old["gitlab_url"] != handoff["gitlab_url"]):
             raise common.CliError("This GitLab host is managed by another ADP deployment. Use a separate GLAB_CONFIG_DIR.")
         if not old and (config_get(config, parsed.netloc, "token") or config_get(config, parsed.netloc, "use_keyring") == "true"):
             raise common.CliError("This GitLab host already has credentials. Use a separate GLAB_CONFIG_DIR or glab auth logout for that host first.")
@@ -255,7 +272,7 @@ def setup():
             raise common.CliError("GitLab identity did not match the ADP login.")
         expiry = datetime.fromtimestamp(int(token["created_at"]) + int(token["expires_in"]), UTC).isoformat()
         entry = {
-            "gateway": api.base,
+            "gateway": identity,
             "gitlab_url": handoff["gitlab_url"],
             "subject": handoff["subject"],
             "username": token["username"],
@@ -296,10 +313,11 @@ def logout():
     config = location()
     with locked(config):
         entries = load_owners(config)
-        gateway = common.gateway_url()
+        api = common.Api()
+        identity = api.identity()
         failed = False
         for host, entry in list(entries.items()):
-            if entry["gateway"] != gateway:
+            if not ours(entry, identity, api.binding):
                 continue
             try:
                 revoke(config, entry)

@@ -61,9 +61,9 @@ variable "model_probe_model_allowlist" {
 }
 
 variable "model_probe_evidence_ttl_hours" {
-  description = "Hours a proven result stays fresh (BG_MODEL_PROBE_EVIDENCE_TTL_HOURS); keep it above one missed daily cycle so chat does not fail closed."
+  description = "Hours proof stays fresh (BG_MODEL_PROBE_EVIDENCE_TTL_HOURS). Use a probe interval shorter than min(30 hours, 75% of TTL), with margin for missed ticks."
   type        = number
-  default     = 24
+  default     = 48
   validation {
     condition     = var.model_probe_evidence_ttl_hours >= 1 && var.model_probe_evidence_ttl_hours <= 720 && floor(var.model_probe_evidence_ttl_hours) == var.model_probe_evidence_ttl_hours
     error_message = "model_probe_evidence_ttl_hours must be a whole number between 1 and 720."

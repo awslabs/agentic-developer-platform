@@ -812,6 +812,9 @@ module "orchestration_tick" {
   engine_enabled                     = var.orchestration_engine_enabled
   agent_authority_enabled            = var.orchestration_agent_authority_enabled
   product_story_dispatch_enabled     = var.orchestration_product_story_dispatch_enabled
+  gitlab_flow_enabled                = var.orchestration_gitlab_flow_enabled
+  model_root_bindings_parameter      = aws_ssm_parameter.model_root_bindings.name
+  gitlab_automation_table            = var.gitlab_automation_table
   engine_operations_executor_enabled = try(local.worker_runtime_wiring.engine_operations_executor_enabled, false)
   shared_run_reporting_enabled       = try(local.worker_runtime_wiring.shared_run_reporting_enabled, false)
   shared_worker_continuation_enabled = try(local.worker_runtime_wiring.shared_worker_continuation_enabled, false)
@@ -890,6 +893,7 @@ module "api_gateway" {
   # ALB Security Groups (Issue #42) — VPC Link v2 SG needs egress to these
   # Set dynamically by the deploy workflow alongside ALB ARN/DNS
   alb_security_group_ids = var.alb_security_group_ids
+  eks_cluster_name       = local.cluster_name
 
   # Internal-plane ALB (Issue #4010) — the `/internal/{proxy+}` route targets a
   # separate ALB that CloudFront has no VPC origin for, so the internal control
@@ -931,7 +935,13 @@ module "api_gateway" {
   task_api_lambda_function_name = var.task_api_lambda_function_name
   enable_task_api_route         = var.enable_task_api_route
 
-  depends_on = [module.cognito]
+  enable_codex_validation_route      = var.enable_codex_validation_route
+  codex_validation_lambda_invoke_arn = var.codex_validation_lambda_invoke_arn
+
+  # Keep dependencies on the actual inputs above. A module-wide Cognito
+  # dependency defers unrelated ALB ownership reads when a trigger changes,
+  # making their security-group for_each keys unknown in an otherwise normal
+  # full plan. Ownership must remain verified before selecting ingress rules.
 }
 
 # =============================================================================
@@ -981,7 +991,9 @@ module "lambda_authorizer" {
 
   # Ensure the pyjwt layer zip is built+uploaded before this module's
   # aws_s3_object data source reads it.
-  depends_on = [module.api_gateway, module.cognito, null_resource.build_pyjwt_layer]
+  # API/Cognito identity references above already order their consumers. Whole
+  # module dependencies defer unrelated policy/code reads for an SG repair.
+  depends_on = [null_resource.build_pyjwt_layer]
 }
 
 # =============================================================================
@@ -1399,5 +1411,7 @@ module "github_auth_broker" {
   # Issue #1011: API Gateway route is now defined in the api-gateway module's
   # OpenAPI body. The broker module only creates the Lambda + IAM.
 
-  depends_on = [module.cognito, module.cloudfront]
+  # Pool/client IDs and the frontend origin above provide their own ordering.
+  # Whole-module dependencies unnecessarily defer caller identity and archive
+  # reads, producing unknown IAM policies for unrelated Cognito/CDN changes.
 }

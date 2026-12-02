@@ -1,0 +1,19 @@
+{
+  "kind": "tools",
+  "repository": "adp-dev-agent-context-ingestion",
+  "tag": "dependabot-high-20261120-tools-0623b0090781",
+  "digest": "sha256:0623b0090781399f623eefe3fa7d61b6a247b30d928dc7846e8e7f688e5eb398",
+  "platform_digest": "sha256:0623b0090781399f623eefe3fa7d61b6a247b30d928dc7846e8e7f688e5eb398",
+  "config_digest": "sha256:6d2b1e0a6da93c972a2fd69f07bfba437f8a0cbe36ec0976551c3cb86e90db9f",
+  "layers": [
+    "sha256:d8dc7c2e9b03de229fd913769c5a4f987b13504e74f40101916ca7cb990f8339",
+    "sha256:d14f2d9a51469379039d809dc28751053ed3209c17b2ef524aa929823529ed4d",
+    "sha256:e4657496f7c406259348fac413d7b56da7c52332f1c204cad5e48717906173dc",
+    "sha256:536f96b930f78396d1421884a8cea988c4aafb46c309233493629b14a35eb896",
+    "sha256:e2696ff7e559c7dbfc2f2c42826e0d800f0e75f2e6adcae4aeab98b2687aac6f",
+    "sha256:68e8f8592f131cd3af741399f517bb05dbd27a9f8fbbf2a3cd495e6fb9694f76",
+    "sha256:59f8ba252c6e14092f8e4fb37445428b3e7e1e48567ff6e5380f19bc2cd015d7"
+  ],
+  "source_revision": "f9ffac150c0483cd826901b9609c0ed82ebe20a2",
+  "registry_manifest_byte_identity_verified": true
+}

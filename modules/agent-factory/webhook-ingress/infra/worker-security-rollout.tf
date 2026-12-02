@@ -45,14 +45,14 @@ resource "aws_iam_role_policy_attachments_exclusive" "legacy_worker" {
   policy_arns = []
   lifecycle {
     precondition {
-      condition     = var.agent_authority_enabled && var.agent_authority_legacy_workers_drained && var.agent_task_source_isolation_confirmed
-      error_message = "Retire legacy administrator attachments only after protected activation, legacy drain and verified Kubernetes source isolation."
+      condition     = local.agent_authority_provisioned && var.agent_authority_legacy_workers_drained && (var.agent_worker_admission_paused || var.agent_authority_runtime_ready)
+      error_message = "Retire legacy administrator attachments through their canonical owner after drain, with admission paused until protected runtime readiness. Customer-source activation is a separate capability."
     }
   }
 }
 
 variable "agent_authority_runtime_ready" {
-  description = "Release assertion that immutable gateway/worker revisions support run-bound marker/Door/task/archive mediation and existing credential workflows; record canary evidence before enabling."
+  description = "Installer-computed readiness after immutable image, protected identity, signing, queue and gateway/engine checks. Configuration may apply under pause before this becomes true."
   type        = bool
   default     = false
 }
@@ -72,14 +72,22 @@ resource "terraform_data" "worker_security_rollout" {
 
   lifecycle {
     precondition {
-      condition = var.agent_worker_admission_paused || local.agent_preserve_legacy_upgrade || (
-        var.agent_authority_enabled && var.agent_legacy_worker_admin_retired && var.agent_task_source_isolation_confirmed
-      )
-      error_message = "Worker admission requires protected identity and source isolation, or deploy.sh's verified existing legacy identity for a code upgrade. Pause admission while preparing an identity migration."
+      # Architect uses the native adapter; its accepted legacy selector does not
+      # opt into the shared report runtime used by these three personas.
+      condition = length(setintersection(var.codex_github_personas, [
+        "agent-codex-product", "agent-codex-pm", "agent-codex-intent-refinement"
+      ])) == 0 || (var.agent_authority_enabled && var.agent_control_enabled)
+      error_message = "Shared GitHub Codex personas (Product, PM and Intent Refinement) require agent_authority_enabled=true and agent_control_enabled=true for signed session admission and the worker control runtime."
     }
     precondition {
-      condition     = !var.agent_authority_enabled || var.agent_authority_runtime_ready
-      error_message = "Protected workers require compatible immutable runtime revisions and marker/Door/task/archive/credential canary evidence (#5195). Preparation can apply with agent_authority_prepared=true and agent_authority_enabled=false."
+      condition = var.agent_worker_admission_paused || local.agent_preserve_legacy_upgrade || (
+        var.agent_authority_enabled && var.agent_legacy_worker_admin_retired && var.agent_authority_runtime_ready
+      )
+      error_message = "Worker admission requires verified protected runtime readiness and retired legacy administrator grants, or the retained legacy identity for a scoped code upgrade."
+    }
+    precondition {
+      condition     = !var.agent_authority_enabled || var.agent_worker_admission_paused || var.agent_authority_runtime_ready
+      error_message = "Keep protected worker admission paused until the installer verifies runtime readiness."
     }
     precondition {
       condition     = !var.agent_authority_enabled || var.agent_authority_legacy_workers_drained

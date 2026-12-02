@@ -109,6 +109,12 @@ outputs, safe GitHub artifact publication and the engine delivery receipt.
 
 ## CI/CD and grouped delivery
 
+Product source roles and their selected connection policies use the separate
+[operator source installer](product-source-setup.md). The full fresh/update
+launcher can invoke it with `--l5-source-config` and a private explicit Product
+manifest. These resources remain in their existing independent L5 source roots;
+ordinary L5 release authority does not gain IAM bootstrap permission.
+
 Store the populated configuration in protected environment secret
 `ADP_L5_INFRA_CONFIG_JSON`. The release workflow checks its role, region and
 environment against the selected protected target and independently verifies STS
@@ -225,21 +231,23 @@ through ADP. Reconciliation replaces undelivered observation work with a poll or
 collection of the same native job; an active lease must finish before takeover.
 Do not submit a replacement assessment merely to recover its monitoring.
 
-### Reconcile an existing Well-Architected schedule scope
+### Reconcile an existing Well-Architected or Transform schedule scope
 
-An older Well-Architected installation can lack the repair role's schedule-admission
+An older Well-Architected or Transform installation can lack the repair role's schedule-admission
 route and the matching agent-registry scope. Its worker lifecycle then refuses
 rollout during installed-scope verification. The reviewed Terraform definitions
 already contain these permissions; this case does not require a new installation.
 
-Use the existing **L5 Service Worker Lifecycle** workflow on reviewed `main`,
-selecting `reconcile-wa-schedule-scope`, service `well_architected`, the protected
-environment, and the existing immutable artifact's source SHA, gateway wheel
+Use the existing **L5 Service Worker Lifecycle** workflow on reviewed `main`.
+Select `reconcile-wa-schedule-scope` with service `well_architected`, or
+`reconcile-transform-schedule-scope` with service `transform`. Select the protected
+environment and the existing immutable artifact's source SHA, gateway wheel
 digest and manifest version. `reconciliation_mode` defaults to `plan`. The
 protected `ADP_L5_DEPLOY_ROLE_ARN`, region and `ADP_L5_INFRA_CONFIG_JSON` must agree;
 ambient credentials and a different account or role cannot substitute for them.
 
-The operation plans only `infra/well-architected/` under the normal S3 state lock.
+The operation plans only the selected `infra/well-architected/` or
+`infra/transform/` root under the normal S3 state lock.
 Its fixed validator permits only an in-place addition of the exact schedule route
 to `module.runtime.aws_iam_role_policy.repair` and `l5:schedule-admission` to
 `module.registration.aws_dynamodb_table_item.repair`. Existing documents must
@@ -253,13 +261,16 @@ constraints, checks the live runtime and permissions again, verifies the plan's
 digest, and applies that same file. It never regenerates a plan between validation
 and apply. First review the plan-only receipt, then supply its `reviewed_plan_digest`
 when dispatching `apply`. The new plan must reproduce that digest of all managed
-changes, private inputs, artifact pins, workflow revision and runtime readback.
+changes, selected service, private inputs, artifact pins, workflow revision and runtime readback.
 Differences require another plan-only review before mutation. Terraform timestamps
 and the new OIDC session's data-source identity are excluded from this comparison.
 The private saved plan is not copied between jobs; a stale saved plan still fails
 through Terraform's normal checks.
 
-Both consumers must already be paused. Reconciliation verifies unchanged function
+Both consumers must already be paused. The protected configuration must preserve
+the complete installed worker and repair environment, including Transform's
+executor image and cluster configuration; stale private inputs fail before planning.
+Reconciliation verifies unchanged function
 configuration, code and consumer readbacks, then exact installed permissions and
 the full worker scope. It does not publish artifacts, install foundation, roll out
 workers, invoke a worker/provider, enable consumers, or run browser automation.

@@ -277,13 +277,16 @@ def sign_envelope(
     if authority_kind == "human_session":
         if grant_id is not None or revocation_epoch is not None or authority_reference_id is not None:
             raise EnvelopeError("human authority cannot carry delegated claims")
+    elif authority_kind == "flow_supervisor":
+        if action != "steer" or not flow_id or not authority_reference_id or grant_id is not None or revocation_epoch is not None:
+            raise EnvelopeError("supervisor authority is flow-bound steering only")
     elif authority_kind == "delegated_grant":
         if not isinstance(grant_id, str) or not grant_id or type(revocation_epoch) is not int or revocation_epoch < 1:
             raise EnvelopeError("delegated authority requires a grant and revocation epoch")
     else:
         raise EnvelopeError("unknown authority kind")
     if queued_grant_ref is not None and (
-        authority_kind != "human_session"
+        authority_kind not in {"human_session", "flow_supervisor"}
         or action != "steer"
         or not isinstance(queued_grant_ref, str)
         or not re.fullmatch(r"[0-9a-f]{64}", queued_grant_ref)
@@ -401,6 +404,14 @@ def verify_envelope(
     if authority_kind == "human_session":
         if any(claim in payload for claim in ("grant_id", "revocation_epoch", "authority_reference_id")):
             raise EnvelopeError("invalid envelope")
+    elif authority_kind == "flow_supervisor":
+        if (
+            payload.get("action") != "steer"
+            or not payload.get("flow_id")
+            or not payload.get("authority_reference_id")
+            or any(claim in payload for claim in ("grant_id", "revocation_epoch"))
+        ):
+            raise EnvelopeError("invalid supervisor authority")
     elif authority_kind == "delegated_grant":
         if not isinstance(payload.get("grant_id"), str) or not payload["grant_id"]:
             raise EnvelopeError("invalid envelope")
@@ -411,7 +422,7 @@ def verify_envelope(
 
     queued_grant_ref = payload.get("queued_grant_ref")
     if queued_grant_ref is not None and (
-        authority_kind != "human_session"
+        authority_kind not in {"human_session", "flow_supervisor"}
         or payload["action"] != "steer"
         or not isinstance(queued_grant_ref, str)
         or not re.fullmatch(r"[0-9a-f]{64}", queued_grant_ref)

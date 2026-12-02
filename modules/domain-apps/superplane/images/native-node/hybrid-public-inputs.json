@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "source_commit": "ab5348b9ea98bb07f93097f07b9db48688486713",
+  "source_url": "https://api.github.com/repos/aws/eks-hybrid/tarball/ab5348b9ea98bb07f93097f07b9db48688486713",
+  "source_sha256": "f14359f10fd9149a533aa5f87770f542bdc46910087c79cd6c35ff43f1ddc7b3",
+  "manifest_url": "https://hybrid-assets.eks.amazonaws.com/manifest.yaml",
+  "manifest_sha256": "0ab286b059c82fc28eaf5e27ede86cf02562e97ab9229975a5ab90cdf490479b",
+  "eks_version": "1.34.1",
+  "eks_release_date": "2025-11-05",
+  "ssm_installer_url": "https://amazon-ssm-us-west-2.s3.us-west-2.amazonaws.com/latest/linux_amd64/ssm-setup-cli",
+  "ssm_installer_sha256": "5bb23142d7c3cf03c1270ac019f37229a218135d5fbd24c9ce62cb9d3268e66f",
+  "ssm_signature_sha256": "8f40595855f47dccba23fd1921d40e49f35ff60b51d505a12fc0d99a3e72f007",
+  "ssm_signing_fingerprint": "1C5B395CBE5E74E2F1CA21592784DBF388D19D46"
+}

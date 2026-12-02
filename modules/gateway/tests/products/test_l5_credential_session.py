@@ -683,6 +683,9 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
             {**registered, "service_role": "arn:aws:iam::210987654321:role/Foreign"},
         )
     assert "securityagent:CreateThreatModel" in check[0]["Action"]
+    assert "securityagent:UpdateAgentSpace" in check[0]["Action"]
+    linked_check = json.loads(_security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, space, False))
+    assert all("securityagent:UpdateAgentSpace" not in item["Action"] for item in linked_check["Statement"])
     assert "securityagent:ListThreatModels" in check[0]["Action"]
     assert "securityagent:BatchGetThreatModels" in check[0]["Action"]
     assert "securityagent:CreateAgentSpace" not in check[0]["Action"]
@@ -753,10 +756,16 @@ async def test_transform_authorizer_consumes_actual_run_session_response(
 
 
 @pytest.mark.asyncio
-async def test_broker_requires_current_work_and_selected_verified_role(test_client, db_session, test_engine, app, source_member, monkeypatch):
+@pytest.mark.parametrize("shared", [False, True])
+async def test_broker_requires_current_work_and_selected_verified_role(test_client, db_session, test_engine, app, source_member, monkeypatch, shared):
     async with test_engine.begin() as connection:
         await connection.run_sync(L5Base.metadata.create_all)
     grant, credential, body, permit, authorize, assumed, identity = await setup_broker(test_client, db_session, app, source_member, monkeypatch)
+    if shared:
+        credential.user_id = None
+        credential.product_id = grant.product_id
+        credential.aws_verified_binding = connection_binding(credential)
+        await db_session.commit()
     path = "/internal/v1/l5/credential-session"
     unavailable = await test_client.post(path, json=body)
     assert unavailable.status_code == 409, unavailable.text
@@ -785,11 +794,37 @@ async def test_broker_requires_current_work_and_selected_verified_role(test_clie
     assert assumed.call_count == 1
     assert assumed.call_args.kwargs["role_arn"] == credential.scopes["role_arn"]
     assert assumed.call_args.kwargs["session_duration_seconds"] == 900
+    if shared:
+        assert assumed.call_args.kwargs["product_id"] == grant.product_id
+        assert assumed.call_args.kwargs["project_id"] == grant.project_id
+        assert assumed.call_args.kwargs["run_id"] == body["operation_id"]
     policy = json.loads(assumed.call_args.kwargs["session_policy"])
     assert all(statement["Condition"]["DateLessThan"]["aws:CurrentTime"] for statement in policy["Statement"])
     assert policy["Statement"][1]["Resource"] == "arn:aws:s3:::example-source-staging/security-agent/source/*"
     assert "securityagent:CreatePentest" not in policy["Statement"][0]["Action"]
     assert datetime.fromisoformat(result["expires_at"].replace("Z", "+00:00")) <= permit.expires_at
+
+
+@pytest.mark.asyncio
+async def test_product_agent_consent_revoked_during_identity_check_withholds_session(test_client, db_session, app, source_member, monkeypatch):
+    grant, credential, body, _, authorize, assumed, identity = await setup_broker(test_client, db_session, app, source_member, monkeypatch)
+    credential.user_id = None
+    credential.product_id = grant.product_id
+    credential.aws_verified_binding = connection_binding(credential)
+    await db_session.commit()
+    app.dependency_overrides[get_l5_work_authorizer] = lambda: authorize
+
+    async def revoke(*args):
+        await db_session.execute(update(UserCredential).where(UserCredential.id == credential.id).values(agent_consent=False))
+        await db_session.commit()
+        return identity.return_value
+
+    identity.side_effect = revoke
+    response = await test_client.post("/internal/v1/l5/credential-session", json=body)
+    assert response.status_code == 403, response.text
+    assert "test-secret" not in response.text
+    assert assumed.call_count == 1
+    identity.assert_awaited_once()
 
 
 @pytest.mark.asyncio

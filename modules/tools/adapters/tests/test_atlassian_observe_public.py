@@ -85,10 +85,16 @@ def test_documented_oauth_profile_and_site_metadata(representation):
     (account, observed_sites, scopes), calls = observe(subject, sites)
     assert account == "fixture-subject"
     assert [site.model_dump() for site in observed_sites] == [
-        {"site_id": "fixture-site", "scopes": ("read:jira:agent-interface",)}
+        {
+            "site_id": "fixture-site",
+            "scopes": ("read:jira:agent-interface",),
+            "display_name": "Controlled test site",
+            "display_url": "https://example.invalid",
+        }
     ]
     assert "read:jira:agent-interface" in scopes
-    assert "displayName" not in str(observed_sites) and "example.invalid" not in str(observed_sites)
+    assert "displayName" not in str(observed_sites) and "emailAddress" not in str(observed_sites)
+    assert "avatarUrl" not in str(observed_sites)
     assert [params["name"] for method, params in calls if method == "tools/call"] == [SUBJECT_TOOL, SITES_TOOL]
 
 
@@ -303,3 +309,38 @@ def test_transport_rejects_ambiguous_structured_json_before_it_is_normalized(mon
         atlassian_observe.MCPTransport(deadline=time.monotonic() + 10).send(
             "tools/call", {"name": SUBJECT_TOOL, "arguments": {}}, "controlled-transient-token"
         )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "javascript:alert(1)",
+        "http://example.invalid",
+        "https://user:password@example.invalid",
+        "https://example.invalid/?token=secret",
+        "https://example.invalid/#token",
+        "https://example.invalid:8443",
+        "https://example.invalid/path",
+    ],
+)
+def test_site_labels_never_forward_unsafe_or_credential_bearing_urls(url):
+    resources = [{**RESOURCES[0], "url": url, "name": "bad\nname"}]
+    (_, sites, scopes), _ = observe(text_result(PROFILE), text_result(resources))
+    assert sites[0].display_url is None and sites[0].display_name is None
+    assert sites[0].site_id == "fixture-site" and "read:jira:agent-interface" in scopes
+
+
+def test_conflicting_display_labels_do_not_invalidate_matching_site_authority():
+    result = text_result(RESOURCES)
+    result["structuredContent"] = {"resources": [{**RESOURCES[0], "name": "Other name"}]}
+    (_, sites, _), _ = observe(text_result(PROFILE), result)
+    assert sites[0].display_name is None
+    assert sites[0].display_url == "https://example.invalid"
+    assert sites[0].site_id == "fixture-site"
+
+
+def test_names_missing_from_one_representation_are_retained_from_the_other():
+    result = text_result(RESOURCES)
+    result["structuredContent"] = {"resources": [{"id": "fixture-site", "scopes": ["read:jira:agent-interface"]}]}
+    (_, sites, _), _ = observe(text_result(PROFILE), result)
+    assert sites[0].display_name == "Controlled test site"

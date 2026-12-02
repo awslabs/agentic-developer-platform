@@ -49,7 +49,7 @@ def validate(env, lock):
     seen = set()
     for entry in config["workspaces"]:
         require(
-            set(entry)
+            set(entry) - {"region"}
             == {
                 "workspace_id",
                 "org_id",
@@ -71,10 +71,13 @@ def validate(env, lock):
             "Dedicated reader workspace scope differs",
         )
         seen.add(workspace)
+        region = entry.get("region", env["region"])
         require(
-            entry["cluster_arn"]
-            == f"arn:aws:eks:{env['region']}:{env['account_id']}:cluster/{entry['cluster_name']}"
-            and entry["cluster_name"] != env["cluster"]
+            isinstance(region, str)
+            and re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-[0-9]+", region)
+            and entry["cluster_arn"]
+            == f"arn:aws:eks:{region}:{env['account_id']}:cluster/{entry['cluster_name']}"
+            and (region, entry["cluster_name"]) != (env["region"], env["cluster"])
             and https_origin(entry["endpoint"])
             and entry["endpoint"] != projection["endpoint"]
             and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", entry["namespace"]),
@@ -82,7 +85,7 @@ def validate(env, lock):
         )
         require(
             entry["access_entry_arn"].startswith(
-                f"arn:aws:eks:{env['region']}:{env['account_id']}:access-entry/{entry['cluster_name']}/role/{env['account_id']}/adp-{env['environment']}-spr-{identity(env)}/"
+                f"arn:aws:eks:{region}:{env['account_id']}:access-entry/{entry['cluster_name']}/role/{env['account_id']}/adp-{env['environment']}-spr-{identity(env)}/"
             )
             and entry["audience"] == "https://kubernetes.default.svc",
             "Dedicated reader access entry or audience differs",
@@ -99,7 +102,9 @@ def validate(env, lock):
 
 def prepare_projection(installer):
     """Explicit prerequisite under the native owner lock; no role or IAM writes."""
-    installer.reconcile_lock_attempt()
+    from .workspace_policy_extension import require_lock
+
+    require_lock(installer)
     document = {
         "apiVersion": "v1",
         "kind": "Secret",

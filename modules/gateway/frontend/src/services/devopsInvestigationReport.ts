@@ -1,7 +1,13 @@
 import { apiClient } from './api';
+import { matchesCodeRiskReport, type CodeRiskResult } from './devopsCodeRiskReport';
+import { reviewExecution } from './devopsTaskExecution';
 import { devOpsPath, matchesSecurityScope, type DevOpsReportArtifact, type DevOpsResult, type SecurityScope } from './l5Services';
 
 type Document = Record<string, unknown>;
+type OperationalReviewResult = DevOpsResult & { operational_review?: {
+  review_id: string; definition_hash: string; native_trigger_id: string;
+  native_asset_ref: { asset_id: string; version: number; definition_hash: string; prompt_sha256: string };
+} };
 export interface DevOpsReport {
   task: Document;
   journal: Document[];
@@ -10,6 +16,8 @@ export interface DevOpsReport {
 }
 export class DevOpsReportError extends Error {}
 const record = (value: unknown): value is Document => typeof value === 'object' && value !== null && !Array.isArray(value);
+const sameFields = (value: unknown, expected: unknown, fields: string[]) => record(value) && record(expected)
+  && fields.every(field => value[field] !== undefined && value[field] === expected[field]);
 const sameArtifact = (value: DevOpsReportArtifact | undefined, expected: DevOpsReportArtifact) =>
   value && (['artifact_id', 'version', 'sha256', 'media_type', 'bytes'] as const).every(field => value[field] === expected[field]);
 const sameNative = (value: DevOpsResult['native_job_ref'], expected: DevOpsResult['native_job_ref']) =>
@@ -53,15 +61,31 @@ export async function readDevOpsInvestigationReport(productId: string, projectId
   signal.throwIfAborted();
   if (!record(evidence)) throw new DevOpsReportError('The retained report is malformed. Ask the platform administrator to inspect this result.');
   const investigation = selected.origin === 'adp_submitted';
+  const review = (selected as OperationalReviewResult).operational_review;
+  const codeReview = (selected as CodeRiskResult).code_review;
+  const currentReview = (current.value as OperationalReviewResult).operational_review;
+  const assetFields = ['asset_id', 'version', 'definition_hash', 'prompt_sha256'];
+  const customReview = sameFields(review, currentReview, ['review_id', 'definition_hash', 'native_trigger_id'])
+    && sameFields(review?.native_asset_ref, currentReview?.native_asset_ref, assetFields);
+  const knownKind = codeReview ? investigation && !review && matchesCodeRiskReport(selected as CodeRiskResult, current.value as CodeRiskResult, evidence)
+    : review ? customReview && evidence.kind === 'devops_operational_review'
+    && evidence.review_id === review.review_id && evidence.definition_hash === review.definition_hash
+    && evidence.native_trigger_id === review.native_trigger_id
+    && sameFields(evidence.native_asset_ref, review.native_asset_ref, assetFields)
+    : evidence.kind === 'devops_investigation';
   const task = investigation ? evidence.task : evidence;
-  if (!record(task) || task.executionId !== selected.native_job_ref.record_id || typeof task.taskId !== 'string'
+  const execution = record(task) ? review ? reviewExecution(task, evidence.execution_lookup) : task.executionId : undefined;
+  const reviewExecutionMatches = !review || (typeof execution === 'string' && record(task) && task.taskId === selected.native_job_ref.record_revision
+    && (evidence.native_execution_id === execution
+      || (evidence.native_execution_id === undefined && task.executionId === execution)));
+  if (!record(task) || (codeReview && !knownKind) || !reviewExecutionMatches || (!codeReview && execution !== selected.native_job_ref.record_id) || typeof task.taskId !== 'string'
     || !task.taskId || (selected.native_task_id && task.taskId !== selected.native_task_id)
-    || (investigation && (evidence.kind !== 'devops_investigation'
+    || (investigation && (!knownKind
       || !sameNative(evidence.native_job_ref as DevOpsResult['native_job_ref'], selected.native_job_ref)))) {
-    throw new DevOpsReportError('The retained report does not match this investigation. Refresh results; contact the platform administrator if the mismatch persists.');
+    throw new DevOpsReportError('The retained report does not match this DevOps result. Refresh results; contact the platform administrator if the mismatch persists.');
   }
   const journal = investigation ? evidence.journal_records : [];
-  const recommendations = investigation ? evidence.operational_recommendations : [];
+  const recommendations = investigation && !codeReview ? evidence.operational_recommendations : [];
   if (!Array.isArray(journal) || !journal.every(record) || !Array.isArray(recommendations) || !recommendations.every(record)) {
     throw new DevOpsReportError('The retained report is incomplete. Ask the platform administrator to inspect this result.');
   }

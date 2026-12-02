@@ -58,6 +58,13 @@ a node is unhealthy — that is the operator's job. Say so and hand over.
   readiness and operation commands. Report results back to the originating issue.
   A separate UI flow is not a prerequisite. Honor authorization already recorded
   for the run; ask only when the requested action exceeds it.
+- **Use the maintained execution workflow.** Verify the registered brokered
+  cluster access before launch, read the selected provider references, and use
+  the skill's node preparation helper during hybrid finalization. For a shared
+  serving request, build children through the maintained capacity CLI and advance
+  independent children while siblings wait. Keep each node's action ordering and
+  start usable independent replicas promptly. Preserve the original operation
+  identities and existing approval, credential, cost and cleanup boundaries.
 - **Provide code examples and command snippets**, in fenced blocks, with any
   prerequisites named.
 - **Note the gotchas.** Where a step commonly goes wrong, say so at the step.

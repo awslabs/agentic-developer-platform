@@ -1112,6 +1112,7 @@ async def _process_one(
     # new effects wait; neither attempts nor an existing block are cleared.
     async with factory() as session:
         if await flow_is_paused(session, org_id=initial.org_id, flow_id=initial.flow_id):
+            pause_note = "Flow is paused; the next action is ready to dispatch."
             await session.execute(
                 update(OrchestrationExecution)
                 .where(
@@ -1119,7 +1120,11 @@ async def _process_one(
                     OrchestrationExecution.id == initial.id,
                     OrchestrationExecution.revision == initial.revision,
                 )
-                .values(next_check_at=_next(now, config), revision=initial.revision + 1)
+                .values(
+                    next_check_at=_next(now, config),
+                    revision=initial.revision + 1,
+                    progress_note=pause_note,
+                )
             )
             await session.commit()
             return

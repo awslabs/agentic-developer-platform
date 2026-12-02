@@ -1,0 +1,44 @@
+name: Product structural parser build
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Existing deployment environment
+        type: string
+        default: dev
+permissions:
+  contents: read
+env:
+  AWS_REGION: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+  ENVIRONMENT: ${{ inputs.environment }}
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    environment: adp-build-${{ inputs.environment || 'dev' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Establish trusted build identity
+        uses: ./.github/actions/trusted-build
+        with:
+          role_arn: ${{ vars.ADP_BUILD_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Load deployment config
+        uses: ./.github/actions/load-deploy-config
+        with:
+          environment: ${{ inputs.environment }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Build isolated parser using the existing ingestion builder
+        uses: ./.github/actions/codebuild-run
+        with:
+          project_name: adp-${{ env.ENVIRONMENT }}-agent-context-ingestion-build
+          region: ${{ env.AWS_REGION }}
+          state_bucket: ${{ env.STATE_BUCKET }}
+          buildspec: codebuild/bs-product-structure-parser.yml
+          environment_variables: '"name=IMAGE_TAG,value=parser-${{ github.sha }},type=PLAINTEXT"'
+          poll_interval: '30'

@@ -1,7 +1,9 @@
 """Responses preserves Task receipts/authority and uses gateway-owned routing."""
 
 # ruff: noqa: F811
+import importlib
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -10,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from src.agentauth import task_responses as module
-from src.agentauth.task_responses_contract import TaskResponsesRequest, TaskResponsesResult
+from src.agentauth.task_responses_contract import TASK_RESPONSES_REQUEST_SHAPE, TaskResponsesRequest, TaskResponsesResult
 from src.agentauth.task_runtime_routes import ModelBody
 from src.tasks.records import payload_digest
 from src.tasks.store import TaskStoreError
@@ -94,7 +96,12 @@ def test_responses_usage_is_inclusive_and_reasoning_is_bounded():
 
 
 def responses_fixture(model, monkeypatch):
-    binding = {**model.service.readiness.return_value[0], "transport": "openai_responses", "model_id": "openai.gpt-6-astra"}
+    binding = {
+        **model.service.readiness.return_value[0],
+        "transport": "openai_responses",
+        "model_id": "openai.gpt-6-astra",
+        "request_shape_version": TASK_RESPONSES_REQUEST_SHAPE,
+    }
     # No production persona is enabled by this fixture. Real admission still
     # requires the authoritative registry and distinct invocability evidence.
     import hashlib
@@ -121,6 +128,10 @@ def responses_fixture(model, monkeypatch):
         deadlineMs=int(datetime.fromisoformat(grant["limits"]["deadline_at"].replace("Z", "+00:00")).timestamp() * 1000),
     )
     _make_model_fixture(model, "agent-task-gpt-fixture", binding, harness)
+    # The harness captures this registry function on import. Load its normal
+    # binding before replacing the model-service lookup, or a later Task test
+    # can retain this fixture's persona-only lambda after monkeypatch teardown.
+    importlib.import_module("src.agentauth.task_harness")
     monkeypatch.setattr(
         "src.admin.persona_models.catalogue.persona_compatibility_class", lambda persona: "codex-sdk" if persona == "agent-task-gpt-fixture" else None
     )
@@ -221,7 +232,7 @@ async def test_actual_responses_transport_signs_bound_model_and_validates_provid
     invocation = dict(
         db=object(),
         identity=SimpleNamespace(tenant="fixture-tenant", canonical_principal="fixture-principal"),
-        binding={"model_id": "openai.gpt-6-astra"},
+        binding={"model_id": "openai.gpt-6-astra", "request_shape_version": TASK_RESPONSES_REQUEST_SHAPE},
         target=SimpleNamespace(is_platform=True, region="us-east-1"),
         request=request(),
         operation_id="fixture-op",
@@ -240,6 +251,100 @@ async def test_actual_responses_transport_signs_bound_model_and_validates_provid
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tier,confidence", [("default", "verified"), ("auto", "estimated")])
+@pytest.mark.parametrize("truncated", [False, True])
+async def test_responses_aws_default_contract_reaches_native_task_settlement(model, monkeypatch, tier, confidence, truncated):
+    from dataclasses import replace
+
+    from pricing_policy import build_pricing_decision, load_snapshot, normalize_usage, verify_pricing_decision
+    from src.proxy.mantle_service import MantlePassthroughService
+
+    responses_fixture(model, monkeypatch)
+    binding = {**model.service.readiness.return_value[0], "model_id": "openai.gpt-6-sol"}
+    grant = model.repository._get_authority(
+        "TENANT#" + model.identity.tenant, f"TASK_RUN#{model.identity.invocation_id}#GEN#{model.identity.generation:010d}"
+    )
+    harness = grant["harness"]
+    harness["policy"]["canonicalModel"] = binding["model_id"]
+    _make_model_fixture(model, "agent-task-gpt-fixture", binding, harness)
+    context, target = model.service.readiness.return_value[1:]
+    target.is_platform = True
+    model.service.readiness.return_value = binding, context, target
+    service = MantlePassthroughService(
+        SimpleNamespace(sign=lambda *args: {}), "https://bedrock-runtime.us-east-1.amazonaws.com", inference_profile_prefix="us"
+    )
+    monkeypatch.setattr("src.proxy.routes.get_mantle_service", lambda: service)
+    sent = []
+    provider_responses = []
+
+    def provider(incoming):
+        sent.append(incoming)
+        assert incoming.url.path == "/openai/v1/responses"
+        assert json.loads(incoming.content)["model"] == "us.openai.gpt-6-sol"
+        response = {**result(), "service_tier": tier}
+        response["usage"]["input_tokens_details"]["cache_write_tokens"] = 0
+        if truncated:
+            response.update(
+                status="incomplete",
+                incomplete_details={"reason": "max_output_tokens"},
+                output=[
+                    {"type": "reasoning", "encrypted_content": "private-discarded-reasoning"},
+                    {"type": "function_call", "name": "write_file", "arguments": '{"content":"partial'},
+                ],
+            )
+            response["usage"]["output_tokens"] = request()["max_output_tokens"]
+        provider_responses.append(response)
+        return httpx.Response(200, json=response, headers={"x-amzn-requestid": "aws-response-fixture"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    monkeypatch.setattr(module.httpx, "AsyncClient", lambda **kwargs: client)
+
+    async def published_price(**kwargs):
+        # Substitute only the rate source, keeping real HTTP parsing, usage
+        # normalization, route capture, pricing and TaskModel accounting paths.
+        snapshot = load_snapshot()
+        rows = tuple(replace(row, verified_at="2026-11-14T17:30:00+00:00") for row in snapshot.rows_for_model("openai.gpt-6-sol"))
+        return build_pricing_decision(
+            request_id=kwargs["request_id"],
+            org_id=kwargs["org_id"],
+            usage=normalize_usage(kwargs["raw_usage"], api_format=kwargs["api_format"]),
+            evidence=kwargs["evidence"],
+            rows=rows,
+            snapshot=snapshot,
+            generation_id=1,
+            pointer_revision=1,
+        )
+
+    monkeypatch.setattr(module, "price_completed_usage", published_price)
+    model.service.provider = None
+    first = await execute(model, responses_request=True)
+    stored = model.service._read(model.identity.task_id, model.turn_id)
+    assert stored["pricing_decision"]["confidence"] == confidence
+    assert stored["pricing_decision"]["routing"]["served_service_tier_raw"] == tier
+    if truncated:
+        assert first["stop_reason"] == "max_output_tokens"
+        assert first["responses_response"]["status"] == "incomplete"
+        assert first["responses_response"]["output"] == []
+        assert stored["discarded_response_sha256"] == payload_digest(provider_responses[0])
+        assert "private-discarded" not in json.dumps(stored)
+        assert "write_file" not in json.dumps(first)
+    if confidence == "verified":
+        assert first["reservation_status"] == "settled" and stored["usage_logged"] is True
+        actual_cost = verify_pricing_decision(stored["pricing_decision"], request_id=model.turn_id, org_id=model.identity.tenant)
+        assert actual_cost > Decimal("0.000146") if truncated else actual_cost == Decimal("0.000146")
+        model.service.usage_writer.assert_awaited_once()
+        model.service.event_writer.assert_awaited_once()
+        model.service.budget.verify_settlement.assert_awaited_once()
+    else:
+        assert first["reservation_status"] == "reserved" and not stored.get("usage_logged")
+        model.service.usage_writer.assert_not_awaited()
+        model.service.event_writer.assert_not_awaited()
+        model.enforcement.reconcile_reservation.assert_not_awaited()
+    assert await execute(model, responses_request=True) == first
+    assert len(sent) == 1
+
+
+@pytest.mark.asyncio
 async def test_destination_failure_never_falls_back_to_platform(monkeypatch):
     monkeypatch.setattr("src.proxy.routes.get_mantle_service", lambda: object())
     assume = AsyncMock(side_effect=RuntimeError("fixture destination unavailable"))
@@ -250,7 +355,7 @@ async def test_destination_failure_never_falls_back_to_platform(monkeypatch):
         await module.invoke_task_responses(
             object(),
             identity=SimpleNamespace(tenant="tenant", canonical_principal="service-principal"),
-            binding={"model_id": "openai.gpt-6-astra"},
+            binding={"model_id": "openai.gpt-6-astra", "request_shape_version": TASK_RESPONSES_REQUEST_SHAPE},
             target=SimpleNamespace(is_platform=False),
             request=request(),
             operation_id="fixture-op",
@@ -275,7 +380,7 @@ async def test_destination_must_match_admitted_region_and_aws_endpoint(monkeypat
         await module.invoke_task_responses(
             object(),
             identity=SimpleNamespace(tenant="tenant", canonical_principal="service-principal"),
-            binding={"model_id": "openai.gpt-6-astra"},
+            binding={"model_id": "openai.gpt-6-astra", "request_shape_version": TASK_RESPONSES_REQUEST_SHAPE},
             target=SimpleNamespace(is_platform=True, region="us-east-1"),
             request=request(),
             operation_id="fixture-op",

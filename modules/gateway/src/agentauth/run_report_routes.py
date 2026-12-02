@@ -6,10 +6,11 @@ import hashlib
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.agentauth.pr_binding_routes import BindPullRequestRequest
 from src.agentauth.routes import require_agent_transport
+from src.orchestration.repository_connection import artifact_fields, artifact_scope, provider_options
 from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.run_reports import (
     CONTRACT_VERSION,
@@ -134,7 +135,7 @@ async def register_pull_request(body: BindPullRequestRequest, request: Request):
             if row.binding_receipt and row.candidate_pr == candidate:
                 return report_snapshot(row)
             raise HTTPException(409, "terminal_report_immutable")
-        if body.repo.lower() != row.repo.lower():
+        if body.repo.lower() != row.repo.lower() or artifact_scope(body) != artifact_scope(row):
             raise HTTPException(409, "repository_mismatch")
         if len(body.head_sha) not in {40, 64}:
             raise HTTPException(422, "full_head_sha_required")
@@ -180,9 +181,12 @@ async def retry_pull_request(request: Request):
                 or target.attempt != row.attempt
                 or target.repo.lower() != row.repo.lower()
                 or target.installation_id != row.installation_id
+                or artifact_scope(target) != artifact_scope(row)
             ):
                 raise RunReportError("report_scope_changed")
-            pr = await resolve_pr_identity(org_id=row.org_id, installation_id=row.installation_id, repo=row.repo, pr_number=candidate["pr_number"])
+            pr = await resolve_pr_identity(
+                org_id=row.org_id, installation_id=row.installation_id, repo=row.repo, pr_number=candidate["pr_number"], **provider_options(target)
+            )
             if pr.provider_repository_id != candidate["provider_repository_id"] or (
                 row.provider_repository_id is not None and pr.provider_repository_id != row.provider_repository_id
             ):
@@ -200,6 +204,7 @@ async def retry_pull_request(request: Request):
                 declared_role=BindingRole.REVIEWER_ARTIFACT if reviewer_artifact_assignment(row) or candidate.get("reviewer_artifact") else None,
             )
             row.binding_receipt = {
+                **artifact_fields(binding),
                 "bound": True,
                 "created": created,
                 "run_id": row.run_id,
@@ -242,6 +247,18 @@ class FailureDetails(BaseModel):
         "contract",
     ]
     exit_code: int = Field(strict=True, ge=-255, le=255)
+    version: Literal[2] | None = None
+    code: str | None = None
+    stage: Literal["model_request"] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def bounded_failure(cls, value):
+        from adp_platform_common.worker_failure import valid_failure
+
+        if not valid_failure(value):
+            raise ValueError("invalid failure diagnostic")
+        return value
 
 
 class TerminalReport(BaseModel):
@@ -326,7 +343,7 @@ async def terminal_report(body: TerminalReport, request: Request):
                 from src.orchestration.review_assignment import require_reviewer_merge
 
                 await require_reviewer_merge(session, org_id=row.org_id, node_id=row.node_id, run_id=row.run_id)
-            record_terminal(row, body.outcome, failure=body.failure.model_dump() if body.failure else None)
+            record_terminal(row, body.outcome, failure=body.failure.model_dump(exclude_none=True) if body.failure else None)
         except RunReportError as exc:
             raise HTTPException(503 if exc.code == "reviewer_merge_unverifiable" else 409, exc.code) from None
         await session.commit()

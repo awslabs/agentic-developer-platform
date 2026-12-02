@@ -135,6 +135,7 @@ openssl version >/dev/null
 install -m 0700 -o root -g root "$WORK/adp/write_enrollment.py" /opt/adp/crew/write_enrollment.py
 install -m 0700 -o root -g root "$WORK/adp/write_host_certificate.py" /opt/adp/crew/write_host_certificate.py
 install -m 0700 -o root -g root "$WORK/adp/verify_crew_ready.py" /opt/adp/crew/verify_crew_ready.py
+install -m 0700 -o root -g root "$WORK/adp/renew_crew_lease.py" /opt/adp/crew/renew_crew_lease.py
 install -m 0700 -o root -g root "$WORK/adp/restore_crew_host.py" /opt/adp/crew/restore_crew_host.py
 install -m 0700 -o root -g root "$WORK/adp/checkpoint_crew_host.py" /opt/adp/crew/checkpoint_crew_host.py
 install -m 0600 -o root -g root "$WORK/adp/crew_checkpoint.py" /opt/adp/crew/crew_checkpoint.py
@@ -160,12 +161,12 @@ assert current.is_symlink() and current.readlink() == Path(sys.argv[1]), "curren
 assert profile.get("revision") == sys.argv[1] and profile.get("source_revision") == sys.argv[2], "installed profile differs from the pins"
 missing = [path for path in required if not Path(path).is_file()]
 assert not missing, f"installed profile is incomplete: {missing}"
-for helper in ("write_enrollment.py", "write_host_certificate.py", "verify_crew_ready.py",
+for helper in ("write_enrollment.py", "write_host_certificate.py", "verify_crew_ready.py", "renew_crew_lease.py",
                "restore_crew_host.py", "checkpoint_crew_host.py", "crew_checkpoint.py"):
     ast.parse(Path("/opt/adp/crew", helper).read_text(), helper)
 PY
 python3 -I /opt/adp/crew/verify_crew_ready.py --help >/dev/null
-python3 -I -c 'import sys; sys.path.insert(0, "/opt/adp/crew"); import checkpoint_crew_host, restore_crew_host, write_enrollment, write_host_certificate'
+python3 -I -c 'import sys; sys.path.insert(0, "/opt/adp/crew"); import checkpoint_crew_host, restore_crew_host, write_enrollment, write_host_certificate, renew_crew_lease'
 systemctl cat adp-crew.service adp-crew-host.service adp-crew-checkpoint.service adp-crew-checkpoint.timer adp-crew-checkpoint-final.service >/dev/null
 
 STEP=receipt

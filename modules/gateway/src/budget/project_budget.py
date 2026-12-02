@@ -70,7 +70,9 @@ async def prepare_project_budget(db, store, scope, *, enforce=True):
     if enforce and config is not None and config.enforcement_mode == "hard":
         target = project_target(scope.tenant_id, scope.project_id, config.budget_amount_usd)
     await reconcile_project_budget(db, store, target)
-    if await store.snapshot(target) is None:
+    # Observation must retain unresolved usage without turning enforcement back
+    # on. A later enforced call still requires every outstanding receipt.
+    if enforce and await store.snapshot(target) is None:
         raise ValueError("Project spend cannot be confirmed.")
     return target
 

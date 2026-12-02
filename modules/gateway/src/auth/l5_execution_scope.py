@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 
 from src.auth.l5_transform_branch_scope import BRANCHES, OCCURRENCE, branch_selections, current_occurrence, occurrence_source
+from src.auth.product_aws_authority import credential_owner_access
 from src.l5_service_identity import service_for_worker
 from src.shared.models.vault import UserCredential
 
@@ -27,6 +28,19 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
     occurrence = occurrence_source(grant)
     if OCCURRENCE in scope and (occurrence is None or not await current_occurrence(db, grant)):
         return False
+    from src.auth import l5_continuum_scope as continuum
+
+    if continuum.CONSENT in scope or continuum.OCCURRENCE in scope:
+        if OCCURRENCE in scope or not await continuum.current(db, grant):
+            return False
+        if continuum.OCCURRENCE in scope:
+            occurrence = continuum.occurrence_source(grant)
+    from src.auth import l5_continuum_branch_scope as branch
+
+    if branch.OCCURRENCE in scope:
+        if OCCURRENCE in scope or continuum.OCCURRENCE in scope or not await branch.current(db, grant):
+            return False
+        occurrence = branch.occurrence_source(grant)
     config = await db.get(Configuration, (grant.tenant_id, scope["configuration_id"]), populate_existing=True)
     if (
         config is None
@@ -54,6 +68,14 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
                 return False
         except HTTPException:
             return False
+    for capability in branch.BRANCH_SELECTORS:
+        key = branch.consent_key(capability)
+        if key in scope:
+            try:
+                if service != "security" or scope[key] != branch.branch_selection(settings, grant.tenant_id, grant.project_id, capability):
+                    return False
+            except (ValueError, TypeError):
+                return False
     selected = settings.get(service, {}) if service in {"devops", "transform"} else settings
     connection = selected.get("hosting_connection_ref" if service == "devops" else "connection_ref")
     if (
@@ -63,7 +85,7 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
         or (credential.scopes or {}).get("account_id") != scope.get("provider_account_id")
         or (credential.scopes or {}).get("role_arn") != scope.get("provider_role_arn")
         or credential.org_id != grant.tenant_id
-        or credential.user_id != grant.created_by
+        or not await credential_owner_access(db, credential, grant.created_by, grant.project_id)
         or connection.get("record_id") != grant.credential_id
         or connection.get("record_revision") != credential.aws_verified_version_id
         or scope["sources"] != [{**connection, "record_type": "credential"}, *(settings.get("source_refs") or [])]

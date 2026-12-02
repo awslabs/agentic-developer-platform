@@ -1,8 +1,8 @@
-/* Keep routine setup visible and give technical tools a separate, focused surface. */
-.security-workspace .security-setup-intro { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; margin-bottom: 24px; background: var(--security-subtle); border-radius: 8px; }
+/* Keep routine setup visible, with one surface for each shared or capability card. */
+.security-workspace .security-setup-intro { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .security-workspace .security-setup-intro p { margin: 0; }
 .security-workspace .security-setup-intro button { flex-shrink: 0; }
-.security-workspace .security-setup-steps { display: grid; gap: 28px; border: 0; padding: 0; }
+.security-workspace .security-setup-steps { display: grid; gap: 16px; border: 0; padding: 0; }
 .security-workspace .security-setup-step { min-width: 0; padding-bottom: 28px; border-bottom: 1px solid var(--security-line); }
 .security-workspace .security-setup-step > header { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 18px; border: 0; padding: 0; }
 .security-workspace .security-setup-step h3 { margin: 0 0 4px; }
@@ -48,4 +48,37 @@
   .security-workspace .security-setup-intro { align-items: flex-start; flex-direction: column; gap: 8px; }
   .security-workspace .devops-setup-dialog-content, .security-workspace .devops-setup-dialog > header { padding: 16px; }
   .security-workspace .security-setup-footer .security-actions { gap: 16px; }
+}
+
+/* Surface, border, radius and shadow use blueprint-card, shared with Delivery Flows. */
+.security-workspace .security-capability-cards { display: grid; gap: 12px; }
+.security-workspace .security-shared-setup,
+.security-workspace .security-capability-card { min-width: 0; padding: 16px; }
+.security-workspace .security-capability-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; border: 0; padding: 0; }
+.security-workspace .security-capability-header h3 { margin: 0; }
+.security-workspace .security-capability-header h3 small { display: block; margin-top: 4px; font-weight: 400; }
+.security-workspace .security-capability-status { flex-shrink: 0; padding: 3px 10px; border-radius: 20px; font-size: 12px; background: var(--security-subtle); color: var(--security-muted); }
+.security-workspace .security-capability-status[data-state="ready"] { background: #ecfdf5; color: #065f46; }
+.security-workspace .security-capability-status[data-state="attention"] { background: #fffbeb; color: #92400e; }
+.security-workspace .security-capability-description { margin: 12px 0 8px; }
+.security-workspace .security-capability-description p { margin: 0 0 6px; font-size: 13px; }
+.security-workspace .security-capability-description a { font-size: 12px; color: var(--color-primary-600, #2563eb); text-decoration: underline; }
+.security-workspace .security-capability-scope { font-size: 13px; color: var(--security-muted); margin: 0 0 16px; }
+.security-workspace .security-capability-summary { margin: 12px 0; font-size: 13px; color: var(--security-muted); overflow-wrap: anywhere; }
+.security-workspace .security-capability-card .security-note { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--security-muted); }
+.security-workspace .security-capability-fields { border-top: 1px solid var(--security-line); padding: 16px 0 0; }
+.security-workspace .security-capability-fields > fieldset { border: 0; padding: 0 0 16px; margin: 0; min-width: 0; display: grid; gap: 20px; }
+.security-workspace .security-capability-fields :is(details, fieldset) { min-width: 0; }
+.security-workspace .security-capability-fields .security-form-grid > p { grid-column: 1 / -1; }
+.security-workspace .security-capability-fields details > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.security-workspace .security-capability-fields details[open] > * + * { margin-top: 14px; }
+.security-workspace .security-capability-remediation { display: grid; gap: 14px; padding-top: 16px; border-top: 1px solid var(--security-line); }
+.security-workspace .security-capability-remediation p { margin: 0; color: var(--security-muted); font-size: 13px; }
+.security-workspace .security-capability-agent .l5-disclosure { border: 0; border-top: 1px solid var(--security-line); border-radius: 0; background: transparent; padding: 0; }
+.security-workspace .security-capability-agent .l5-disclosure > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0; border: 0; }
+.security-workspace .security-capability-agent .l5-disclosure-content { padding: 0 0 12px; }
+.security-workspace .security-capability-agent .l5-disclosure > summary > span { margin-left: auto; }
+@media (max-width: 700px) {
+  .security-workspace .security-capability-header { flex-wrap: wrap; gap: 8px; }
+  .security-workspace .security-capability-agent .l5-disclosure > summary > span { margin-left: 0; flex-basis: 100%; }
 }

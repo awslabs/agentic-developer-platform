@@ -150,3 +150,80 @@ async def test_graph_wire_wait_and_clear_preserve_durable_execution_and_dispatch
     assert resumed["state"] == waiting["state"] == "awaiting_merge"
     await session.refresh(row)
     assert row.status == "awaiting_external" and row.block_code is None and row.claim_generation == 1
+
+
+async def test_overlay_options_match_the_graph_with_activity_for_a_paused_flow_with_a_registered_pr(session, app_with_router, monkeypatch):
+    """#9691: the dashboard reads the graph without activity and overlays it; its options must equal the server's."""
+    import json
+    from unittest.mock import MagicMock
+
+    from src.orchestration.models import OrchestrationExecution, OrchestrationPullRequestBinding
+    from src.orchestration.repository import OrchestrationRepository
+
+    flow = await read.seed_flow(session)
+    await read.accept_policy(session, flow)
+    flow.execution_paused = True
+    node = await read.seed_node(session, flow, node_ref="story", state="running", attempts=2)
+    await OrchestrationRepository(session).append_decision(
+        org_id=read.ORG_A,
+        flow_id=flow.id,
+        node_id=node.id,
+        kind="node_dispatched",
+        actor_id="engine",
+        actor_role="service",
+        actor_kind="service",
+        reason=json.dumps({"attempt": 2, "run_id": "current-attempt"}),
+    )
+    session.add(
+        OrchestrationExecution(
+            org_id=read.ORG_A,
+            flow_id=flow.id,
+            node_id=node.id,
+            cycle=2,
+            accepted_plan_version=1,
+            phase="awaiting_review",
+            status="awaiting_external",
+            claim_id="claim",
+            claim_generation=1,
+            progress_note="Review is running",
+            next_check_at=datetime.now(UTC) + timedelta(minutes=1),
+        )
+    )
+    session.add(
+        OrchestrationPullRequestBinding(
+            org_id=read.ORG_A,
+            flow_id=flow.id,
+            node_id=node.id,
+            attempt=2,
+            provider_repository_id=1001,
+            provider_pr_node_id="PR_1",
+            repo="example/repo-a",
+            pr_number=1,
+            installation_id=1,
+            head_sha="a" * 40,
+            registered_by="human-1",
+            registered_by_kind="human",
+        )
+    )
+    await session.commit()
+    service = MagicMock()
+    service.get_chain.return_value = current_chain()
+    service.get_chain_bounded.return_value = current_chain()
+    monkeypatch.setattr("src.orchestration.node_activity._activity_service", lambda: service)
+    client = read.client_for(app_with_router)
+
+    with_activity = client.get(read.route(flow.id)).json()["nodes"][0]
+    without = client.get(read.route(flow.id) + "?include_activity=false").json()["nodes"][0]
+
+    assert with_activity["delivery_progress"]["blocker"] == "budget_reservations_pending"
+    assert without["delivery_progress"]["blocker"] is None
+    graph_codes = [option["code"] for option in with_activity["unblock_options"]]
+    assert "flow_resume" in graph_codes and "wait_for_engine" in graph_codes
+    assert "review_recovery" not in graph_codes and "budget_increase" not in graph_codes
+    # The dashboard overlays the wait itself and switches to the graph's precomputed options
+    # for that wait code; they must be exactly what the graph-with-activity path computed.
+    # Without the overlay the paused flow is still actionable: resume the flow; the node itself cannot be resumed.
+    quiet = {option["code"]: option["applicable"] for option in without["unblock_options"]}
+    assert quiet == {"flow_resume": True, "node_resume": False}
+    assert without["unblock_options_when_waiting"]["budget_reservations_pending"] == with_activity["unblock_options"]
+    assert with_activity["unblock_options_when_waiting"] == {}

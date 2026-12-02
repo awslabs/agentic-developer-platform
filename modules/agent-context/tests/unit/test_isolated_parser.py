@@ -1159,3 +1159,42 @@ class TestScopedRegistryRefusal:
                 # If npm is missing, the detail will say so — that's OK
                 # The important thing is it was NOT refused for registry reasons
                 assert result.refused is not True or "scoped registry" not in result.detail
+
+
+@pytest.mark.parametrize("fault", [None, "failed", "omitted", "missing-file", "duplicate"])
+def test_parser_requires_every_detected_language_output(tmp_path, monkeypatch, fault):
+    import isolated_parser
+    import scip_indexer
+    from parser_manifest import ParseInputManifest, ParseOutputManifest
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.py").write_text("def f(): pass\n")
+    (source / "b.ts").write_text("export const x = 1;\n")
+    (source / "c.js").write_text("export const y = 2;\n")
+    output = tmp_path / "output"
+    manifest = ParseInputManifest(invocation_id="inv", asset_id="asset", attempt_id="attempt",
+                                 source_dir=str(source), source_digest="", output_dir=str(output),
+                                 allowed_languages=["python", "typescript", "javascript"])
+    input_file = tmp_path / "input.json"
+    input_file.write_text(manifest.to_json())
+    results = []
+    for language in ("python", "typescript"):
+        path = tmp_path / (language + ".scip")
+        path.write_bytes(b"fixture")
+        results.append(scip_indexer.IndexResult(language=language, success=True, scip_path=str(path)))
+    if fault == "failed":
+        results[0].success = False
+        results[0].error = "scip-python exited -9"
+    elif fault == "omitted":
+        results.pop(0)
+    elif fault == "missing-file":
+        Path(results[0].scip_path).unlink()
+    elif fault == "duplicate":
+        results.append(results[0])
+    monkeypatch.setattr(isolated_parser, "_check_import_discipline", lambda: [])
+    monkeypatch.setattr(scip_indexer, "index_repo", lambda *args, **kwargs:
+                        scip_indexer.IndexingReport(repo="fixture", results=results))
+    assert isolated_parser.run_parser(str(input_file)) == 0
+    observed = ParseOutputManifest.from_json((output / "output_manifest.json").read_text())
+    assert observed.status == ("complete" if fault is None else "indexing_failed")

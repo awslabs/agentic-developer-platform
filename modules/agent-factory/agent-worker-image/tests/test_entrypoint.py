@@ -63,6 +63,7 @@ def ready_gateway_proxy(monkeypatch):
     monkeypatch.setattr("entrypoint._stop_sigv4_proxy", MagicMock())
     monkeypatch.setattr("entrypoint.BootstrapLogger", MagicMock())
     # Real repository reconciliation is exercised with Git histories separately.
+    monkeypatch.setattr("lib.repository_initialization.initialize_empty_github_repository", MagicMock(return_value=None))
     monkeypatch.setattr("lib.branch_reconciliation.reconcile_git_branch", MagicMock(return_value={"status": "up_to_date"}))
     monkeypatch.setattr("lib.branch_reconciliation.reconcile_mediated_branch", MagicMock(return_value={"status": "up_to_date", "head_revision": "a" * 40}))
     # Real durable-receipt behavior is covered in test_invocation_completion.py.
@@ -351,7 +352,9 @@ class TestStagePersonasAndSkills:
 
 
 class TestEntrypointMain:
-    @pytest.mark.parametrize("start_refused", [False, True])
+    @pytest.mark.parametrize("start_refused,initialization_outcome", [
+        (False, "existing"), (True, "existing"), (False, "new"), (True, "new"), (False, "denied"),
+    ])
     @patch("entrypoint.run_cmd")
     @patch("entrypoint.mint_installation_token")
     @patch("entrypoint.VaultClient")
@@ -369,6 +372,7 @@ class TestEntrypointMain:
         monkeypatch,
         tmp_path,
         start_refused,
+        initialization_outcome,
     ):
         """Test the full 12-step sequence with a successful agent run."""
         from entrypoint import main
@@ -394,7 +398,15 @@ class TestEntrypointMain:
         mock_mint.return_value = "ghs_test_token"
 
         # Mock run_cmd for git clone, git config, label removal, comments
-        mock_run_cmd.return_value = MagicMock(stdout="", stderr="", returncode=0)
+        initialize = MagicMock(return_value="trunk" if initialization_outcome == "new" else None)
+        if initialization_outcome == "denied":
+            initialize.side_effect = RuntimeError("GitHub default-branch read failed (HTTP 403)")
+        monkeypatch.setattr("lib.repository_initialization.initialize_empty_github_repository", initialize)
+        def git_command(command, **kwargs):
+            if command[:2] in (["git", "commit"], ["git", "push"], ["git", "checkout"]):
+                assert initialize.called  # initialization precedes every work-branch write
+            return MagicMock(stdout="", stderr="", returncode=0)
+        mock_run_cmd.side_effect = git_command
 
         # Mock agent execution (subprocess.run for node)
         mock_subprocess_run.side_effect = _subprocess_side_effect_fresh_branch
@@ -416,11 +428,25 @@ class TestEntrypointMain:
             entrypoint._delete_message.assert_not_called()
             return
 
+        if initialization_outcome == "denied":
+            failed = MagicMock()
+            monkeypatch.setattr(entrypoint, "_fail_bootstrap_status", failed)
+            with pytest.raises(RuntimeError, match="HTTP 403"):
+                main()
+            failed.assert_called_once_with("msg-abc-123", SAMPLE_ENVELOPE["arrived_at"],
+                                           "repository base initialization failed: GitHub default-branch read failed (HTTP 403)")
+            assert not any(call.args[0][:2] in (["git", "commit"], ["git", "push"], ["git", "checkout"])
+                           for call in mock_run_cmd.call_args_list)
+            assert not any(call.args[0][0] in {"node", "claude", "codex"} for call in mock_subprocess_run.call_args_list)
+            return
+
         assert main() == 0
 
         # Vault was called for github-app creds
         from lib import branch_reconciliation
-        branch_reconciliation.reconcile_git_branch.assert_called_once_with(work_dir)
+        branch_reconciliation.reconcile_git_branch.assert_called_once_with(
+            work_dir, **({"base_branch": "trunk"} if initialization_outcome == "new" else {}),
+        )
         branch_reconciliation.reconcile_mediated_branch.assert_not_called()
         mock_vault.get_secret.assert_called_with("tenants/acme-corp/github-app")
         # Token was minted
@@ -2209,6 +2235,7 @@ class TestBedrockViaGateway:
 
     @pytest.mark.parametrize("port", [None, "8181"])
     @pytest.mark.parametrize("protected", [False, True])
+    @pytest.mark.parametrize("with_repository_context", [False, True])
     @patch("entrypoint._stop_sigv4_proxy")
     @patch("entrypoint._start_sigv4_proxy")
     @patch("entrypoint._receive_one_message")
@@ -2237,6 +2264,7 @@ class TestBedrockViaGateway:
         tmp_path,
         protected,
         port,
+        with_repository_context,
     ):
         """With ADP_BEDROCK_VIA=gateway + proxy healthy, sets ANTHROPIC_BEDROCK_BASE_URL."""
         from entrypoint import main
@@ -2270,9 +2298,21 @@ class TestBedrockViaGateway:
 
         recovery = {"previous_run_id": "orch:prior", "previous_attempt": 1} if protected else None
         monkeypatch.setenv("ADP_DEVELOPER_RECOVERY_CONTEXT", "stale prior task")
+        monkeypatch.setenv("ADP_REPOSITORY_CONTEXT", "stale prior repository")
+        dispatched = {**SAMPLE_ENVELOPE, "model_resolved": selected_model,
+                      "orchestration": {"developer_recovery": recovery}}
+        if with_repository_context:
+            dispatched["persona"] = "superplane-operator"
+            dispatched["source_ref"] = {**SAMPLE_ENVELOPE["source_ref"], "provider_repository_id": 15}
+            dispatched["repository_context"] = {
+                "schema_version": 1, "status": "resolved", "choices": [],
+                "source": {"provider": "github", "instance": "https://github.com", "repository_id": 15,
+                           "repository": SAMPLE_ENVELOPE["source_ref"]["repo"], "issue": 42},
+                "product": {"id": "product-a", "name": "Product"}, "project": {"id": "project-a", "name": "Project"},
+                "superplane": {"status": "resolved", "workspaces": [{"id": "workspace-a", "name": "Workspace"}], "selected_workspace_id": "workspace-a"},
+            }
         mock_receive_msg.return_value = (
-            json.dumps({**SAMPLE_ENVELOPE, "model_resolved": selected_model,
-                        "orchestration": {"developer_recovery": recovery}}),
+            json.dumps(dispatched),
             "receipt-gw1",
         )
         mock_vault = MagicMock()
@@ -2308,6 +2348,10 @@ class TestBedrockViaGateway:
         assert agent_env["CLAUDE_CODE_SKIP_BEDROCK_AUTH"] == "1"
         assert agent_env["ANTHROPIC_MODEL"] == selected_model
         assert agent_env["ADP_DEVELOPER_RECOVERY_CONTEXT"] == (json.dumps(recovery) if recovery else "")
+        if with_repository_context:
+            assert json.loads(agent_env["ADP_REPOSITORY_CONTEXT"]) == dispatched["repository_context"]
+        else:
+            assert agent_env["ADP_REPOSITORY_CONTEXT"] == ""
         # Must NOT have ANTHROPIC_BASE_URL (that routes to the broken translator)
         assert "ANTHROPIC_BASE_URL" not in agent_env
         if protected:
@@ -3974,6 +4018,80 @@ class TestGitLabProviderDetection:
     the GitLab acknowledge path. GitHub messages with installation_id=0 must
     still be deleted by the poison guard (regression guard for #2336).
     """
+
+    @pytest.fixture
+    def flow_envelope(self):
+        # dispatch_pass emits no GitHub installation for accepted GitLab work.
+        return {
+            **SAMPLE_GITLAB_ENVELOPE,
+            "channel": "orchestration",
+            "tenant_id": "tenant",
+            "product_id": "product",
+            "project_id": "adp-project",
+            "persona": "agent-codex-developer",
+            "source_ref": {
+                "provider": "gitlab",
+                "instance": "https://gitlab.example.test/gitlab",
+                "provider_repository_id": 5,
+                "repo": "tenant/product/repo",
+                "issue": 16,
+            },
+            "payload": {"provider": "gitlab"},
+            "orchestration": {"flow_id": "flow", "node_id": "node", "graph_address": "flow/story"},
+        }
+
+    @pytest.mark.parametrize("persona", ["agent-codex-developer", "agent-codex-reviewer"])
+    @pytest.mark.parametrize("payload", [{"provider": "gitlab"}, {}])
+    def test_flow_without_github_installation_reaches_gitlab_worker(self, flow_envelope, persona, payload, monkeypatch):
+        import entrypoint
+
+        flow_envelope.update(persona=persona, payload=payload)
+        if persona == "agent-codex-reviewer":
+            flow_envelope["source_ref"]["pr"] = 9
+        monkeypatch.setenv("QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/123/q.fifo")
+        monkeypatch.setattr(entrypoint, "_receive_one_message", lambda *a: (json.dumps(flow_envelope), "receipt"))
+        worker = MagicMock(return_value=0)
+        monkeypatch.setattr(entrypoint, "_run_gitlab_developer", worker)
+        with patch.object(entrypoint, "_delete_message") as delete, patch.object(entrypoint, "mint_installation_token") as mint:
+            assert entrypoint.main() == 0
+        assert worker.call_args.args[0] == flow_envelope
+        delete.assert_not_called()
+        mint.assert_not_called()
+
+    @pytest.mark.parametrize("field", ["provider", "instance", "provider_repository_id", "repo", "issue"])
+    def test_flow_requires_qualified_project_identity(self, flow_envelope, field):
+        from entrypoint import parse_envelope
+
+        del flow_envelope["source_ref"][field]
+        with pytest.raises(ValueError, match=field):
+            parse_envelope(json.dumps(flow_envelope))
+
+    @pytest.mark.parametrize("field,value", [
+        ("instance", ""), ("repo", ""), ("provider_repository_id", 0),
+        ("provider_repository_id", "5"), ("provider_repository_id", True), ("issue", -1),
+    ])
+    def test_flow_rejects_invalid_project_identity(self, flow_envelope, field, value):
+        from entrypoint import parse_envelope
+
+        flow_envelope["source_ref"][field] = value
+        with pytest.raises(ValueError, match=field):
+            parse_envelope(json.dumps(flow_envelope))
+
+    @pytest.mark.parametrize("source,payload", [("gitlab", "github"), ("unknown", "unknown")])
+    def test_conflicting_or_unknown_provider_is_refused(self, flow_envelope, source, payload):
+        from entrypoint import parse_envelope
+
+        flow_envelope["source_ref"]["provider"] = source
+        flow_envelope["payload"]["provider"] = payload
+        with pytest.raises(ValueError, match="provider"):
+            parse_envelope(json.dumps(flow_envelope))
+
+    def test_github_still_requires_installation(self):
+        from entrypoint import parse_envelope
+
+        envelope = {**SAMPLE_ENVELOPE, "source_ref": {"repo": "tenant/repo", "issue": 16}}
+        with pytest.raises(ValueError, match="installation_id"):
+            parse_envelope(json.dumps(envelope))
 
     @patch("entrypoint._handle_gitlab_mention")
     @patch("entrypoint._receive_one_message")

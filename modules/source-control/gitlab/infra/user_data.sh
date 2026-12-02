@@ -2,57 +2,41 @@
 # =============================================================================
 # GitLab CE Omnibus Installation — Cloud-Init User Data
 # =============================================================================
-# Installs GitLab CE 19.1.x (pin policy: vendor's current maintained minor at spec time)
+# Installs the exact GitLab CE package selected by the release configuration
 # via the official Omnibus package on Ubuntu 22.04 LTS.
 # ALB terminates TLS, so GitLab listens on HTTP:80 only.
 # =============================================================================
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
+unset EXTERNAL_URL
 
-# The package otherwise reconfigures immediately from EXTERNAL_URL, before the
-# ALB/TLS and relative-root settings below exist, and attempts ACME validation
-# against CloudFront. Configure once only after all serving settings are ready.
+# Only the evidence-checked first-boot helper selects this recovery path.
+RECOVER_INITIAL_PACKAGE=false
+if [ "$#" -gt 0 ]; then
+  if [ "$#" -ne 1 ] || [ "$1" != "--complete-initial-package" ]; then
+    echo "ERROR: Unsupported first-boot argument" >&2
+    exit 1
+  fi
+  RECOVER_INITIAL_PACKAGE=true
+fi
+
+# Prepare the serving configuration before invoking the package hooks. The
+# EXTERNAL_URL install shortcut can reconfigure before our HTTP/proxy settings
+# exist, attempting ACME validation against the existing CloudFront hostname.
 install -d -m 0755 /etc/gitlab
 touch /etc/gitlab/skip-auto-reconfigure
-
-# -----------------------------------------------------------------------------
-# System updates and dependencies
-# -----------------------------------------------------------------------------
-apt-get update -y
-apt-get install -y curl openssh-server ca-certificates tzdata perl postfix
-
-# -----------------------------------------------------------------------------
-# Install GitLab CE Omnibus repository
-# -----------------------------------------------------------------------------
-# The endpoint is mutable. Pin reviewed content locally and refuse execution if
-# GitLab changes it; updating this digest requires reviewing the new script.
-GITLAB_REPO_SHA256="3f6a403e8564c5c2d6d02d6deb3ba8af7a47ab0df986f86e1c4c327162e8d30b"
-GITLAB_REPO_SCRIPT=$(mktemp /tmp/gitlab-repo-setup.XXXXXX)
-trap 'rm -f "$GITLAB_REPO_SCRIPT"' EXIT
-if ! curl -fsSL https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.deb.sh -o "$GITLAB_REPO_SCRIPT"; then
-  echo "ERROR: Failed to download GitLab repository setup script" >&2
-  rm -f "$GITLAB_REPO_SCRIPT"
-  exit 1
-fi
-if ! printf '%s  %s\n' "$GITLAB_REPO_SHA256" "$GITLAB_REPO_SCRIPT" | sha256sum --check --status; then
-  echo "ERROR: GitLab repository installer checksum mismatch; refusing execution" >&2
-  rm -f "$GITLAB_REPO_SCRIPT"
-  exit 1
-fi
-bash "$GITLAB_REPO_SCRIPT"
-rm -f "$GITLAB_REPO_SCRIPT"
-
-# -----------------------------------------------------------------------------
-# Install GitLab CE
-# -----------------------------------------------------------------------------
-EXTERNAL_URL="${gitlab_external_url}" apt-get install -y gitlab-ce='${gitlab_package_version}'
-rm -f /etc/gitlab/skip-auto-reconfigure
+touch /etc/gitlab/gitlab.rb
+chmod 0600 /etc/gitlab/gitlab.rb
+# Keep one external_url assignment when completing a failed initial package hook.
+sed -i "/^external_url[[:space:]]/d" /etc/gitlab/gitlab.rb
 
 # -----------------------------------------------------------------------------
 # Configure GitLab — ALB terminates TLS, GitLab listens on HTTP:80
 # -----------------------------------------------------------------------------
 cat >> /etc/gitlab/gitlab.rb <<'GITLAB_CONFIG'
+
+external_url '${gitlab_external_url}'
 
 # ALB handles TLS termination; GitLab serves HTTP only
 nginx['listen_port'] = 80
@@ -104,6 +88,59 @@ gitlab_rails['relative_url_root'] = "/gitlab"
 nginx['relative_url_root'] = "/gitlab"
 GITLAB_CF_CONFIG
 %{ endif ~}
+
+%{ if registry_configuration != "" ~}
+cat > /etc/gitlab/adp-container-registry.rb <<'ADP_REGISTRY_CONFIG'
+${registry_configuration}
+ADP_REGISTRY_CONFIG
+chmod 0600 /etc/gitlab/adp-container-registry.rb
+cat >> /etc/gitlab/gitlab.rb <<'ADP_REGISTRY_INCLUDE'
+
+from_file '/etc/gitlab/adp-container-registry.rb'
+ADP_REGISTRY_INCLUDE
+%{ endif ~}
+
+# A failed initial converge can leave public_attributes.json incomplete. The
+# vendor upgrade hook checks it before honoring skip-auto-reconfigure, and any
+# apt action can retry that hook. Complete the safe configuration first, only
+# after the canonical helper has verified the original package-hook failure.
+if [ "$RECOVER_INITIAL_PACKAGE" = true ]; then
+  gitlab-ctl reconfigure
+fi
+
+# -----------------------------------------------------------------------------
+# System updates and dependencies
+# -----------------------------------------------------------------------------
+apt-get update -y
+apt-get install -y curl openssh-server ca-certificates tzdata perl postfix
+
+# -----------------------------------------------------------------------------
+# Install GitLab CE Omnibus repository
+# -----------------------------------------------------------------------------
+# The endpoint is mutable. Pin reviewed content locally and refuse execution if
+# GitLab changes it; updating this digest requires reviewing the new script.
+GITLAB_REPO_SHA256="3f6a403e8564c5c2d6d02d6deb3ba8af7a47ab0df986f86e1c4c327162e8d30b"
+GITLAB_REPO_SCRIPT=$(mktemp /tmp/gitlab-repo-setup.XXXXXX)
+trap 'rm -f "$GITLAB_REPO_SCRIPT"' EXIT
+if ! curl -fsSL https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.deb.sh -o "$GITLAB_REPO_SCRIPT"; then
+  echo "ERROR: Failed to download GitLab repository setup script" >&2
+  rm -f "$GITLAB_REPO_SCRIPT"
+  exit 1
+fi
+if ! printf '%s  %s\n' "$GITLAB_REPO_SHA256" "$GITLAB_REPO_SCRIPT" | sha256sum --check --status; then
+  echo "ERROR: GitLab repository installer checksum mismatch; refusing execution" >&2
+  rm -f "$GITLAB_REPO_SCRIPT"
+  exit 1
+fi
+bash "$GITLAB_REPO_SCRIPT"
+rm -f "$GITLAB_REPO_SCRIPT"
+
+# -----------------------------------------------------------------------------
+# Install GitLab CE only after its serving configuration is present. Clear an
+# inherited EXTERNAL_URL too; package installation must not use that shortcut.
+# -----------------------------------------------------------------------------
+env -u EXTERNAL_URL apt-get install -y gitlab-ce='${gitlab_package_version}'
+rm -f /etc/gitlab/skip-auto-reconfigure
 
 # -----------------------------------------------------------------------------
 # OIDC Configuration — Fetch credentials from SSM and configure OmniAuth
@@ -211,9 +248,8 @@ ${backup_script}
 BACKUP_SCRIPT
 chmod +x /opt/gitlab-backup/backup.sh
 
-# Schedule daily backup at 02:00 UTC via cron
-echo "0 2 * * * root /opt/gitlab-backup/backup.sh >> /var/log/gitlab-backup.log 2>&1" > /etc/cron.d/gitlab-backup
-chmod 644 /etc/cron.d/gitlab-backup
+# The Terraform-owned SSM maintenance window is the single backup scheduler.
+# A second local cron would run a duplicate backup at the same time.
 %{ endif ~}
 
 # -----------------------------------------------------------------------------

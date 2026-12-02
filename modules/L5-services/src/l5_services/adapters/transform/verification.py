@@ -78,6 +78,10 @@ def _check_policy(policy):
                 or type(command["minimum_test_count"]) is not int
                 or command["minimum_test_count"] < 1):
             raise ValueError("detached test command is not pinned")
+    if "runtime_upgrade" in policy:
+        from l5_services.adapters.transform.runtime_oracle import runtime_policy
+
+        runtime_policy(policy)
 
 
 async def _receipt(stage, source_tree, command, policy, observed, runner, authority):

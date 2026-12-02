@@ -38,6 +38,8 @@ def connection_binding(credential):
         name: getattr(credential, name)
         for name in ("id", "org_id", "user_id", "team_id", "domain_app_id", "service", "credential_type", "label", "secret_arn", "strict")
     }
+    if credential.product_id is not None:
+        fields["product_id"] = credential.product_id
     fields["aws_external_id"] = credential.aws_external_id
     fields["expires_at"] = _utc(expiry).isoformat() if expiry is not None else None
     fields["scopes"] = {key: value for key, value in (credential.scopes or {}).items() if key not in _VERDICT_KEYS}

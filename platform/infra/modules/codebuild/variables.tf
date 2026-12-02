@@ -44,3 +44,16 @@ variable "enable_gitlab_runner_build" {
   type        = bool
   default     = false
 }
+
+variable "agent_runtime_build_base_repositories" {
+  description = "Exact same-account private ECR repositories used by worker build stages. Read-only; empty for deployments that build these artifacts locally."
+  type        = list(string)
+  default     = []
+  nullable    = false
+  validation {
+    condition = alltrue([for name in var.agent_runtime_build_base_repositories :
+      can(regex("^[a-z0-9]+(?:[._/-][a-z0-9]+)*$", name))
+    ])
+    error_message = "Worker build bases must be exact ECR repository names, without wildcards or ARNs."
+  }
+}

@@ -39,7 +39,7 @@ for (const width of [390, 1440]) {
     await expect(connections.getByText('Shared Jira access for this Product', { exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath(`jira-list-${width}.png`), fullPage: true });
     await jiraRow.click();
-    await connections.getByRole('combobox', { name: 'Jira project', exact: true }).selectOption('100');
+    await connections.getByRole('combobox', { name: 'Jira Space (formerly project)', exact: true }).selectOption('100');
     const save = connections.getByRole('button', { name: 'Connect Jira source' });
     await expect(save).toBeDisabled();
     await connections.getByRole('checkbox', { name: /Share this source/ }).check();
@@ -50,10 +50,17 @@ for (const width of [390, 1440]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`jira-browse-${width}.png`), fullPage: true });
     await jiraRow.click();
-    await expect(connections.getByRole('combobox', { name: 'Jira project', exact: true })).toHaveCount(0);
-    await connections.getByRole('button', { name: 'Add connection', exact: true }).click();
+    await expect(connections.getByRole('combobox', { name: 'Jira Space (formerly project)', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Close connections', exact: true }).click();
+    const profile = page.getByRole('region', { name: 'Product Profile completion', exact: true });
+    await profile.getByRole('button', { name: 'Add connection', exact: true }).click();
     await page.getByRole('button', { name: 'Jira', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Connect Jira', exact: true })).toBeVisible();
+    await page.getByRole('dialog', { name: 'Connect Jira', exact: true }).getByRole('button', { name: 'Close modal', exact: true }).click();
+    await expect(profile.getByRole('button', { name: 'Add connection', exact: true })).toBeFocused();
+    await page.getByRole('region', { name: 'Backlog', exact: true }).getByRole('button', { name: 'Connect Jira', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Connect Jira', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Manage product connections', exact: true })).toHaveCount(0);
   });
 }
 

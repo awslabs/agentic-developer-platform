@@ -76,8 +76,12 @@ def source_pod(
     require(environment_history is None or bootstrap_diagnostics)
     if provenance_assumption is not None:
         from .bootstrap_diagnostic_assumption import ApprovedDiagnosticAssumption
+        from .bootstrap_diagnostic_attestation import OwnerAttestedDiagnosticHistory
 
-        require(type(provenance_assumption) is ApprovedDiagnosticAssumption)
+        require(
+            type(provenance_assumption)
+            in {ApprovedDiagnosticAssumption, OwnerAttestedDiagnosticHistory}
+        )
         require(
             bootstrap_diagnostics
             and environment_history is None
@@ -123,41 +127,32 @@ def source_pod(
         # original window through actual now and retain all audit checks below.
     pattern = json.dumps(name)
     if bootstrap_diagnostics:
-        from .bootstrap_diagnostics import component_source
+        # Keep every mutation and interactive stream for the selected source.
+        # Text search also matches unrelated requests authenticated by this pod,
+        # exhausting the event bound even for ordinary workers with no diagnostics.
+        # Generated-name creates omit objectRef.name: retain their response.
+        pattern = (
+            '{ $.objectRef.resource = "pods" && $.objectRef.namespace = '
+            + json.dumps(namespace)
+            + " && ($.objectRef.name = "
+            + json.dumps(name)
+            + " || $.responseObject.metadata.name = "
+            + json.dumps(name)
+            + ') && (($.verb != "get" && $.verb != "list" && $.verb != "watch")'
+            + ' || $.objectRef.subresource = "exec"'
+            + ' || $.objectRef.subresource = "attach"'
+            + ' || $.objectRef.subresource = "ephemeralcontainers") }'
+        )
+    from .source_audit import read
 
-        if (
-            component_source(cluster, namespace, name)
-            or provenance_assumption is not None
-        ):
-            # Keep every mutation and interactive stream for this finite source.
-            # Ordinary reads cannot alter provenance and exceed the event bound.
-            # Generated-name creates omit objectRef.name: retain their response.
-            pattern = (
-                '{ $.objectRef.resource = "pods" && $.objectRef.namespace = '
-                + json.dumps(namespace)
-                + " && ($.objectRef.name = "
-                + json.dumps(name)
-                + " || $.responseObject.metadata.name = "
-                + json.dumps(name)
-                + ') && (($.verb != "get" && $.verb != "list" && $.verb != "watch")'
-                + ' || $.objectRef.subresource = "exec"'
-                + ' || $.objectRef.subresource = "attach"'
-                + ' || $.objectRef.subresource = "ephemeralcontainers") }'
-            )
-    events = []
-    for page in client.get_paginator("filter_log_events").paginate(
-        logGroupName=group,
-        logStreamNamePrefix="kube-apiserver-audit-",
-        startTime=int(start.timestamp() * 1000),
-        endTime=int(now.timestamp() * 1000),
-        filterPattern=pattern,
-    ):
-        for event in page.get("events", []):
-            if event["logStreamName"].startswith("kube-apiserver-audit-"):
-                value = json.loads(event["message"])
-                if value.get("objectRef", {}).get("namespace") == namespace:
-                    events.append((event, value))
-        require(len(events) <= 10000)
+    events = read(
+        client,
+        group=group,
+        namespace=namespace,
+        pattern=pattern,
+        start=int(start.timestamp() * 1000),
+        end=int(now.timestamp() * 1000),
+    )
     creates, terminals = [], []
     for event, value in events:
         ref = value.get("objectRef", {})

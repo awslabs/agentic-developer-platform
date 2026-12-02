@@ -2,8 +2,8 @@
 # Tools façade release stage (TLS-S10 / #7513): publish the reviewed source as an
 # immutable image through the tools-owned CodeBuild project, then roll the façade
 # Deployment in the gateway namespace from the platform release parameters.
-# Invoked only by `modules/tools/deploy.sh --facade` under the protected tools
-# deployment identity; every input is an environment variable the workflow sets.
+# Maintenance is invoked by `modules/tools/deploy.sh --facade`. The separate
+# customer installer supplies private prepared bindings for first creation.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -15,7 +15,7 @@ namespace=${ADP_TOOLS_NAMESPACE:-adp-gateway}
 bucket=${ADP_TOOLS_STATE_BUCKET:?Set the source staging bucket}
 source_sha=${ADP_SOURCE_REVISION:?Set the reviewed source revision}
 [[ "$environment" =~ ^(dev|prod)$ && "$region" =~ ^[a-z]{2}-[a-z]+-[0-9]+$ && "$account" =~ ^[0-9]{12}$ ]] || exit 2
-[[ "$cluster" =~ ^[a-zA-Z][a-zA-Z0-9_-]{0,99}$ && "$namespace" == adp-gateway && "$bucket" =~ ^[a-z0-9.-]{3,63}$ ]] || exit 2
+[[ "$cluster" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$ && "$namespace" == adp-gateway && "$bucket" =~ ^[a-z0-9.-]{3,63}$ ]] || exit 2
 [[ "$source_sha" =~ ^[0-9a-f]{40}$ && "$(git -C "$root" rev-parse HEAD)" == "$source_sha" ]] || exit 2
 
 repository=adp-tools-facade
@@ -27,25 +27,46 @@ trap 'rm -rf "$workdir"' EXIT
 
 export KUBECONFIG="$workdir/kubeconfig"
 aws eks update-kubeconfig --region "$region" --name "$cluster" --kubeconfig "$KUBECONFIG" >/dev/null
-for object in deployment/tools-facade service/tools-facade \
-  serviceaccount/tools-facade serviceaccount/tools-facade-reconciler \
-  cronjob/tools-facade-reconciler; do
-  kubectl get "$object" -n "$namespace" -o name >/dev/null || { echo "Bootstrap must pre-create $object in $namespace" >&2; exit 2; }
-done
+prepared_bindings=${ADP_TOOLS_PREPARED_BINDINGS:-}
+if [[ -n "$prepared_bindings" ]]; then
+  [[ -z "${ADP_TOOLS_FACADE_ROLLBACK_IMAGE:-}" ]] || exit 2
+  python3 "$root/modules/tools/platform/scripts/prepared_runtime.py" verify --bindings "$prepared_bindings"
+  jq -e --arg account "$account" --arg region "$region" --arg environment "$environment" \
+    --arg cluster "$cluster" --arg source "$source_sha" \
+    '.account == $account and .region == $region and .environment == $environment and .cluster == $cluster and .source_revision == $source' \
+    "$prepared_bindings" >/dev/null || { echo 'Prepared bindings differ from selected target/source' >&2; exit 2; }
+else
+  for object in deployment/tools-facade service/tools-facade \
+    serviceaccount/tools-facade serviceaccount/tools-facade-reconciler \
+    cronjob/tools-facade-reconciler; do
+    kubectl get "$object" -n "$namespace" -o name >/dev/null || { echo "Bootstrap must pre-create $object in $namespace" >&2; exit 2; }
+  done
+fi
 
 # Runtime configuration comes from the platform bootstrap and the gateway.
 # The shared Lambda identity is fixed by the owning stack. Its SSM release output
 # is published by the later targets stage, so it cannot be a façade prerequisite.
 param() { aws ssm get-parameter --region "$region" --name "$1" --query Parameter.Value --output text; }
-gateway_url=$(param "/adp/${environment}/tools/gateway-url")
-assertion_key=$(param "/adp/${environment}/tools/assertion-signing-key-arn")
-execution_table=$(param "/adp/${environment}/tools/execution-table-name")
-facade_role=$(param "/adp/${environment}/tools/caller-role-arn")
-reconciler_key=$(param "/adp/${environment}/tools/reconciler-signing-key-arn")
+if [[ -n "$prepared_bindings" ]]; then
+  gateway_url=$(jq -r '.gateway_url' "$prepared_bindings")
+  assertion_key=$(jq -r '.assertion_key_arn' "$prepared_bindings")
+  execution_table=$(jq -r '.execution_table' "$prepared_bindings")
+  facade_role=$(jq -r '.facade_role_arn' "$prepared_bindings")
+  reconciler_key=$(jq -r '.reconciler_key_arn' "$prepared_bindings")
+else
+  gateway_url=$(param "/adp/${environment}/tools/gateway-url")
+  assertion_key=$(param "/adp/${environment}/tools/assertion-signing-key-arn")
+  execution_table=$(param "/adp/${environment}/tools/execution-table-name")
+  facade_role=$(param "/adp/${environment}/tools/caller-role-arn")
+  reconciler_key=$(param "/adp/${environment}/tools/reconciler-signing-key-arn")
+fi
 cleanup_lambda="arn:aws:lambda:${region}:${account}:function:adp-${environment}-shared-tools-shared"
 provider_role="arn:aws:iam::${account}:role/adp-${environment}-shared-tools-shared-lambda"
 reconciler_role="arn:aws:iam::${account}:role/adp-${environment}-role-tools-reconciler"
 auth_base=$(param "/adp/${environment}/gateway/apigw-invoke-url")
+if [[ -n "$prepared_bindings" ]]; then
+  [[ "$auth_base" == "$(jq -r '.auth_base' "$prepared_bindings")" ]] || { echo 'Prepared core API differs from live core binding' >&2; exit 2; }
+fi
 [[ "$gateway_url" =~ ^https://[a-z0-9.-]+\.gateway\.bedrock-agentcore\.${region}\.amazonaws\.com/mcp$ ]] || { echo 'Unexpected gateway URL' >&2; exit 1; }
 [[ "$assertion_key" =~ ^arn:aws:kms:${region}:${account}:key/[0-9a-f-]+$ ]] || { echo 'Missing assertion signing key' >&2; exit 1; }
 [[ "$execution_table" =~ ^adp-tools-${environment}-executions$ ]] || { echo 'Unexpected execution table' >&2; exit 1; }
@@ -65,7 +86,7 @@ verify_cleanup_provider() {
   ' <<< "$provider_configuration" >/dev/null || { echo 'Cleanup provider release is not ready' >&2; exit 1; }
 }
 verify_cleanup_provider
-[[ "$auth_base" =~ ^https://[a-z0-9]+\.execute-api\.${region}\.amazonaws\.com/[a-z0-9]+$ ]] || { echo 'Unexpected gateway invoke URL' >&2; exit 1; }
+[[ "$auth_base" =~ ^https://[a-z0-9]+\.execute-api\.${region}\.amazonaws\.com/[A-Za-z0-9_-]{1,128}$ ]] || { echo 'Unexpected gateway invoke URL' >&2; exit 1; }
 auth_url="${auth_base}/internal/v1/tools/authorize"
 
 image_digest() {
@@ -76,7 +97,10 @@ image_digest() {
 # Image: an immutable tag per reviewed source; rebuilding an existing tag is refused
 # by the repository, so an existing digest is reused as-is.
 digest=$(image_digest)
-if [[ -n "${ADP_TOOLS_FACADE_ROLLBACK_IMAGE:-}" ]]; then
+if [[ -n "$prepared_bindings" ]]; then
+  image=$(jq -r '.facade_image' "$prepared_bindings")
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$image" == "$registry/$repository@$digest" ]] || { echo 'Prepared image must match the actual immutable source tag' >&2; exit 2; }
+elif [[ -n "${ADP_TOOLS_FACADE_ROLLBACK_IMAGE:-}" ]]; then
   [[ "$ADP_TOOLS_FACADE_ROLLBACK_IMAGE" =~ ^${registry}/${repository}@sha256:[0-9a-f]{64}$ ]] || exit 2
   image=$ADP_TOOLS_FACADE_ROLLBACK_IMAGE
 elif [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -119,7 +143,6 @@ for manifest in serviceaccount reconciler-serviceaccount service deployment reco
       -e "s|__TOOLS_INTERNAL_AUTH_URL__|${auth_url}|g" \
       -e "s|__TOOLS_NATIVE_CLEANUP_URL__|${auth_base}/internal/v1/tools/native-cleanup|g" \
       -e "s|__TOOLS_OUTCOME_REPAIR_URL__|${auth_base}/internal/v1/tools/outcome-repair|g" \
-      -e "s|__TOOLS_ATLASSIAN_READBACK_URL__|${auth_base}/internal/v1/tools/atlassian/reconcile|g" \
       -e "s|__TOOLS_AGENTCORE_URL__|${gateway_url}|g" \
       -e "s|__TOOLS_ASSERTION_KEY_ARN__|${assertion_key}|g" \
       -e "s|__TOOLS_EXECUTION_TABLE__|${execution_table}|g" \
@@ -128,6 +151,10 @@ for manifest in serviceaccount reconciler-serviceaccount service deployment reco
 done
 # Recheck after a potentially long image build before changing the workload.
 verify_cleanup_provider
-kubectl apply -n "$namespace" -f "$workdir/k8s/"
+if [[ -n "$prepared_bindings" ]]; then
+  python3 "$root/modules/tools/platform/scripts/prepared_runtime.py" objects --bindings "$prepared_bindings" --directory "$workdir/k8s"
+else
+  kubectl apply -n "$namespace" -f "$workdir/k8s/"
+fi
 kubectl rollout status deployment/tools-facade -n "$namespace" --timeout=180s
 echo "Rolled tools façade to $image in $cluster/$namespace"

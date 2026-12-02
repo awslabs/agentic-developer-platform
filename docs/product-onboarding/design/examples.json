@@ -441,5 +441,61 @@
     "lifecycle_status": "draft",
     "percentage": 100
   }
-}
+},
+  {
+    "name": "onboarding-receipts",
+    "schema": "OnboardingReceiptPage",
+    "valid": true,
+    "operation_id": "listOnboardingReceipts",
+    "direction": "response",
+    "status": 200,
+    "value": {
+      "tenant_id": "example-tenant",
+      "product_id": "example-product",
+      "project_id": "example-project",
+      "session_id": "example-session",
+      "idempotency_fingerprint_algorithm": "sha256-json-key-v1",
+      "items": [
+        {
+          "id": "a1234567-1234-4567-8901-123456789abc",
+          "step_id": "financials",
+          "action": "confirm",
+          "confirmed_paths": [
+            "/configuration/financials/release_target_date"
+          ],
+          "idempotency_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "profile_revision": 4
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  {
+    "name": "onboarding-receipts-raw-key-denied",
+    "schema": "OnboardingReceiptPage",
+    "valid": false,
+    "value": {
+      "tenant_id": "example-tenant",
+      "product_id": "example-product",
+      "project_id": "example-project",
+      "session_id": "example-session",
+      "idempotency_fingerprint_algorithm": "sha256-json-key-v1",
+      "items": [
+        {
+          "id": "a1234567-1234-4567-8901-123456789abc",
+          "step_id": "financials",
+          "action": "confirm",
+          "confirmed_paths": [
+            "/configuration/financials/release_target_date"
+          ],
+          "idempotency_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "profile_revision": 4,
+          "idempotency_key": "example-raw-key"
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  {"name": "stored-product-operations", "schema": "ProductOperationPage", "valid": true, "operation_id": "listProductOperations", "direction": "response", "status": 200, "value": {"tenant_id": "example-tenant", "product_id": "example-product", "project_id": "example-project", "visibility": "current_actor", "state_semantics": "stored", "receipt_fingerprint_algorithm": "sha256-json-receipt-v1", "items": [{"id": "00000000-0000-4000-8000-000000000003", "kind": "guideOnboarding", "state": "succeeded", "attempt_count": 0, "callback_sequence": 0, "has_provider_operation": false, "receipt_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}], "next_cursor": null}},
+  {"name": "operation-summary-rejects-private-request", "schema": "ProductOperationSummary", "valid": false, "value": {"id": "00000000-0000-4000-8000-000000000003", "kind": "guideOnboarding", "state": "succeeded", "attempt_count": 0, "callback_sequence": 0, "has_provider_operation": false, "receipt_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "request": {"private": "content"}}}
 ]

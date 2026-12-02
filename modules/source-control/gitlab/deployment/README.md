@@ -3,6 +3,13 @@
 The `infra` root owns the GitLab module's GitHub OIDC deployment role. Use a
 separate backend key such as `<environment>/modules/gitlab-deployment/terraform.tfstate`.
 Provide the exact `account_id`, `aws_region`, `environment`, and `repository`.
+`deployment_scope` defaults to `legacy`, preserving existing deployments and
+their `adp-gitlab-deploy-<environment>` trust. For another account sharing the
+repository, select `deployment_scope = "account"`; the protected environment
+becomes `adp-gitlab-deploy-<environment>-<account_id>`. For example, the fictional
+account `123456789012` with environment `example` produces
+`adp-gitlab-deploy-example-123456789012`. AWS role and resource names remain
+unchanged. Arbitrary GitHub environment names are not supported.
 It reuses the account's existing GitHub OIDC provider and creates one role with
 **no service permissions**. Review and apply its saved plan through the account's
 IAM coordinator.
@@ -10,9 +17,29 @@ IAM coordinator.
 Before use, create the GitHub environment returned by `protected_environment`
 with a custom deployment branch rule permitting only `main`. Set its
 `ADP_DEPLOY_ROLE_ARN` to `deployment_role_arn` and `ADP_DEPLOY_REGION` to the
-reviewed region. The three GitLab delivery workflows use this environment. The
+reviewed region. All five GitLab workflows use this environment: registration,
+runner activation, qualification, fixture registration and namespace checks. The
 environment rule is essential: the OIDC environment subject does not encode the
 branch. Preserve any separately required deployment approval gates.
+
+Select the same `deployment_scope` in Terraform and each workflow dispatch.
+For account scope, add both `"deployment_scope": "account"` and
+`"github_environment": "adp-gitlab-deploy-<environment>-<account_id>"` to the
+registration, runner, fixture, namespace and manager-integration configurations
+that are used. Legacy configurations may omit both fields. Manager integration
+forwards the selector and binds it in its receipt and signed workflow context.
+The fixture and namespace workflows accept an explicit `region`; their default
+is `us-east-1`, so callers in other regions must supply the reviewed region.
+
+A job without a deployment environment first verifies that the selected
+environment already exists and has exactly one custom branch rule for `main`.
+This prevents a typo or absent account environment from implicitly creating an
+unprotected environment. The check uses `GITHUB_TOKEN` with `contents: read` and
+`actions: read` for environment and branch-policy metadata; no stronger token
+is required. AWS authentication uses the role derived from the exact account
+and environment, and requires the configured role and region to match. Set
+the protected contract/configuration variables in the selected environment;
+do not repurpose another account's environment or trust.
 
 The instance root owns registrar permissions and token resource policies. Set
 its `runner_registrar_role_name` to `deployment_role_name` and include the exact
@@ -42,10 +69,19 @@ reviewed repository, live resource inventory and immutable input receipt:
 | Input | Scope |
 | --- | --- |
 | `registration_readback` | Resource-policy reads for the admin and two group secrets; six per-run registration evidence objects and the repository's signed delivery object. |
-| `registration_state_access` | Read/write the original GitLab state, read its platform remote state, and use only the existing GitLab DynamoDB lock and checksum rows. |
+| `registration_state_access` | Read/write the original GitLab state, read its platform remote state, and use only the original backend's selected lock. |
+| `registration_state_locking_mode` | `dynamodb` (default) preserves the existing lock/checksum rows; `s3` grants Get/Put/Delete only on the GitLab state's `.tflock` object for an original `use_lockfile: true` backend. |
 | `registration_input_versions` | Read exactly one saved plan, variables file and approved CA root, each restricted to its S3 version ID. |
 | `registration_refresh` | Read existing GitLab resources for an ordinary Terraform refresh. A separate managed policy avoids the role's cumulative inline-policy limit. |
 | `registration_context_repository_id` | Publish the registration workflow's signed, immutable deployment context so the controller can identify its run and target. |
+
+Set the locking mode from the retained original backend configuration before
+reviewing its policy. The protected registration configuration must use that
+same backend: either `dynamodb_table: "adp-terraform-locks"` or
+`use_lockfile: true`, never both or neither. This selects permissions for the
+existing lock; it does not migrate state or change its locking mode. S3 mode
+grants no DynamoDB permissions and never permits deleting the state object.
+Selecting a locking mode alone does not enable `registration_state_access`.
 
 Registration evidence writes require literal `If-None-Match: *`; the six
 registration objects also require `AES256`. Input object keys are
@@ -94,3 +130,26 @@ After the operation is verified, set this input back to null and have the IAM
 coordinator remove only this temporary inline policy, then reconcile state.
 Retain the reviewed pre-change metadata and service-restoration handoff until
 the instance is running and its HTTPS health checks pass.
+
+
+## Runner connector maintenance
+
+`runner_connector_update` binds the existing manager SSH/cache rules and optional
+GitLab HTTPS egress rule. It creates a dedicated managed policy and an attachment
+to this module's deployment role, avoiding the role's cumulative inline-policy
+size limit. The default null value creates neither resource. The policy retains
+its exact resource bindings and region restriction.
+
+For an existing inline connector policy, review a fresh plan containing only the
+managed policy, its role attachment and removal of the old inline copy. The IAM
+coordinator should create and verify the managed policy, attach it to the exact
+deployment role, then remove only the superseded inline policy. Keep deployment
+held until the resulting permissions and ordinary Terraform replan are verified.
+
+After an external apply, import the managed policy ARN at
+`aws_iam_policy.runner_connector_update[0]` and its
+`<deployment-role-name>/<policy-arn>` attachment at
+`aws_iam_role_policy_attachment.runner_connector_update[0]` into the original
+backend. An ordinary refresh detects the removed inline policy. Do not move state
+between these different resource types or replay the pre-migration creation plan.
+Preserve every unrelated policy and the role's trust document.

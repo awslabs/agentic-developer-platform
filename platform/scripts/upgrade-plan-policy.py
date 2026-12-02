@@ -476,11 +476,412 @@ def gateway_role_policy_consolidation(resource, plan, account):
                for statement in statements)
 
 
+def auto_mode_frontend_ingress_retirement(resource, plan, account):
+    """Retire one redundant source-SG rule; leave Auto Mode permissions intact.
+
+    Terraform's JSON places data read during refresh in prior_state and omits
+    it from planned_values. Accept that known read, but never an apply-time
+    data read or an unknown owner/permission. The original ALB, platform state,
+    source SG and every adjacent retained rule must agree in this saved plan.
+    """
+    prefix = 'module.api_gateway[0].'
+    internal = resource['address'].startswith(prefix + 'aws_security_group_rule.internal_plane_alb_from_vpc_link[')
+    rule_name = 'internal_plane_alb_from_vpc_link' if internal else 'alb_from_vpc_link'
+    rule_prefix = prefix + 'aws_security_group_rule.' + rule_name
+    plane = 'internal' if internal else 'edge'
+    provider = 'registry.terraform.io/hashicorp/aws'
+    changes = plan['resource_changes']
+
+    def unknown(value):
+        if isinstance(value, dict):
+            return any(unknown(item) for item in value.values())
+        if isinstance(value, list):
+            return any(unknown(item) for item in value)
+        return value not in (None, False)
+
+    def resources(module):
+        for item in module.get('resources', []):
+            yield item, module.get('address')
+        for child in module.get('child_modules', []):
+            yield from resources(child)
+
+    def data(address, kind, source=provider):
+        module_address = prefix[:-1] if address.startswith(prefix) else None
+        matched_changes = [item for item in changes if item['address'] == address]
+        if len(matched_changes) > 1 or any(
+                item.get('mode') != 'data' or item.get('type') != kind
+                or item.get('provider_name') != source or item.get('module_address') != module_address
+                or item.get('deposed') is not None or item.get('previous_address') is not None
+                or item['change']['actions'] != ['no-op']
+                or unknown(item['change'].get('after_unknown'))
+                or item['change'].get('before') != item['change'].get('after')
+                for item in matched_changes):
+            return {}
+        values = []
+        for section in (plan.get('planned_values', {}), plan.get('prior_state', {}).get('values', {})):
+            matches = [(item, owner) for item, owner in resources(section.get('root_module', {}))
+                       if item.get('address') == address]
+            if len(matches) > 1:
+                return {}
+            if matches:
+                item, owner = matches[0]
+                if (owner != module_address or item.get('mode') != 'data' or item.get('type') != kind
+                        or item.get('provider_name') != source
+                        or item.get('module_address', module_address) != module_address
+                        or not isinstance(item.get('values'), dict)):
+                    return {}
+                values.append(item['values'])
+        if not values or any(value != values[0] for value in values[1:]):
+            return {}
+        if any(item['change'].get('after') != values[0] for item in matched_changes):
+            return {}
+        return values[0]
+
+    def original(item):
+        change = item['change']
+        return (item.get('mode') == 'managed' and item.get('provider_name') == provider
+                and (not item['address'].startswith(prefix) or item.get('module_address') == prefix[:-1])
+                and item.get('deposed') is None and change['actions'] == ['no-op']
+                and bool(change.get('before')) and change['before'] == change.get('after')
+                and not unknown(change.get('after_unknown')))
+
+    variables = plan.get('variables', {})
+    value = lambda key: variables.get(key, {}).get('value')
+    region, environment = value('aws_region'), value('environment')
+    attachments = value('internal_plane_alb_security_group_ids' if internal else 'alb_security_group_ids')
+    alb_arn = value('internal_plane_alb_arn' if internal else 'internal_alb_arn')
+
+    def valid_groups(groups, minimum=0):
+        return (isinstance(groups, list) and minimum <= len(groups) <= 16
+                and all(isinstance(group, str) and re.fullmatch(r'sg-[0-9a-f]{8}(?:[0-9a-f]{9})?', group)
+                        for group in groups) and len(set(groups)) == len(groups))
+
+    if (not re.fullmatch(r'[0-9]{12}', account or '')
+            or not re.fullmatch(r'[a-z]{2}-[a-z]+-[0-9]', region or '')
+            or environment not in ('dev', 'staging', 'prod')
+            or not valid_groups(attachments, 1)
+            or not isinstance(alb_arn, str)
+            or not re.fullmatch(rf'arn:aws:elasticloadbalancing:{region}:{account}:loadbalancer/app/[^/]+/[0-9a-f]+', alb_arn)):
+        return False
+    edge_groups = value('alb_security_group_ids') if internal else []
+    if not valid_groups(edge_groups):
+        return False
+    # Legacy internal count indexes were already deduplicated against edge.
+    # Filtering the frontend must preserve those indexes, not attachment indexes.
+    groups = [group for group in attachments if group not in edge_groups]
+    match = re.fullmatch(re.escape(rule_prefix) + r'\["(0|[1-9]|1[0-5])"\]', resource['address'])
+    change = resource['change']
+    before = change.get('before') or {}
+    if (not match or int(match[1]) >= len(groups)
+            or resource.get('previous_address') != f'{rule_prefix}[{match[1]}]'
+            or resource.get('module_address') != prefix[:-1]
+            or resource.get('mode') != 'managed' or resource.get('type') != 'aws_security_group_rule'
+            or resource.get('provider_name') != provider or resource.get('deposed') is not None
+            or change['actions'] != ['delete'] or change.get('after') is not None
+            or unknown(change.get('after_unknown'))):
+        return False
+    retired_group = groups[int(match[1])]
+    platform = data('data.terraform_remote_state.platform', 'terraform_remote_state', 'terraform.io/builtin/terraform')
+    outputs = platform.get('outputs') or {}
+    config = platform.get('config') or {}
+    cluster, vpc = outputs.get('eks_cluster_name'), outputs.get('vpc_id')
+    if (platform.get('backend') != 's3'
+            or config.get('bucket') != f'adp-terraform-state-{account}'
+            or config.get('key') != f'{environment}/platform/terraform.tfstate'
+            or config.get('region') != region
+            or not isinstance(cluster, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,99}', cluster)
+            or not isinstance(vpc, str) or not re.fullmatch(r'vpc-[0-9a-f]{8}(?:[0-9a-f]{9})?', vpc)):
+        return False
+    alb = data(prefix + f'data.aws_lb.{plane}_ingress[0]', 'aws_lb')
+    stack = 'adp-gateway/bedrockgateway-internal' if internal else 'adp-gateway/bedrockgateway'
+    owner_tags = {'eks:eks-cluster-name': cluster, 'ingress.eks.amazonaws.com/stack': stack}
+    if (alb.get('arn') != alb_arn or alb.get('internal') is not True
+            or alb.get('load_balancer_type') != 'application' or alb.get('vpc_id') != vpc
+            or alb.get('region') not in (None, region)
+            or not isinstance(alb.get('security_groups'), list)
+            or sorted(alb['security_groups']) != sorted(attachments)
+            or any((alb.get('tags') or {}).get(key) != val for key, val in owner_tags.items())):
+        return False
+    group_data = {}
+    for group in attachments:
+        current = data(prefix + f'data.aws_security_group.{plane}_ingress["{group}"]', 'aws_security_group')
+        if (current.get('id') != group or current.get('vpc_id') != vpc
+                or current.get('arn') != f'arn:aws:ec2:{region}:{account}:security-group/{group}'
+                or current.get('region') not in (None, region)):
+            return False
+        group_data[group] = current
+    frontend = group_data[retired_group]
+    if ([group for group in groups if (group_data[group].get('tags') or {}).get(
+            'ingress.eks.amazonaws.com/resource') == 'ManagedLBSecurityGroup'] != [retired_group]
+            or any((frontend.get('tags') or {}).get(key) != val for key, val in owner_tags.items())):
+        return False
+    inventory = data(prefix + f'data.aws_vpc_security_group_rules.{plane}_frontend["{retired_group}"]',
+                     'aws_vpc_security_group_rules')
+    native_ids = inventory.get('ids')
+    if (inventory.get('filter') != [{'name': 'group-id', 'values': [retired_group]}]
+            or inventory.get('region') not in (None, region)
+            or not isinstance(native_ids, list) or not native_ids
+            or any(not isinstance(native_id, str) or not re.fullmatch(r'sgr-[0-9a-f]{8}(?:[0-9a-f]{9})?', native_id)
+                   for native_id in native_ids) or len(set(native_ids)) != len(native_ids)):
+        return False
+    public_ingress, native_rules = [], {}
+    for native_id in native_ids:
+        rule = data(prefix + f'data.aws_vpc_security_group_rule.{plane}_frontend["{native_id}"]',
+                    'aws_vpc_security_group_rule')
+        if (rule.get('id') != native_id or rule.get('security_group_rule_id') != native_id
+                or rule.get('arn') != f'arn:aws:ec2:{region}:{account}:security-group-rule/{native_id}'
+                or rule.get('security_group_id') != retired_group or rule.get('region') not in (None, region)):
+            return False
+        native_rules[native_id] = rule
+        if (rule.get('is_egress') is False and rule.get('ip_protocol') == 'tcp'
+                and rule.get('from_port') == rule.get('to_port') == 80 and rule.get('cidr_ipv4') == '0.0.0.0/0'
+                and all(rule.get(key) in (None, '') for key in ('cidr_ipv6', 'prefix_list_id', 'referenced_security_group_id'))):
+            public_ingress.append(native_id)
+    if not public_ingress or before.get('security_group_rule_id') in public_ingress:
+        return False
+    source = [item for item in changes if item['address'] == prefix + 'aws_security_group.vpc_link']
+    if len(source) != 1 or source[0].get('type') != 'aws_security_group' or not original(source[0]):
+        return False
+    source_group = source[0]['change']['before']
+    source_id = source_group.get('id')
+    if (not isinstance(source_id, str) or not re.fullmatch(r'sg-[0-9a-f]{8}(?:[0-9a-f]{9})?', source_id)
+            or source_id in set(attachments + edge_groups) or source_group.get('vpc_id') != vpc
+            or source_group.get('owner_id') != account
+            or source_group.get('region') not in (None, region)
+            or source_group.get('arn') != f'arn:aws:ec2:{region}:{account}:security-group/{source_id}'):
+        return False
+
+    def tuple_matches(rule, target):
+        return (rule.get('type') == 'ingress' and rule.get('protocol') == 'tcp'
+                and rule.get('from_port') == rule.get('to_port') == 80
+                and rule.get('security_group_id') == target and rule.get('source_security_group_id') == source_id
+                and rule.get('self') is False and rule.get('region') in (None, region)
+                and all(rule.get(key) in (None, []) for key in ('cidr_blocks', 'ipv6_cidr_blocks', 'prefix_list_ids'))
+                and bool(re.fullmatch(r'sgrule-[0-9]+', rule.get('id') or ''))
+                and bool(re.fullmatch(r'sgr-[0-9a-f]{8}(?:[0-9a-f]{9})?', rule.get('security_group_rule_id') or '')))
+
+    if not tuple_matches(before, retired_group):
+        return False
+    # Auto Mode can remove this redundant rule between provider refresh and
+    # the data reads. If it is still present, both views must prove the same
+    # source-SG tuple; never retire a contradictory native permission.
+    native_retired = native_rules.get(before['security_group_rule_id'])
+    if native_retired is not None and not (
+            native_retired.get('is_egress') is False and native_retired.get('ip_protocol') == 'tcp'
+            and native_retired.get('from_port') == native_retired.get('to_port') == 80
+            and native_retired.get('referenced_security_group_id') == source_id
+            and all(native_retired.get(key) in (None, '') for key in ('cidr_ipv4', 'cidr_ipv6', 'prefix_list_id'))):
+        return False
+    plane_rules = [item for item in changes if item['address'].startswith(rule_prefix + '[')]
+    if len(plane_rules) != len(groups) or len({item['address'] for item in plane_rules}) != len(groups):
+        return False
+    for index, group in enumerate(groups):
+        if group == retired_group:
+            continue
+        retained = [item for item in plane_rules if item['address'] == f'{rule_prefix}["{index}"]']
+        if (len(retained) != 1 or retained[0].get('type') != 'aws_security_group_rule' or not original(retained[0])
+                or retained[0].get('previous_address') not in (None, f'{rule_prefix}[{index}]')
+                or not tuple_matches(retained[0]['change']['before'], group)):
+            return False
+    if internal:
+        shared = [group for group in attachments if group in edge_groups]
+        if shared:
+            edge_alb = data(prefix + 'data.aws_lb.edge_ingress[0]', 'aws_lb')
+            if (edge_alb.get('arn') != value('internal_alb_arn') or edge_alb.get('vpc_id') != vpc
+                    or edge_alb.get('internal') is not True or edge_alb.get('load_balancer_type') != 'application'
+                    or edge_alb.get('region') not in (None, region)
+                    or not isinstance(edge_alb.get('security_groups'), list)
+                    or sorted(edge_alb['security_groups']) != sorted(edge_groups)):
+                return False
+        for group in shared:
+            index = edge_groups.index(group)
+            edge_prefix = prefix + 'aws_security_group_rule.alb_from_vpc_link'
+            retained = [item for item in changes if item['address'] == f'{edge_prefix}["{index}"]']
+            if (len(retained) != 1 or retained[0].get('type') != 'aws_security_group_rule' or not original(retained[0])
+                    or retained[0].get('previous_address') not in (None, f'{edge_prefix}[{index}]')
+                    or not tuple_matches(retained[0]['change']['before'], group)):
+                return False
+    # A retained rule's refreshed ID cannot hide replacement/drift, and an
+    # adjacent rule cannot add CIDRs or change permissions in this exception.
+    network_types = {'aws_security_group', 'aws_security_group_rule',
+                     'aws_vpc_security_group_ingress_rule', 'aws_vpc_security_group_egress_rule'}
+    involved = set(attachments) | {source_id}
+    retained_ids = set(native_ids) | {before['security_group_rule_id']}
+    for item in changes + plan.get('resource_drift', []):
+        if item is resource or item.get('mode') != 'managed' or item.get('type') not in network_types:
+            continue
+        touches = item['address'].startswith(prefix) or any(
+            (item['change'].get(side) or {}).get(key) in involved
+            for side in ('before', 'after') for key in ('id', 'security_group_id', 'source_security_group_id'))
+        if touches:
+            retained = item['change'].get('before') or {}
+            if (not original(item) or not retained.get('id')
+                    or retained.get('region') not in (None, region)
+                    or item['type'] == 'aws_security_group_rule' and not re.fullmatch(
+                        r'sgr-[0-9a-f]{8}(?:[0-9a-f]{9})?', retained.get('security_group_rule_id') or '')):
+                return False
+            if item['type'] == 'aws_security_group_rule' and any(item is candidate for candidate in changes):
+                if retained['security_group_rule_id'] in retained_ids:
+                    return False
+                retained_ids.add(retained['security_group_rule_id'])
+    return True
+
+
+def gitlab_ingress_deployment(resource, plan, account):
+    """Publish additive GitLab routing on the original webhook API and stage.
+
+    Only the deployment snapshot may be replaced, create-before-delete. Every
+    retained route and the resource policy must be unchanged. GitLab routes may
+    already exist after a partial apply, but this exception cannot modify them.
+    """
+    address = 'aws_api_gateway_deployment.webhook'
+    if resource.get('address') != address or resource['change']['actions'] != ['create', 'delete']:
+        return False
+    value = lambda key: plan.get('variables', {}).get(key, {}).get('value')
+    region, environment = value('aws_region'), value('environment')
+    if (not re.fullmatch(r'[0-9]{12}', account or '')
+            or not re.fullmatch(r'[a-z]{2}(?:-gov)?-[a-z]+-[0-9]', region or '')
+            or not re.fullmatch(r'[a-z][a-z0-9-]{0,23}', environment or '')
+            or value('gitlab_webhook_enabled') is not True
+            or value('gitlab_automation_table') != f'adp-{environment}-gitlab-automation'):
+        return False
+
+    def unknown(value):
+        if isinstance(value, dict):
+            return any(unknown(item) for item in value.values())
+        if isinstance(value, list):
+            return any(unknown(item) for item in value)
+        return value not in (None, False)
+
+    def item(name):
+        rows = [row for row in plan['resource_changes'] if row['address'] == name]
+        if len(rows) != 1:
+            return None
+        row = rows[0]
+        if (row.get('mode') != 'managed' or row.get('type') != name.split('.')[0]
+                or row.get('provider_name') != 'registry.terraform.io/hashicorp/aws'
+                or row.get('module_address') is not None or row.get('deposed') is not None
+                or row.get('previous_address') is not None or row['change'].get('importing')):
+            return None
+        return row['change']
+
+    def retained(name):
+        change = item(name)
+        if (not change or change['actions'] != ['no-op'] or not change.get('before')
+                or change['before'] != change.get('after') or unknown(change.get('after_unknown'))):
+            return None
+        return change['after']
+
+    def references(name, field, target):
+        rows = [row for row in plan.get('configuration', {}).get('root_module', {}).get('resources', [])
+                if row['address'] == name.removesuffix('[0]')]
+        if len(rows) != 1:
+            return False
+        owner = target.rsplit('.', 1)[0]
+        expected = {target, owner, owner.removesuffix('[0]')}
+        return set(rows[0].get('expressions', {}).get(field, {}).get('references', [])) == expected
+
+    api = retained('aws_api_gateway_rest_api.webhook')
+    role = retained('aws_iam_role.lambda_execution')
+    if (not api or not role or api.get('name') != f'adp-{environment}-webhook-ingress'
+            or api.get('execution_arn') != f"arn:aws:execute-api:{region}:{account}:{api.get('id')}"
+            or not api.get('root_resource_id')
+            or role.get('arn') != f'arn:aws:iam::{account}:role/adp-{environment}-webhook-lambda-role'):
+        return False
+    api_id = api['id']
+    retained_routes = ('aws_api_gateway_resource.github', 'aws_api_gateway_method.post_github',
+                       'aws_api_gateway_integration.github_webhook', 'aws_api_gateway_resource.agent',
+                       'aws_api_gateway_resource.agent_trigger', 'aws_api_gateway_method.post_agent_trigger',
+                       'aws_api_gateway_integration.agent_trigger', 'aws_api_gateway_rest_api_policy.webhook')
+    for name in retained_routes:
+        current = retained(name)
+        if not current or current.get('rest_api_id') != api_id:
+            return False
+    # Also protect any additional installed routes, authorizers, or API controls.
+    gitlab_routes = {'aws_api_gateway_resource.gitlab[0]', 'aws_api_gateway_method.post_gitlab[0]',
+                     'aws_api_gateway_integration.gitlab_webhook[0]', 'aws_api_gateway_method_settings.throttle_gitlab[0]'}
+    for row in plan['resource_changes']:
+        if (row.get('mode') == 'managed' and row.get('type', '').startswith('aws_api_gateway_')
+                and row['address'] not in gitlab_routes | {address, 'aws_api_gateway_stage.dev'}
+                and retained(row['address']) is None):
+            return False
+
+    deployment, stage = item(address), item('aws_api_gateway_stage.dev')
+    if not deployment or not stage or stage['actions'] != ['update']:
+        return False
+    old, new = deployment['before'], deployment.get('after') or {}
+    old_stage, new_stage = stage.get('before') or {}, stage.get('after') or {}
+    ignored = {'id', 'created_date', 'triggers'}
+    old_fixed = {k: v for k, v in old.items() if k not in ignored}
+    new_fixed = {k: v for k, v in new.items() if k not in ignored}
+    if old_fixed.get('description') == '' and 'description' in new_fixed and new_fixed['description'] is None:
+        # AWS reads an omitted description as ""; a replacement plans its
+        # unconfigured optional argument as null. Accept only that exact
+        # representation change, never clearing a configured description.
+        definitions = [row for row in plan.get('configuration', {}).get('root_module', {}).get('resources', [])
+                       if row.get('address') == address]
+        if len(definitions) != 1 or 'description' in definitions[0].get('expressions', {}):
+            return False
+        old_fixed['description'] = None
+    stage_unknown = stage.get('after_unknown') or {}
+    if (old.get('rest_api_id') != api_id or new.get('rest_api_id') != api_id
+            or old_fixed != new_fixed
+            or unknown({k: v for k, v in (deployment.get('after_unknown') or {}).items() if k not in ignored})
+            or old_stage.get('rest_api_id') != api_id or old_stage.get('stage_name') != environment
+            or old_stage.get('deployment_id') != old.get('id')
+            or {k: v for k, v in old_stage.items() if k != 'deployment_id'} != {k: v for k, v in new_stage.items() if k != 'deployment_id'}
+            or stage_unknown.get('deployment_id') is not True
+            or unknown({k: v for k, v in stage_unknown.items() if k != 'deployment_id'})
+            or not references('aws_api_gateway_stage.dev', 'deployment_id', address + '.id')):
+        return False
+    old_triggers, new_triggers = old.get('triggers') or {}, new.get('triggers') or {}
+    unknown_triggers = (deployment.get('after_unknown') or {}).get('triggers')
+    if (set(old_triggers) != {'redeployment'} or not re.fullmatch(r'[a-f0-9]{40}', old_triggers['redeployment'])
+            or set(new_triggers) - {'redeployment'}
+            or not (unknown_triggers in (True, {'redeployment': True})
+                    or re.fullmatch(r'[a-f0-9]{40}', new_triggers.get('redeployment') or ''))):
+        return False
+
+    additions = {}
+    for name in gitlab_routes:
+        change = item(name)
+        if not change or change['actions'] not in (['create'], ['no-op']):
+            return False
+        if change['actions'] == ['no-op'] and retained(name) is None:
+            return False
+        additions[name] = change.get('after') or {}
+        if additions[name].get('rest_api_id') != api_id:
+            return False
+    path = additions['aws_api_gateway_resource.gitlab[0]']
+    method = additions['aws_api_gateway_method.post_gitlab[0]']
+    integration = additions['aws_api_gateway_integration.gitlab_webhook[0]']
+    throttle = additions['aws_api_gateway_method_settings.throttle_gitlab[0]']
+    function = item('aws_lambda_function.gitlab_webhook[0]')
+    target = (function or {}).get('after') or {}
+    if (path.get('parent_id') != api['root_resource_id'] or path.get('path_part') != 'gitlab'
+            or method.get('http_method') != 'POST' or method.get('authorization') != 'NONE'
+            or integration.get('http_method') != 'POST' or integration.get('integration_http_method') != 'POST'
+            or integration.get('type') != 'AWS_PROXY' or throttle.get('stage_name') != environment
+            or throttle.get('method_path') != 'gitlab/POST'
+            or not function or function['actions'] not in (['create'], ['no-op'], ['update'])
+            or target.get('function_name') != f'adp-{environment}-gitlab-webhook'
+            or target.get('role') != role['arn'] or target.get('handler') != 'handler.handler'):
+        return False
+    for name in ('aws_api_gateway_method.post_gitlab[0]', 'aws_api_gateway_integration.gitlab_webhook[0]'):
+        if not references(name, 'resource_id', 'aws_api_gateway_resource.gitlab[0].id'):
+            return False
+        if path.get('id') and additions[name].get('resource_id') != path['id']:
+            return False
+    return references('aws_api_gateway_integration.gitlab_webhook[0]', 'uri', 'aws_lambda_function.gitlab_webhook[0].invoke_arn')
+
+
 def routine(resource, module, account, plan):
     change = resource["change"]
     before, after = change.get("before") or {}, change.get("after") or {}
     order = change["actions"]
     address = resource["address"]
+    if module == 'webhook-ingress' and gitlab_ingress_deployment(resource, plan, account):
+        return True
     if module == "webhook-ingress" and retired_internal_key_mirror(resource, plan, account):
         return True
     if module == "agent-factory" and agent_factory_retirement(resource, plan, account):
@@ -503,6 +904,8 @@ def routine(resource, module, account, plan):
                 and all(re.fullmatch(r"[0-9a-f]{64}", value)
                         for value in (old["manifest_sha"], new["manifest_sha"])))
     if module in ("gateway", "gateway-alb-wire", "gateway-final"):
+        if auto_mode_frontend_ingress_retirement(resource, plan, account):
+            return True
         if retained_dispatch_repository(resource, plan, account):
             return True
         if address in ("module.lambda_authorizer[0].aws_lambda_layer_version.pyjwt",
@@ -806,6 +1209,52 @@ def worker_migration_plan(plan, module, account, migration):
             and values.get('agent_worker_admission_paused') is (migration['phase'] != 'admitting'))
 
 
+def worker_installation_plan(plan, module, account, installation):
+    """Only the target-bound installer's drained startup may change admission."""
+    if not installation or module != 'webhook-ingress':
+        return False
+    values = {k: v.get('value') for k, v in plan.get('variables', {}).items()}
+    if not (installation.get('schema') == 1 and installation.get('mode') == 'automatic-installation'
+            and installation.get('account') == account
+            and installation.get('region') == values.get('aws_region')
+            and installation.get('environment') == values.get('environment')
+            and installation.get('phase') in ('prepared', 'configured', 'verified', 'admitting', 'ready', 'maintenance')
+            and (installation.get('pause_started') is True or installation.get('fresh') is True)
+            and values.get('eks_cluster_name') == f"adp-{installation['environment']}-eks-cluster"
+            and values.get('gateway_namespace') == 'adp-gateway'
+            and values.get('agent_image') == installation.get('worker_image')
+            and isinstance(installation.get('worker_image'), str) and '@sha256:' in installation['worker_image']
+            and values.get('agent_authority_worker_image_digests') == [installation['worker_image'].split('@')[1]]):
+        return False
+    task = installation.get('human_tasks', {})
+    if task and values.get('internal_human_tasks_enabled') is not task.get('declared_selection', task.get('selected')):
+        return False
+    if task.get('selected'):
+        task_ready = task.get('phase') in ('admitting', 'ready')
+        original = task.get('original_webhook', {})
+        if not (values.get('internal_human_tasks_enabled') is True
+                and values.get('internal_human_tasks_admission_ready') is task_ready
+                and values.get('task_api_admission_enabled', False) is original.get('task_api_admission_enabled', False)
+                and values.get('task_api_human_enabled', False) is original.get('task_api_human_enabled', False)):
+            return False
+        if task.get('phase') in ('prepared', 'admitting', 'ready'):
+            if not (values.get('internal_task_artifact_bucket_name') == task.get('bindings', {}).get('bucket')
+                    and values.get('task_api_worker_enabled') is True and values.get('task_api_recovery_enabled') is True):
+                return False
+        if task_ready and (installation['phase'] != 'ready' or not task.get('runtime_checks')
+                           or task.get('model_proof', {}).get('status') != 'ready'):
+            return False
+    if installation['phase'] == 'prepared':
+        return values.get('agent_worker_admission_paused') is True
+    completed = installation['phase'] in ('admitting', 'ready', 'maintenance')
+    expected_pause = not completed or installation.get('initial_mode') == 'maintenance'
+    return (all(values.get(k) is True for k in ('agent_authority_prepared', 'agent_authority_enabled',
+                'agent_authority_legacy_workers_drained', 'agent_legacy_worker_admin_retired'))
+            and values.get('agent_task_source_isolation_confirmed') is installation.get('customer_source_enabled', False)
+            and values.get('agent_authority_runtime_ready') is completed
+            and values.get('agent_worker_admission_paused') is expected_pause)
+
+
 def migration_rollout(resource, authorized):
     if not authorized or resource.get('address') != 'terraform_data.worker_gateway_rollout[0]':
         return False
@@ -823,21 +1272,31 @@ def migration_rollout(resource, authorized):
             and bool(re.fullmatch('[0-9a-f]{64}', after.get('configuration', ''))))
 
 
-def evaluate(plan, module, account, migration=None, chat_retirement=None, platform_state=None):
+def evaluate(plan, module, account, migration=None, chat_retirement=None, platform_state=None, installation=None):
     actions.deletions(plan)
     allowed, blocked, protected = [], [], []
-    cutover = worker_migration_plan(plan, module, account, migration)
+    cutover = worker_migration_plan(plan, module, account, migration) or worker_installation_plan(plan, module, account, installation)
+    if installation is not None and module == 'webhook-ingress' and not worker_installation_plan(plan, module, account, installation):
+        protected.append('automatic worker installation bindings')
     if (module == 'webhook-ingress' and plan.get('variables', {}).get('agent_legacy_upgrade_role_arn', {}).get('value')
             and not legacy_worker_upgrade(plan, account)):
         protected.append('legacy worker identity preservation')
     for resource in plan["resource_changes"]:
+        if (module in ('gateway', 'gateway-alb-wire', 'gateway-final')
+                and resource['address'].startswith('module.api_gateway[0].')
+                and resource.get('type') in ('aws_security_group', 'aws_security_group_rule',
+                                             'aws_vpc_security_group_ingress_rule', 'aws_vpc_security_group_egress_rule')
+                and set(resource['change']['actions']) & {'delete', 'forget'}
+                and not auto_mode_frontend_ingress_retirement(resource, plan, account)):
+            # An ownership mismatch is not a general destructive override.
+            protected.append(resource['address'])
         if module == 'webhook-ingress' and resource['address'] == 'terraform_data.worker_security_rollout':
             change = resource['change']
             before = (change.get('before') or {}).get('input') or {}
             after = (change.get('after') or {}).get('input') or {}
             # No destructive override can silently pause a serving deployment
             # or downgrade active protected identities as part of a code update.
-            authorized_pause = cutover and after.get('active') is True and after.get('paused') is True
+            authorized_pause = cutover and after.get('paused') is True
             if (before.get('paused') is False and after.get('paused') is not False and not authorized_pause
                     or before.get('active') is True and after.get('active') is not True):
                 protected.append(resource['address'])
@@ -855,17 +1314,23 @@ def evaluate(plan, module, account, migration=None, chat_retirement=None, platfo
 if __name__ == "__main__":
     try:
         migration = None
+        installation = None
         chat_retirement = None
         if os.environ.get('ADP_CHAT_RETIREMENT_DIR'):
             chat_retirement = json.loads((Path(os.environ['ADP_CHAT_RETIREMENT_DIR']) / 'chat-retirement.json').read_text())
         if os.environ.get('ADP_WORKER_MIGRATION_EVIDENCE') and os.environ.get('UPGRADE_RUN_DIR'):
             migration = json.loads((Path(os.environ['UPGRADE_RUN_DIR']) / 'worker-migration.json').read_text())
+        if os.environ.get('ADP_WORKER_INSTALLATION_DIR'):
+            installation = json.loads((Path(os.environ['ADP_WORKER_INSTALLATION_DIR']) / 'worker-installation.json').read_text())
+            source = subprocess.check_output(['git', '-C', str(Path(__file__).resolve().parents[2]), 'rev-parse', 'HEAD'], text=True).strip()
+            if installation.get('source_sha') != source:
+                raise ValueError('Worker installation source changed')
         plan = json.loads(Path(sys.argv[1]).read_text())
         actions.deletions(plan)
         platform_state = None
         if sys.argv[2] == "agent-factory" and any(evals_namespace_forget(r) for r in plan["resource_changes"]):
             platform_state = read_namespace_owner(plan, sys.argv[3])
-        result = evaluate(plan, sys.argv[2], sys.argv[3], migration, chat_retirement, platform_state)
+        result = evaluate(plan, sys.argv[2], sys.argv[3], migration, chat_retirement, platform_state, installation)
         if result["protected"]:
             sys.exit("Upgrade would change protected infrastructure, account settings, credentials, worker admission or installation mappings: " + ", ".join(result["protected"]))
         for address in result["routine"]:

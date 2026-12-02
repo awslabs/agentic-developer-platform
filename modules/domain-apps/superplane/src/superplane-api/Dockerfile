@@ -61,7 +61,7 @@ RUN PYTHONPATH=/install/lib/python3.12/site-packages python -m pip check
 # Exercise installed wheels and their maintained data during the remote image
 # build, without importing the source checkout or contacting a provider.
 RUN PYTHONPATH=/install/lib/python3.12/site-packages python -c \
-    'from workspace_provisioning.preview import preview_workspace; from superplane_bootstrap.admission import required_proofs; from account_factory.dependencies import load; from account_factory.bootstrap import policy_path; from account_provisioning.creation_runner import create_account; assert required_proofs(); load(); assert policy_path("bootstrap-trust-policy.json").is_file()'
+    'from workspace_provisioning.preview import preview_workspace; from superplane_bootstrap.admission import required_proofs; from superplane_bootstrap.tenant_authorization import eks_tenant_principals; from account_factory.dependencies import load; from account_factory.bootstrap import policy_path; from account_provisioning.creation_runner import create_account; assert required_proofs(); load(); assert policy_path("bootstrap-trust-policy.json").is_file()'
 
 # Stage 2: Runtime image
 FROM ${PYTHON_IMAGE}

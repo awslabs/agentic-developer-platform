@@ -85,3 +85,22 @@ and the `AWS-StartSSHSession` document. EC2 Instance Connect accepts an
 
 These live checks belong to the operator after merge. The ready implementation
 PR is not evidence of deployment or accepted live SSH.
+
+## Model reply acceptance
+
+After confirming `adp status --json` reports `mode: host-run`, run the installed
+Claude Code shell function with the supported output and retry controls:
+
+```bash
+CLAUDE_CODE_MAX_OUTPUT_TOKENS=64 CLAUDE_CODE_MAX_RETRIES=0 \
+  claude --print --max-turns 1 --tools '' --output-format json \
+  'Reply with exactly: ADP-DEVBOX-CLAUDE-OK'
+```
+
+These controls are supported by the pinned Claude Code 2.1.318 client and pass
+through the managed shell function. Preserve the configured model and budgets.
+Require the actual reply and matching owner/host-run usage; reconcile an
+uncertain result before another paid attempt. The output and turn limits do
+not cap total input/cache cost or prove exactly one provider request. A short
+prompt or process deadline also does not establish an invocation-wide token or
+cost cap for Codex or the Crew dashboard.

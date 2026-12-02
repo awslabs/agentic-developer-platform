@@ -9,6 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.admin.access_control import AccessControl
 from src.admin.config import Permission
 from src.auth.dependencies import get_current_user
+
+# Validate HTTP session configuration at the router boundary; accounting and
+# engine consumers can import UsageService without initializing web middleware.
+from src.auth.middleware import auth_middleware as _auth_middleware  # noqa: F401
 from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 from src.usage.cli_reads import router as cli_reads_router

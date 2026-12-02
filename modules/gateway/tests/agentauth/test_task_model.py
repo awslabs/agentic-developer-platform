@@ -39,9 +39,15 @@ def model(runtime, monkeypatch):
             org_id="pilot", entity_type="run", entity_id="task", period_type="lifetime", period_start="now", headroom_usd=Decimal("1")
         ),
         _initialize=AsyncMock(),
+        reserve_model_target=AsyncMock(),
+        settle_model=AsyncMock(),
         verify_settlement=AsyncMock(),
     )
-    enforcement = SimpleNamespace(check_budget_hierarchy=AsyncMock(return_value=SimpleNamespace(allowed=True)), reconcile_reservation=AsyncMock())
+    enforcement = SimpleNamespace(
+        prepare_enforcement_context=AsyncMock(return_value=None),
+        check_budget_hierarchy=AsyncMock(return_value=SimpleNamespace(allowed=True)),
+        reconcile_reservation=AsyncMock(),
+    )
     provider = AsyncMock(
         return_value={
             "content": [{"type": "text", "text": "Done"}],
@@ -51,7 +57,7 @@ def model(runtime, monkeypatch):
             "provider_request_id": "provider-actual",
         }
     )
-    context = SimpleNamespace()
+    context = SimpleNamespace(_budget_enforcement_enabled=True)
     readiness = AsyncMock(
         return_value=(grant["model_binding"], SimpleNamespace(context=context), SimpleNamespace(region="us-east-1", account_id="123456789012"))
     )
@@ -94,6 +100,21 @@ async def test_confirmed_operation_replay_never_calls_provider_twice(model):
     stored = model.service._read(model.identity.task_id, model.turn_id)
     assert stored["provider_request_id"] == "provider-actual" and stored["usage_logged"]
     assert stored["pricing_decision"]["ledger_cost_usd"] == "0.001"
+
+
+@pytest.mark.asyncio
+async def test_provider_refusal_is_metered_and_never_resent(model):
+    model.provider.return_value.update(content=[], stop_reason="refusal", usage={"input_tokens": 4, "output_tokens": 0})
+    receipt = await execute(model)
+    assert receipt["operation_status"] == "confirmed" and receipt["reservation_status"] == "settled"
+    assert receipt["content"] == [] and receipt["stop_reason"] == "refusal"
+    assert receipt["usage"] == {"input_tokens": 4, "output_tokens": 0, "estimated_usd": 0.001}
+    assert await execute(model) == receipt
+    model.provider.assert_awaited_once()
+    model.service.usage_writer.assert_awaited_once()
+    model.service.budget.verify_settlement.assert_awaited_once()
+    stored = model.service._read(model.identity.task_id, model.turn_id)
+    assert stored["usage_logged"] is True and stored["automatic_replay_permitted"] is False
 
 
 async def test_verified_usage_above_estimate_is_charged_within_provider_ceiling(model):
@@ -555,8 +576,9 @@ def _make_model_fixture(model, persona="agent-task-cyber", model_binding=None, h
 
 
 @pytest.mark.asyncio
-async def test_sdk_tool_receipt_is_durable_and_never_replayed(model, monkeypatch):
-    _make_model_fixture(model)
+@pytest.mark.parametrize("persona", ["agent-task-cyber", "agent-task-flow-supervisor"])
+async def test_sdk_tool_receipt_is_durable_and_never_replayed(model, monkeypatch, persona):
+    _make_model_fixture(model, persona=persona)
     model.request["tools"] = [{"name": "cyber_inspect", "input_schema": {"type": "object"}}]
     tool = {"type": "tool_use", "id": "toolu_1", "name": "cyber_inspect", "input": {}}
     model.provider.return_value.update(content=[tool], stop_reason="tool_use")
@@ -565,7 +587,7 @@ async def test_sdk_tool_receipt_is_durable_and_never_replayed(model, monkeypatch
     assert result["reservation_status"] == "settled"
     assert await execute(model, sdk_request=True) == result
     model.provider.assert_awaited_once()
-    assert model.service.readiness.call_args.kwargs["persona"] == "agent-task-cyber"
+    assert model.service.readiness.call_args.kwargs["persona"] == persona
 
 
 @pytest.mark.asyncio

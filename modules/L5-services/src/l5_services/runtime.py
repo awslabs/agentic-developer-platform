@@ -6,6 +6,7 @@ import httpx
 from fastapi import HTTPException
 from l5_services.adapters.security.binding import SecurityBindingAdapter
 from l5_services.adapters.security.code_review import CodeReviewAdapter
+from l5_services.adapters.security.continuum import ContinuumAdapter, verify_integration
 from l5_services.adapters.security.threat_model import ThreatModelAdapter
 from l5_services.publication.installed import installed_publication_client
 from l5_services.runtime_support import run_provider_session, setup_provider_session, verify_source_receipts
@@ -103,19 +104,42 @@ def factory():
                 raise AuthorityRevoked("setup architecture document changed")
             return {"snapshot": snapshot, "content": content}
 
-        return verified, SecurityBindingAdapter(client, identity, scope_document=scope_document)
+        async def continuum_readback():
+            from asyncio import to_thread
+            from l5_services.models.configuration import ConfigurationVersion
+            async with sessions() as session:
+                version = await session.get(ConfigurationVersion, (intent.tenant_id, intent.configuration_id, intent.request["configuration_revision"]))
+            if version is None or "vulnerability_remediation" not in version.settings.get("capabilities", []):
+                return None
+            selected = version.settings.get("continuum")
+            if selected is None:
+                raise ValueError("continuum_integration_required")
+            _, continuum_identity, continuum_client = await setup_provider_session(
+                intent, claim, transport, sessions, _provider_session, service_id="security", client_name="continuum")
+            if any(continuum_identity[field] != identity[field] for field in ("account_id", "role_arn", "region")):
+                raise AuthorityRevoked("Continuum setup identity changed")
+            await to_thread(verify_integration, continuum_client, selected, identity, intent.scope)
+            from datetime import UTC, datetime
+            return {"kind": "continuum_integration", "selection": selected, "observed_at": datetime.now(UTC).isoformat()}
+
+        from l5_services.security_source_resources import source_resources
+
+        resources = source_resources(intent.tenant_id, intent.product_id, intent.project_id,
+                                     intent.configuration_id, identity["account_id"], identity["region"])
+        return verified, SecurityBindingAdapter(client, identity, scope_document=scope_document,
+                                               continuum_readback=continuum_readback, source_resources=resources)
 
     async def authorize(run, claim, operation):
-        if run.service_id != "security" or run.input.get("capability") not in {"code_review", "threat_model"}:
+        if run.service_id != "security" or run.input.get("capability") not in {"code_review", "threat_model", "vulnerability_remediation"}:
             raise AuthorityRevoked("installed Security worker does not own this capability")
         if operation == "materialize":
             await verify_source_receipts(run, claim, _ScopedSources(transport), "security")
             return None
         scoped = await run_provider_session(run, claim, transport, _ScopedSources(transport),
                                             _provider_session, service_id="security",
-                                            allowed_clients={"securityagent", "s3"} if run.input["capability"] == "code_review"
+                                            allowed_clients={"continuum", "s3"} if run.input["capability"] == "vulnerability_remediation" else {"securityagent", "s3"} if run.input["capability"] == "code_review"
                                             else {"securityagent"})
-        if run.input["capability"] == "code_review":
+        if run.input["capability"] in {"code_review", "vulnerability_remediation"}:
             return scoped
         admission = run.admission
         space, model = admission.get("native_space_ref"), admission.get("native_model_ref")
@@ -134,7 +158,7 @@ def factory():
     sources = _ScopedSources(transport)
     return ExecutionService(sessions, sources, CodeReviewAdapter(archive),
                             publish, authorize, archive_store=archive, binding_authorize=authorize_setup,
-                            security_threat_adapter=ThreatModelAdapter(sources), service_id="security",
+                            security_threat_adapter=ThreatModelAdapter(sources), security_continuum_adapter=ContinuumAdapter(archive), service_id="security",
                             admit_event=admit_event,
                             context_client=installed_publication_client(
                                 service_kind="security", destination="product-context", transport=transport, sessions=sessions))

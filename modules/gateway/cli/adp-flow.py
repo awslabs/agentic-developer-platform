@@ -363,6 +363,87 @@ def node_summary(node):
     }
 
 
+TERMINAL_NODE_STATES = ("superseded", "passed", "waived", "skipped", "cancelled", "complete", "completed")
+
+
+def node_needs_attention(node):
+    if node.get("state") in TERMINAL_NODE_STATES:
+        return False
+    progress = node.get("delivery_progress") or {}
+    return bool(
+        node.get("state") in BLOCKED_STATES
+        or node.get("stalled")
+        or node.get("display_state") == "stalled"
+        or progress.get("automation") == "blocked"
+        or node.get("unblock_options")
+    )
+
+
+def block_reason(node):
+    """What the engine observed, in the words the server chose; never the bare code."""
+    for option in node.get("unblock_options") or []:
+        if option.get("why"):
+            return option["why"]
+    progress = node.get("delivery_progress") or {}
+    return progress.get("next_action") or progress.get("detail") or node.get("binding_hold") or node.get("configuration_problem")
+
+
+def review_history_lines(history):
+    """#9694: what each review/repair attempt did, in the server's words, under the block reason."""
+    if not isinstance(history, dict) or not history.get("attempts"):
+        return []
+    lines = [f"    What happened: {history.get('summary') or 'no summary recorded'}"]
+    for attempt in history["attempts"]:
+        head = (attempt.get("head_sha") or "")[:8] or "unknown head"
+        when = (attempt.get("dispatched_at") or "")[:16].replace("T", " ")
+        worker = attempt.get("run_status")
+        suffix = f" Worker {worker}." if worker and worker != "complete" else ""
+        at = f" at {when}" if when else ""
+        lines.append(f"      {attempt.get('sequence')}. {attempt.get('action', 'review')} of {head}{at}: {attempt.get('outcome')}{suffix}")
+    if history.get("truncated"):
+        lines.append(f"      (only the first {len(history['attempts'])} attempts are shown)")
+    return lines
+
+
+def unblock_text(detail):
+    """Every blocked node with the options a person can take, applicable first.
+
+    #9691: "inspect with --json, then resume or re-plan" named the one action the
+    server would refuse. The server now computes the options; this prints them.
+    """
+    lines = [f"{len(detail['blocked'])} node(s) need attention:"]
+    for node in detail["blocked"]:
+        name = node.get("ref") or node.get("title") or node.get("id")
+        state = node.get("state") or "unknown"
+        if node.get("display_state") == "stalled" and state not in BLOCKED_STATES:
+            state += ", stalled"
+        lines.append(f"- {name} ({state}): {node.get('why') or 'the engine recorded no reason'}")
+        lines.extend(review_history_lines(node.get("review_history")))
+        options = node.get("unblock_options") or []
+        if not options:
+            lines.append("    This gateway reported no unblock options; inspect the node with --json.")
+            continue
+        number = 0
+        for option in options:
+            if not option.get("applicable"):
+                continue
+            number += 1
+            api = option.get("api") or {}
+            fields = ", ".join(api.get("body_fields") or [])
+            how = (
+                option.get("cli")
+                or (f"dashboard: {option['ui']}" if option.get("ui") else None)
+                or ((f"API {api.get('method')} {api.get('path')}" + (f" with body fields {fields}" if fields else "")) if api else "no command")
+            )
+            lines.append(f"    {number}. {option['title']} ({option['actor']}): {how}")
+        for option in options:
+            if option.get("applicable"):
+                continue
+            reason = next((p["detail"] for p in option.get("preconditions", []) if p.get("met") is False), "preconditions not met")
+            lines.append(f"    - not now: {option['title']}: {reason}")
+    return "\n".join(lines)
+
+
 def graph_readback(payload):
     """One flow reduced to the four questions a follower actually asks.
 
@@ -378,7 +459,10 @@ def graph_readback(payload):
     """
     nodes = payload.get("nodes", [])
     gates = [node for node in nodes if node.get("state") == GATE_STATE]
-    blocked = [node for node in nodes if node.get("state") in BLOCKED_STATES or node.get("stalled")]
+    # #9691: the engine marks a wedged running node through `display_state` (and an
+    # execution with automation "blocked"); the `stalled` flag alone only covers
+    # failed nodes, which is how a four-hour block went unlisted on 2026-11-06.
+    blocked = [node for node in nodes if node_needs_attention(node)]
     eligible = [node for node in nodes if node.get("state") == ELIGIBLE_STATE]
     counts: dict[str, int] = {}
     for node in nodes:
@@ -388,7 +472,7 @@ def graph_readback(payload):
     budget_blocked = [
         node.get("node_ref") or node.get("title") or node.get("id", "")
         for node in nodes
-        if (node.get("delivery_progress") or {}).get("blocker") == "budget_exhausted"
+        if node.get("state") not in TERMINAL_NODE_STATES and (node.get("delivery_progress") or {}).get("blocker") == "budget_exhausted"
     ]
     return {
         "flow_id": payload.get("flow_id"),
@@ -401,8 +485,12 @@ def graph_readback(payload):
         "blocked": [
             dict(
                 node_summary(node),
+                display_state=node.get("display_state"),
                 configuration_problem=node.get("configuration_problem"),
                 binding_hold=node.get("binding_hold"),
+                why=block_reason(node),
+                unblock_options=node.get("unblock_options") or [],
+                review_history=node.get("review_history"),
             )
             for node in blocked
         ],
@@ -435,13 +523,15 @@ def show_next_action(detail):
     # not in `blocked`; "Nothing is waiting on you" hid an owner action for an hour on dev.
     if detail.get("budget_blocked"):
         names = ", ".join(detail["budget_blocked"])
-        return (
+        budget = (
             f"{len(detail['budget_blocked'])} node(s) are waiting on budget ({names}): a run was refused at a spend "
             f"ceiling. Raise the flow's limits (dashboard Budget panel, or the flow's budget increase preview/accept) "
             f"and the engine rechecks on its own; a recorded increase needs no resume."
         )
+        # #9691: a budget refusal does not hide the other blocked nodes' options.
+        return budget + ("\n" + unblock_text(detail) if detail["blocked"] else "")
     if detail["blocked"]:
-        return f"{len(detail['blocked'])} node(s) need attention. Inspect them with --json, then resume or re-plan in the dashboard."
+        return unblock_text(detail)
     if detail["outstanding_gates"]:
         gate = detail["outstanding_gates"][0]
         return (
@@ -1829,6 +1919,7 @@ def start_flow(args, api):
         if unavailable:
             return unavailable
     resuming = args.resume is not None
+    connection = None
     detail = {"session_id": None, "resumed": resuming, "repo": args.repo, "issue": args.issue, "product_id": args.product, "planned": bool(args.plan)}
 
     if resuming:
@@ -1844,6 +1935,12 @@ def start_flow(args, api):
                 1,
             )
         session_id = state["session_id"]
+        connection = state.get("repository_connection")
+        saved_provider = (connection or {}).get("provider", "github")
+        if args.provider and args.provider != saved_provider:
+            raise CliError("This session belongs to another source-control provider.", "repository_changed", 1)
+        if args.instance and args.instance != (connection or {}).get("instance"):
+            raise CliError("This session belongs to another GitLab instance.", "repository_changed", 1)
         if state.get("repository"):
             if args.repo and args.repo.casefold() != state["repository"].casefold():
                 raise CliError("This session belongs to another repository. Resume without changing --repo.", "repository_changed", 1)
@@ -1872,6 +1969,24 @@ def start_flow(args, api):
         if state.get("draft"):
             progress("\nThe plan so far:\n" + render_draft(state["draft"]))
     else:
+        if args.provider == "gitlab":
+            if not args.product or not args.repo:
+                raise CliError("GitLab planning requires --product and --repo.", "usage_error", 1)
+            query = urllib.parse.urlencode({"product_id": args.product, **({"project_id": args.project} if args.project else {})})
+            repositories = api.request("GET", f"/orchestration/intake/gitlab-repositories?{query}")
+            candidates = [
+                item
+                for item in repositories
+                if item["repository"] == args.repo and (not args.instance or item["repository_connection"]["instance"] == args.instance)
+            ]
+            if len(candidates) != 1:
+                raise CliError(
+                    "Choose a registered GitLab repository for this Product and Project; use --instance if its path exists on multiple instances.",
+                    "repository_unavailable" if not candidates else "repository_connection_ambiguous",
+                    1,
+                )
+            connection = candidates[0]["repository_connection"]
+            args.project = candidates[0]["project_id"]
         outcome = args.outcome or ""
         if not outcome.strip() and interactive:
             progress("What outcome would you like this flow to deliver?")
@@ -1908,6 +2023,7 @@ def start_flow(args, api):
             {
                 "message": opening,
                 "repository": args.repo,
+                **({"repository_connection": connection} if connection else {}),
                 "issue": str(args.issue) if args.issue else None,
                 "product_id": args.product,
                 **({"project_id": args.project} if args.project else {}),
@@ -1969,7 +2085,13 @@ def start_flow(args, api):
         # agent to interpret. A repository name decides where autonomous work
         # lands, so it is checked, and an unconnected one is refused here rather
         # than at dispatch on a plan a human already approved.
-        {"repository": args.repo or None, "issue": str(args.issue) if args.issue else None, "product_id": args.product, "flow_slug": None},
+        {
+            "repository": args.repo or None,
+            "issue": str(args.issue) if args.issue else None,
+            "product_id": args.product,
+            "flow_slug": None,
+            **({"repository_connection": connection} if connection else {}),
+        },
     )
     document = derived.get("proposal") or {}
     if derived.get("prerequisites"):
@@ -2892,6 +3014,95 @@ def recovery_read(api, flow_id, node_id):
     return value
 
 
+RESUMABLE_STATES = {"failed", "halted", "rejected_at_gate", "awaiting_merge"}
+
+
+def node_unblock_options(api, flow_id, node_id):
+    """The server-computed options for one node, read from the flow graph."""
+    payload = api.request("GET", f"{FLOWS}/{segment(flow_id)}")
+    for node in (payload or {}).get("nodes", []):
+        if node.get("id") == node_id:
+            return node.get("unblock_options") or []
+    return []
+
+
+def review_recovery(args, api):
+    """Preview, then accept, a fresh review of the current pull request head (#9691).
+
+    The server's review-recovery operation is revision-bound: it needs the current
+    attempt, plan version, the exited run it replaces and the head you looked at. The
+    CLI reads the first three from the flow, takes the head from you, previews, and
+    only with --yes accepts that exact preview snapshot.
+    """
+    node_id = flow_id_argument(args.node_id)
+    flow_id = flow_id_argument(args.flow_id)
+    if not re.fullmatch(r"[a-f0-9]{40}", args.head or ""):
+        raise CliError("--head must be the pull request's current 40-character head SHA.", "usage_error", 1)
+    if not isinstance(args.reason, str) or not 10 <= len(args.reason.strip()) <= 2000:
+        raise CliError("Supply a reason of 10 to 2000 characters.", "usage_error", 1)
+    unavailable = require_engine(api, "flow node review-recovery")
+    if unavailable:
+        return unavailable
+    graph = api.request("GET", f"{FLOWS}/{segment(flow_id)}")
+    node = next((n for n in (graph or {}).get("nodes", []) if n.get("id") == node_id), None)
+    if node is None:
+        raise CliError("No such node in this flow.", "not_found", 4)
+    if node.get("kind") != "story":
+        raise CliError("Only story nodes have a review cycle to recover.", "invalid_state", 4)
+    runs = (node.get("execution_history") or {}).get("runs") or []
+    run_id = args.run or (runs[-1].get("invocation_id") if runs else None) or node.get("run_id")
+    if not run_id:
+        raise CliError("No worker run is recorded for this node; pass --run RUN_ID.", "invalid_state", 4)
+    # The plans route answers a list of plan versions; the current one is the non-superseded row.
+    plans = api.request("GET", f"{FLOWS}/{segment(flow_id)}/plans")
+    current = [v for v in plans if isinstance(v, dict) and v.get("superseded_at") is None] if isinstance(plans, list) else []
+    if len(current) != 1 or type(current[0].get("version")) is not int:
+        raise CliError("Could not determine the flow's current plan version.", "invalid_response", 5)
+    body = {
+        "expected_attempt": node.get("attempts"),
+        "expected_plan_version": current[0]["version"],
+        "expected_run_id": run_id,
+        "expected_head_sha": args.head,
+        "reason": args.reason.strip(),
+    }
+    base = "/orchestration/nodes/" + segment(node_id) + "/review-recovery"
+    try:
+        preview = api.request("POST", base + "/preview", body)
+    except CliError as exc:
+        raise CliError(
+            f"The gateway refused the review recovery ({exc.code}). Nothing was changed. "
+            "Read the node again with 'adp flow show', check the head SHA and the run id, then retry.",
+            exc.code,
+            4,
+            status_code=exc.status_code,
+        ) from None
+    if not isinstance(preview, dict) or not re.fullmatch(r"[a-f0-9]{64}", str(preview.get("snapshot", ""))):
+        raise CliError("The preview returned no snapshot to accept.", "invalid_response", 5)
+    detail = {"node_id": node_id, "flow_id": flow_id, "request": body, "preview": preview}
+    if not args.yes:
+        return common.envelope(
+            "dry_run",
+            "flow node review-recovery",
+            detail,
+            "Review the preview, then repeat the same command with --yes to accept exactly this snapshot.",
+        )
+    common.ensure_can_mutate("flows.recovery.write", request=api.request)
+    try:
+        accepted = api.request("POST", base + "/accept", {**body, "expected_snapshot": preview["snapshot"]})
+    except CliError as exc:
+        raise CliError(
+            f"The gateway refused the review recovery at acceptance ({exc.code}); preview again.", exc.code, 4, status_code=exc.status_code
+        ) from None
+    detail["accepted"] = accepted
+    return common.envelope(
+        "ok", "flow node review-recovery", detail, f"A fresh review of the current head is authorized. Follow it with 'adp flow watch {flow_id}'."
+    )
+
+
+def node_command(args, api):
+    return review_recovery(args, api) if args.node_action == "review-recovery" else recover_node(args, api)
+
+
 def recover_node(args, api):
     node_id = flow_id_argument(args.node_id)
     flow_id = args.flow_id
@@ -2910,7 +3121,7 @@ def recover_node(args, api):
         if not isinstance(body, dict) or set(body) - allowed:
             raise CliError("Recovery request contains unsupported fields.", "usage_error", 1)
         if (
-            not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", str(body.get("repo", "")))
+            not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", str(body.get("repo", "")))
             or type(body.get("pr_number")) is not int
             or body["pr_number"] < 1
             or not isinstance(body.get("reason"), str)
@@ -2924,6 +3135,28 @@ def recover_node(args, api):
         effect = "Associate the reviewed PR with this story; canonical merge/check/review verification still applies."
     command = "flow node resume" if args.command == "node" else "flow recover-pr"
     plan = {"before": before, "request": body, "expected_revision": before["revision"], "effect": effect}
+    if args.command == "node" and before["state"] not in RESUMABLE_STATES:
+        # #9691: refuse up front and say what applies instead of letting the server 409.
+        options = node_unblock_options(api, flow_id, node_id)
+        plan["unblock_options"] = options
+        raise CliError(
+            f"Node is in '{before['state']}'; only failed, halted, rejected or awaiting-merge nodes can be resumed.\n"
+            + unblock_text(
+                {
+                    "blocked": [
+                        {
+                            "id": node_id,
+                            "ref": before.get("title"),
+                            "state": before["state"],
+                            "why": block_reason({"unblock_options": options}),
+                            "unblock_options": options,
+                        }
+                    ]
+                }
+            ),
+            "invalid_state",
+            4,
+        )
     if args.dry_run or not args.yes:
         return common.envelope("dry_run", command, plan, "Review this state, then pass --yes --expect-revision REV --operation-id UUID.")
     if not args.expect_revision or not re.fullmatch(r"[a-f0-9]{64}", args.expect_revision) or not args.operation_id:
@@ -3013,6 +3246,8 @@ def parser():
         help='What you want, in your own words: "Add per-tenant rate limiting to the public API"',
     )
     start.add_argument("--repo", metavar="OWNER/NAME", help="Repository containing --issue; story targets are verified separately for an epic")
+    start.add_argument("--provider", choices=("github", "gitlab"), help="Source control provider (defaults to GitHub for new sessions)")
+    start.add_argument("--instance", metavar="HTTPS_URL", help="Registered GitLab instance, when the repository path is ambiguous")
     start.add_argument("--issue", type=int, metavar="NUMBER", help="Use an existing issue in that repository as context")
     start.add_argument("--project", metavar="PROJECT_ID", help="Use this Project instead of the Product base")
     start.add_argument("--product", metavar="PRODUCT_ID", help="Select an accessible Product for this planning session")
@@ -3122,6 +3357,14 @@ def parser():
     resume.add_argument("--flow", dest="flow_id", required=True)
     resume.add_argument("--reason", required=True)
     resume.add_argument("--reconciled", action="store_true", help="Explicitly attest prior worker effects and credentials were reconciled")
+    rereview = nodes.add_parser("review-recovery", help="Preview, then with --yes accept, a fresh review of the current PR head (#9691)")
+    rereview.add_argument("node_id", metavar="NODE_ID")
+    rereview.add_argument("--flow", dest="flow_id", required=True)
+    rereview.add_argument("--head", required=True, help="The pull request's current head SHA (40 hex); the server refuses an outdated one")
+    rereview.add_argument("--reason", required=True, help="Why the head is ready for review (10-2000 characters, recorded)")
+    rereview.add_argument("--run", help="The exited worker run this recovery replaces (default: the node's latest run)")
+    rereview.add_argument("--yes", action="store_true", help="Accept exactly the previewed snapshot")
+    rereview.add_argument("--json", action="store_true")
     recover = commands.add_parser("recover-pr", help="Bind an exact reviewed implementation PR through engine recovery")
     recover.add_argument("flow_id", metavar="FLOW_ID")
     recover.add_argument("--node", dest="node_id", required=True)
@@ -3230,7 +3473,7 @@ def parser():
 
 
 HANDLERS = {
-    "node": recover_node,
+    "node": node_command,
     "recover-pr": recover_node,
     "start": start_flow,
     "create": create_flow,
@@ -3270,9 +3513,17 @@ def main(argv=None):
         if getattr(args, "answer", None) and args.resume is None:
             raise CliError("Use --answer with --resume SESSION_ID.", "usage_error", 1)
         if getattr(args, "repo", None) and (
-            not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo) or any(part in {".", ".."} for part in args.repo.split("/"))
+            not re.fullmatch(
+                r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+"
+                if getattr(args, "provider", None) == "gitlab" or getattr(args, "resume", None) is not None
+                else r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",
+                args.repo,
+            )
+            or any(part in {".", ".."} for part in args.repo.split("/"))
         ):
-            raise CliError("Use --repo OWNER/NAME.", "usage_error", 1)
+            raise CliError("Use --repo OWNER/NAME (GitLab also accepts nested namespaces).", "usage_error", 1)
+        if getattr(args, "instance", None) and getattr(args, "provider", None) != "gitlab" and getattr(args, "resume", None) is None:
+            raise CliError("Use --instance with --provider gitlab.", "usage_error", 1)
         if getattr(args, "issue", None) is not None and args.issue < 1:
             raise CliError("Use a positive --issue number.", "usage_error", 1)
         if getattr(args, "request_id", None) is not None and not 1 <= len(args.request_id.strip()) <= 128:

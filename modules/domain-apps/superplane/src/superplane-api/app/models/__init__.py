@@ -20,6 +20,7 @@ from app.models.credential import (  # noqa: F401
     CredentialAuditLog,
 )
 from app.models.cloud_account import CloudAccount  # noqa: F401
+from app.models.cluster_registration_request import ClusterRegistrationRequest  # noqa: F401
 from app.models.lifecycle import (  # noqa: F401
     WorkspaceLifecycleArtifact,
     WorkspaceLifecycleEffect,
@@ -63,10 +64,18 @@ from app.models.controller_network import (  # noqa: F401
 )
 
 from app.models.cluster_grant_scope import OrganizationGrantClusterScope  # noqa: F401
-from app.models.organization_grant_change import OrganizationGrantChange as OrganizationGrantChange
+from app.models.organization_grant_change import (
+    OrganizationGrantChange as OrganizationGrantChange,
+)
 from app.models.controller_workload_submission import ControllerWorkloadSubmission  # noqa: F401
 from app.models.controller_node_command import ControllerNodeCommand  # noqa: F401
+from app.models.controller_hybrid_activation import ControllerHybridActivation  # noqa: F401
 from app.models.controller_cleanup_snapshot import ControllerCleanupSnapshot  # noqa: F401
 from app.models.controller_cleanup import ControllerCleanupBinding  # noqa: F401
 
 from app.models.operation_reauthorization import OperationReauthorization  # noqa: F401
+from app.models.registered_execution import (
+    ControllerServingResult as ControllerServingResult,
+)
+
+from app.models.capacity_request import CapacityRequest, CapacityAllocation, CapacitySlot  # noqa: F401

@@ -1,0 +1,700 @@
+{
+  "schema_version": 1,
+  "purpose": "Occurrence-specific review of 56 high-rated Semgrep matches; no accepted vulnerability or blanket suppression",
+  "reviewed_source_revision": "7849f997e5ca881e9da3e6516534920010b4424f",
+  "scanned_source_revision": "1ded5fdd073a6d608b3337a02fe81dbb677a6933",
+  "scan_run": 45042207546,
+  "scan_attempt": 1,
+  "scan_artifact_sha256": "399d1a8944e82c0134bd8f66459c957ad2b7e347ac2a855917663fcf5480390e",
+  "input_artifacts": {
+    "gate_sha256": "d88a73cc3a58dc6bb5cfb47327d485bdeb13b48ad67a5350d38867cdf67d92c3",
+    "sarif_sha256": "e181c98efc1e754dc292d248d573b841d8581fe0cd618106b5867eaf2bafafa2"
+  },
+  "independent_review_sha256": "17a84dac97a7cdcdcc6abed92e87aa97c8cbb869b8daca5eabc824dd02a72c11",
+  "existing_baseline_entries_retained": 144,
+  "baseline_before_sha256": "cf03706cf0cb06de314e70b4dba7383cc9c128e8e36448bac43fffbd8a3954ba",
+  "scope": {
+    "new_high_findings": 56,
+    "python_sql_findings": 39,
+    "other_findings": 17,
+    "unique_finding_files": 42,
+    "dependency_bound_sources": 50
+  },
+  "method": "Manual static sink, identifier, value-binding and execution-boundary review; exact file byte comparisons across scanned/candidate/RC2 revisions. No new scan, cloud call or live exploit test was performed.",
+  "source_byte_comparisons": {
+    "1ded5fdd073a6d608b3337a02fe81dbb677a6933": {
+      "checked_sources": 50,
+      "different_from_reviewed_source": []
+    },
+    "5c58ec9668f7146f81829767d700fc53c549881c": {
+      "checked_sources": 50,
+      "different_from_reviewed_source": [
+        "platform/scripts/deploy-checkpoints.py"
+      ]
+    }
+  },
+  "scanner_provenance": {
+    "at": "2026-11-22T17:10:14.255532+00:00",
+    "scan_source_sha": "1ded5fdd073a6d608b3337a02fe81dbb677a6933",
+    "tool_name": "Semgrep OSS",
+    "semgrep_version": "1.80.0",
+    "registry_config_url": "https://semgrep.dev/c/r/all",
+    "registry_download_path": "/tmp/semgrep-rules-all.yaml",
+    "registry_file_sha256": null,
+    "registry_hash_limit": "Original downloaded rule YAML was not retained by the canonical CI evidence artifact; cannot reconstruct or claim its exact file hash. SARIF observed rule metadata is retained.",
+    "observed_sarif_rule_metadata_sha256": "2a20c851a32bd449cf01d988f858aa1bc49f74e0cd8767da1addf0c9e4329a58",
+    "source_config_sha256": {
+      ".github/workflows/_regression-security.yml": "a7af56f74f5d36d8c18a124f1eee298486ec7befd282ca9c346b8cbf48ff36a7",
+      ".github/workflows/security-scan.yml": "c4040806b9e77b197b6dfd08d0c8bde4eaf4ee004596fa8f021e4de122249c25",
+      ".github/scripts/regression_security.py": "c08d45acccefd63e6aa173524308c2607df1527e2ab93ffe8ddd83c9bcb5df13",
+      ".github/scripts/diff_security_findings.py": "c1e8f2ad9ec9f4744b1b691dda61157b1341d1abd79b2d8b481aaabc416b4a3d",
+      ".github/security/semgrep.yml": "d4840c4fe6360663c8cabbca4cbf6063bc4cc77404be90931c7b5f15d5b1a3ac",
+      ".github/security/semgrep-baseline.sarif": "cf03706cf0cb06de314e70b4dba7383cc9c128e8e36448bac43fffbd8a3954ba",
+      ".semgrepignore": "80b1071b976bf6851b8c2d25c97867b4efd335b4a49e3522501523ed8198131e"
+    },
+    "source_config_unchanged_at_7849f997": true
+  },
+  "canonical_invalidation": {
+    "path": ".github/scripts/diff_security_findings.py",
+    "function": "reviewed_sarif_baseline",
+    "policy": "Each occurrence is ignored by the new-finding diff only while every file in properties.review.sources matches its exact SHA256. Missing or changed source/dependency invalidates the occurrence review."
+  },
+  "limits": [
+    "Covers these 56 exact high fingerprints only; not a repository-wide security certification.",
+    "No source, scanner, baseline, suppression or deployment-helper changes were made by this reviewer.",
+    "Any disposition must retain all listed source hashes, including dependency hashes; source change invalidates review.",
+    "Scanner newness is relative to effective baseline, not an assertion that the RC introduced the finding.",
+    "All other findings remain visible; the native high/critical findings gate, scanner scope/rules/version and runtime code are unchanged.",
+    "These are reviewed false-positive occurrences at the stated sinks, not vulnerability remediations or a clean all-scope security result."
+  ],
+  "reviewed_findings": [
+    {
+      "fingerprint": "tmp.gitlab.bandit.B603:.github/scripts/superplane_ci_scope.py:183",
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": ".github/scripts/superplane_ci_scope.py",
+      "line": 183,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The executable/subcommand/options are fixed git diff argv with no shell. PR base/head must each fullmatch 40 lowercase hex characters before joining as a revision range; a fixed -- terminates revision arguments. The CI runner/repository are the trusted execution boundary.",
+      "sources": {
+        ".github/scripts/superplane_ci_scope.py": "ec239352753a0c97066e0f6ad643650b35940bdafc11aa821d9df3fa34dece05"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B603:.github/scripts/superplane_release_scope.py:133",
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": ".github/scripts/superplane_release_scope.py",
+      "line": 133,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The executable/subcommand/options are fixed git diff argv with no shell. Both revision arguments must fullmatch 40 lowercase hex characters (predecessor also nonzero) and a fixed -- ends revision arguments. No caller text becomes shell syntax or an option.",
+      "sources": {
+        ".github/scripts/superplane_release_scope.py": "25b4ffd144de1570241b3cd6814fbc7088c50408be502be55b8e888c994612c1"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B603:platform/scripts/deploy-checkpoints.py:18",
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": "platform/scripts/deploy-checkpoints.py",
+      "line": 18,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The call is fixed git -C <operator root> diff HEAD -- with literal pathspecs, passed as an argv list with no shell. The only variable occupies the -C pathname argument. The RC2-to-candidate delta only adds product-profile to PHASES; this subprocess is unchanged. Exact file re-review is required because full-file hashing intentionally invalidated its older disposition.",
+      "sources": {
+        "platform/scripts/deploy-checkpoints.py": "77028d1b4e47b9fae525028957e2a2d4305edc7b14c7052f14c322fccf58f7e4"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B606:modules/domain-apps/superplane/installation/skypilot_bootstrap.py:133",
+      "rule_id": "tmp.gitlab.bandit.B606",
+      "path": "modules/domain-apps/superplane/installation/skypilot_bootstrap.py",
+      "line": 133,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "This installation-owned process launcher intentionally replaces itself using sys.executable and fixed -m sky.server.server. Forwarded sys.argv entries follow the selected module as individual module arguments; no shell parsing or input-selected executable is introduced. The deployment manifest supplies the command/startup arguments; this is not a request-data execution sink.",
+      "sources": {
+        "modules/domain-apps/superplane/installation/skypilot_bootstrap.py": "cda39b75cc4015f1d12736bad0c28569ab470cec1f0da60cb2337c94284d429d",
+        "modules/domain-apps/superplane/installation/manifests.py": "209e3d68ded441884f58f97b311b91e3e2d179c1c65291fb78347549ca3d95c8"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/agent-context/agent_context/api/assets_router.py:337",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/agent-context/agent_context/api/assets_router.py",
+      "line": 337,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "list_assets initializes conditions from a literal and appends only fixed predicates for scope, asset type and status. Caller values enter the separate params mapping; the joined WHERE text contains no caller string.",
+      "sources": {
+        "modules/agent-context/agent_context/api/assets_router.py": "76f8e026ad85c09ed7a658bb454d8309b1a901a4d54216c370f8155a748abd40"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/agent-context/door/acl.py:669",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/agent-context/door/acl.py",
+      "line": 669,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "_get_allowed_repos_scoped composes a fixed repositories query and an optional fixed run-bound wrapper. All principal identifiers and lists are passed separately through psycopg placeholders.",
+      "sources": {
+        "modules/agent-context/door/acl.py": "35120a31d3991bc4cec6a8902185ca9221466e35bc02372a0c9d0049cb17f5ac"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/agent-context/door/structural_backend.py:69",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/agent-context/door/structural_backend.py",
+      "line": 69,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "read_product_structure chooses attempt_column, current_join and revision_clause solely between literal strings according to archive mode. Tenant, Product, asset, revision and attempt values use the separate placeholder tuple.",
+      "sources": {
+        "modules/agent-context/door/structural_backend.py": "ca550ba870c89a29de1806f78919773824b6b7a198a760da3f47e45e12b5f9e7"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/agent-context/images/ingestion/db.py:282",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/agent-context/images/ingestion/db.py",
+      "line": 282,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "update_repo_sbom_status builds updates only from fixed column assignments and NOW(); status, SHA and repo_id remain positional bound parameters.",
+      "sources": {
+        "modules/agent-context/images/ingestion/db.py": "8cf6ca5a3b931e1f8c1c8d4776db0d48ee93a516fe97232cb3b350bf8499d1f3"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/executor/superplane_executor/deployment_registry.py:210",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/executor/superplane_executor/deployment_registry.py",
+      "line": 210,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "registration_values returns an explicit literal-key dictionary. register_deployment_operation joins those fixed keys, generates numbered placeholders from the dictionary length and passes all dictionary values separately.",
+      "sources": {
+        "modules/domain-apps/superplane/executor/superplane_executor/deployment_registry.py": "7a7444870e2bf5436868de728c37fc273eab992f72cf8612bfbcbdeb8b08f1bd"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/images/skypilot/protect_request_state.py:194",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/images/skypilot/protect_request_state.py",
+      "line": 194,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "TABLE is the module literal adp_skypilot_startup. The INSERT binds store_id, version, claim and token using named parameters; none forms SQL text.",
+      "sources": {
+        "modules/domain-apps/superplane/images/skypilot/protect_request_state.py": "dc399f2a2e5dda5b6ed8ac43547878f1e9079237152b02254a63e1d5bf564af3"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/images/skypilot/protect_request_state.py:205",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/images/skypilot/protect_request_state.py",
+      "line": 205,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "TABLE is the module literal adp_skypilot_startup. The UPDATE binds token with a named parameter.",
+      "sources": {
+        "modules/domain-apps/superplane/images/skypilot/protect_request_state.py": "dc399f2a2e5dda5b6ed8ac43547878f1e9079237152b02254a63e1d5bf564af3"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/images/skypilot/protect_request_state.py:90",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/images/skypilot/protect_request_state.py",
+      "line": 90,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "TABLE is the module literal adp_skypilot_startup. This SELECT contains no input-derived identifier or value.",
+      "sources": {
+        "modules/domain-apps/superplane/images/skypilot/protect_request_state.py": "dc399f2a2e5dda5b6ed8ac43547878f1e9079237152b02254a63e1d5bf564af3"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/src/superplane-api/app/installation.py:126",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/src/superplane-api/app/installation.py",
+      "line": 126,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "_read_runtime_tables iterates three locally spelled table/column pairs. This LIMIT 0 query has no external identifier or value.",
+      "sources": {
+        "modules/domain-apps/superplane/src/superplane-api/app/installation.py": "932d6943ff129110f7d47b190a5ddba11d6b883060418c5bad721cf4b04b0d33"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/src/superplane-api/app/installation.py:312",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/src/superplane-api/app/installation.py",
+      "line": 312,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "database_check obtains schema exclusively through schema_boundary.schema_name before interpolating it as a double-quoted identifier. The dependency fullmatches [a-z][a-z0-9_]{0,62} and excludes reserved schemas; quotes, punctuation and SQL syntax cannot pass. This disposition requires both source hashes.",
+      "sources": {
+        "modules/domain-apps/superplane/src/superplane-api/app/installation.py": "932d6943ff129110f7d47b190a5ddba11d6b883060418c5bad721cf4b04b0d33",
+        "modules/domain-apps/superplane/src/superplane-api/app/schema_boundary.py": "b86b586d3b959e6203ab45ae3f7b91883e95697e278fc7ab622e8046e8292b0d"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/src/superplane-api/app/services/partial_apply_preparation.py:185",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/src/superplane-api/app/services/partial_apply_preparation.py",
+      "line": 185,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The local values dictionary has explicit literal keys. INSERT column text and numbered placeholders derive only from those keys/count; all operational values are passed separately.",
+      "sources": {
+        "modules/domain-apps/superplane/src/superplane-api/app/services/partial_apply_preparation.py": "ee08a1c7d7560c91c19427a978fac19d50a377f2c8988b73c64d9f64f7bd2c03"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/workspace_provisioning/artifacts.py:125",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/workspace_provisioning/artifacts.py",
+      "line": 125,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "record_artifact initializes values with fixed literal keys and extends it with three spelled keyword keys. INSERT columns derive from those fixed keys; artifact_id and values are numbered parameters.",
+      "sources": {
+        "modules/domain-apps/superplane/workspace_provisioning/artifacts.py": "a056ff02a55840eede54ffcefe1df30e3d3134302f25f7f987294f74dfddcfc2"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/workspace_provisioning/control_registry.py:219",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/workspace_provisioning/control_registry.py",
+      "line": 219,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "registration_values returns an explicit literal-key dictionary. register_control_operation joins those fixed keys and binds every value separately via numbered placeholders.",
+      "sources": {
+        "modules/domain-apps/superplane/workspace_provisioning/control_registry.py": "b0e5c04de4f47c58763a5135d6c8153e572ebc040ade13d3d9bfa4dc59d84bc2"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/workspace_provisioning/effects.py:152",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/workspace_provisioning/effects.py",
+      "line": 152,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "append initializes values with fixed literal keys and adds only the literal event_digest column. All event/descriptor/result content is passed as numbered parameters.",
+      "sources": {
+        "modules/domain-apps/superplane/workspace_provisioning/effects.py": "f94f6041240ff0606b535dd0cfa005df037ade19adcc045b383ba8931b4bb0d2"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/workspace_provisioning/recovery_account_creation.py:252",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/workspace_provisioning/recovery_account_creation.py",
+      "line": 252,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The account handoff values dictionary has fixed literal keys, including serialized metadata as a value. Only those keys/count construct the INSERT; artifact_id and all values are separately bound.",
+      "sources": {
+        "modules/domain-apps/superplane/workspace_provisioning/recovery_account_creation.py": "028ce4ce172332375fc0fb0a7b54bb32543db988dc829ed81d46c9b318641248"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/domain-apps/superplane/workspace_provisioning/retirement_access_artifact.py:214",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/domain-apps/superplane/workspace_provisioning/retirement_access_artifact.py",
+      "line": 214,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "record_access_artifact uses a literal-key dictionary plus three spelled keyword additions. Caller metadata stays in bound values; INSERT columns and numbered placeholders derive only from fixed keys/count.",
+      "sources": {
+        "modules/domain-apps/superplane/workspace_provisioning/retirement_access_artifact.py": "f8c6edc987d82a35337b4462d6b0c130696bce820d7de1b9b234929dcdd316f4"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/026_channel_tenant_map_installation_id.py:205",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/026_channel_tenant_map_installation_id.py",
+      "line": 205,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "uuid_expr is selected between two fixed dialect-specific SQL expressions. Installation, org and source data are named bind parameters; no external expression is interpolated.",
+      "sources": {
+        "modules/gateway/alembic/versions/026_channel_tenant_map_installation_id.py": "621f83dd99bb024708f4c4c630de65aae54ef9b6650395907be2727635cb8872"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py:101",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py",
+      "line": 101,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "CAP_TABLE is the migration-local constant person_budget_configs. SELECT DISTINCT interpolates only this literal table name.",
+      "sources": {
+        "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py": "ab1f3334a6d4c752b280e6af9c87a290554e856f03ebceff1f70152386b7a342"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py:112",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py",
+      "line": 112,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "IDENTITY_TABLE is the migration-local constant user_identities. User and provider values use named bound parameters.",
+      "sources": {
+        "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py": "ab1f3334a6d4c752b280e6af9c87a290554e856f03ebceff1f70152386b7a342"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py:155",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py",
+      "line": 155,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "IDENTITY_TABLE is the migration-local constant user_identities. Provider and provider-user identifiers use named bound parameters.",
+      "sources": {
+        "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py": "ab1f3334a6d4c752b280e6af9c87a290554e856f03ebceff1f70152386b7a342"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/048_team_integrity_gate.py:87",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/048_team_integrity_gate.py",
+      "line": 87,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "audit derives cases/from_sql/predicate/columns/order exclusively from migration-local literal dictionaries and fixed choices. detail_limit is range checked and separately bound.",
+      "sources": {
+        "modules/gateway/alembic/versions/048_team_integrity_gate.py": "20209258dfbff4798c401ec3953d3f167c4cd643f4d5a4c60bb07c44637dd2a3"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/053_orchestration_flow_slug_unique.py:68",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/053_orchestration_flow_slug_unique.py",
+      "line": 68,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "TABLE is the migration-local constant orchestration_flows. The duplicate-group query interpolates only that literal.",
+      "sources": {
+        "modules/gateway/alembic/versions/053_orchestration_flow_slug_unique.py": "f0443b1e1af2a311fe708658ffa1bb641d03e1f71ab4f6a10708b21cc28c841d"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/056_persona_model_prefs.py:210",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/056_persona_model_prefs.py",
+      "line": 210,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "SETTINGS_TABLE is the migration-local constant persona_model_policy_settings. The seeded compatibility class/posture are also literals.",
+      "sources": {
+        "modules/gateway/alembic/versions/056_persona_model_prefs.py": "777e5d5843512ed95bd0ba1726f1a211332c32baa54c3f86a5fc0f63436f6c7e"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/102_crew_owner_generation.py:26",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/102_crew_owner_generation.py",
+      "line": 26,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "upgrade iterates two literal table/tenant/generation triples. The SELECT interpolates only those migration-local names.",
+      "sources": {
+        "modules/gateway/alembic/versions/102_crew_owner_generation.py": "9dbaaf68e8b4feb0b3c8bdca75575fd8600d98f3d37ae2232a37e54471280d52"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/102_crew_owner_generation.py:31",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/102_crew_owner_generation.py",
+      "line": 31,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The reported INSERT text is a static triple-quoted literal. Row contents are passed through a separate named-parameter mapping; no SQL text interpolation occurs at this sink.",
+      "sources": {
+        "modules/gateway/alembic/versions/102_crew_owner_generation.py": "9dbaaf68e8b4feb0b3c8bdca75575fd8600d98f3d37ae2232a37e54471280d52"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/128_native_epic_issue_links.py:21",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/128_native_epic_issue_links.py",
+      "line": 21,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "TABLE is the migration-local constant orchestration_amendment_issue_bindings. The duplicate check interpolates only that literal.",
+      "sources": {
+        "modules/gateway/alembic/versions/128_native_epic_issue_links.py": "6849183f3e27b1a3f888414896a12499f2a9163de7c72b128670214789430f04"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/143_flow_read_revisions.py:30",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/143_flow_read_revisions.py",
+      "line": 30,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "flow_key, new_rows and old_rows are fixed SQL expressions. The loop selects literal operation names and combinations of these expressions when creating trigger functions; no external string enters the flagged SQL.",
+      "sources": {
+        "modules/gateway/alembic/versions/143_flow_read_revisions.py": "000d70d3c520d0a135f94fb2ca3b860e9e767cfefb31e51a391a4451efe2b8a2"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/187_gitlab_flow_identity.py:55",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/187_gitlab_flow_identity.py",
+      "line": 55,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "TABLES is a migration-local tuple of six literal table names. The downgrade guard interpolates only members of that fixed tuple.",
+      "sources": {
+        "modules/gateway/alembic/versions/187_gitlab_flow_identity.py": "62fa2d88e3557f41afadb5e0458669de13c04a6c1fdc2e7a4f22b65ebebaaecb"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/195_managed_gitlab_sources.py:43",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/195_managed_gitlab_sources.py",
+      "line": 43,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "TABLE is the migration-local constant product_source_bindings. The rollback guard interpolates only that literal.",
+      "sources": {
+        "modules/gateway/alembic/versions/195_managed_gitlab_sources.py": "e18c97b5f1cf42be8d58a02c45a668e81cba7b0649ced67082f44e51b6bd3b5e"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/202_credential_receipt_labels.py:33",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/202_credential_receipt_labels.py",
+      "line": 33,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "_OWNERS is the migration-local tuple team_id/domain_app_id. The duplicate check interpolates only those fixed column names.",
+      "sources": {
+        "modules/gateway/alembic/versions/202_credential_receipt_labels.py": "32ad8dc6372916269ab5b440be079a2a3c901075c96f3735642bf7ab9143da70"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/alembic/versions/203_native_gitlab_collection_delegation.py:34",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/alembic/versions/203_native_gitlab_collection_delegation.py",
+      "line": 34,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "TABLE is the migration-local constant credential_service_delegations. The rollback guard interpolates only that literal.",
+      "sources": {
+        "modules/gateway/alembic/versions/203_native_gitlab_collection_delegation.py": "a6256266d59bae6bfd0b81fb5dc44e95b4629abacb2b99c141a70270a933825d"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/scripts/identity_snapshot_exporter.py:303",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/scripts/identity_snapshot_exporter.py",
+      "line": 303,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "discover_tenants calls _table with four literal projection names. _table uses the same-file constant SCHEMA_NAME=s11_inventory, which has no runtime reassignment in this file.",
+      "sources": {
+        "modules/gateway/scripts/identity_snapshot_exporter.py": "23784ca688a3682e61a4f5eec6e2e6910967ec5645910c21bea6c8b7a0a886b0"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/guide_routes.py:53",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/guide_routes.py",
+      "line": 53,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "read_guides adds only fixed filter, cursor, ordering and lock fragments. Source/role/objective/guide/cursor/tenant/Product values are passed separately through named parameters.",
+      "sources": {
+        "modules/gateway/src/knowledge/guide_routes.py": "e4dfc618b85af08c9543d32d8707497027cc2c1895e6dbd76e676d603bf67a8e"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/index_request_routes.py:113",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/index_request_routes.py",
+      "line": 113,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "require_sources selects one of two fixed predicates according to configured source kind. Tenant, Product and source identifiers are named bound parameters.",
+      "sources": {
+        "modules/gateway/src/knowledge/index_request_routes.py": "34ddb48c812fc815579610f78221d8ade94661b71e8fe2bf659f53d2fbdca5bf"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/product_explain.py:208",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/product_explain.py",
+      "line": 208,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "_service_claims appends either the fixed FOR SHARE clause or an empty string. Tenant and Product values are named bound parameters.",
+      "sources": {
+        "modules/gateway/src/knowledge/product_explain.py": "727d1b27af6fbb070c76fc5cf97b21c2a38242ba2f23a685640bffbf979b5182"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/product_explain.py:85",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/product_explain.py",
+      "line": 85,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "_source_records appends either the fixed FOR SHARE OF p, asset clause or an empty string. Tenant, Product and asset list use named bound parameters.",
+      "sources": {
+        "modules/gateway/src/knowledge/product_explain.py": "727d1b27af6fbb070c76fc5cf97b21c2a38242ba2f23a685640bffbf979b5182"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/product_storage_routes.py:226",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/product_storage_routes.py",
+      "line": 226,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "upload_record appends either the fixed FOR UPDATE clause or an empty string. Upload, tenant and Product identifiers are named bound parameters.",
+      "sources": {
+        "modules/gateway/src/knowledge/product_storage_routes.py": "1179be76d9f0fcb0c5005675678b82adb0dc4b90c12604df8d505e1f31961e0c"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/routes.py:505",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/routes.py",
+      "line": 505,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "list_assets derives conditions solely from fixed predicates and joins them. Search/type/status/principal/tenant/Product values are placed in the separate parameter mapping, not SQL text.",
+      "sources": {
+        "modules/gateway/src/knowledge/routes.py": "0ae740db3751885b4e4ab8795cbf3266c9850d72a8caf21085a8aa9273f9da1d"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.bandit.B608:modules/gateway/src/knowledge/understanding_corrections.py:13",
+      "rule_id": "tmp.gitlab.bandit.B608",
+      "path": "modules/gateway/src/knowledge/understanding_corrections.py",
+      "line": 13,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "current_item appends either the fixed FOR UPDATE OF asset,p clause or an empty string. Tenant, Product and item identifiers are named bound parameters.",
+      "sources": {
+        "modules/gateway/src/knowledge/understanding_corrections.py": "df611c4dfe7515df909280cf1b1f8623127a0505c8b8ced6f7034d97086ff501"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G202-1:modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go:566",
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 566,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "persist selects rawTable/domainTable only from five literal switch cases and returns ErrMapping for all other keys. The SQL concatenates only these fixed table names. Identity/native bytes/key and other item contents are separately bound PostgreSQL parameters.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "38c508314eb2af87939f11b19510651b6a575f45021dadcaa149dc94ef97eb01"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G202-1:modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go:569",
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 569,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "persist selects rawTable/domainTable only from five literal switch cases and returns ErrMapping for all other keys. The SQL concatenates only these fixed table names. Identity/native bytes/key and other item contents are separately bound PostgreSQL parameters.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "38c508314eb2af87939f11b19510651b6a575f45021dadcaa149dc94ef97eb01"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G202-1:modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go:576",
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 576,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "persist selects rawTable/domainTable only from five literal switch cases and returns ErrMapping for all other keys. The SQL concatenates only these fixed table names. Identity/native bytes/key and other item contents are separately bound PostgreSQL parameters.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "38c508314eb2af87939f11b19510651b6a575f45021dadcaa149dc94ef97eb01"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G202-1:modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go:588",
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 588,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "persist selects rawTable/domainTable only from five literal switch cases and returns ErrMapping for all other keys. The SQL concatenates only these fixed table names. Identity/native bytes/key and other item contents are separately bound PostgreSQL parameters.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "38c508314eb2af87939f11b19510651b6a575f45021dadcaa149dc94ef97eb01"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.gosec.G204-1:modules/source-control/gitlab/runners/ci/main.go:144",
+      "rule_id": "tmp.gitlab.gosec.G204-1",
+      "path": "modules/source-control/gitlab/runners/ci/main.go",
+      "line": 144,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "adp-ci is an explicit local CLI wrapper: run/aws require -- command argv, and the executable comes from the invoking job operator as the intended command. exec.Command does not invoke a shell. Remote context is validated and supplies environment data, not argv; aws mode removes ambient AWS variables before installing exchange-backed configuration. This is intentional command execution at an executable-job boundary, not command injection through application data.",
+      "sources": {
+        "modules/source-control/gitlab/runners/ci/main.go": "da478b9203c710ebdf9fb1dcbe9a8b9fa2bf1bf3d0acd238f09878750b760ce4"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf:demos/domain-mri/public/app.js:26",
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+      "path": "demos/domain-mri/public/app.js",
+      "line": 26,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The public HTML loads this file as a browser module; it uses document and browser DOM events. api is called with relative /api/runs paths. The flagged fetch executes in the client browser, not a backend, and does not implement server-side URL fetching.",
+      "sources": {
+        "demos/domain-mri/public/app.js": "7f14bdc258fb6f96a13dbb9b5d1a675e0dbd67bc8e6ce85c1817483fd019e46c",
+        "demos/domain-mri/public/index.html": "bd111a7568fb52434ab6ea69280f39c261ebacc6fdc591e4eed00a74c24d15b7"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf:modules/agent-factory/agent/src/utils/comment-authority.ts:45",
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+      "path": "modules/agent-factory/agent/src/utils/comment-authority.ts",
+      "line": 45,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The server-side fetch origin is the literal https://api.github.com. Owner/repo/login occupy path segments via encodeURIComponent, login is regex constrained, and redirect:error prevents redirect-origin changes. None of these inputs controls scheme, authority or port.",
+      "sources": {
+        "modules/agent-factory/agent/src/utils/comment-authority.ts": "7aa8efca81abcce31db1219f866411756dad89db715add6154265ef44dacaa59"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf:modules/gateway/frontend/src/pages/DomainMRI.tsx:27",
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+      "path": "modules/gateway/frontend/src/pages/DomainMRI.tsx",
+      "line": 27,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The fetcher is created inside React useEffect and attached to a shadow DOM browser UI. It prepends the deployment-controlled API base to fixed Task API relative paths and refuses redirects. This sink is a browser API request, not server-side URL fetching; its base configuration and caller paths are dependency-bound.",
+      "sources": {
+        "modules/gateway/frontend/src/pages/DomainMRI.tsx": "a8d34a6cf11b8556f32804e6a532b06b16480975f73b38af0f04be15d49b1097",
+        "modules/gateway/frontend/src/config/runtime.ts": "35aac2ab0452f881d48e61cc2ca775ad88b721f3c74ff558cd5c16f4badbbae8",
+        "modules/gateway/frontend/src/pages/domain-mri/mount.js": "ba406550faf94a67e9e27ff007823ef5a25574c13187fc50aa9612cd2be19479",
+        "modules/gateway/frontend/src/pages/domain-mri/task-client.js": "86743cfdc3a5cfe6e555db322ab931ed1e6bdd182d4ca30c3ac5de7d5d5eaf73"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf:modules/gateway/frontend/src/services/activity.ts:188",
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+      "path": "modules/gateway/frontend/src/services/activity.ts",
+      "line": 188,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "This frontend transcript fetch uses the deployment API base with fixed relative route components; invocation/Product/project IDs are encodeURIComponent encoded and query values use URLSearchParams. It refuses redirects. It executes in the browser and is not a server-side URL-fetching sink; supporting route/config builders are dependency-bound.",
+      "sources": {
+        "modules/gateway/frontend/src/services/activity.ts": "2b5e3d7f8623d13edc8de5e296f6aa5affa6fcb9fa9fc8fddc5357d7f5e93102",
+        "modules/gateway/frontend/src/config/runtime.ts": "35aac2ab0452f881d48e61cc2ca775ad88b721f3c74ff558cd5c16f4badbbae8",
+        "modules/gateway/frontend/src/contexts/ActivityScopeContext.tsx": "1ec6107188068036e39fad7fc58fbea502524de8990425789b87119bfefc1644",
+        "modules/gateway/frontend/src/services/api.ts": "af1dab3cb1fa11c67876e9ea58dd6abc4885972b0d76ccde643da6dfa4b18369"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf:modules/gateway/frontend/src/services/activity.ts:214",
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+      "path": "modules/gateway/frontend/src/services/activity.ts",
+      "line": 214,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "This frontend transcript fetch uses the deployment API base with fixed relative route components; invocation/Product/project IDs are encodeURIComponent encoded and query values use URLSearchParams. It refuses redirects. It executes in the browser and is not a server-side URL-fetching sink; supporting route/config builders are dependency-bound.",
+      "sources": {
+        "modules/gateway/frontend/src/services/activity.ts": "2b5e3d7f8623d13edc8de5e296f6aa5affa6fcb9fa9fc8fddc5357d7f5e93102",
+        "modules/gateway/frontend/src/config/runtime.ts": "35aac2ab0452f881d48e61cc2ca775ad88b721f3c74ff558cd5c16f4badbbae8",
+        "modules/gateway/frontend/src/contexts/ActivityScopeContext.tsx": "1ec6107188068036e39fad7fc58fbea502524de8990425789b87119bfefc1644",
+        "modules/gateway/frontend/src/services/api.ts": "af1dab3cb1fa11c67876e9ea58dd6abc4885972b0d76ccde643da6dfa4b18369"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.python_exec_rule-subprocess-call-array:.github/scripts/superplane_ci_scope.py:183",
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": ".github/scripts/superplane_ci_scope.py",
+      "line": 183,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The executable/subcommand/options are fixed git diff argv with no shell. PR base/head must each fullmatch 40 lowercase hex characters before joining as a revision range; a fixed -- terminates revision arguments. The CI runner/repository are the trusted execution boundary.",
+      "sources": {
+        ".github/scripts/superplane_ci_scope.py": "ec239352753a0c97066e0f6ad643650b35940bdafc11aa821d9df3fa34dece05"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.python_exec_rule-subprocess-call-array:.github/scripts/superplane_release_scope.py:133",
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": ".github/scripts/superplane_release_scope.py",
+      "line": 133,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The executable/subcommand/options are fixed git diff argv with no shell. Both revision arguments must fullmatch 40 lowercase hex characters (predecessor also nonzero) and a fixed -- ends revision arguments. No caller text becomes shell syntax or an option.",
+      "sources": {
+        ".github/scripts/superplane_release_scope.py": "25b4ffd144de1570241b3cd6814fbc7088c50408be502be55b8e888c994612c1"
+      }
+    },
+    {
+      "fingerprint": "tmp.gitlab.python_exec_rule-subprocess-call-array:platform/scripts/deploy-checkpoints.py:18",
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": "platform/scripts/deploy-checkpoints.py",
+      "line": 18,
+      "disposition": "reviewed_no_vulnerability_at_this_sink",
+      "justification": "The call is fixed git -C <operator root> diff HEAD -- with literal pathspecs, passed as an argv list with no shell. The only variable occupies the -C pathname argument. The RC2-to-candidate delta only adds product-profile to PHASES; this subprocess is unchanged. Exact file re-review is required because full-file hashing intentionally invalidated its older disposition.",
+      "sources": {
+        "platform/scripts/deploy-checkpoints.py": "77028d1b4e47b9fae525028957e2a2d4305edc7b14c7052f14c322fccf58f7e4"
+      }
+    }
+  ]
+}

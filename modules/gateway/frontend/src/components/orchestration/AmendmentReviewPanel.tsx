@@ -90,6 +90,9 @@ function repositoryLabel(value: Record<string, unknown> | null | undefined): str
   if (!value || typeof value.repository_identity !== 'string' || !value.repository_identity) return 'unbound';
   const repositoryId = typeof value.provider_repository_id === 'number' ? value.provider_repository_id : 'unverified';
   const connection = value.repository_connection;
+  if (connection && typeof connection === 'object' && 'provider' in connection && connection.provider === 'gitlab' && 'instance' in connection) {
+    return `${value.repository_identity} (GitLab project ${repositoryId}, ${connection.instance})`;
+  }
   const installation = connection && typeof connection === 'object' && 'installation_id' in connection
     ? connection.installation_id : 'unverified';
   return `${value.repository_identity} (provider ID ${repositoryId}, installation ${installation})`;

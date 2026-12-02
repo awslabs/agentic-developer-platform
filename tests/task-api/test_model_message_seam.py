@@ -32,7 +32,41 @@ from src.agentauth import task_runtime_routes as routes  # noqa: E402
 from src.agentauth import task_model  # noqa: E402
 
 
-def child_request(count, alphabet):
+@pytest.mark.parametrize("stage", ["implementation", "validation", "publication"])
+def test_developer_progress_survives_process_host_gateway_and_sse_contracts(stage):
+    from jsonschema import Draft202012Validator
+    from referencing import Registry, Resource
+    from src.tasks.events import TaskEvent, encode_event, validate_event_data
+
+    schemas = ROOT / "docs/task-api/contracts/v1/schemas"
+    registry = Registry().with_resources((path.name, Resource.from_contents(json.loads(path.read_text())))
+                                         for path in schemas.glob("*.json"))
+    task_id = "tsk_" + str(uuid.uuid4())
+    timestamp = "2026-01-01T00:00:00Z"
+    frame = {"protocol_version": 1, "type": "progress", "task_id": task_id,
+             "request_id": str(uuid.uuid4()), "report_id": str(uuid.uuid4()),
+             "producer_timestamp": timestamp, "stage": stage, "message": "An admitted tool is running."}
+    validate_child_frame(frame, task_id)
+    Draft202012Validator({"$ref": "process-protocol.schema.json#/$defs/progress_frame"}, registry=registry).validate(frame)
+    attempt = {"run": {"task_id": task_id, "invocation_id": str(uuid.uuid4()), "generation": 1},
+               "runtime_attempt_id": str(uuid.uuid4())}
+    payload = TaskHost(client=SimpleNamespace())._report_payload(attempt, frame)
+    validate_event_data(payload["event_type"], payload["data"])
+    event = TaskEvent(**attempt["run"], runtime_attempt_id=attempt["runtime_attempt_id"], sequence=1,
+                      type=payload["event_type"], timestamp=timestamp, producer_timestamp=payload["producer_timestamp"], data=payload["data"])
+    encoded = encode_event(event)
+    if isinstance(encoded, bytes):
+        encoded = encoded.decode()
+    observed = json.loads(next(line.removeprefix("data: ") for line in encoded.splitlines() if line.startswith("data: ")))
+    Draft202012Validator({"$ref": "events.schema.json#/$defs/event"}, registry=registry).validate(observed)
+    assert observed["data"] == {"message": frame["message"], "stage": stage}
+    with pytest.raises(TaskProtocolError):
+        validate_child_frame({**frame, "stage": "unreviewed_status"}, task_id)
+    with pytest.raises(ValueError):
+        validate_event_data("progress.updated", {**payload["data"], "stage": "unreviewed_status"})
+
+
+def child_request(count, alphabet, signed_followup=False):
     package = ROOT / "modules/agent-factory/task-agents/investigator"
     assert (package / "dist/index.js").is_file(), (
         "Build the actual investigator before this seam"
@@ -44,8 +78,11 @@ def child_request(count, alphabet):
     )
     start.pop("$fixture")
     start["artifacts"] = []
+    if signed_followup:
+        start["inputs"] = {"l5_setup": {"schema_version": "l5.setup-autofill.v1", "context_id": "signed-seam",
+                                     "capability": "release_readiness", "current_values": {}, "evidence": []}}
     child = subprocess.Popen(
-        ["node", str(package / "dist/index.js"), "--embedded"],
+        ["node", str(package / "dist/index.js"), "--embedded", *(["--l5-setup"] if signed_followup else [])],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -98,6 +135,7 @@ def child_request(count, alphabet):
         deadline = time.monotonic() + 10
         selector = selectors.DefaultSelector()
         selector.register(child.stdout, selectors.EVENT_READ)
+        answered = False
         while time.monotonic() < deadline:
             assert selector.select(timeout=max(0, deadline - time.monotonic())), (
                 "Child failed to emit a model request"
@@ -108,6 +146,18 @@ def child_request(count, alphabet):
             frame = json.loads(line)
             validate_child_frame(frame, start["task_id"])
             if frame["type"] == "model.request":
+                if signed_followup and not answered:
+                    # A malformed application response must remain in the
+                    # conversation intact when the child asks for correction.
+                    content = task_model.messages_response_content({"content": [
+                        {"type": "thinking", "thinking": "", "signature": "opaque-seam-state"},
+                        {"type": "text", "text": ' incomplete JSON {\n'},
+                    ], "stop_reason": "end_turn"}, {})
+                    send({"protocol_version": 1, "type": "model.result", "request_id": str(uuid.uuid4()),
+                          "task_id": start["task_id"], "turn_id": frame["turn_id"], "operation_status": "confirmed",
+                          "stop_reason": "end_turn", "content": content})
+                    answered = True
+                    continue
                 return frame
             if frame["type"] == "progress":
                 send(
@@ -149,12 +199,12 @@ class Turns:
 
 
 @pytest.mark.parametrize(
-    ("count", "alphabet"), [(0, "a"), (1, "a"), (4, '"'), (4, "€")]
+    ("count", "alphabet", "signed_followup"), [(0, "a", False), (1, "a", False), (4, '"', False), (4, "€", False), (0, "a", True)]
 )
 def test_actual_child_request_passes_actual_gateway_model_route(
-    monkeypatch, count, alphabet
+    monkeypatch, count, alphabet, signed_followup
 ):
-    frame = child_request(count, alphabet)
+    frame = child_request(count, alphabet, signed_followup)
     identity = SimpleNamespace(
         task_id=frame["task_id"],
         invocation_id=str(uuid.uuid4()),
@@ -179,6 +229,13 @@ def test_actual_child_request_passes_actual_gateway_model_route(
         == hashlib.sha256(rfc8785.dumps(invocation)).hexdigest()
     )
     for original, wrapped in zip(frame["messages"], prepared["messages"], strict=True):
+        if isinstance(original["content"], list):
+            assert wrapped["content"] == original["content"]
+            assert wrapped["content"] == [
+                {"type": "thinking", "thinking": "", "signature": "opaque-seam-state"},
+                {"type": "text", "text": ' incomplete JSON {\n'},
+            ]
+            continue
         assert (
             "".join(block["text"] for block in wrapped["content"])
             == original["content"]
@@ -188,6 +245,9 @@ def test_actual_child_request_passes_actual_gateway_model_route(
             for block in wrapped["content"]
         )
         assert len(wrapped["content"]) <= 16
+    if signed_followup:
+        assert frame["messages"][1]["role"] == "assistant"
+        assert isinstance(frame["messages"][1]["content"], list)
     if count:
         assert "bytes were omitted" in frame["messages"][0]["content"]
     if count == 1:

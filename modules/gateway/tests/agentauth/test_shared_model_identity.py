@@ -222,7 +222,8 @@ async def test_upload_cannot_keep_old_assignment_or_policy_authority(model_path,
     result = await invoke(model_path, shared, during_upload=mutate)
     if change == "budget-disabled":
         assert result.sent[0]["status"] == 200 and model_path.calls == 1
-        assert result.token._policy_quote is None
+        assert result.token._policy_quote is not None
+        assert result.token._budget_observation_bounded
     else:
         assert result.sent[0]["status"] in {403, 503} and model_path.calls == 0
         assert result.token._policy_flow_target is None
@@ -447,7 +448,7 @@ async def test_retry_increase_during_upload_requires_verified_receipt(model_path
 
 
 @pytest.mark.parametrize("scope", ["flow", "global"])
-async def test_budget_off_forwards_without_quote_and_keeps_usage_and_identity(model_path, shared, assignment, session, monkeypatch, scope):
+async def test_budget_off_keeps_usage_and_identity_when_quote_is_unavailable(model_path, shared, assignment, session, monkeypatch, scope):
     from src.budget.enforcement_settings import BudgetEnforcementSetting, flow_key
 
     key = "global" if scope == "global" else flow_key(assignment.node.org_id, assignment.flow.id)
@@ -458,7 +459,9 @@ async def test_budget_off_forwards_without_quote_and_keeps_usage_and_identity(mo
         raise AssertionError("Off must not require a pre-request cost estimate")
 
     monkeypatch.setattr(BudgetEnforcementMiddleware, "_estimate_cost", estimate)
-    quote = AsyncMock(side_effect=AssertionError("Off must not require a budget quote"))
+    from src.orchestration.provider_quotes import Capability, QuoteReason, QuoteRefusal, QuoteRefusedError
+
+    quote = AsyncMock(side_effect=QuoteRefusedError(QuoteRefusal(reason=QuoteReason.NO_ADAPTER, capability=Capability.TEXT)))
     monkeypatch.setattr("src.agentauth.model_identity.quote_request", quote)
     result = await invoke(model_path, shared)
     assert result.sent[0]["status"] == 200
@@ -468,7 +471,7 @@ async def test_budget_off_forwards_without_quote_and_keeps_usage_and_identity(mo
     meter = await read_flow_meter(org_id=assignment.node.org_id, flow_id=assignment.flow.id, policy=model_path.policy)
     assert meter.total_usd == Decimal("0.01")
     assert not meter.has_pending
-    quote.assert_not_awaited()
+    quote.assert_awaited_once()
     denied = await invoke(model_path, shared, headers=[(b"x-agent-runid", shared.row.run_id.encode())])
     assert denied.sent[0]["status"] == 403 and model_path.calls == 1
 
@@ -511,18 +514,30 @@ async def test_off_observation_failure_is_durable_and_does_not_block_provider(mo
     assert model_path.calls == 1
 
 
-async def test_off_unknown_usage_never_settles_to_zero(model_path, shared, assignment, session):
+@pytest.mark.parametrize("quoted", [True, False])
+async def test_off_unknown_usage_never_settles_to_zero(model_path, shared, assignment, session, monkeypatch, quoted):
     from src.budget.enforcement_settings import BudgetEnforcementSetting, flow_key, read_enforcement
 
     session.add(
         BudgetEnforcementSetting(scope_key=flow_key(assignment.node.org_id, assignment.flow.id), enabled=False, revision=1, updated_by="operator")
     )
     await session.flush()
+    if not quoted:
+        from src.orchestration.provider_quotes import Capability, QuoteReason, QuoteRefusal, QuoteRefusedError
+
+        monkeypatch.setattr(
+            "src.agentauth.model_identity.quote_request",
+            AsyncMock(side_effect=QuoteRefusedError(QuoteRefusal(reason=QuoteReason.NO_ADAPTER, capability=Capability.TEXT))),
+        )
     result = await invoke(model_path, shared, usage_known=False)
     assert result.sent[0]["status"] == 200
-    assert (await read_enforcement(session, org_id=assignment.node.org_id, flow_id=assignment.flow.id)).accounting_incomplete
+    assert (await read_enforcement(session, org_id=assignment.node.org_id, flow_id=assignment.flow.id)).accounting_incomplete is not quoted
     store = model_path.service._reservations
     fields = await (await store._get_client()).hgetall(result.token._policy_flow_target.key())
-    assert "unbounded:" + result.token._policy_request_id in fields
-    assert await store.snapshot(result.token._policy_flow_target) is None
+    if quoted:
+        assert "bounded:" + result.token._policy_request_id in fields
+        assert (await store.snapshot(result.token._policy_flow_target)).total_usd == result.token._policy_quote.maximum_cost_usd > 0
+    else:
+        assert "unbounded:" + result.token._policy_request_id in fields
+        assert await store.snapshot(result.token._policy_flow_target) is None
     assert (await invoke(model_path, shared)).sent[0]["status"] == 200

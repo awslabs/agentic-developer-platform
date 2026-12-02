@@ -122,18 +122,30 @@ class RepositoryBrowser:
         self.confirm_body = None
         self.confirm_status = 202
 
-    def get_by_role(self, role, name=None):
+    def get_by_role(self, role, name=None, exact=False):
         if role == "status":
+            return self
+        if role == "searchbox":
+            assert name.fullmatch("Search sources")
+            self.label = "Source search"
+            return self
+        if role == "group":
+            assert name == "repository: owned-template" and exact
             return self
         assert role == "button"
         self.button_name = name
         return self
 
-    def click(self):
-        if self.button_name.startswith("Inspect "):
-            assert self.button_name == "Inspect owned-source · github"
+    def count(self):
+        return 1
+
+    def click(self, *, timeout=None):
+        if self.button_name.startswith("Browse "):
+            assert self.button_name == "Browse owned-source"
             self.source_seen = True
-        elif self.button_name == "Preview creation from this template":
+        elif self.button_name == "Create a repository from this template":
+            assert self.source_seen
+        elif self.button_name == "Preview repository":
             assert self.source_seen and self.name == self.plan["name"]
             self.previewed = True
         else:
@@ -141,12 +153,15 @@ class RepositoryBrowser:
             assert self.previewed and self.route_handler is not None
             self.route_handler(RepositoryRoute(self))
 
-    def get_by_label(self, label):
-        assert label in ("New repository name", "Visibility", "Repository creation preview")
+    def get_by_label(self, label, exact=False):
+        assert label in ("New repository name", "Visibility", "Repository creation preview", "Source coverage")
         self.label = label
         return self
 
     def fill(self, name):
+        if self.label == "Source search":
+            assert name == "owned-template"
+            return
         assert self.label == "New repository name"
         self.name = name
 
@@ -154,8 +169,11 @@ class RepositoryBrowser:
         assert self.label == "Visibility"
         self.visibility = value
 
-    def get_by_text(self, text):
-        assert text == "repository: owned-template"
+    def get_by_text(self, text, exact=False):
+        if text == "Checking authorized connections…":
+            return SimpleNamespace(wait_for=lambda **kwargs: None)
+        assert text == "Create a repository from this template" and exact
+        self.button_name = text
         return self
 
     def locator(self, selector):
@@ -164,6 +182,10 @@ class RepositoryBrowser:
 
     def expect_response(self, predicate, *, timeout):
         assert timeout == 30_000
+        response = SimpleNamespace(status=200, url="https://example.invalid/api/v1/sources?connection_id=owned",
+                                   request=SimpleNamespace(method="GET"))
+        if predicate(response):
+            return PreviewContext(self, response)
         response = SimpleNamespace(status=201, url="https://example.invalid/api/v1/repository-plans",
                                    request=SimpleNamespace(method="POST", post_data_json={"repository_plan": self.plan},
                                                            headers={"idempotency-key": "browser-preview-key-123"}),
@@ -200,7 +222,7 @@ class PreviewContext:
         return self
 
     def __exit__(self, *args):
-        assert self.page.previewed
+        assert self.page.source_seen if self.value.request.method == "GET" else self.page.previewed
 
 
 class RepositoryRoute:

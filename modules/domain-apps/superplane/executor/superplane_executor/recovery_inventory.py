@@ -136,6 +136,17 @@ class _ClaimFinalizer(Finalizer):
         self.payload = await self.accounting_with_costs(
             operation, target, calls, assessment
         )
+        from .aws_prejoin_recovery import read, selected_uncancelled
+
+        if await selected_uncancelled(operation, self.provider.execution_pool.acquire):
+            original = await read(
+                operation_id=self.lease.operation_id,
+                org_id=self.lease.org_id,
+                workspace_id=self.lease.workspace_id,
+                operation_connect=self.provider.execution_pool.acquire,
+                domain_connect=self.provider.domain_pool.acquire,
+            )
+            self.payload["aws_hybrid_execution"] = original["metadata"]
         # The same finalizer retires capacity only after fresh authoritative absence.
         # The immutable receipt is subsequently committed with shared settlement;
         # the domain projection itself can never authorize ledger delivery.

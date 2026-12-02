@@ -57,6 +57,45 @@ def test_protected_configuration_is_portable_and_does_not_imply_instance_authori
     assert workflow.instance_gate(config) is False
 
 
+@pytest.mark.parametrize("locking", [{"dynamodb_table": "adp-terraform-locks"}, {"use_lockfile": True}])
+def test_registration_preserves_the_reviewed_original_backend_locking_mode(locking):
+    config, env = sample()
+    config["backend"].pop("dynamodb_table")
+    config["backend"].update(locking)
+    expected = dict(config["backend"])
+    assert workflow.validate_config(config, env)["backend"] == expected
+    assert config["backend"] == expected
+
+
+@pytest.mark.parametrize("locking", [
+    {}, {"use_lockfile": False}, {"use_lockfile": None}, {"use_lockfile": "true"}, {"use_lockfile": 1},
+    {"dynamodb_table": "other-locks"}, {"dynamodb_table": None},
+    {"dynamodb_table": "adp-terraform-locks", "use_lockfile": True},
+    {"dynamodb_table": "adp-terraform-locks", "use_lockfile": False},
+])
+def test_registration_refuses_unlocked_mixed_or_unreviewed_lock_configuration(locking):
+    config, env = sample()
+    config["backend"].pop("dynamodb_table")
+    config["backend"].update(locking)
+    with pytest.raises(ValueError, match="original_gitlab_backend_required"):
+        workflow.validate_config(config, env)
+
+
+@pytest.mark.parametrize("locking", [{"dynamodb_table": "adp-terraform-locks"}, {"use_lockfile": True}])
+@pytest.mark.parametrize("changed", [
+    {"bucket": "adp-terraform-state-999999999999"}, {"region": "us-east-1"},
+    {"key": "staging/platform/terraform.tfstate"}, {"key": "env:/other/staging/modules/gitlab/terraform.tfstate"},
+    {"encrypt": False}, {"encrypt": 1}, {"encrypt": "true"}, {"profile": "another-account"},
+])
+def test_each_locking_mode_keeps_exact_state_scope_and_encryption(locking, changed):
+    config, env = sample()
+    config["backend"].pop("dynamodb_table")
+    config["backend"].update(locking)
+    config["backend"].update(changed)
+    with pytest.raises(ValueError, match="original_gitlab_backend_required"):
+        workflow.validate_config(config, env)
+
+
 @pytest.mark.parametrize("mutation", [
     lambda c: c.update(account_id="999999999999"), lambda c: c.update(source_revision="b" * 40),
     lambda c: c.update(correlation="unaccepted"), lambda c: c["backend"].update(key="another/state"),

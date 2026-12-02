@@ -26,14 +26,14 @@ run "wa_repair_has_schedule_admission_without_worker_credentials" {
   }
 }
 
-run "distinct_contribution_only_repair_registry" {
+run "finops_repair_has_schedule_admission_without_worker_credentials" {
   command = apply
   assert {
     condition = (
       jsondecode(aws_dynamodb_table_item.repair.item).agent_id.S == "l5-finops-repair" &&
       jsondecode(aws_dynamodb_table_item.repair.item).role_arn.S == var.repair_role_arn &&
       jsondecode(aws_dynamodb_table_item.repair.item).iam_role_id.S == var.repair_role_id &&
-      jsondecode(aws_dynamodb_table_item.repair.item).credential_scopes.SS == ["l5:contribution-repair"] &&
+      jsondecode(aws_dynamodb_table_item.repair.item).credential_scopes.SS == ["l5:contribution-repair", "l5:schedule-admission"] &&
       jsondecode(aws_dynamodb_table_item.worker.item).credential_scopes.SS == ["l5:credential-session"]
     )
     error_message = "Repair must retain a distinct exact role with no provider credential scope."

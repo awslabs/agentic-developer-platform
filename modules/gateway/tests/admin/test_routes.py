@@ -485,6 +485,55 @@ class TestRateLimitConfigEndpoints:
         assert data["rpm"] == 100
 
 
+class TestDevBoxPolicyEndpoints:
+    """Tests for Dev Box policy endpoints (Issue #10301)."""
+
+    def test_get_dev_box_policy_none(self, client, mock_admin_service):
+        """Test GET /admin/organizations/{org_id}/dev-box-policy when no policy exists."""
+        mock_admin_service.get_dev_box_policy = AsyncMock(return_value=None)
+
+        response = client.get("/admin/organizations/org-1/dev-box-policy")
+
+        assert response.status_code == 200
+        assert response.json() is None
+
+    def test_update_dev_box_policy(self, client, mock_admin_service):
+        """Test PUT /admin/organizations/{org_id}/dev-box-policy raises the budget cap."""
+        from decimal import Decimal
+
+        from src.admin.schemas import DevBoxPolicyResponse
+
+        mock_admin_service.update_dev_box_policy = AsyncMock(
+            return_value=DevBoxPolicyResponse(
+                org_id="org-1",
+                deployment_id="adp-dev-dev-box",
+                enabled=True,
+                max_live_boxes=3,
+                max_running_boxes=2,
+                allowed_sizes=["m6a.xlarge"],
+                max_disk_gb=1000,
+                max_storage_gb=6000,
+                max_running_hours=400,
+                instance_hour_rate_usd=Decimal("0.1728"),
+                disk_gb_hour_rate_usd=Decimal("0.00011"),
+                snapshot_gb_hour_rate_usd=Decimal("0.00007"),
+                max_lease_minutes=600,
+                idle_stop_minutes=60,
+                budget_usd=Decimal("1000"),
+            )
+        )
+
+        response = client.put(
+            "/admin/organizations/org-1/dev-box-policy",
+            json={"budget_usd": 1000},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["budget_usd"] == "1000"
+        mock_admin_service.update_dev_box_policy.assert_called_once()
+
+
 class TestDashboardEndpoints:
     """Tests for dashboard endpoints."""
 

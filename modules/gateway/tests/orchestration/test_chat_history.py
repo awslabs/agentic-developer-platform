@@ -3,7 +3,7 @@
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import boto3
 import pytest
@@ -43,6 +43,7 @@ def row(user):
 @pytest.fixture
 def api(monkeypatch, user, row):
     monkeypatch.setenv("FEATURE_CHAT_ENABLED", "true")
+    monkeypatch.setattr(chat, "tenant_member_principal", AsyncMock(return_value=SimpleNamespace(id=user.user_id)))
     table = Mock()
     table.get_item.return_value = {"Item": row}
     table.query.return_value = {"Items": [row]}
@@ -54,11 +55,14 @@ def api(monkeypatch, user, row):
     return TestClient(app), table
 
 
-def test_session_mode_uses_authenticated_session_owner_and_survives_reload(api, row, monkeypatch):
+@pytest.mark.parametrize("member_id", ["user", "tenant-member"])
+def test_session_mode_uses_authenticated_session_owner_and_survives_reload(api, row, monkeypatch, member_id):
     client, _ = api
     access = {"allowed": True}
+    monkeypatch.setattr(chat, "tenant_member_principal", AsyncMock(return_value=SimpleNamespace(id=member_id)))
 
-    async def membership(*_):
+    async def membership(_db, tenant, member, team):
+        assert (tenant, member, team) == ("tenant", member_id, "team")
         return access["allowed"]
 
     monkeypatch.setattr(chat, "current_chat_member", membership)
@@ -70,11 +74,19 @@ def test_session_mode_uses_authenticated_session_owner_and_survives_reload(api, 
             AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
         )
         client.app.dependency_overrides[chat.mode_store] = lambda: ChatSessionMailbox(context)
+        if member_id != "user":
+            # Admission creates context with the canonical member while the
+            # authenticated intake session still belongs to the login.
+            ChatSessionMailbox(context).select_mode(
+                session_id="sess-123", owner=("tenant", "team", member_id), mode="ephemeral", now=int(time.time())
+            )
         path = "/chat/sessions/sess-123/mode"
         assert client.get(path).json() == {"mode": "ephemeral", "sequence": 0, "health": "idle"}
         selected = client.put(path, json={"mode": "persistent"})
         assert selected.status_code == 200, selected.text
         assert selected.json()["mode"] == "persistent"
+        assert context.get_item(Key={"PK": "session#sess-123", "SK": "header"})["Item"]["ownerUserId"] == member_id
+        assert row["owner_user_id"] == "user"
         assert client.get(path).json()["mode"] == "persistent"
         context.update_item(
             Key={"PK": "session#sess-123", "SK": "header"},
@@ -94,8 +106,10 @@ def test_session_mode_uses_authenticated_session_owner_and_survives_reload(api, 
         assert context.get_item(Key={"PK": "session#sess-123", "SK": "header"})["Item"]["sessionMode"] == "persistent"
 
 
-def test_end_route_is_owner_scoped_and_reports_durable_cleanup_status(api, row, monkeypatch):
+@pytest.mark.parametrize("member_id", ["user", "tenant-member"])
+def test_end_route_is_owner_scoped_and_reports_durable_cleanup_status(api, row, monkeypatch, member_id):
     client, _ = api
+    monkeypatch.setattr(chat, "tenant_member_principal", AsyncMock(return_value=SimpleNamespace(id=member_id)))
 
     access = {"allowed": True}
 
@@ -113,7 +127,7 @@ def test_end_route_is_owner_scoped_and_reports_durable_cleanup_status(api, row, 
         mailbox = ChatSessionMailbox(context)
         client.app.dependency_overrides[chat.mode_store] = lambda: mailbox
         now = int(time.time())
-        mailbox.select_mode(session_id="sess-123", owner=("tenant", "team", "user"), mode="persistent", now=now)
+        mailbox.select_mode(session_id="sess-123", owner=("tenant", "team", member_id), mode="persistent", now=now)
         context.update_item(
             Key={"PK": "session#sess-123", "SK": "header"},
             UpdateExpression="SET chatLease = :lease, sessionState = :active",
